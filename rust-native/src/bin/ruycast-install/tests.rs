@@ -760,6 +760,180 @@ fn installer_owned_signer_root_symlink_or_permissive_mode_is_refused() {
 }
 
 #[test]
+fn installer_owned_signing_check_two_distinct_fixtures_and_stderr_requirement() {
+    struct ProofRunner {
+        calls: Vec<tools::Call>,
+        keychain: String,
+        requirement: String,
+    }
+    impl tools::Runner for ProofRunner {
+        fn secret(&mut self) -> Result<String> {
+            panic!("A signing proof must never provision an identity");
+        }
+        fn running_host(&mut self, _: i32, _: &Path) -> Result<()> {
+            panic!("A signing proof must never inspect or launch a host");
+        }
+        fn run(&mut self, call: tools::Call) -> Result<tools::Output> {
+            let mut output = tools::Output {
+                success: true,
+                stdout: vec![],
+                stderr: vec![],
+            };
+            match call.program.file_name().and_then(|name| name.to_str()).unwrap() {
+                "rustc" => {
+                    assert_eq!(call.args.len(), 3);
+                    assert_eq!(call.args[1], "-o");
+                    let bytes = stdfs::read(&call.args[0]).unwrap();
+                    assert!(call.args[0].ends_with(".rs"));
+                    assert!(String::from_utf8(bytes.clone()).unwrap().starts_with("fn main()"));
+                    fs::create(Path::new(&call.args[2]), &bytes, 0o700)?;
+                }
+                "security" if call.args == ["list-keychains", "-d", "user"] => {
+                    output.stdout = format!("\"{}\"\n", self.keychain).into_bytes();
+                }
+                "security" if call.args == ["-i"] => {
+                    assert_eq!(
+                        String::from_utf8_lossy(&call.input),
+                        format!(
+                            "'unlock-keychain' '-p' 'owned-fixture-password' '{}'\n",
+                            self.keychain
+                        )
+                    );
+                }
+                "codesign" if call.args.starts_with(&["--force".into()]) => {
+                    let executable =
+                        PathBuf::from(call.args.last().unwrap()).join("Contents/MacOS/Proof");
+                    let mut bytes = stdfs::read(&executable).unwrap();
+                    bytes.extend_from_slice(b"owned signature");
+                    stdfs::write(executable, bytes).unwrap();
+                }
+                "codesign" if call.args.first().is_some_and(|a| a == "--verify") => {}
+                "codesign" if call.args.starts_with(&["--display".into()]) => {
+                    output.stderr =
+                        format!("Executable=owned\ndesignated => {}\n", self.requirement)
+                            .into_bytes();
+                }
+                _ => panic!("Proof attempted an unexpected operation: {:?} {:?}", call.program, call.args),
+            }
+            self.calls.push(call);
+            Ok(output)
+        }
+    }
+    let f = Fixture::new();
+    f.signer();
+    let identity = signing::load(&f.o.signer, &f.o.repo).unwrap();
+    let before: BTreeMap<_, _> = stdfs::read_dir(&f.o.signer)
+        .unwrap()
+        .map(|entry| {
+            let entry = entry.unwrap();
+            (entry.file_name(), stdfs::read(entry.path()).unwrap())
+        })
+        .collect();
+    let work = f.root.join("proof-parent");
+    fs::directory(&work, 0o700).unwrap();
+    let pinned = identity["requirement"].as_str().unwrap();
+    let mut runner = ProofRunner {
+        calls: vec![],
+        keychain: f
+            .o
+            .signer
+            .join("identity.keychain-db")
+            .display()
+            .to_string(),
+        requirement: pinned.replace(&"A".repeat(40), &"a".repeat(40)),
+    };
+    let result =
+        signing_check::check(&f.o.signer, &f.o.repo, &f.o.home, Some(&work), &mut runner).unwrap();
+    assert_eq!(
+        result,
+        json!({
+            "ok":true,"differentNativeBinaries":true,"sameDesignatedRequirement":true,
+            "bothVerifyAgainstPinnedCertificate":true,"certificate_sha1":identity["certificate_sha1"],
+            "requirement":identity["requirement"],"privacySettingsChanged":false,"fixturesLaunched":false
+        })
+    );
+    assert_eq!(runner.calls.len(), 12);
+    for calls in runner.calls.chunks_exact(6) {
+        assert_eq!(calls[0].program.file_name().unwrap(), "rustc");
+        assert_eq!(
+            calls[0].env.contains_key("RUSTUP_HOME"),
+            std::env::var_os("RUSTUP_HOME").is_some() || std::env::var_os("HOME").is_some()
+        );
+        if let Some(toolchain) = std::env::var_os("RUSTUP_TOOLCHAIN") {
+            assert_eq!(
+                calls[0].env.get("RUSTUP_TOOLCHAIN"),
+                Some(&toolchain.into_string().unwrap())
+            );
+        }
+        assert!(calls[1..].iter().all(|call| {
+            !call.env.contains_key("RUSTUP_HOME") && !call.env.contains_key("RUSTUP_TOOLCHAIN")
+        }));
+        assert_eq!(calls[1].args, ["list-keychains", "-d", "user"]);
+        assert_eq!(calls[2].args, ["-i"]);
+        assert!(
+            calls[3]
+                .args
+                .windows(2)
+                .any(|a| a == ["--requirements", &format!("=designated => {pinned}")])
+        );
+        assert_eq!(
+            &calls[4].args[..5],
+            [
+                "--verify",
+                "--deep",
+                "--strict",
+                "-R",
+                &format!("={pinned}")
+            ]
+        );
+        assert_eq!(&calls[5].args[..3], ["--display", "--requirements", "-"]);
+    }
+    assert!(runner.calls.iter().all(|call| {
+        call.timeout == std::time::Duration::from_secs(30)
+            && !call
+                .args
+                .iter()
+                .any(|arg| arg.contains("owned-fixture-password"))
+    }));
+    assert_eq!(stdfs::read_dir(&work).unwrap().count(), 0);
+    assert_eq!(stdfs::read_dir(&f.o.signer).unwrap().count(), before.len());
+    for (name, bytes) in before {
+        assert_eq!(stdfs::read(f.o.signer.join(name)).unwrap(), bytes);
+    }
+}
+
+#[test]
+fn installer_owned_signing_check_missing_or_unsafe_signer_calls_no_tools() {
+    for unsafe_state in [false, true] {
+        let f = Fixture::new();
+        if unsafe_state {
+            f.signer();
+            stdfs::set_permissions(
+                f.o.signer.join("keychain-password"),
+                stdfs::Permissions::from_mode(0o644),
+            )
+            .unwrap();
+        }
+        let work = f.root.join("unused-proof-parent");
+        let mut runner = f.runner();
+        let error =
+            signing_check::check(&f.o.signer, &f.o.repo, &f.o.home, Some(&work), &mut runner)
+                .unwrap_err();
+        assert!(error.contains("Missing or unsafe signing state"), "{error}");
+        assert!(runner.calls.is_empty());
+        assert!(!work.exists());
+        if unsafe_state {
+            assert_eq!(
+                stdfs::read(f.o.signer.join("keychain-password")).unwrap(),
+                b"owned-fixture-password"
+            );
+        } else {
+            assert!(!f.o.signer.exists());
+        }
+    }
+}
+
+#[test]
 fn installer_owned_concurrent_app_or_cli_changes_are_never_clobbered() {
     for fault in ["concurrent-app", "concurrent-link"] {
         let f = Fixture::new();

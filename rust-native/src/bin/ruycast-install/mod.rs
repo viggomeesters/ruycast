@@ -10,6 +10,7 @@ mod preview;
 mod profile;
 mod receipt;
 mod signing;
+mod signing_check;
 #[cfg(test)]
 mod tests;
 mod tools;
@@ -230,21 +231,25 @@ pub fn cli() -> Result<()> {
 }
 fn signing_cli(mut args: Vec<String>) -> Result<()> {
     if args.is_empty() || args.iter().any(|v| v == "--help" || v == "-h") {
-        println!("ruycast-install signing prepare|status|sign [APP] [--root SIGNING_ROOT] [--repo ABSOLUTE_REPOSITORY]");
+        println!("ruycast-install signing prepare|status|sign [APP] [--root SIGNING_ROOT] [--repo ABSOLUTE_REPOSITORY]\nruycast-install signing check [--work-root ABSOLUTE_PRIVATE_PARENT] [--root SIGNING_ROOT] [--repo ABSOLUTE_REPOSITORY]");
         return Ok(());
     }
     let mut root = None;
     let mut repo = None;
-    while let Some(i) = args.iter().position(|v| v == "--root" || v == "--repo") {
+    let mut work_root = None;
+    while let Some(i) = args
+        .iter()
+        .position(|v| matches!(v.as_str(), "--root" | "--repo" | "--work-root"))
+    {
         let flag = args.remove(i);
         if i >= args.len() {
             return Err("Missing signing option value.".into());
         }
         let value = args.remove(i);
-        let target = if flag == "--root" {
-            &mut root
-        } else {
-            &mut repo
+        let target = match flag.as_str() {
+            "--root" => &mut root,
+            "--repo" => &mut repo,
+            _ => &mut work_root,
         };
         if target.replace(value).is_some() {
             return Err("Repeated signing option.".into());
@@ -254,10 +259,13 @@ fn signing_cli(mut args: Vec<String>) -> Result<()> {
         return Err("Missing signing command.".into());
     }
     let command = args.remove(0);
-    if !["prepare", "status", "sign"].contains(&command.as_str())
+    if !["prepare", "status", "sign", "check"].contains(&command.as_str())
         || args.len() != usize::from(command == "sign")
     {
-        return Err("Expected prepare|status or sign APP.".into());
+        return Err("Expected prepare|status|check or sign APP.".into());
+    }
+    if command != "check" && work_root.is_some() {
+        return Err("Only signing check accepts --work-root.".into());
     }
     let home = match std::env::var_os("HOME").filter(|v| !v.is_empty()) {
         Some(v) => fs::absolute(&PathBuf::from(v))?,
@@ -289,6 +297,17 @@ fn signing_cli(mut args: Vec<String>) -> Result<()> {
     let value = match command.as_str() {
         "prepare" => signing::prepare(&root, &repo, &home, &mut runner)?,
         "status" => signing::load(&root, &repo)?,
+        "check" => signing_check::check(
+            &root,
+            &repo,
+            &home,
+            work_root
+                .map(PathBuf::from)
+                .map(|path| fs::absolute(&path))
+                .transpose()?
+                .as_deref(),
+            &mut runner,
+        )?,
         _ => {
             let app = PathBuf::from(&args[0]);
             signing::sign(

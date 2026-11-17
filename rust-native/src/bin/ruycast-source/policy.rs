@@ -544,6 +544,7 @@ rust-native/src/bin/ruycast-install/preview.rs
 rust-native/src/bin/ruycast-install/profile.rs
 rust-native/src/bin/ruycast-install/receipt.rs
 rust-native/src/bin/ruycast-install/signing.rs
+rust-native/src/bin/ruycast-install/signing_check.rs
 rust-native/src/bin/ruycast-install/tests.rs
 rust-native/src/bin/ruycast-install/tools.rs
 rust-native/src/bin/ruycast-install/transaction.rs
