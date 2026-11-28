@@ -819,7 +819,7 @@ const SETTINGS: &[SettingsGate] = &[
         "task_date::tests::original_natural_date_vectors_and_labels_match",
     ], unproven_invariants:&[] },
 ];
-const LOG_SOURCE_SHA256: &str = "15c93afc3731db2ca870db6d824dcc90bc6f0f367fe9d3ca12497b90f26df97a";
+const LOG_SOURCE_SHA256: &str = "508c58ad825acf502ebef3be98d7218bea873154bd4bf02ddd19e38e912110d6";
 const LOG_ORACLE_SHA256: &str = "9dd2ff68552ebcae0979530623309cafeb7a145a193444dc55a717e94a953455";
 const EDIT_COMMAND_ORACLE_SHA256: &str = "a91248845b9256c30f2906adc818e5e706034b6277a52519df2f8758203b1145";
 const VISUAL_ASSET_ORACLE_SHA256: &str = "4bd5994c6cc34a504e3f1576a0a21ca903636ed8293986ccde561a4c3b7304f0";
@@ -1308,17 +1308,19 @@ fn settings_sources(id: &str) -> &'static [(&'static str, &'static [u8], &'stati
             ("rust/src/lib.rs", include_bytes!("../../../../rust/src/lib.rs"), "291731f83d4278ad4b1f892558a6b155de3288e8478cf64caed9489b9fa61d49"),
         ],
         "--check-command-log" => &[
-            ("rust-native/src/runtime.rs", include_bytes!("../../runtime.rs"), "e122f9c8cc68f007bdd60d5db097e7fdfef44a411d867cd4a42b99ee1ad5efb2"),
-            ("rust-native/src/runtime_system.rs", include_bytes!("../../runtime_system.rs"), "4e296e302592ba61095c77d5413cca15065b7542b3d062e9a3051930f9c27a08"),
-            ("rust-native/src/runtime_utilities.rs", include_bytes!("../../runtime_utilities.rs"), "209d90ba65f4fb8fd9a1341d419fddf5ada441dcebb641914cd2ac1e6692e8bd"),
+            ("rust-native/src/runtime.rs", include_bytes!("../../runtime.rs"), "b10073dd82947ff97b7f0c8112ffa03eb02a890c765784604801806f5130a72b"),
+            ("rust-native/src/runtime_system.rs", include_bytes!("../../runtime_system.rs"), "078c68ecb20f029becff638f751212142eb9e248a1563d323e5aa2af2dbce1c4"),
+            ("rust-native/src/runtime_utilities.rs", include_bytes!("../../runtime_utilities.rs"), "cbdd6463c7732149de3fbce06a3ea01070e8124f1b6e21d5048ca044f5cac6da"),
             ("rust-native/src/runtime_builtins.rs", include_bytes!("../../runtime_builtins.rs"), "43bc0ddfcfde25438465f7dc2f9c245bd7084d8906f44baf5f229be43e6f991c"),
-            ("rust-native/tests/private_results.rs", include_bytes!("../../../tests/private_results.rs"), "8ad1dc20d40cecdc49ff11225da7be8f53b97052fda463d2b22b24b61001a33a"),
+            ("rust-native/tests/private_results.rs", include_bytes!("../../../tests/private_results.rs"), "e5ad23993267d95a108a27ad65a0ec47af37c218e0c951514aac8e3325bfe4c8"),
             ("rust-native/src/bin/private_results_fixture.rs", include_bytes!("../private_results_fixture.rs"), "7e6e2194d2de003c6d1dcc80544298bfe171d692553bbffa42ed0fec070db098"),
             (
                 "rust-native/src/activity.rs",
                 include_bytes!("../../activity.rs"),
                 LOG_SOURCE_SHA256,
             ),
+            ("rust/src/private_storage.rs", include_bytes!("../../../../rust/src/private_storage.rs"), "cefa77c11c4cd3543dc547f0696854d4e4601550fc701440803b74f4a8287092"),
+            ("rust/src/bin/ruycast.rs", include_bytes!("../../../../rust/src/bin/ruycast.rs"), "4f12cba96b820b6b9011a680a83d45f11a5bba7d294adccbb9fc19d73addd75f"),
         ],
         "--check-edit-commands" => &[
             (
@@ -7308,10 +7310,12 @@ mod tests {
         assert_eq!(log.native_cases.len(), 13);
         assert_eq!(log.required_native_steps, &["unit", "private-results-process"]);
         let rust_sources = settings_sources(log.id);
-        assert_eq!(rust_sources.len(), 7);
-        assert!(rust_sources.iter().all(|(path, _, _)| path.starts_with("rust-native/")));
+        assert_eq!(rust_sources.len(), 9);
+        let core_inputs = rust_sources.iter().map(|input| input.0)
+            .filter(|path| !path.starts_with("rust-native/")).collect::<BTreeSet<_>>();
+        assert_eq!(core_inputs, BTreeSet::from(["rust/src/bin/ruycast.rs", "rust/src/private_storage.rs"]));
         let bindings = settings_source_bindings(log.id);
-        assert_eq!(bindings.len(), 8);
+        assert_eq!(bindings.len(), 10);
         assert_eq!(
             bindings.iter().find(|(path, _)| *path == log.original_source),
             Some(&(log.original_source, "9dd2ff68552ebcae0979530623309cafeb7a145a193444dc55a717e94a953455")),
