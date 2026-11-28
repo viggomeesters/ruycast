@@ -845,38 +845,61 @@ fn settings_sources(id: &str) -> &'static [(&'static str, &'static [u8], &'stati
     match id {
         "--check-polish" => &[
             ("rust-native/tests/support/child_output.rs", include_bytes!("../../../tests/support/child_output.rs"), "417c818c0cf77cd5fb87dfa96ecf139860771791327090bcb157ca38e14d4e28"),
-            ("rust-native/examples/ui_completion.rs", include_bytes!("../../../examples/ui_completion.rs"), "032f978254959e4d8ef7a05314ac2937243a93dca17f848b120a7895804ac349"),
-            ("rust-native/src/runtime.rs", include_bytes!("../../runtime.rs"), "e122f9c8cc68f007bdd60d5db097e7fdfef44a411d867cd4a42b99ee1ad5efb2"),
-            ("rust-native/src/runtime_system.rs", include_bytes!("../../runtime_system.rs"), "4e296e302592ba61095c77d5413cca15065b7542b3d062e9a3051930f9c27a08"),
-            ("rust-native/src/actions.rs", include_bytes!("../../actions.rs"), "584c7ced0c27437458f68f028177ae86089b899d5ecb39be95d3a0875c9c93a7"),
-            ("rust-native/src/native.rs", include_bytes!("../../native.rs"), "a7783ba352e6456fea2fb0caf3bb2e15107558e8a0b0264624050cfb6b7e5089"),
+            ("rust-native/examples/ui_completion.rs", include_bytes!("../../../examples/ui_completion.rs"), "9c0ff67d51c0a00cfe47d35bd9b5e637a3f8296119b5d209c03845d1d0fda1bf"),
+            ("rust-native/src/runtime.rs", include_bytes!("../../runtime.rs"), "b10073dd82947ff97b7f0c8112ffa03eb02a890c765784604801806f5130a72b"),
+            ("rust-native/src/runtime_system.rs", include_bytes!("../../runtime_system.rs"), "078c68ecb20f029becff638f751212142eb9e248a1563d323e5aa2af2dbce1c4"),
+            ("rust-native/src/actions.rs", include_bytes!("../../actions.rs"), "ef75d8ef3de247b8e45e29fed46d9b94ea288c319e6ab5cb7b8cf337543e92be"),
+            ("rust-native/src/native.rs", include_bytes!("../../native.rs"), "be92befe7d5ea918c96afffc7033cf437e9b5eb589164d58fdd6013e92d71c96"),
             ("rust-native/src/native_model.rs", include_bytes!("../../native_model.rs"), "edf6196b295eadc26e546b99fb741a378d0f775c3cbcdf1b7636546ed2581d31"),
             ("rust-native/src/native_surface.rs", include_bytes!("../../native_surface.rs"), "b082600f153f668be65cb5fbf5953547c7d6d29b8bff478f5f87180fbd077750"),
             ("rust-native/src/native_editor.rs", include_bytes!("../../native_editor.rs"), "42e192f5f311792de41ec9a6e1d0cdc5db3c09efe96a902fba509826d5eb3b14"),
-            ("rust-native/src/native_rows.rs", include_bytes!("../../native_rows.rs"), "f6c5ae61b701dcd876c09220c6900a86be261d957d6708ce968e70ce3d73d309"),
-            ("rust-native/src/native_clipboard.rs", include_bytes!("../../native_clipboard.rs"), "6a3db88c4184426dae72431087af17177caa1f7bb3f2cff1bc2c4d7ed621c62f"),
+            ("rust-native/src/native_rows.rs", include_bytes!("../../native_rows.rs"), "bb4002d7fb567b0f68f5cfdcb4e2ed7f5e096ba74b38e5a23f809138e5f75113"),
+            ("rust-native/src/native_clipboard.rs", include_bytes!("../../native_clipboard.rs"), "715178d1ecde14fc0f8f9b49115236322a6a5b355d4df76897f77c1ead3077d3"),
             ("rust-native/src/native_services.rs", include_bytes!("../../native_services.rs"), "13e89ec76488a84fb9c9970aff9285e62639742fca6e3b0bc4723b382b8504f7"),
             ("rust-native/src/native_settings.rs", include_bytes!("../../native_settings.rs"), "5d662f5ad70e3be4407acf74babbf97345ac0b05079fcdd88069181d63a23041"),
             ("rust-native/src/native_snippet_editor.rs", include_bytes!("../../native_snippet_editor.rs"), "c047b34e4abf31b111d804f9bc1e5a9efe75a002e5e0ac612c0cb48fe71d6150"),
             ("rust-native/src/script_result.rs", include_bytes!("../../script_result.rs"), "6e311e6045f6f3e5d3bf8998e7e34d23323ad324d449dcac3be1ecb1e9547cbf"),
             ("rust-native/src/task_date.rs", include_bytes!("../../task_date.rs"), "f07eb19c056afc8b2d7863c1d8fc04792615f815bd3c56f224765767b786831f"),
             ("rust-native/src/runtime_health.rs", include_bytes!("../../runtime_health.rs"), "ee787b5ccd193c1f1a400ce0da4798132d8dd68d48f85f40b63a776cfccf7d86"),
-            ("rust-native/src/runtime_private_tests.rs", include_bytes!("../../runtime_private_tests.rs"), "c102789a5dfa97e9512a6ad7bcc95e8085bf158ed836c4cf6cbf932663c52e95"),
-            ("rust-native/src/native_menu_bar.rs", include_bytes!("../../native_menu_bar.rs"), "b31d05a52ce1e85981c9ad8fd3f270b987227d0919f106070af50f6c0e882ef9"),
+            ("rust-native/src/runtime_private_tests.rs", include_bytes!("../../runtime_private_tests.rs"), "2448462f511e52c4f0483d52a4e832754afae6ab7cdca28f578dab2ec736b9e9"),
+            ("rust-native/src/native_menu_bar.rs", include_bytes!("../../native_menu_bar.rs"), "208b96869f6fbd70fec87fe9ad62aeddf84731d8943e93810acf0f2305debb07"),
             ("rust-native/src/management_commands.rs", include_bytes!("../../management_commands.rs"), "5c329310641d600d1c0f86687e003fe0dbf93a1099237411eb946a34c4dad5bb"),
             ("rust-native/src/clipboard_preview.rs", include_bytes!("../../clipboard_preview.rs"), "1406185c311781ff5be404caaa0d92ac76746a68f44fb54e3eedff5419241738"),
             ("rust-native/src/clipboard_image.rs", include_bytes!("../../clipboard_image.rs"), "37bc43506344b20c0334bc4737e29e5769d10384a908abd891134293ca1625db"),
-            ("rust-native/src/clipboard_history.rs", include_bytes!("../../clipboard_history.rs"), "59bc0cc716ba16dea07bbd20d1f8951ed3b4580c7cc7ea9a56116156b9c17556"),
+            ("rust-native/src/clipboard_history.rs", include_bytes!("../../clipboard_history.rs"), "d74cfb170ccecb1f1bcd023377f3aeb4ce7df03d8114036a101eb014b1634a6f"),
             ("rust-native/src/processes.rs", include_bytes!("../../processes.rs"), "3dd132e3eaaf7c74c5e73c1cbeb11fc32bee276f88d9fe5764149b8fd3800de5"),
             ("rust-native/src/system_search/providers.rs", include_bytes!("../../system_search/providers.rs"), "446b1ecb5c9784957d5f8df22a3b3d1135e801f24f9ba6c60ca25aadbd216f0b"),
-            ("rust-native/src/connected.rs", include_bytes!("../../connected.rs"), "17769646332f47f378d01874f7186dcbafc0f9b9acad7ec875992165463036cd"),
-            ("rust-native/src/catalog.rs", include_bytes!("../../catalog.rs"), "a9848cc7ab9e9432d4ae87c5a3ffb75b3f5a709bbe2cc83a803e19cc916fa72b"),
-            ("rust-native/src/performance_trace.rs", include_bytes!("../../performance_trace.rs"), "d308c68a47567163dcd1d86763ca8724809f13f0cd5c79514da2afca2a5bc9a0"),
-            ("rust-native/src/performance_signposts.rs", include_bytes!("../../performance_signposts.rs"), "c96664940e15ee80d1d28d133ba75a0d4762e38ee69e6ad75939e5b1f3d0cf6a"),
-            ("rust-native/src/control.rs", include_bytes!("../../control.rs"), "ddf75e56e36fe83d474355b4e11c543e4ce87a5111577d21e9a9386ff26203b1"),
-            ("rust-native/src/lib.rs", include_bytes!("../../lib.rs"), "ec3b20d3a35fe914df778b4ebdc8a3ba9e7a0c23d98386c94fa65ef518fdd732"),
-            ("rust-native/tests/remaining_macos_process.rs", include_bytes!("../../../tests/remaining_macos_process.rs"), "a9a557cd215f5accd26f146fe433d97d9355f7b240e4772664bb52ee26a82f58"),
+            ("rust-native/src/connected.rs", include_bytes!("../../connected.rs"), "35c330a818367ec1bfe4c8d2de22eb9c967c9b30b5fe5a73ff3e92aecffa84b2"),
+            ("rust-native/src/catalog.rs", include_bytes!("../../catalog.rs"), "db5d870f3b07ae27a678002adc9d444c07632a4f95a515175f9cfb6b9e01aa5c"),
+            ("rust-native/src/performance_trace.rs", include_bytes!("../../performance_trace.rs"), "60fc42ff5ddde2bab1100d6f105431795cc2c7f03b80fd43943e836da888b9af"),
+            ("rust-native/src/performance_signposts.rs", include_bytes!("../../performance_signposts.rs"), "bb16970a43e5df6d6f5fa91c7972d911a426d619ab69157b4ddf8324f405d682"),
+            ("rust-native/src/control.rs", include_bytes!("../../control.rs"), "8bada8394b665164f0245bd242acf5e5a977605cec5198e09ed8ce760f2f7692"),
+            ("rust-native/src/lib.rs", include_bytes!("../../lib.rs"), "5dc8e2a6ca45f3d2f3c579a24ad5c25296f482c135ab8cee2332b21e28fd040f"),
+            ("rust-native/tests/remaining_macos_process.rs", include_bytes!("../../../tests/remaining_macos_process.rs"), "1039a6072a74f984cac6fcdd19110eb475cb6fa163b0c0d9f0c0169bdfd1bd20"),
             ("rust-native/src/bin/private_results_fixture.rs", include_bytes!("../private_results_fixture.rs"), "7e6e2194d2de003c6d1dcc80544298bfe171d692553bbffa42ed0fec070db098"),
+            ("config/default.json", include_bytes!("../../../../config/default.json"), "a13a90a2ccfd5c92cc39dba19e3792a55c04700c26118721636ad036eb7ebd7c"),
+            ("rust-native/Cargo.toml", include_bytes!("../../../Cargo.toml"), "95d22a5e0bbdc73aaaf428693a0976344bc91c61624959184d8ff74c7adf4cb7"),
+            ("rust-native/Cargo.lock", include_bytes!("../../../Cargo.lock"), "3ea0eb855d24f0b7b143746b49fa4dd1f311116e46c6561c7b5984e2383094e5"),
+            ("rust/Cargo.toml", include_bytes!("../../../../rust/Cargo.toml"), "35f9cfa76ee0df1d4c8596264d5daf64c5683395330cc5db35be1a6e70138949"),
+            ("rust/Cargo.lock", include_bytes!("../../../../rust/Cargo.lock"), "9b563b47f7392024bdb8f0eabccc687835bcb5ce04c5f69ff350a4139ac1a7ca"),
+            ("rust-toolchain.toml", include_bytes!("../../../../rust-toolchain.toml"), "d0c46cd3a68028a2d8bad683c5016ddafb0218922f8b2bb09e7fbae0ee73cf82"),
+            ("rust-native/src/main.rs", include_bytes!("../../main.rs"), "02a941d732a306edd70e0c5fee5c9002ee2890ecb524ce07cf72d01cb8a6c010"),
+            ("rust-native/src/session.rs", include_bytes!("../../session.rs"), "42c95e55850a8e140324f867a2cdea37b32b9d9fc2054327ef53badc8947463f"),
+            ("rust-native/src/presentation.rs", include_bytes!("../../presentation.rs"), "13cc2a198286d16a81e16ec676640a1ca2ade77c0776b144f5a53bee2f7890df"),
+            ("rust-native/src/execution.rs", include_bytes!("../../execution.rs"), "e9c60969defea2b0c23eb0f91c1edaaaa5a9a369ded9c53f331084402b287627"),
+            ("rust-native/src/native_library.rs", include_bytes!("../../native_library.rs"), "2da5d1b8b410bd90ae4f63855a0ff06be6b0677038b33acd0a2a69cde1542ecb"),
+            ("rust-native/src/native_text.rs", include_bytes!("../../native_text.rs"), "d97046e7f650773173e74fc2d5db4319e146df25e324cf5857f250523dc68bd3"),
+            ("rust-native/src/permissions.rs", include_bytes!("../../permissions.rs"), "a7418b358ef08064ae684e3b30d33a5a4c7ff6bf0c397c4c4d2942f0384b9f3e"),
+            ("rust-native/src/system_search/fixture.rs", include_bytes!("../../system_search/fixture.rs"), "4a450aa2eb6a0eec8e681a67f241c0147726229de742adbd741aa9bdce980367"),
+            ("rust-native/src/system_search/main_bridge.rs", include_bytes!("../../system_search/main_bridge.rs"), "d0267d4a14fbefc08a7c17a50c4e1f9872abb11fe414fe32f7507274552c908e"),
+            ("rust/src/bin/ruycast.rs", include_bytes!("../../../../rust/src/bin/ruycast.rs"), "4f12cba96b820b6b9011a680a83d45f11a5bba7d294adccbb9fc19d73addd75f"),
+            ("rust/src/private_storage.rs", include_bytes!("../../../../rust/src/private_storage.rs"), "cefa77c11c4cd3543dc547f0696854d4e4601550fc701440803b74f4a8287092"),
+            ("rust/src/script.rs", include_bytes!("../../../../rust/src/script.rs"), "2f7926a92c76a98d214d596768c1da542a8af4cf57e44749bd931f5819b74144"),
+            ("rust-native/tests/fixtures/workspace_fixture.rs", include_bytes!("../../../tests/fixtures/workspace_fixture.rs"), "893eaba2a1a537958085554a78d7cd69131003c0c705d0a6c5952b16a9f5cb06"),
+            ("rust-native/tests/fixtures/workspace_sdk.rs", include_bytes!("../../../tests/fixtures/workspace_sdk.rs"), "750f2ab8558a4ee887d64ad21c4022527019af91ca5390ccf89f23a6c125ef05"),
+            ("rust-native/tests/fixtures/clipboard_history_fixture.rs", include_bytes!("../../../tests/fixtures/clipboard_history_fixture.rs"), "94473b2d9d0000dfd436c4acdcec048e6ae771d4f4a745d8686359709549ce92"),
+            ("rust-native/tests/fixtures/clipboard_history_sdk.rs", include_bytes!("../../../tests/fixtures/clipboard_history_sdk.rs"), "712c823e91e7670f738c52aff5781dbeac77314983434e19ec4c0b2e7984aae3"),
+            ("rust-native/tests/fixtures/snippet_effects_sdk.rs", include_bytes!("../../../tests/fixtures/snippet_effects_sdk.rs"), "4070c904b8d6cd406487561c108d03ea7870da176b64e66b14de718bfcadb4af"),
         ],
         "--check-feedback" => &[
             ("rust-native/tests/system_search_cli_process.rs", include_bytes!("../../../tests/system_search_cli_process.rs"), "678189cafb3553f8f72747fdb56c8f09e61efd9ab1c8a1855872c328f38474f2"),
@@ -1920,9 +1943,12 @@ pub(super) fn inventory(kind: &str) -> Result<serde_json::Value> {
                 }
             }
         });
+        let polish_gate = SETTINGS.iter().find(|gate| gate.id == "--check-polish")
+            .ok_or("Missing Polish gate.")?;
+        let polish_mapping = settings_mapping_state(polish_gate);
         inventory["retiredSwiftChecks"]["Sources/RuycastApp/PolishChecks.swift::checkPolish.keyboardHealth"] = serde_json::json!({
             "originalSourceSHA256": POLISH_ORACLE_SHA256,
-            "status": "source-qualified-rust-case-crosswalk; duplicate Swift keyboard-health tuples retired",
+            "status": format!("{polish_mapping}; duplicate Swift keyboard-health tuples retired"),
             "scope": "Earlier incremental retirement: Only the combined Swift assertion covering three AppState.keyboardHealth preference/trust/conflict tuples is retired. The healthStates output, menu icon, catalog check, captures, and the Rust historical --check-polish gate selector and Rust case bindings are retained. The separate configuration-error assertion is retired under checkPolish.configurationErrorHealth and remains in the Rust unit crosswalk. Current state: this change removes the Swift helper, its fixtures and result fields, and every remaining Swift capture; it retains the Rust historical selector and Rust validation cases.",
             "nativeSteps": ["unit"],
             "nativeCases": ["runtime_health::tests::actual_hook_and_keyword_state_are_required_without_fabricating_permissions"],
@@ -1931,7 +1957,7 @@ pub(super) fn inventory(kind: &str) -> Result<serde_json::Value> {
         });
         inventory["retiredSwiftChecks"]["Sources/RuycastApp/PolishChecks.swift::checkPolish.configurationErrorHealth"] = serde_json::json!({
             "originalSourceSHA256": POLISH_ORACLE_SHA256,
-            "status": "source-qualified-rust-case-crosswalk; duplicate Swift configuration-health assertion retired",
+            "status": format!("{polish_mapping}; duplicate Swift configuration-health assertion retired"),
             "scope": "Earlier incremental retirement: Only the Swift runtime-health assertion and its local fixture error set/reset are retired. Other Polish fixtures, health output, captures and the Rust historical --check-polish gate selector and Rust case bindings are retained. Current state: this change removes the Swift helper, its fixtures and result fields, and every remaining Swift capture; it retains the Rust historical selector and Rust validation cases.",
             "nativeSteps": ["unit"],
             "nativeCases": ["runtime::inline_tests::settings_presentation_ignores_palette_navigation_and_clears_configuration_error"],
@@ -1940,7 +1966,7 @@ pub(super) fn inventory(kind: &str) -> Result<serde_json::Value> {
         });
         inventory["retiredSwiftChecks"]["Sources/RuycastApp/PolishChecks.swift::checkPolish.menuIconTemplateState"] = serde_json::json!({
             "originalSourceSHA256": POLISH_ORACLE_SHA256,
-            "status": "source-qualified-rust-case-crosswalk; duplicate Swift menu-icon template assertion retired",
+            "status": format!("{polish_mapping}; duplicate Swift menu-icon template assertion retired"),
             "scope": "Earlier incremental retirement: Only the local assertion that the healthy AppBrand menu image is a template and the unhealthy image is not is retired. Production Swift menu-icon code and all other Polish checks remain active. Current state: this change removes the Swift helper, its fixtures and result fields, and every remaining Swift capture; it retains the Rust historical selector and Rust validation cases.",
             "nativeSteps": ["unit"],
             "nativeCases": ["native_menu_bar::tests::genuine_health_images_preserve_template_state_and_accessible_description"],
@@ -1949,7 +1975,7 @@ pub(super) fn inventory(kind: &str) -> Result<serde_json::Value> {
         });
         inventory["retiredSwiftChecks"]["Sources/RuycastApp/PolishChecks.swift::checkPolish.partialDateValidity"] = serde_json::json!({
             "originalSourceSHA256": POLISH_ORACLE_SHA256,
-            "status": "source-qualified-rust-case-crosswalk; duplicate Swift Polish partial-date validity assertion retired",
+            "status": format!("{polish_mapping}; duplicate Swift Polish partial-date validity assertion retired"),
             "scope": "Earlier incremental retirement: The Swift `in 3` input and invalid-date preview capture are retired with the date-preview block. The Rust task-date process renders `Date not recognized`, refuses submission without execution, and retains the frozen-date checks; the Rust historical --check-polish selector and Rust case bindings are retained. Current state: this change removes the Swift helper, its fixtures and result fields, and every remaining Swift capture; it retains the Rust historical selector and Rust validation cases.",
             "nativeSteps": ["unit", "task-date-process"],
             "nativeCases": ["task_date::tests::strict_absolute_roundtrip_year_bounds_invalid_and_frozen_clock", "ui_completion::task_date"],
@@ -1958,7 +1984,7 @@ pub(super) fn inventory(kind: &str) -> Result<serde_json::Value> {
         });
         inventory["retiredSwiftChecks"]["Sources/RuycastApp/PolishChecks.swift::checkPolish.invalidDateSubmission"] = serde_json::json!({
             "originalSourceSHA256": POLISH_ORACLE_SHA256,
-            "status": "source-qualified-rust-case-crosswalk; duplicate Swift invalid-date submission/refusal assertion retired",
+            "status": format!("{polish_mapping}; duplicate Swift invalid-date submission/refusal assertion retired"),
             "scope": "Earlier incremental retirement: The Swift `in 3` submission/refusal and preview captures are retired with the date-preview block. The Rust task-date process sends Return and verifies editor-token/inline-mode retention with no child or usage, while retaining invalid and clear preview captures in both themes. Current state: this change removes the Swift helper, its fixtures and result fields, and every remaining Swift capture; it retains the Rust historical selector and Rust validation cases.",
             "nativeSteps": ["task-date-process"],
             "nativeCases": ["ui_completion::task_date"],
@@ -1967,7 +1993,7 @@ pub(super) fn inventory(kind: &str) -> Result<serde_json::Value> {
         });
         inventory["retiredSwiftChecks"]["Sources/RuycastApp/PolishChecks.swift::checkPolish.snippetAliasSearch"] = serde_json::json!({
             "originalSourceSHA256": POLISH_ORACLE_SHA256,
-            "status": "source-qualified-rust-case-crosswalk; duplicate Swift snippet-alias search assertion retired",
+            "status": format!("{polish_mapping}; duplicate Swift snippet-alias search assertion retired"),
             "scope": "Earlier incremental retirement: Only the Swift `salutation` query result-set assertion is retired. The Rust native bindings process covers alias, keyword, and arrow selection; the now-unused Swift snippet fixture/captures and result summary are retired under checkPolish.snippetBindingCaptures, while the Rust historical --check-polish gate selector and Rust case bindings are retained. Current state: this change removes the Swift helper, its fixtures and result fields, and every remaining Swift capture; it retains the Rust historical selector and Rust validation cases.",
             "nativeSteps": ["polish-bindings-process"],
             "nativeCases": ["ui_completion::polish_bindings"],
@@ -1976,7 +2002,7 @@ pub(super) fn inventory(kind: &str) -> Result<serde_json::Value> {
         });
         inventory["retiredSwiftChecks"]["Sources/RuycastApp/PolishChecks.swift::checkPolish.snippetKeywordSearch"] = serde_json::json!({
             "originalSourceSHA256": POLISH_ORACLE_SHA256,
-            "status": "source-qualified-rust-case-crosswalk; duplicate Swift snippet-keyword search assertion retired",
+            "status": format!("{polish_mapping}; duplicate Swift snippet-keyword search assertion retired"),
             "scope": "Earlier incremental retirement: Only the Swift `longsnippet` keyword-result assertion is retired. The Rust native bindings process covers alias, keyword, and arrow selection; the now-unused Swift snippet fixture/captures and result summary are retired under checkPolish.snippetBindingCaptures, while the Rust historical --check-polish gate selector and Rust case bindings are retained. Current state: this change removes the Swift helper, its fixtures and result fields, and every remaining Swift capture; it retains the Rust historical selector and Rust validation cases.",
             "nativeSteps": ["polish-bindings-process"],
             "nativeCases": ["ui_completion::polish_bindings"],
@@ -1985,7 +2011,7 @@ pub(super) fn inventory(kind: &str) -> Result<serde_json::Value> {
         });
         inventory["retiredSwiftChecks"]["Sources/RuycastApp/PolishChecks.swift::checkPolish.snippetArrowSelection"] = serde_json::json!({
             "originalSourceSHA256": POLISH_ORACLE_SHA256,
-            "status": "source-qualified-rust-case-crosswalk; duplicate Swift snippet arrow-selection assertion retired",
+            "status": format!("{polish_mapping}; duplicate Swift snippet arrow-selection assertion retired"),
             "scope": "Earlier incremental retirement: Only the Swift arrow-key selected-snippet assertion is retired. The Rust native bindings process covers alias, keyword, and arrow selection; the now-unused Swift snippet fixture/captures and result summary are retired under checkPolish.snippetBindingCaptures, while the Rust historical --check-polish gate selector and Rust case bindings are retained. Current state: this change removes the Swift helper, its fixtures and result fields, and every remaining Swift capture; it retains the Rust historical selector and Rust validation cases.",
             "nativeSteps": ["polish-bindings-process"],
             "nativeCases": ["ui_completion::polish_bindings"],
@@ -1994,7 +2020,7 @@ pub(super) fn inventory(kind: &str) -> Result<serde_json::Value> {
         });
         inventory["retiredSwiftChecks"]["Sources/RuycastApp/PolishChecks.swift::checkPolish.clipboardGeometry"] = serde_json::json!({
             "originalSourceSHA256": POLISH_ORACLE_SHA256,
-            "status": "source-qualified-rust-case-crosswalk; duplicate Swift clipboard geometry assertion retired",
+            "status": format!("{polish_mapping}; duplicate Swift clipboard geometry assertion retired"),
             "scope": "Earlier incremental retirement: Only the Swift clipboard-frame growth and screen-containment assertion is retired. The native Rust polish-original process checks the same screen bounds in both context themes; the three Swift clipboard preview captures are retired separately under checkPolish.clipboardPreviewCaptures. Current state: this change removes the Swift helper, its fixtures and result fields, and every remaining Swift capture; it retains the Rust historical selector and Rust validation cases.",
             "nativeSteps": ["polish-original-process"],
             "nativeCases": ["ui_completion::polish_original"],
@@ -2003,7 +2029,7 @@ pub(super) fn inventory(kind: &str) -> Result<serde_json::Value> {
         });
         inventory["retiredSwiftChecks"]["Sources/RuycastApp/PolishChecks.swift::checkPolish.clipboardPreviewCaptures"] = serde_json::json!({
             "originalSourceSHA256": POLISH_ORACLE_SHA256,
-            "status": "source-qualified-rust-case-crosswalk; Swift clipboard preview captures retired",
+            "status": format!("{polish_mapping}; Swift clipboard preview captures retired"),
             "scope": "Earlier incremental retirement: Only the Swift clipboard-large, clipboard-small and clipboard-cleared Vision captures and their clipboard-only fixture setup are retired. The Rust polish-original process retains native PNG captures, visible-text checks, size checks and the separate clipboard-geometry assertion in light and dark themes. Current state: this change removes the Swift helper, its fixtures and result fields, and every remaining Swift capture; it retains the Rust historical selector and Rust validation cases.",
             "nativeSteps": ["polish-original-process"],
             "nativeCases": ["ui_completion::polish_original"],
@@ -2013,7 +2039,7 @@ pub(super) fn inventory(kind: &str) -> Result<serde_json::Value> {
         });
         inventory["retiredSwiftChecks"]["Sources/RuycastApp/PolishChecks.swift::checkPolish.naturalDatePreviewValidity"] = serde_json::json!({
             "originalSourceSHA256": POLISH_ORACLE_SHA256,
-            "status": "source-qualified-rust-case-crosswalk; duplicate Swift natural-date validity assertion retired",
+            "status": format!("{polish_mapping}; duplicate Swift natural-date validity assertion retired"),
             "scope": "Earlier incremental retirement: The Swift `morgen` input, inline-preview capture, and date-preview setup are retired. Rust task-date checks the actual localized AppKit label against the resolver at timestamps bracketing native input; its native PNG capture and the remaining frozen submission, refusal, and clear assertions remain. Current state: this change removes the Swift helper, its fixtures and result fields, and every remaining Swift capture; it retains the Rust historical selector and Rust validation cases.",
             "nativeSteps": ["unit", "task-date-process"],
             "nativeCases": ["task_date::tests::original_natural_date_vectors_and_labels_match", "ui_completion::task_date"],
@@ -2022,7 +2048,7 @@ pub(super) fn inventory(kind: &str) -> Result<serde_json::Value> {
         });
         inventory["retiredSwiftChecks"]["Sources/RuycastApp/PolishChecks.swift::checkPolish.datePreviewCaptures"] = serde_json::json!({
             "originalSourceSHA256": POLISH_ORACLE_SHA256,
-            "status": "source-qualified-rust-case-crosswalk; Swift task-date preview captures retired",
+            "status": format!("{polish_mapping}; Swift task-date preview captures retired"),
             "scope": "Earlier incremental retirement: Only the three Swift date-valid/date-invalid/date-clear Vision captures and their Swift-only fixture setup are retired. The Rust historical --check-polish selector and its Rust case bindings are retained; the Rust task-date process retains native PNG captures in both themes. Current state: this change removes the Swift helper, its fixtures and result fields, and every remaining Swift capture; it retains the Rust historical selector and Rust validation cases.",
             "nativeSteps": ["task-date-process"],
             "nativeCases": ["ui_completion::task_date"],
@@ -2032,7 +2058,7 @@ pub(super) fn inventory(kind: &str) -> Result<serde_json::Value> {
         });
         inventory["retiredSwiftChecks"]["Sources/RuycastApp/PolishChecks.swift::checkPolish.frozenDateSubmissionValue"] = serde_json::json!({
             "originalSourceSHA256": POLISH_ORACLE_SHA256,
-            "status": "source-qualified-rust-case-crosswalk; duplicate Swift frozen-date submission value assertion retired",
+            "status": format!("{polish_mapping}; duplicate Swift frozen-date submission value assertion retired"),
             "scope": "Earlier incremental retirement: The Swift frozen-preview and date-valid/date-invalid/date-clear captures are retired with the date-preview block. Rust task-date retains a frozen preview capture and verifies that the actual child output equals its displayed date; the refusal checks and the Rust historical --check-polish gate selector and Rust case bindings are retained. Current state: this change removes the Swift helper, its fixtures and result fields, and every remaining Swift capture; it retains the Rust historical selector and Rust validation cases.",
             "nativeSteps": ["task-date-process"],
             "nativeCases": ["ui_completion::task_date"],
@@ -2041,7 +2067,7 @@ pub(super) fn inventory(kind: &str) -> Result<serde_json::Value> {
         });
         inventory["retiredSwiftChecks"]["Sources/RuycastApp/PolishChecks.swift::checkPolish.defaultManagementCommands"] = serde_json::json!({
             "originalSourceSHA256": POLISH_ORACLE_SHA256,
-            "status": "source-qualified-rust-case-crosswalk; duplicate Swift default management-command assertion retired",
+            "status": format!("{polish_mapping}; duplicate Swift default management-command assertion retired"),
             "scope": "Earlier incremental retirement: Only the Swift assertion that the default systemCommands contain four built-in IDs is retired. The custom system-monitor override assertion has its own retirement crosswalk. The managementBuiltins output, captures, and the Rust historical --check-polish gate selector and Rust case bindings are retained; configuration-error health is covered by the Rust settings-presentation unit case. Current state: this change removes the Swift helper, its fixtures and result fields, and every remaining Swift capture; it retains the Rust historical selector and Rust validation cases.",
             "nativeSteps": ["unit"],
             "nativeCases": ["management_commands::catalog_tests::original_nine_defaults_keep_source_order_and_saved_overrides"],
@@ -2050,7 +2076,7 @@ pub(super) fn inventory(kind: &str) -> Result<serde_json::Value> {
         });
         inventory["retiredSwiftChecks"]["Sources/RuycastApp/PolishChecks.swift::checkPolish.customSystemMonitorOverride"] = serde_json::json!({
             "originalSourceSHA256": POLISH_ORACLE_SHA256,
-            "status": "source-qualified-rust-case-crosswalk; duplicate Swift system-monitor override assertion retired",
+            "status": format!("{polish_mapping}; duplicate Swift system-monitor override assertion retired"),
             "scope": "Earlier incremental retirement: Only the Swift custom system-monitor target override fixture/assertion is retired. The Rust catalog test now covers this exact target collision; default command ordering, managementBuiltins output, captures, and the Rust historical --check-polish gate selector and Rust case bindings are retained. Configuration-error health is covered by the Rust settings-presentation unit case. Current state: this change removes the Swift helper, its fixtures and result fields, and every remaining Swift capture; it retains the Rust historical selector and Rust validation cases.",
             "nativeSteps": ["unit"],
             "nativeCases": ["management_commands::catalog_tests::original_nine_defaults_keep_source_order_and_saved_overrides"],
@@ -2059,7 +2085,7 @@ pub(super) fn inventory(kind: &str) -> Result<serde_json::Value> {
         });
         inventory["retiredSwiftChecks"]["Sources/RuycastApp/PolishChecks.swift::checkPolish.inlineAliasEnter"] = serde_json::json!({
             "originalSourceSHA256": POLISH_ORACLE_SHA256,
-            "status": "source-qualified-rust-case-crosswalk; duplicate Swift inline-alias Enter assertion retired",
+            "status": format!("{polish_mapping}; duplicate Swift inline-alias Enter assertion retired"),
             "scope": "Earlier incremental retirement: Only the Swift duplicate one-shot Enter assertion and its result-summary fields are retired here. The alias fixture/input mode assertion is crosswalked separately as checkPolish.inlineAliasMode; the inline-query screenshot/setup is retired separately as checkPolish.inlineQueryCapture, while expanded-input behavior and the Rust historical --check-polish gate selector and Rust case bindings are retained. Escape restoration has its own crosswalk. Current state: this change removes the Swift helper, its fixtures and result fields, and every remaining Swift capture; it retains the Rust historical selector and Rust validation cases.",
             "nativeSteps": ["polish-original-process"],
             "nativeCases": ["ui_completion::polish_original"],
@@ -2068,7 +2094,7 @@ pub(super) fn inventory(kind: &str) -> Result<serde_json::Value> {
         });
         inventory["retiredSwiftChecks"]["Sources/RuycastApp/PolishChecks.swift::checkPolish.inlineAliasMode"] = serde_json::json!({
             "originalSourceSHA256": POLISH_ORACLE_SHA256,
-            "status": "source-qualified-rust-case-crosswalk; duplicate Swift inline-alias mode assertion retired",
+            "status": format!("{polish_mapping}; duplicate Swift inline-alias mode assertion retired"),
             "scope": "Earlier incremental retirement: Only the direct inline-alias mode/state assertion is retired. Keep its input fixture and expanded-input scenario; the inline-query screenshot/setup is retired separately as checkPolish.inlineQueryCapture. The Rust runtime test proves a launcher alias resets a prior hotkey source and opens script.fixture as an inline editor, while polish-original-process checks selection, active editor, row 0, no form and exact Unicode input. Escape restoration has its own crosswalk. Current state: this change removes the Swift helper, its fixtures and result fields, and every remaining Swift capture; it retains the Rust historical selector and Rust validation cases.",
             "nativeSteps": ["unit", "polish-original-process"],
             "nativeCases": ["runtime::inline_tests::interactive_alias_capture_resets_hotkey_source", "ui_completion::polish_original"],
@@ -2077,7 +2103,7 @@ pub(super) fn inventory(kind: &str) -> Result<serde_json::Value> {
         });
         inventory["retiredSwiftChecks"]["Sources/RuycastApp/PolishChecks.swift::checkPolish.expandedInlineInput"] = serde_json::json!({
             "originalSourceSHA256": POLISH_ORACLE_SHA256,
-            "status": "source-qualified-rust-case-crosswalk; duplicate Swift expanded inline-input assertion retired",
+            "status": format!("{polish_mapping}; duplicate Swift expanded inline-input assertion retired"),
             "scope": "Earlier incremental retirement: Only the duplicate Swift expanded-inline-input assertion and its result-summary field are retired. Alias mode is crosswalked separately as checkPolish.inlineAliasMode; the inline-query screenshot/setup has its own retirement crosswalk, and the Rust historical --check-polish gate selector and Rust case bindings are retained. Escape restoration has its own crosswalk. Current state: this change removes the Swift helper, its fixtures and result fields, and every remaining Swift capture; it retains the Rust historical selector and Rust validation cases.",
             "nativeSteps": ["polish-original-process"],
             "nativeCases": ["ui_completion::polish_original"],
@@ -2086,7 +2112,7 @@ pub(super) fn inventory(kind: &str) -> Result<serde_json::Value> {
         });
         inventory["retiredSwiftChecks"]["Sources/RuycastApp/PolishChecks.swift::checkPolish.inlineAliasEscape"] = serde_json::json!({
             "originalSourceSHA256": POLISH_ORACLE_SHA256,
-            "status": "source-qualified-rust-case-crosswalk; duplicate Swift inline-alias Escape assertion retired",
+            "status": format!("{polish_mapping}; duplicate Swift inline-alias Escape assertion retired"),
             "scope": "Earlier incremental retirement: Only the Swift assertion that Escape closes inline alias input and restores its alias query is retired. The inline-query preview setup/capture has its own retirement crosswalk; the input fixture and expanded-input scenario remain. The existing polish-original-process checks Escape before submission, then reopens the alias for the existing Enter scenario. Current state: this change removes the Swift helper, its fixtures and result fields, and every remaining Swift capture; it retains the Rust historical selector and Rust validation cases.",
             "nativeSteps": ["polish-original-process"],
             "nativeCases": ["ui_completion::polish_original"],
@@ -2095,7 +2121,7 @@ pub(super) fn inventory(kind: &str) -> Result<serde_json::Value> {
         });
         inventory["retiredSwiftChecks"]["Sources/RuycastApp/PolishChecks.swift::checkPolish.dateDoubleSubmit"] = serde_json::json!({
             "originalSourceSHA256": POLISH_ORACLE_SHA256,
-            "status": "source-qualified-rust-case-crosswalk; duplicate Swift task-date double-submit assertion retired",
+            "status": format!("{polish_mapping}; duplicate Swift task-date double-submit assertion retired"),
             "scope": "Earlier incremental retirement: The Swift date-writer fixture, two-submit assertion, natural preview and date-valid/date-invalid/date-clear captures are retired. Rust task-date-process retains exact localized preview, invalid-date refusal, clear and single-execution checks. Current state: this change removes the Swift helper, its fixtures and result fields, and every remaining Swift capture; it retains the Rust historical selector and Rust validation cases.",
             "nativeSteps": ["task-date-process"],
             "nativeCases": ["ui_completion::task_date"],
@@ -2104,7 +2130,7 @@ pub(super) fn inventory(kind: &str) -> Result<serde_json::Value> {
         });
         inventory["retiredSwiftChecks"]["Sources/RuycastApp/PolishChecks.swift::checkPolish.primaryActionSelection"] = serde_json::json!({
             "originalSourceSHA256": POLISH_ORACLE_SHA256,
-            "status": "source-qualified-rust-case-crosswalk; duplicate Swift primary-action selection assertion retired",
+            "status": format!("{polish_mapping}; duplicate Swift primary-action selection assertion retired"),
             "scope": "Earlier incremental retirement: Only the Swift selectedCommand ID assertion is retired. The five action fixtures, theme/width variants, captures, and the Rust historical --check-polish gate selector and Rust case bindings are retained. Current state: this change removes the Swift helper, its fixtures and result fields, and every remaining Swift capture; it retains the Rust historical selector and Rust validation cases.",
             "nativeSteps": ["polish-original-process"],
             "nativeCases": ["ui_completion::polish_original"],
@@ -2113,7 +2139,7 @@ pub(super) fn inventory(kind: &str) -> Result<serde_json::Value> {
         });
         inventory["retiredSwiftChecks"]["Sources/RuycastApp/PolishChecks.swift::checkPolish.busyPrimaryAction"] = serde_json::json!({
             "originalSourceSHA256": POLISH_ORACLE_SHA256,
-            "status": "source-qualified-rust-case-crosswalk; duplicate Swift busy primary-action assertion retired",
+            "status": format!("{polish_mapping}; duplicate Swift busy primary-action assertion retired"),
             "scope": "Earlier incremental retirement: Only the duplicate direct busy activateSelection/counts assertion is retired. Keep the busy state, five action fixtures, both widths/themes and cleanup; its Swift busy preview captures have a separate retirement crosswalk. Rust polish-original-process verifies a busy Return leaves input intact, does not start a second child and records one usage. Current state: this change removes the Swift helper, its fixtures and result fields, and every remaining Swift capture; it retains the Rust historical selector and Rust validation cases.",
             "nativeSteps": ["polish-original-process"],
             "nativeCases": ["ui_completion::polish_original"],
@@ -2122,7 +2148,7 @@ pub(super) fn inventory(kind: &str) -> Result<serde_json::Value> {
         });
         inventory["retiredSwiftChecks"]["Sources/RuycastApp/PolishChecks.swift::checkPolish.emptyActionResult"] = serde_json::json!({
             "originalSourceSHA256": POLISH_ORACLE_SHA256,
-            "status": "source-qualified-rust-case-crosswalk; duplicate Swift empty-action result assertion retired",
+            "status": format!("{polish_mapping}; duplicate Swift empty-action result assertion retired"),
             "scope": "Earlier incremental retirement: Only the selectedCommand-is-nil assertion for the empty action query is retired here. The Swift no-result preview setup/captures have a separate retirement crosswalk; Rust polish-original-process still checks selectedId is null and captures the empty state without Open. Current state: this change removes the Swift helper, its fixtures and result fields, and every remaining Swift capture; it retains the Rust historical selector and Rust validation cases.",
             "nativeSteps": ["polish-original-process"],
             "nativeCases": ["ui_completion::polish_original"],
@@ -2131,7 +2157,7 @@ pub(super) fn inventory(kind: &str) -> Result<serde_json::Value> {
         });
         inventory["retiredSwiftChecks"]["Sources/RuycastApp/PolishChecks.swift::checkPolish.processSelectionAfterCapture"] = serde_json::json!({
             "originalSourceSHA256": POLISH_ORACLE_SHA256,
-            "status": "source-qualified-rust-case-crosswalk; Swift process selection assertion retired",
+            "status": format!("{polish_mapping}; Swift process selection assertion retired"),
             "scope": "Earlier incremental retirement: Only the synthetic process selectedCommand identity assertion after each theme capture is retired. The separate process fixture and Swift preview captures are retired under checkPolish.processActionCaptures; the Rust test still checks identity before and after capture and exactly-once termination. Current state: this change removes the Swift helper, its fixtures and result fields, and every remaining Swift capture; it retains the Rust historical selector and Rust validation cases.",
             "nativeSteps": ["remaining-macos-process"],
             "nativeCases": ["remaining_macos_process::native_process_actions_remain_ephemeral_and_direct_kill_is_once_in_both_themes"],
@@ -2140,7 +2166,7 @@ pub(super) fn inventory(kind: &str) -> Result<serde_json::Value> {
         });
         inventory["retiredSwiftChecks"]["Sources/RuycastApp/PolishChecks.swift::checkPolish.processActionCaptures"] = serde_json::json!({
             "originalSourceSHA256": POLISH_ORACLE_SHA256,
-            "status": "source-qualified-rust-case-crosswalk; Swift process-action preview captures retired",
+            "status": format!("{polish_mapping}; Swift process-action preview captures retired"),
             "scope": "Earlier incremental retirement: Only the synthetic system.kill:fixture setup and its action-process-light/action-process-dark Vision captures are retired. The Rust native process-action test retains light/dark AppKit coverage, the visible Kill-label assertion, owned process identity, selection across palette capture and exactly-once termination. Current state: this change removes the Swift helper, its fixtures and result fields, and every remaining Swift capture; it retains the Rust historical selector and Rust validation cases.",
             "nativeSteps": ["remaining-macos-process"],
             "nativeCases": ["remaining_macos_process::native_process_actions_remain_ephemeral_and_direct_kill_is_once_in_both_themes"],
@@ -2150,7 +2176,7 @@ pub(super) fn inventory(kind: &str) -> Result<serde_json::Value> {
         });
         inventory["retiredSwiftChecks"]["Sources/RuycastApp/PolishChecks.swift::checkPolish.commandEditorLayoutCaptures"] = serde_json::json!({
             "originalSourceSHA256": POLISH_ORACLE_SHA256,
-            "status": "source-qualified-rust-case-crosswalk; Swift command-editor layout captures retired",
+            "status": format!("{polish_mapping}; Swift command-editor layout captures retired"),
             "scope": "Earlier incremental retirement: Only the one-off script CommandEditor fixture and its editor-closed/editor-expanded Vision captures are retired. The Rust script-advanced process retains both themes, visible Name and Advanced labels, hidden closed fields, visible expanded labels, unhidden expanded fields, document growth and native captures at multiple sizes. Current state: this change removes the Swift helper, its fixtures and result fields, and every remaining Swift capture; it retains the Rust historical selector and Rust validation cases.",
             "nativeSteps": ["script-advanced-process"],
             "nativeCases": ["ui_completion::script_advanced"],
@@ -2160,7 +2186,7 @@ pub(super) fn inventory(kind: &str) -> Result<serde_json::Value> {
         });
         inventory["retiredSwiftChecks"]["Sources/RuycastApp/PolishChecks.swift::checkPolish.launcherPreviewCaptures"] = serde_json::json!({
             "originalSourceSHA256": POLISH_ORACLE_SHA256,
-            "status": "source-qualified-rust-case-crosswalk; Swift launcher preview captures retired",
+            "status": format!("{polish_mapping}; Swift launcher preview captures retired"),
             "scope": "Earlier incremental retirement: Only the four Swift launcher-system/light/dark/graphite Vision captures and their Create-absent OCR assertion/summary field are retired. The settings preview set has its own crosswalk; remaining action previews and the Rust historical --check-polish gate selector and Rust case bindings are retained. Snippet-binding captures are retired under checkPolish.snippetBindingCaptures. Current state: this change removes the Swift helper, its fixtures and result fields, and every remaining Swift capture; it retains the Rust historical selector and Rust validation cases.",
             "nativeSteps": ["polish-original-process"],
             "nativeCases": ["ui_completion::polish_original"],
@@ -2170,7 +2196,7 @@ pub(super) fn inventory(kind: &str) -> Result<serde_json::Value> {
         });
         inventory["retiredSwiftChecks"]["Sources/RuycastApp/PolishChecks.swift::checkPolish.settingsPreviewCaptures"] = serde_json::json!({
             "originalSourceSHA256": POLISH_ORACLE_SHA256,
-            "status": "source-qualified-rust-case-crosswalk; Swift settings preview captures retired",
+            "status": format!("{polish_mapping}; Swift settings preview captures retired"),
             "scope": "Earlier incremental retirement: Only the four Swift General-settings system/light/dark/graphite Vision captures and their Theme/Menu Bar Icon OCR assertions are retired. The existing Rust four-theme settings capture remains; other Polish cases stay active. Snippet-binding captures are retired under checkPolish.snippetBindingCaptures. Current state: this change removes the Swift helper, its fixtures and result fields, and every remaining Swift capture; it retains the Rust historical selector and Rust validation cases.",
             "nativeSteps": ["polish-original-process"],
             "nativeCases": ["ui_completion::polish_original"],
@@ -2180,7 +2206,7 @@ pub(super) fn inventory(kind: &str) -> Result<serde_json::Value> {
         });
         inventory["retiredSwiftChecks"]["Sources/RuycastApp/PolishChecks.swift::checkPolish.inlineQueryCapture"] = serde_json::json!({
             "originalSourceSHA256": POLISH_ORACLE_SHA256,
-            "status": "source-qualified-rust-case-crosswalk; Swift inline-query preview capture retired",
+            "status": format!("{polish_mapping}; Swift inline-query preview capture retired"),
             "scope": "Earlier incremental retirement: Only the Swift hotkey-source setup, one inline-query Vision capture and its related cancellation are retired. The subsequent form/query reset remains. Rust polish-original-process retains the exact Unicode inline text, selected command/editor, visible action label, native captures, Escape restoration, Enter submission and expanded-input behavior; remaining action captures remain. Snippet-binding captures are retired under checkPolish.snippetBindingCaptures. Current state: this change removes the Swift helper, its fixtures and result fields, and every remaining Swift capture; it retains the Rust historical selector and Rust validation cases.",
             "nativeSteps": ["polish-original-process"],
             "nativeCases": ["ui_completion::polish_original"],
@@ -2190,7 +2216,7 @@ pub(super) fn inventory(kind: &str) -> Result<serde_json::Value> {
         });
         inventory["retiredSwiftChecks"]["Sources/RuycastApp/PolishChecks.swift::checkPolish.inlineSaveCaptures"] = serde_json::json!({
             "originalSourceSHA256": POLISH_ORACLE_SHA256,
-            "status": "source-qualified-rust-case-crosswalk; Swift idle inline-save preview captures retired",
+            "status": format!("{polish_mapping}; Swift idle inline-save preview captures retired"),
             "scope": "Earlier incremental retirement: Only the four idle action-inline-save light/dark 600/760 Vision captures and their Save-present/Open-absent OCR assertion are retired. Keep the shared command/input setup and other action/inline cases; busy-save captures have a separate retirement crosswalk. Snippet-binding captures are retired under checkPolish.snippetBindingCaptures. Current state: this change removes the Swift helper, its fixtures and result fields, and every remaining Swift capture; it retains the Rust historical selector and Rust validation cases.",
             "nativeSteps": ["polish-original-process"],
             "nativeCases": ["ui_completion::polish_original"],
@@ -2200,7 +2226,7 @@ pub(super) fn inventory(kind: &str) -> Result<serde_json::Value> {
         });
         inventory["retiredSwiftChecks"]["Sources/RuycastApp/PolishChecks.swift::checkPolish.inlineBusyCaptures"] = serde_json::json!({
             "originalSourceSHA256": POLISH_ORACLE_SHA256,
-            "status": "source-qualified-rust-case-crosswalk; Swift busy inline-save preview captures retired",
+            "status": format!("{polish_mapping}; Swift busy inline-save preview captures retired"),
             "scope": "Earlier incremental retirement: Only the four busy action-inline-busy light/dark 600/760 Vision captures and their Save-present/Open-absent OCR assertion are retired. Keep input setup, busy-state mutation/reset, and other action cases. Current state: this change removes the Swift helper, its fixtures and result fields, and every remaining Swift capture; it retains the Rust historical selector and Rust validation cases.",
             "nativeSteps": ["polish-original-process"],
             "nativeCases": ["ui_completion::polish_original"],
@@ -2210,7 +2236,7 @@ pub(super) fn inventory(kind: &str) -> Result<serde_json::Value> {
         });
         inventory["retiredSwiftChecks"]["Sources/RuycastApp/PolishChecks.swift::checkPolish.emptyActionCaptures"] = serde_json::json!({
             "originalSourceSHA256": POLISH_ORACLE_SHA256,
-            "status": "source-qualified-rust-case-crosswalk; Swift empty-action preview captures retired",
+            "status": format!("{polish_mapping}; Swift empty-action preview captures retired"),
             "scope": "Earlier incremental retirement: Only the four Swift action-empty light/dark 600/760 no-result preview setups/captures and their Open-absent OCR assertion are retired. The surrounding command reset and other action/inline cases remain. Snippet-binding captures are retired under checkPolish.snippetBindingCaptures. Current state: this change removes the Swift helper, its fixtures and result fields, and every remaining Swift capture; it retains the Rust historical selector and Rust validation cases.",
             "nativeSteps": ["polish-original-process"],
             "nativeCases": ["ui_completion::polish_original"],
@@ -2220,7 +2246,7 @@ pub(super) fn inventory(kind: &str) -> Result<serde_json::Value> {
         });
         inventory["retiredSwiftChecks"]["Sources/RuycastApp/PolishChecks.swift::checkPolish.snippetBindingCaptures"] = serde_json::json!({
             "originalSourceSHA256": POLISH_ORACLE_SHA256,
-            "status": "source-qualified-rust-case-crosswalk; Swift snippet-binding preview captures retired",
+            "status": format!("{polish_mapping}; Swift snippet-binding preview captures retired"),
             "scope": "Earlier incremental retirement: Only the four Swift snippet-binding light/dark captures at 600/760 widths and their OCR checks, their now-unused snippet fixture setup and two stale success-summary fields are retired. Rust polish-bindings-process retains both themes and widths, verifies snippet titles, aliases, keywords and Set Hotkey in native screen text, confirms the technical Keyword label stays hidden, checks that the footer is present/enabled with the expected title, and captures the native palette. The shared form/query cleanup and unrelated action previews remain. Current state: this change removes the Swift helper, its fixtures and result fields, and every remaining Swift capture; it retains the Rust historical selector and Rust validation cases.",
             "nativeSteps": ["polish-bindings-process"],
             "nativeCases": ["ui_completion::polish_bindings"],
@@ -2230,7 +2256,7 @@ pub(super) fn inventory(kind: &str) -> Result<serde_json::Value> {
         });
         inventory["retiredSwiftChecks"]["Sources/RuycastApp/PolishChecks.swift::checkPolish.actionPreviewCaptures"] = serde_json::json!({
             "originalSourceSHA256": POLISH_ORACLE_SHA256,
-            "status": "source-qualified-rust-case-crosswalk; Swift action preview captures retired",
+            "status": format!("{polish_mapping}; Swift action preview captures retired"),
             "scope": "Retires the final twenty Swift screenshots: five action preview archetypes across light/dark themes and 600/760 widths. These screenshots had no required or forbidden OCR assertions; no pixel-equivalence claim is made.",
             "nativeSteps": ["polish-original-process"],
             "nativeCases": ["ui_completion::polish_original"],
@@ -7944,11 +7970,11 @@ mod tests {
         assert_eq!(gate.required_native_steps, &["unit", "polish-original-process", "script-advanced-process", "task-date-process", "polish-bindings-process", "remaining-macos-process", "clipboard-preview-cancel-original", "clipboard-preview-owner-different-id", "clipboard-preview-cancel-before-publish", "clipboard-preview-failure-after-success", "clipboard-preview-stale-success-same-id"]);
         assert_eq!(gate.native_cases.len(), 16);
         assert!(gate.unproven_invariants.is_empty());
-        assert_eq!(inputs.len(), 33);
-        assert_eq!(bindings.len(), 34);
+        assert_eq!(inputs.len(), 56);
+        assert_eq!(bindings.len(), 57);
         assert_eq!(settings_provenance_source(gate.id), Some(provenance));
         assert!(bindings.contains(&provenance));
-        assert!(inputs.iter().all(|(path, _, _)| path.starts_with("rust-native/")));
+        assert!(inputs.iter().all(|(path, _, _)| path.starts_with("rust-native/") || path.starts_with("rust/") || *path == "rust-toolchain.toml" || *path == "config/default.json"));
         for (path, _, sha) in inputs {
             assert!(bindings.contains(&(path, sha)), "missing current Polish binding: {path}");
         }
@@ -8289,7 +8315,7 @@ mod tests {
             ("native_choice_host_process::", "rust-native/tests/native_choice_host_process.rs"),
         ];
         for (id, count, input_count, complete) in [
-            ("--check-polish", 16, 33, true),
+            ("--check-polish", 16, 56, true),
             ("--check-feedback", 23, 68, true),
             ("--check-actions-menu", 11, 32, true),
             ("--check-interactions", 24, 49, false),
