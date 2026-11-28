@@ -182,12 +182,22 @@ pub struct PresenceWorker {
     limit: std::time::Duration,
 }
 
-/// The next instant at which the owner must be woken to notice an overdue
-/// lookup. A wake for a lookup that already finished is a harmless no-op.
+/// A pending lookup owns its deadline until the worker publishes a reply.
 #[derive(Default)]
 struct Deadline {
-    next: std::sync::Mutex<Option<std::time::Instant>>,
+    next: std::sync::Mutex<Option<(u64, std::time::Instant)>>,
     changed: std::sync::Condvar,
+}
+
+impl Deadline {
+    fn disarm(&self, generation: u64) {
+        if let Ok(mut next) = self.next.lock() {
+            if next.is_some_and(|(pending, _)| pending == generation) {
+                *next = None;
+                self.changed.notify_one();
+            }
+        }
+    }
 }
 
 impl PresenceWorker {
@@ -209,6 +219,7 @@ impl PresenceWorker {
         let closed = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let worker_closed = closed.clone();
         let deadline = Arc::new(Deadline::default());
+        let worker_deadline = deadline.clone();
         let watchdog_deadline = deadline.clone();
         let watchdog_closed = closed.clone();
         let watchdog_wake = wake.clone();
@@ -226,7 +237,7 @@ impl PresenceWorker {
                             Ok(guard) => next = guard,
                             Err(_) => return,
                         },
-                        Some(due) if due <= now => {
+                        Some((_, due)) if due <= now => {
                             *next = None;
                             drop(next);
                             if !watchdog_closed.load(Ordering::Acquire) {
@@ -237,7 +248,7 @@ impl PresenceWorker {
                                 Err(_) => return,
                             };
                         }
-                        Some(due) => match watchdog_deadline.changed.wait_timeout(next, due - now) {
+                        Some((_, due)) => match watchdog_deadline.changed.wait_timeout(next, due - now) {
                             Ok((guard, _)) => next = guard,
                             Err(_) => return,
                         },
@@ -259,6 +270,7 @@ impl PresenceWorker {
                     if reply_tx.send((generation, answer)).is_err() {
                         break;
                     }
+                    worker_deadline.disarm(generation);
                     if !worker_closed.load(Ordering::Acquire) {
                         let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| wake()));
                     }
@@ -282,15 +294,16 @@ impl PresenceWorker {
     }
 
     pub fn request(&self, generation: u64) -> bool {
+        // The worker can answer immediately. Hold the lock across submission
+        // so its completion cannot race ahead of arming the deadline.
+        let Ok(mut next) = self.deadline.next.lock() else { return false };
         let sent = self
             .requests
             .as_ref()
             .is_some_and(|sender| sender.try_send(generation).is_ok());
         if sent {
-            if let Ok(mut next) = self.deadline.next.lock() {
-                *next = Some(std::time::Instant::now() + self.limit);
-                self.deadline.changed.notify_one();
-            }
+            *next = Some((generation, std::time::Instant::now() + self.limit));
+            self.deadline.changed.notify_one();
         }
         sent
     }
@@ -536,9 +549,22 @@ mod tests {
         assert!(worker.request(1));
         wake_rx.recv_timeout(Duration::from_secs(2)).unwrap();
         assert_eq!(worker.poll().unwrap(), Some((1, None)));
+        assert!(worker.deadline.next.lock().unwrap().is_none(), "completed lookup left a watchdog armed");
         assert!(worker.request(2));
         wake_rx.recv_timeout(Duration::from_secs(2)).unwrap();
         assert_eq!(worker.poll().unwrap(), Some((2, Some(false))));
+        assert!(worker.deadline.next.lock().unwrap().is_none(), "successful lookup left a watchdog armed");
+    }
+
+    #[test]
+    fn previous_reply_leaves_replacement_deadline_armed() {
+        let deadline = super::Deadline::default();
+        let due = std::time::Instant::now() + super::LOOKUP_DEADLINE;
+        *deadline.next.lock().unwrap() = Some((2, due));
+        deadline.disarm(1);
+        assert_eq!(*deadline.next.lock().unwrap(), Some((2, due)));
+        deadline.disarm(2);
+        assert_eq!(*deadline.next.lock().unwrap(), None);
     }
 
     #[test]
