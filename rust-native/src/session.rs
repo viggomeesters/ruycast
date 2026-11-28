@@ -40,6 +40,7 @@ pub struct Session {
     results_revision: u64,
     pub query: String,
     pub selection: Option<usize>,
+    selection_explicit: bool,
     pub selection_scroll_serial: u64,
     pub visible: bool,
     pub actions_open: bool,
@@ -59,6 +60,7 @@ impl Session {
             results_revision: 0,
             query: String::new(),
             selection: None,
+            selection_explicit: false,
             selection_scroll_serial: 0,
             visible: false,
             actions_open: false,
@@ -165,6 +167,7 @@ impl Session {
         self.results = self.search();
         self.results_revision = self.results_revision.wrapping_add(1);
         self.selection = (!self.results.is_empty()).then_some(0);
+        self.selection_explicit = false;
         self.actions_open = false;
         self.activated_id = None;
     }
@@ -177,6 +180,7 @@ impl Session {
         self.results.clear();
         self.results_revision = self.results_revision.wrapping_add(1);
         self.selection = None;
+        self.selection_explicit = false;
         self.actions_open = false;
         self.activated_id = None;
     }
@@ -209,6 +213,7 @@ impl Session {
                 .position(|&i| self.catalog.command(i).id == id)
         });
         if self.selection.is_none() {
+            self.selection_explicit = false;
             self.actions_open = false;
         }
         self.activated_id = None;
@@ -218,6 +223,7 @@ impl Session {
         self.external = Some(rows);
         self.results_revision = self.results_revision.wrapping_add(1);
         self.selection = if preserve { selected.and_then(|id|self.rows().position(|c|c.id==id)) } else { (self.row_count()>0).then_some(0) };
+        self.selection_explicit &= preserve && self.selection.is_some();
         self.activated_id=None;
     }
     pub fn rows(&self) -> impl Iterator<Item = &Command> {
@@ -234,8 +240,12 @@ impl Session {
     }
     pub fn select_row(&mut self, index: Option<usize>) {
         self.selection = index.filter(|&i| i < self.row_count());
+        self.selection_explicit = self.selection.is_some();
         self.activated_id = None;
         self.actions_open = false;
+    }
+    pub(crate) fn selection_is_explicit(&self) -> bool {
+        self.selection_explicit
     }
     pub fn selected(&self) -> Option<&Command> {
         self.selection.and_then(|i|self.row(i))
@@ -243,6 +253,7 @@ impl Session {
     pub fn move_selection(&mut self, delta: isize) {
         if self.row_count()==0 {
             self.selection = None;
+            self.selection_explicit = false;
             return;
         }
         self.selection_scroll_serial = self.selection_scroll_serial.wrapping_add(1);
@@ -252,6 +263,7 @@ impl Session {
             None => 0,
         };
         self.selection = Some(next as usize);
+        self.selection_explicit = true;
     }
     /// Native input methods own Return/arrows/Escape while composing text.
     /// Prototype activation records intent only: never execute a user action.
