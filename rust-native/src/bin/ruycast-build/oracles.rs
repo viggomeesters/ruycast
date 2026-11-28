@@ -1275,7 +1275,7 @@ fn settings_sources(id: &str) -> &'static [(&'static str, &'static [u8], &'stati
         "--check-render-updates" => &[
             ("rust-native/src/runtime.rs", include_bytes!("../../runtime.rs"), "b10073dd82947ff97b7f0c8112ffa03eb02a890c765784604801806f5130a72b"),
             ("rust-native/src/connected.rs", include_bytes!("../../connected.rs"), "35c330a818367ec1bfe4c8d2de22eb9c967c9b30b5fe5a73ff3e92aecffa84b2"),
-            ("rust-native/src/native.rs", include_bytes!("../../native.rs"), "be92befe7d5ea918c96afffc7033cf437e9b5eb589164d58fdd6013e92d71c96"),
+            ("rust-native/src/native.rs", include_bytes!("../../native.rs"), "2b050c161e44d95ec15a60510beb9395238e9b6ed26df49a7d9086b7eb693c9d"),
             ("rust-native/src/native_model.rs", include_bytes!("../../native_model.rs"), "edf6196b295eadc26e546b99fb741a378d0f775c3cbcdf1b7636546ed2581d31"),
             ("rust-native/src/native_surface.rs", include_bytes!("../../native_surface.rs"), "b082600f153f668be65cb5fbf5953547c7d6d29b8bff478f5f87180fbd077750"),
             ("rust-native/src/native_editor.rs", include_bytes!("../../native_editor.rs"), "42e192f5f311792de41ec9a6e1d0cdc5db3c09efe96a902fba509826d5eb3b14"),
@@ -1607,7 +1607,7 @@ fn settings_sources(id: &str) -> &'static [(&'static str, &'static [u8], &'stati
             (
                 "rust-native/src/native.rs",
                 include_bytes!("../../native.rs"),
-                "be92befe7d5ea918c96afffc7033cf437e9b5eb589164d58fdd6013e92d71c96",
+                "2b050c161e44d95ec15a60510beb9395238e9b6ed26df49a7d9086b7eb693c9d",
             ),
             ("rust-native/src/local_icons.rs", include_bytes!("../../local_icons.rs"), "f248208cd056de353c428ffcc7839f4bb15af1ec1b8e0fcd3b1577cacd0613c5"),
             ("rust-native/src/native_model.rs", include_bytes!("../../native_model.rs"), "edf6196b295eadc26e546b99fb741a378d0f775c3cbcdf1b7636546ed2581d31"),
