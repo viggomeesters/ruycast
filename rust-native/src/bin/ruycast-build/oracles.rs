@@ -1878,9 +1878,9 @@ const SEARCH_CASES: &[(&str, &str, &str)] = &[
 fn search_source_bindings() -> Vec<(&'static str, &'static str, &'static str)> {
     vec![
         ("rust-native/src/runtime_private_tests.rs", include_str!("../../runtime_private_tests.rs"), "2448462f511e52c4f0483d52a4e832754afae6ab7cdca28f578dab2ec736b9e9"),
-        ("rust-native/src/runtime_system.rs", include_str!("../../runtime_system.rs"), "078c68ecb20f029becff638f751212142eb9e248a1563d323e5aa2af2dbce1c4"),
+        ("rust-native/src/runtime_system.rs", include_str!("../../runtime_system.rs"), "72ed1f08efdf6f35c082b7629908f48c1d178ab593af6279561e9cde28f51781"),
         ("rust/src/lib.rs", include_str!("../../../../rust/src/lib.rs"), "49b5fd77ea0b7da38b8bc162880f45170751042dff0d3cb911dbd650c20be988"),
-        ("rust-native/src/session.rs", include_str!("../../session.rs"), "42c95e55850a8e140324f867a2cdea37b32b9d9fc2054327ef53badc8947463f"),
+        ("rust-native/src/session.rs", include_str!("../../session.rs"), "fd70b288850ea261c0f4f1e51bf9a968aad99ba27d27b13012f5bf11fb79f45e"),
     ]
 }
 fn search_crosswalk(mappings: &serde_json::Value) -> Result<serde_json::Value> {
