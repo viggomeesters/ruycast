@@ -478,6 +478,7 @@ const SETTINGS: &[SettingsGate] = &[
         "startup_process::settings_original_sided_filter_preserves_both_routes_repeat_release_and_modifier_boundaries",
         "startup_process::settings_disabled_dryrun_and_discovered_identity_cannot_bypass_saved_policy",
         "startup_process::settings_reenable_conflict_then_alias_preservation_and_retention_fourteen_reload",
+        "keyword_process::longest_ties_eligibility_and_catalog_changes",
         "settings_preferences_process::general_actual_controls_write_config_preserve_unknown_fields_and_themes",
         "settings_preferences_process::record_both_shortcuts_local_events_cancel_and_navigation_release",
         "settings_preferences_process::advanced_reload_open_permissions_and_fake_folder_cancel_stale_guard",
@@ -554,24 +555,34 @@ const SETTINGS: &[SettingsGate] = &[
         "keyword_rich_process::large_cursor_runs_bounded_batches_and_allows_cancellation",
         "keyword_rich_process::cursor_panic_balances_keyup_and_poison_only_keyword_component",
     ], unproven_invariants:&[] },
-    SettingsGate { id:"--check-interactions", original_source:"Sources/RuycastApp/InteractionChecks.swift", required_native_steps:&["bridge-process","native-profile-process","input-process-rust","native-choice-host-process","native-open-basic-process","creation-process","library-process","settings-preferences-process","feedback-actions-process","native-snippet-choice-process-rust","native-light-600","native-light-760","native-dark-600","native-dark-760"], native_cases:&[
+    SettingsGate { id:"--check-interactions", original_source:"Sources/RuycastApp/InteractionChecks.swift", required_native_steps:&["bridge-process","native-profile-process","input-process-rust","native-choice-host-process","native-open-basic-process","creation-process","library-process","library-navigation-process","settings-preferences-process","clipboard-history-host-process","actions-process","feedback-actions-process","native-snippet-choice-process-rust","remaining-macos-process","native-light-600","native-light-760","native-dark-600","native-dark-760"], native_cases:&[
         "bridge_process::show_search_and_local_native_query_share_the_owner",
         "bridge_process::rapid_arrows_and_click_on_other_row_keep_intended_identity",
+        "native_process::loaded_config_alias_unicode_disabled_and_native_labels",
         "input_process::expand_preserves_actual_field_editor_text_and_token_without_execution",
         "input_process::marked_text_blocks_run_and_escape_without_effects",
         "native_open_basic_process::saved_app_hides_exact_panel_before_sdk_and_records_success",
         "creation_process::external_changes_survive_and_identity_collision_never_overwrites",
+        "creation_process::quicklinks_normalize_domain_and_file_path_without_hidden_general_clipboard",
         "library_lifecycle_process::toolbar_add_is_private_until_save_then_shared_with_palette",
+        "library_navigation_process::cli_settings_is_separate_and_reusable_without_showing_a_window",
         "settings_preferences_process::general_actual_controls_write_config_preserve_unknown_fields_and_themes",
+        "clipboard_history_host_process::test_native_preferences_save_is_revision_guarded_and_validated",
         "native_choice_host_process::live_trigger_uses_original_anchor_and_single_use_replacement",
         "native_choice_host_process::changed_anchor_and_secure_policy_fail_closed",
+        "actions_process::actions_keyboard_badges_and_escape_keeps_palette",
         "ui_completion::feedback_actions",
         "native_edit::check_snippet_replacement",
         "native_snippet_choice_process::option_selection_and_arrow_clamping_without_os_menu",
         "native_snippet_choice_process::repeat_modifiers_and_marked_text_do_not_submit",
         "native_snippet_choice_process::cancel_and_external_hide_have_distinct_restore_policy",
         "native_open_basic_process::new_show_after_sdk_entry_cannot_be_hidden_or_receive_old_failure",
-    ], unproven_invariants:&[] },
+        "remaining_macos_process::builtin_reload_uses_existing_writer_and_headless_ui_builtins_fail_explicitly",
+        "remaining_macos_process::scoped_launcher_native_results_execute_and_reset_without_settings_navigation",
+        "remaining_macos_process::scoped_cli_search_uses_configuration_catalog_in_clipboard_and_utility_modes",
+    ], unproven_invariants:&[
+        "The original Settings setter enabled snippet expansion and verified configuration adoption. A current native Settings control for that write has no mapped case.",
+    ] },
     SettingsGate { id:"--check-actions-menu", original_source:"Sources/RuycastApp/ActionMenuChecks.swift", required_native_steps:&["actions-process","actions-menu-process","input-process-rust","feedback-actions-process","snippet-hotkey-process","native-keyboard-process","polish-original-process","item-binding-original-process"], native_cases:&[
         "ui_completion::actions_menu",
         "ui_completion::feedback_actions",
@@ -603,6 +614,8 @@ const SETTINGS: &[SettingsGate] = &[
         "runtime::system::shortcut_budget_tests::browser_late_main_provider_preserves_navigation_without_retargeting_actions",
         "runtime::system::shortcut_budget_tests::browser_late_main_provider_never_crosses_hide_or_mode_change",
         "runtime::system::shortcut_budget_tests::browser_superseded_query_and_old_deadline_cannot_cancel_or_republish_latest_rows",
+        "runtime::system::shortcut_budget_tests::configuration_reload_publishes_current_local_rows_during_optional_search_retry",
+        "runtime::system::shortcut_budget_tests::exact_alias_stays_first_when_safari_tabs_arrive_late",
         "runtime::system::shortcut_budget_tests::browser_main_missing_denied_throttle_cache_and_explicit_refresh_never_prompt",
         "runtime::system::shortcut_budget_tests::browser_safari_send_crossing_the_real_deadline_stops_before_foreground_effects",
         "runtime::system::shortcut_budget_tests::held_consent_navigation_refreshes_without_resetting_the_selected_row",
@@ -626,6 +639,7 @@ const SETTINGS: &[SettingsGate] = &[
         "system_search_cli_process::cli_shortcut_uuid_duplicate_titles_bindings_and_private_output",
         "system_search_cli_process::native_shortcut_alias_override_and_reopen",
         "script_result_basic_process::cli_preserves_choices_detail_unknown_fields_and_success_usage",
+        "script_result_native_process::ordinary_script_success_shows_native_detail_without_input",
     ], unproven_invariants:&[] },
     SettingsGate { id:"--check-window-search", original_source:"Sources/RuycastApp/WindowSearchChecks.swift", required_native_steps:&["unit","system-search-cli-process","system-search-sdk"], native_cases:&[
         "system_search::tests::window_identity_duplicate_titles_and_minimized_restore_are_exact",
@@ -769,6 +783,9 @@ const SETTINGS: &[SettingsGate] = &[
         "website_icons::tests::two_thousand_origins_bound_admission_and_deduplicate_while_four_workers_wait",
         "website_icons::tests::cache_special_files_and_close_are_bounded",
         "website_icons::tests::active_download_close_cancels_and_joins_without_cache_publication",
+        "local_icons::tests::blocked_lookup_does_not_block_request_or_shutdown_and_deduplicates",
+        "local_icons::tests::blocked_path_does_not_delay_application_or_allow_unbounded_queue",
+        "local_icons::tests::overflow_preserves_retry_for_evicted_visible_keys",
         "native_rows::check_cache",
         "native_process::loaded_config_alias_unicode_disabled_and_native_labels",
     ], unproven_invariants:&[] },
@@ -806,7 +823,7 @@ const SETTINGS: &[SettingsGate] = &[
         "task_date::tests::original_natural_date_vectors_and_labels_match",
     ], unproven_invariants:&[] },
 ];
-const LOG_SOURCE_SHA256: &str = "15c93afc3731db2ca870db6d824dcc90bc6f0f367fe9d3ca12497b90f26df97a";
+const LOG_SOURCE_SHA256: &str = "508c58ad825acf502ebef3be98d7218bea873154bd4bf02ddd19e38e912110d6";
 const LOG_ORACLE_SHA256: &str = "9dd2ff68552ebcae0979530623309cafeb7a145a193444dc55a717e94a953455";
 const EDIT_COMMAND_ORACLE_SHA256: &str = "a91248845b9256c30f2906adc818e5e706034b6277a52519df2f8758203b1145";
 const VISUAL_ASSET_ORACLE_SHA256: &str = "4bd5994c6cc34a504e3f1576a0a21ca903636ed8293986ccde561a4c3b7304f0";
@@ -829,42 +846,65 @@ fn settings_sources(id: &str) -> &'static [(&'static str, &'static [u8], &'stati
     match id {
         "--check-polish" => &[
             ("rust-native/tests/support/child_output.rs", include_bytes!("../../../tests/support/child_output.rs"), "417c818c0cf77cd5fb87dfa96ecf139860771791327090bcb157ca38e14d4e28"),
-            ("rust-native/examples/ui_completion.rs", include_bytes!("../../../examples/ui_completion.rs"), "032f978254959e4d8ef7a05314ac2937243a93dca17f848b120a7895804ac349"),
-            ("rust-native/src/runtime.rs", include_bytes!("../../runtime.rs"), "e122f9c8cc68f007bdd60d5db097e7fdfef44a411d867cd4a42b99ee1ad5efb2"),
-            ("rust-native/src/runtime_system.rs", include_bytes!("../../runtime_system.rs"), "4e296e302592ba61095c77d5413cca15065b7542b3d062e9a3051930f9c27a08"),
-            ("rust-native/src/actions.rs", include_bytes!("../../actions.rs"), "584c7ced0c27437458f68f028177ae86089b899d5ecb39be95d3a0875c9c93a7"),
-            ("rust-native/src/native.rs", include_bytes!("../../native.rs"), "a7783ba352e6456fea2fb0caf3bb2e15107558e8a0b0264624050cfb6b7e5089"),
+            ("rust-native/examples/ui_completion.rs", include_bytes!("../../../examples/ui_completion.rs"), "922a8da56e038eae29599dbfbb6c99f24014c3776967bd2f859861f57d2df7c6"),
+            ("rust-native/src/runtime.rs", include_bytes!("../../runtime.rs"), "b10073dd82947ff97b7f0c8112ffa03eb02a890c765784604801806f5130a72b"),
+            ("rust-native/src/runtime_system.rs", include_bytes!("../../runtime_system.rs"), "078c68ecb20f029becff638f751212142eb9e248a1563d323e5aa2af2dbce1c4"),
+            ("rust-native/src/actions.rs", include_bytes!("../../actions.rs"), "ef75d8ef3de247b8e45e29fed46d9b94ea288c319e6ab5cb7b8cf337543e92be"),
+            ("rust-native/src/native.rs", include_bytes!("../../native.rs"), "be92befe7d5ea918c96afffc7033cf437e9b5eb589164d58fdd6013e92d71c96"),
             ("rust-native/src/native_model.rs", include_bytes!("../../native_model.rs"), "edf6196b295eadc26e546b99fb741a378d0f775c3cbcdf1b7636546ed2581d31"),
             ("rust-native/src/native_surface.rs", include_bytes!("../../native_surface.rs"), "b082600f153f668be65cb5fbf5953547c7d6d29b8bff478f5f87180fbd077750"),
             ("rust-native/src/native_editor.rs", include_bytes!("../../native_editor.rs"), "42e192f5f311792de41ec9a6e1d0cdc5db3c09efe96a902fba509826d5eb3b14"),
-            ("rust-native/src/native_rows.rs", include_bytes!("../../native_rows.rs"), "f6c5ae61b701dcd876c09220c6900a86be261d957d6708ce968e70ce3d73d309"),
-            ("rust-native/src/native_clipboard.rs", include_bytes!("../../native_clipboard.rs"), "6a3db88c4184426dae72431087af17177caa1f7bb3f2cff1bc2c4d7ed621c62f"),
+            ("rust-native/src/native_rows.rs", include_bytes!("../../native_rows.rs"), "bb4002d7fb567b0f68f5cfdcb4e2ed7f5e096ba74b38e5a23f809138e5f75113"),
+            ("rust-native/src/native_clipboard.rs", include_bytes!("../../native_clipboard.rs"), "715178d1ecde14fc0f8f9b49115236322a6a5b355d4df76897f77c1ead3077d3"),
             ("rust-native/src/native_services.rs", include_bytes!("../../native_services.rs"), "13e89ec76488a84fb9c9970aff9285e62639742fca6e3b0bc4723b382b8504f7"),
             ("rust-native/src/native_settings.rs", include_bytes!("../../native_settings.rs"), "5d662f5ad70e3be4407acf74babbf97345ac0b05079fcdd88069181d63a23041"),
             ("rust-native/src/native_snippet_editor.rs", include_bytes!("../../native_snippet_editor.rs"), "c047b34e4abf31b111d804f9bc1e5a9efe75a002e5e0ac612c0cb48fe71d6150"),
             ("rust-native/src/script_result.rs", include_bytes!("../../script_result.rs"), "6e311e6045f6f3e5d3bf8998e7e34d23323ad324d449dcac3be1ecb1e9547cbf"),
             ("rust-native/src/task_date.rs", include_bytes!("../../task_date.rs"), "f07eb19c056afc8b2d7863c1d8fc04792615f815bd3c56f224765767b786831f"),
             ("rust-native/src/runtime_health.rs", include_bytes!("../../runtime_health.rs"), "ee787b5ccd193c1f1a400ce0da4798132d8dd68d48f85f40b63a776cfccf7d86"),
-            ("rust-native/src/runtime_private_tests.rs", include_bytes!("../../runtime_private_tests.rs"), "c102789a5dfa97e9512a6ad7bcc95e8085bf158ed836c4cf6cbf932663c52e95"),
-            ("rust-native/src/native_menu_bar.rs", include_bytes!("../../native_menu_bar.rs"), "b31d05a52ce1e85981c9ad8fd3f270b987227d0919f106070af50f6c0e882ef9"),
+            ("rust-native/src/runtime_private_tests.rs", include_bytes!("../../runtime_private_tests.rs"), "2448462f511e52c4f0483d52a4e832754afae6ab7cdca28f578dab2ec736b9e9"),
+            ("rust-native/src/native_menu_bar.rs", include_bytes!("../../native_menu_bar.rs"), "208b96869f6fbd70fec87fe9ad62aeddf84731d8943e93810acf0f2305debb07"),
             ("rust-native/src/management_commands.rs", include_bytes!("../../management_commands.rs"), "5c329310641d600d1c0f86687e003fe0dbf93a1099237411eb946a34c4dad5bb"),
             ("rust-native/src/clipboard_preview.rs", include_bytes!("../../clipboard_preview.rs"), "1406185c311781ff5be404caaa0d92ac76746a68f44fb54e3eedff5419241738"),
             ("rust-native/src/clipboard_image.rs", include_bytes!("../../clipboard_image.rs"), "37bc43506344b20c0334bc4737e29e5769d10384a908abd891134293ca1625db"),
-            ("rust-native/src/clipboard_history.rs", include_bytes!("../../clipboard_history.rs"), "59bc0cc716ba16dea07bbd20d1f8951ed3b4580c7cc7ea9a56116156b9c17556"),
+            ("rust-native/src/clipboard_history.rs", include_bytes!("../../clipboard_history.rs"), "d74cfb170ccecb1f1bcd023377f3aeb4ce7df03d8114036a101eb014b1634a6f"),
             ("rust-native/src/processes.rs", include_bytes!("../../processes.rs"), "3dd132e3eaaf7c74c5e73c1cbeb11fc32bee276f88d9fe5764149b8fd3800de5"),
             ("rust-native/src/system_search/providers.rs", include_bytes!("../../system_search/providers.rs"), "446b1ecb5c9784957d5f8df22a3b3d1135e801f24f9ba6c60ca25aadbd216f0b"),
-            ("rust-native/src/connected.rs", include_bytes!("../../connected.rs"), "17769646332f47f378d01874f7186dcbafc0f9b9acad7ec875992165463036cd"),
-            ("rust-native/src/catalog.rs", include_bytes!("../../catalog.rs"), "a9848cc7ab9e9432d4ae87c5a3ffb75b3f5a709bbe2cc83a803e19cc916fa72b"),
-            ("rust-native/src/performance_trace.rs", include_bytes!("../../performance_trace.rs"), "d308c68a47567163dcd1d86763ca8724809f13f0cd5c79514da2afca2a5bc9a0"),
-            ("rust-native/src/performance_signposts.rs", include_bytes!("../../performance_signposts.rs"), "c96664940e15ee80d1d28d133ba75a0d4762e38ee69e6ad75939e5b1f3d0cf6a"),
-            ("rust-native/src/control.rs", include_bytes!("../../control.rs"), "ddf75e56e36fe83d474355b4e11c543e4ce87a5111577d21e9a9386ff26203b1"),
-            ("rust-native/src/lib.rs", include_bytes!("../../lib.rs"), "ec3b20d3a35fe914df778b4ebdc8a3ba9e7a0c23d98386c94fa65ef518fdd732"),
-            ("rust-native/tests/remaining_macos_process.rs", include_bytes!("../../../tests/remaining_macos_process.rs"), "a9a557cd215f5accd26f146fe433d97d9355f7b240e4772664bb52ee26a82f58"),
+            ("rust-native/src/connected.rs", include_bytes!("../../connected.rs"), "35c330a818367ec1bfe4c8d2de22eb9c967c9b30b5fe5a73ff3e92aecffa84b2"),
+            ("rust-native/src/catalog.rs", include_bytes!("../../catalog.rs"), "db5d870f3b07ae27a678002adc9d444c07632a4f95a515175f9cfb6b9e01aa5c"),
+            ("rust-native/src/performance_trace.rs", include_bytes!("../../performance_trace.rs"), "60fc42ff5ddde2bab1100d6f105431795cc2c7f03b80fd43943e836da888b9af"),
+            ("rust-native/src/performance_signposts.rs", include_bytes!("../../performance_signposts.rs"), "bb16970a43e5df6d6f5fa91c7972d911a426d619ab69157b4ddf8324f405d682"),
+            ("rust-native/src/control.rs", include_bytes!("../../control.rs"), "8bada8394b665164f0245bd242acf5e5a977605cec5198e09ed8ce760f2f7692"),
+            ("rust-native/src/lib.rs", include_bytes!("../../lib.rs"), "5dc8e2a6ca45f3d2f3c579a24ad5c25296f482c135ab8cee2332b21e28fd040f"),
+            ("rust-native/tests/remaining_macos_process.rs", include_bytes!("../../../tests/remaining_macos_process.rs"), "1039a6072a74f984cac6fcdd19110eb475cb6fa163b0c0d9f0c0169bdfd1bd20"),
             ("rust-native/src/bin/private_results_fixture.rs", include_bytes!("../private_results_fixture.rs"), "7e6e2194d2de003c6d1dcc80544298bfe171d692553bbffa42ed0fec070db098"),
+            ("config/default.json", include_bytes!("../../../../config/default.json"), "a13a90a2ccfd5c92cc39dba19e3792a55c04700c26118721636ad036eb7ebd7c"),
+            ("rust-native/Cargo.toml", include_bytes!("../../../Cargo.toml"), "95d22a5e0bbdc73aaaf428693a0976344bc91c61624959184d8ff74c7adf4cb7"),
+            ("rust-native/Cargo.lock", include_bytes!("../../../Cargo.lock"), "3ea0eb855d24f0b7b143746b49fa4dd1f311116e46c6561c7b5984e2383094e5"),
+            ("rust/Cargo.toml", include_bytes!("../../../../rust/Cargo.toml"), "35f9cfa76ee0df1d4c8596264d5daf64c5683395330cc5db35be1a6e70138949"),
+            ("rust/Cargo.lock", include_bytes!("../../../../rust/Cargo.lock"), "9b563b47f7392024bdb8f0eabccc687835bcb5ce04c5f69ff350a4139ac1a7ca"),
+            ("rust-toolchain.toml", include_bytes!("../../../../rust-toolchain.toml"), "d0c46cd3a68028a2d8bad683c5016ddafb0218922f8b2bb09e7fbae0ee73cf82"),
+            ("rust-native/src/main.rs", include_bytes!("../../main.rs"), "02a941d732a306edd70e0c5fee5c9002ee2890ecb524ce07cf72d01cb8a6c010"),
+            ("rust-native/src/session.rs", include_bytes!("../../session.rs"), "42c95e55850a8e140324f867a2cdea37b32b9d9fc2054327ef53badc8947463f"),
+            ("rust-native/src/presentation.rs", include_bytes!("../../presentation.rs"), "13cc2a198286d16a81e16ec676640a1ca2ade77c0776b144f5a53bee2f7890df"),
+            ("rust-native/src/execution.rs", include_bytes!("../../execution.rs"), "e9c60969defea2b0c23eb0f91c1edaaaa5a9a369ded9c53f331084402b287627"),
+            ("rust-native/src/native_library.rs", include_bytes!("../../native_library.rs"), "2da5d1b8b410bd90ae4f63855a0ff06be6b0677038b33acd0a2a69cde1542ecb"),
+            ("rust-native/src/native_text.rs", include_bytes!("../../native_text.rs"), "d97046e7f650773173e74fc2d5db4319e146df25e324cf5857f250523dc68bd3"),
+            ("rust-native/src/permissions.rs", include_bytes!("../../permissions.rs"), "a7418b358ef08064ae684e3b30d33a5a4c7ff6bf0c397c4c4d2942f0384b9f3e"),
+            ("rust-native/src/system_search/fixture.rs", include_bytes!("../../system_search/fixture.rs"), "4a450aa2eb6a0eec8e681a67f241c0147726229de742adbd741aa9bdce980367"),
+            ("rust-native/src/system_search/main_bridge.rs", include_bytes!("../../system_search/main_bridge.rs"), "d0267d4a14fbefc08a7c17a50c4e1f9872abb11fe414fe32f7507274552c908e"),
+            ("rust/src/bin/ruycast.rs", include_bytes!("../../../../rust/src/bin/ruycast.rs"), "4f12cba96b820b6b9011a680a83d45f11a5bba7d294adccbb9fc19d73addd75f"),
+            ("rust/src/private_storage.rs", include_bytes!("../../../../rust/src/private_storage.rs"), "cefa77c11c4cd3543dc547f0696854d4e4601550fc701440803b74f4a8287092"),
+            ("rust/src/script.rs", include_bytes!("../../../../rust/src/script.rs"), "2f7926a92c76a98d214d596768c1da542a8af4cf57e44749bd931f5819b74144"),
+            ("rust-native/tests/fixtures/workspace_fixture.rs", include_bytes!("../../../tests/fixtures/workspace_fixture.rs"), "893eaba2a1a537958085554a78d7cd69131003c0c705d0a6c5952b16a9f5cb06"),
+            ("rust-native/tests/fixtures/workspace_sdk.rs", include_bytes!("../../../tests/fixtures/workspace_sdk.rs"), "750f2ab8558a4ee887d64ad21c4022527019af91ca5390ccf89f23a6c125ef05"),
+            ("rust-native/tests/fixtures/clipboard_history_fixture.rs", include_bytes!("../../../tests/fixtures/clipboard_history_fixture.rs"), "94473b2d9d0000dfd436c4acdcec048e6ae771d4f4a745d8686359709549ce92"),
+            ("rust-native/tests/fixtures/clipboard_history_sdk.rs", include_bytes!("../../../tests/fixtures/clipboard_history_sdk.rs"), "712c823e91e7670f738c52aff5781dbeac77314983434e19ec4c0b2e7984aae3"),
+            ("rust-native/tests/fixtures/snippet_effects_sdk.rs", include_bytes!("../../../tests/fixtures/snippet_effects_sdk.rs"), "4070c904b8d6cd406487561c108d03ea7870da176b64e66b14de718bfcadb4af"),
         ],
         "--check-feedback" => &[
             ("rust-native/tests/system_search_cli_process.rs", include_bytes!("../../../tests/system_search_cli_process.rs"), "678189cafb3553f8f72747fdb56c8f09e61efd9ab1c8a1855872c328f38474f2"),
-            ("rust-native/tests/actions_process.rs", include_bytes!("../../../tests/actions_process.rs"), "efaba95818f4668834be05942525865bb261de779f08f702a25babbbe4d779dc"),
+            ("rust-native/tests/actions_process.rs", include_bytes!("../../../tests/actions_process.rs"), "c1af22025769b1ab01f1171b6c66138686e60c8aeb874226242e8cb85f02530c"),
             ("rust-native/tests/support/native_actions.rs", include_bytes!("../../../tests/support/native_actions.rs"), "b972915f1a9cfabe18298d65e45e3442bbccd48bff002333e1c38f20562bc2fb"),
             ("rust-native/tests/support/native_bridge.rs", include_bytes!("../../../tests/support/native_bridge.rs"), "3daa927ea7f7312fced525cfcbdba488a0a5a178cedeb0e12d403e00d44f0dc4"),
             ("rust-native/tests/support/runtime_host.rs", include_bytes!("../../../tests/support/runtime_host.rs"), "7ee547661e2140346ef50fdbcad5d4979382fe7085a73c546a722f7d93fde323"),
@@ -874,12 +914,12 @@ fn settings_sources(id: &str) -> &'static [(&'static str, &'static [u8], &'stati
             // Feedback and the retired nested system helper have scoped Rust
             // evidence; historical helper provenance is not an active caller,
             // a host/matrix grant or exact callback-thread/token parity.
-            ("rust-native/src/runtime.rs", include_bytes!("../../runtime.rs"), "e122f9c8cc68f007bdd60d5db097e7fdfef44a411d867cd4a42b99ee1ad5efb2"),
-            ("rust-native/src/native.rs", include_bytes!("../../native.rs"), "a7783ba352e6456fea2fb0caf3bb2e15107558e8a0b0264624050cfb6b7e5089"),
-            ("rust-native/src/actions.rs", include_bytes!("../../actions.rs"), "584c7ced0c27437458f68f028177ae86089b899d5ecb39be95d3a0875c9c93a7"),
+            ("rust-native/src/runtime.rs", include_bytes!("../../runtime.rs"), "b10073dd82947ff97b7f0c8112ffa03eb02a890c765784604801806f5130a72b"),
+            ("rust-native/src/native.rs", include_bytes!("../../native.rs"), "be92befe7d5ea918c96afffc7033cf437e9b5eb589164d58fdd6013e92d71c96"),
+            ("rust-native/src/actions.rs", include_bytes!("../../actions.rs"), "ef75d8ef3de247b8e45e29fed46d9b94ea288c319e6ab5cb7b8cf337543e92be"),
             ("rust-native/src/processes.rs", include_bytes!("../../processes.rs"), "3dd132e3eaaf7c74c5e73c1cbeb11fc32bee276f88d9fe5764149b8fd3800de5"),
             ("rust-native/src/system_search/providers.rs", include_bytes!("../../system_search/providers.rs"), "446b1ecb5c9784957d5f8df22a3b3d1135e801f24f9ba6c60ca25aadbd216f0b"),
-            ("rust-native/examples/ui_completion.rs", include_bytes!("../../../examples/ui_completion.rs"), "032f978254959e4d8ef7a05314ac2937243a93dca17f848b120a7895804ac349"),
+            ("rust-native/examples/ui_completion.rs", include_bytes!("../../../examples/ui_completion.rs"), "922a8da56e038eae29599dbfbb6c99f24014c3776967bd2f859861f57d2df7c6"),
             ("rust-native/tests/creation_process.rs", include_bytes!("../../../tests/creation_process.rs"), "0163bdfdaae3a99825d9a680dca56d9af7cdad280af50b61e5bed89b62859b6f"),
             ("rust-native/tests/input_process.rs", include_bytes!("../../../tests/input_process.rs"), "ed5a3adb94c3e9c24feb333265969c18e197a62d3928508a0e5f33c414527d17"),
             ("rust-native/tests/library_checkbox_process.rs", include_bytes!("../../../tests/library_checkbox_process.rs"), "5f9c6a687290d3f516d4b08f7c733652e582ee9c10a3dd222c4abdb2e4e80557"),
@@ -898,17 +938,51 @@ fn settings_sources(id: &str) -> &'static [(&'static str, &'static [u8], &'stati
             ("rust-native/src/system_search/fixture.rs", include_bytes!("../../system_search/fixture.rs"), "4a450aa2eb6a0eec8e681a67f241c0147726229de742adbd741aa9bdce980367"),
             ("rust-native/src/system_search/main_bridge.rs", include_bytes!("../../system_search/main_bridge.rs"), "d0267d4a14fbefc08a7c17a50c4e1f9872abb11fe414fe32f7507274552c908e"),
             ("rust-native/src/system_search/service.rs", include_bytes!("../../system_search/service.rs"), "da7a087cdd593525e6d4314655ea245bd9cc6954b89efcf87e43b8b3cb17595a"),
-            ("rust-native/src/runtime_system.rs", include_bytes!("../../runtime_system.rs"), "4e296e302592ba61095c77d5413cca15065b7542b3d062e9a3051930f9c27a08"),
-            ("rust-native/tests/remaining_macos_process.rs", include_bytes!("../../../tests/remaining_macos_process.rs"), "a9a557cd215f5accd26f146fe433d97d9355f7b240e4772664bb52ee26a82f58"),
+            ("rust-native/src/runtime_system.rs", include_bytes!("../../runtime_system.rs"), "078c68ecb20f029becff638f751212142eb9e248a1563d323e5aa2af2dbce1c4"),
+            ("rust-native/tests/remaining_macos_process.rs", include_bytes!("../../../tests/remaining_macos_process.rs"), "1039a6072a74f984cac6fcdd19110eb475cb6fa163b0c0d9f0c0169bdfd1bd20"),
             ("rust-native/tests/support/native_keyboard.rs", include_bytes!("../../../tests/support/native_keyboard.rs"), "76ff8a46006068ede9b84376c3ee0f96293c5efbae60c8a82032dcc6fd89ada3"),
             ("rust-native/tests/native_keyboard_process.rs", include_bytes!("../../../tests/native_keyboard_process.rs"), "a4a171e74c80e06295d175dcb1d4858313a0a414fabf43926c6a9b72ebcaeef0"),
+            ("rust-native/src/main.rs", include_bytes!("../../main.rs"), "02a941d732a306edd70e0c5fee5c9002ee2890ecb524ce07cf72d01cb8a6c010"),
+            ("rust-native/src/control.rs", include_bytes!("../../control.rs"), "8bada8394b665164f0245bd242acf5e5a977605cec5198e09ed8ce760f2f7692"),
+            ("rust-native/src/connected.rs", include_bytes!("../../connected.rs"), "35c330a818367ec1bfe4c8d2de22eb9c967c9b30b5fe5a73ff3e92aecffa84b2"),
+            ("rust-native/src/native_surface.rs", include_bytes!("../../native_surface.rs"), "b082600f153f668be65cb5fbf5953547c7d6d29b8bff478f5f87180fbd077750"),
+            ("rust-native/src/native_editor.rs", include_bytes!("../../native_editor.rs"), "42e192f5f311792de41ec9a6e1d0cdc5db3c09efe96a902fba509826d5eb3b14"),
+            ("rust-native/src/native_services.rs", include_bytes!("../../native_services.rs"), "13e89ec76488a84fb9c9970aff9285e62639742fca6e3b0bc4723b382b8504f7"),
+            ("rust-native/src/native_library.rs", include_bytes!("../../native_library.rs"), "2da5d1b8b410bd90ae4f63855a0ff06be6b0677038b33acd0a2a69cde1542ecb"),
+            ("rust-native/src/native_settings.rs", include_bytes!("../../native_settings.rs"), "5d662f5ad70e3be4407acf74babbf97345ac0b05079fcdd88069181d63a23041"),
+            ("rust-native/src/native_keyboard.rs", include_bytes!("../../native_keyboard.rs"), "bd02dd40ff7bb4fd700a2fac1cb8874556cd1e90a3547594858a4f8bf5ded00a"),
+            ("rust-native/src/session.rs", include_bytes!("../../session.rs"), "42c95e55850a8e140324f867a2cdea37b32b9d9fc2054327ef53badc8947463f"),
+            ("rust-native/src/profile.rs", include_bytes!("../../profile.rs"), "6c32d019b3df9d25a8ce5543c17ab33d6c1acd1fc67b1f53eb2898b805e66426"),
+            ("rust-native/src/execution.rs", include_bytes!("../../execution.rs"), "e9c60969defea2b0c23eb0f91c1edaaaa5a9a369ded9c53f331084402b287627"),
+            ("rust-native/src/runtime_utilities.rs", include_bytes!("../../runtime_utilities.rs"), "cbdd6463c7732149de3fbce06a3ea01070e8124f1b6e21d5048ca044f5cac6da"),
+            ("rust-native/src/system_search/native.rs", include_bytes!("../../system_search/native.rs"), "57120a83ce2817e210a7cfff555985d9cff398cea55d44d34e0a9a619846f6fb"),
+            ("rust-native/src/native_monitor.rs", include_bytes!("../../native_monitor.rs"), "5f75244250743b408c5e9bd2902cb6a2c3b5398f85aa7efca78e6539ba3835a1"),
+            ("rust-native/src/monitor.rs", include_bytes!("../../monitor.rs"), "9949d2e1e10077931d07f1312e635a77e4882a9ee9845c16073ecc51506c45f4"),
+            ("rust-native/src/bin/private_results_fixture.rs", include_bytes!("../private_results_fixture.rs"), "7e6e2194d2de003c6d1dcc80544298bfe171d692553bbffa42ed0fec070db098"),
+            ("rust-native/tests/fixtures/workspace_fixture.rs", include_bytes!("../../../tests/fixtures/workspace_fixture.rs"), "893eaba2a1a537958085554a78d7cd69131003c0c705d0a6c5952b16a9f5cb06"),
+            ("rust-native/tests/fixtures/workspace_sdk.rs", include_bytes!("../../../tests/fixtures/workspace_sdk.rs"), "750f2ab8558a4ee887d64ad21c4022527019af91ca5390ccf89f23a6c125ef05"),
+            ("rust-native/tests/fixtures/clipboard_history_fixture.rs", include_bytes!("../../../tests/fixtures/clipboard_history_fixture.rs"), "94473b2d9d0000dfd436c4acdcec048e6ae771d4f4a745d8686359709549ce92"),
+            ("rust-native/tests/fixtures/clipboard_history_sdk.rs", include_bytes!("../../../tests/fixtures/clipboard_history_sdk.rs"), "712c823e91e7670f738c52aff5781dbeac77314983434e19ec4c0b2e7984aae3"),
+            ("rust-native/tests/fixtures/snippet_effects_sdk.rs", include_bytes!("../../../tests/fixtures/snippet_effects_sdk.rs"), "4070c904b8d6cd406487561c108d03ea7870da176b64e66b14de718bfcadb4af"),
+            ("rust-native/tests/fixtures/utility_security_fixture.rs", include_bytes!("../../../tests/fixtures/utility_security_fixture.rs"), "b3975f3e42a0a1a859c149ef4dd77d7aee36caefe0906f857445d4787a291a1f"),
+            ("rust-native/tests/fixtures/fcntl_sync_shim.rs", include_bytes!("../../../tests/fixtures/fcntl_sync_shim.rs"), "b32b17d5437aa5b96a2eb866c7977a35eeada6c575f78c2e731764f39a7731d9"),
+            ("rust-native/Cargo.toml", include_bytes!("../../../Cargo.toml"), "95d22a5e0bbdc73aaaf428693a0976344bc91c61624959184d8ff74c7adf4cb7"),
+            ("rust-native/Cargo.lock", include_bytes!("../../../Cargo.lock"), "3ea0eb855d24f0b7b143746b49fa4dd1f311116e46c6561c7b5984e2383094e5"),
+            ("rust/src/bin/ruycast.rs", include_bytes!("../../../../rust/src/bin/ruycast.rs"), "4f12cba96b820b6b9011a680a83d45f11a5bba7d294adccbb9fc19d73addd75f"),
+            ("rust/src/private_storage.rs", include_bytes!("../../../../rust/src/private_storage.rs"), "cefa77c11c4cd3543dc547f0696854d4e4601550fc701440803b74f4a8287092"),
+            ("rust/Cargo.toml", include_bytes!("../../../../rust/Cargo.toml"), "35f9cfa76ee0df1d4c8596264d5daf64c5683395330cc5db35be1a6e70138949"),
+            ("rust/Cargo.lock", include_bytes!("../../../../rust/Cargo.lock"), "9b563b47f7392024bdb8f0eabccc687835bcb5ce04c5f69ff350a4139ac1a7ca"),
+            ("rust-toolchain.toml", include_bytes!("../../../../rust-toolchain.toml"), "d0c46cd3a68028a2d8bad683c5016ddafb0218922f8b2bb09e7fbae0ee73cf82"),
+            ("config/default.json", include_bytes!("../../../../config/default.json"), "a13a90a2ccfd5c92cc39dba19e3792a55c04700c26118721636ad036eb7ebd7c"),
         ],
 
+        // #1945: revalidated all eight original Actions routes on d4754e6 plus the
+        // current Edit badge and native alias-preservation test.
         "--check-actions-menu" => &[
             ("rust-native/tests/native_keyboard_process.rs", include_bytes!("../../../tests/native_keyboard_process.rs"), "a4a171e74c80e06295d175dcb1d4858313a0a414fabf43926c6a9b72ebcaeef0"),
             ("rust-native/tests/support/native_keyboard.rs", include_bytes!("../../../tests/support/native_keyboard.rs"), "76ff8a46006068ede9b84376c3ee0f96293c5efbae60c8a82032dcc6fd89ada3"),
             ("rust-native/src/bin/private_results_fixture.rs", include_bytes!("../private_results_fixture.rs"), "7e6e2194d2de003c6d1dcc80544298bfe171d692553bbffa42ed0fec070db098"),
-            ("rust-native/tests/actions_process.rs", include_bytes!("../../../tests/actions_process.rs"), "efaba95818f4668834be05942525865bb261de779f08f702a25babbbe4d779dc"),
+            ("rust-native/tests/actions_process.rs", include_bytes!("../../../tests/actions_process.rs"), "c1af22025769b1ab01f1171b6c66138686e60c8aeb874226242e8cb85f02530c"),
             ("rust-native/tests/support/native_actions.rs", include_bytes!("../../../tests/support/native_actions.rs"), "b972915f1a9cfabe18298d65e45e3442bbccd48bff002333e1c38f20562bc2fb"),
             ("rust-native/tests/support/native_bridge.rs", include_bytes!("../../../tests/support/native_bridge.rs"), "3daa927ea7f7312fced525cfcbdba488a0a5a178cedeb0e12d403e00d44f0dc4"),
             ("rust-native/tests/support/runtime_host.rs", include_bytes!("../../../tests/support/runtime_host.rs"), "7ee547661e2140346ef50fdbcad5d4979382fe7085a73c546a722f7d93fde323"),
@@ -917,12 +991,12 @@ fn settings_sources(id: &str) -> &'static [(&'static str, &'static [u8], &'stati
             ("rust-native/tests/support/child_output.rs", include_bytes!("../../../tests/support/child_output.rs"), "417c818c0cf77cd5fb87dfa96ecf139860771791327090bcb157ca38e14d4e28"),
             // The final eight binding fields and real queued-recorder ACK are
             // carried by item-binding-original-process, never by Polish alone.
-            ("rust-native/src/runtime.rs", include_bytes!("../../runtime.rs"), "e122f9c8cc68f007bdd60d5db097e7fdfef44a411d867cd4a42b99ee1ad5efb2"),
-            ("rust-native/src/native.rs", include_bytes!("../../native.rs"), "a7783ba352e6456fea2fb0caf3bb2e15107558e8a0b0264624050cfb6b7e5089"),
-            ("rust-native/src/actions.rs", include_bytes!("../../actions.rs"), "584c7ced0c27437458f68f028177ae86089b899d5ecb39be95d3a0875c9c93a7"),
+            ("rust-native/src/runtime.rs", include_bytes!("../../runtime.rs"), "b10073dd82947ff97b7f0c8112ffa03eb02a890c765784604801806f5130a72b"),
+            ("rust-native/src/native.rs", include_bytes!("../../native.rs"), "be92befe7d5ea918c96afffc7033cf437e9b5eb589164d58fdd6013e92d71c96"),
+            ("rust-native/src/actions.rs", include_bytes!("../../actions.rs"), "ef75d8ef3de247b8e45e29fed46d9b94ea288c319e6ab5cb7b8cf337543e92be"),
             ("rust-native/src/processes.rs", include_bytes!("../../processes.rs"), "3dd132e3eaaf7c74c5e73c1cbeb11fc32bee276f88d9fe5764149b8fd3800de5"),
             ("rust-native/src/system_search/providers.rs", include_bytes!("../../system_search/providers.rs"), "446b1ecb5c9784957d5f8df22a3b3d1135e801f24f9ba6c60ca25aadbd216f0b"),
-            ("rust-native/examples/ui_completion.rs", include_bytes!("../../../examples/ui_completion.rs"), "032f978254959e4d8ef7a05314ac2937243a93dca17f848b120a7895804ac349"),
+            ("rust-native/examples/ui_completion.rs", include_bytes!("../../../examples/ui_completion.rs"), "922a8da56e038eae29599dbfbb6c99f24014c3776967bd2f859861f57d2df7c6"),
             ("rust-native/tests/creation_process.rs", include_bytes!("../../../tests/creation_process.rs"), "0163bdfdaae3a99825d9a680dca56d9af7cdad280af50b61e5bed89b62859b6f"),
             ("rust-native/tests/input_process.rs", include_bytes!("../../../tests/input_process.rs"), "ed5a3adb94c3e9c24feb333265969c18e197a62d3928508a0e5f33c414527d17"),
             ("rust-native/tests/library_checkbox_process.rs", include_bytes!("../../../tests/library_checkbox_process.rs"), "5f9c6a687290d3f516d4b08f7c733652e582ee9c10a3dd222c4abdb2e4e80557"),
@@ -932,9 +1006,21 @@ fn settings_sources(id: &str) -> &'static [(&'static str, &'static [u8], &'stati
             ("rust-native/tests/settings_preferences_process.rs", include_bytes!("../../../tests/settings_preferences_process.rs"), "94f965cbaa9ac8270d1775d4d1695806e1155e7328be9481602021536510de34"),
             ("rust-native/tests/utility_process.rs", include_bytes!("../../../tests/utility_process.rs"), "7ac4dfb6af7e66a9584ef1052973805a34bbc0eeb53c8043c5f8ce8eb02b6366"),
             ("rust-native/tests/native_choice_host_process.rs", include_bytes!("../../../tests/native_choice_host_process.rs"), "1eae948c8766cd6c7c006b24aedd3366bdc053209cecfd4ca257f9b8f287be87"),
+            ("rust-native/src/native_surface.rs", include_bytes!("../../native_surface.rs"), "b082600f153f668be65cb5fbf5953547c7d6d29b8bff478f5f87180fbd077750"),
+            ("rust-native/src/connected.rs", include_bytes!("../../connected.rs"), "35c330a818367ec1bfe4c8d2de22eb9c967c9b30b5fe5a73ff3e92aecffa84b2"),
+            ("rust-native/src/session.rs", include_bytes!("../../session.rs"), "42c95e55850a8e140324f867a2cdea37b32b9d9fc2054327ef53badc8947463f"),
+            ("rust-native/src/presentation.rs", include_bytes!("../../presentation.rs"), "13cc2a198286d16a81e16ec676640a1ca2ade77c0776b144f5a53bee2f7890df"),
+            ("rust-native/src/keyboard_service.rs", include_bytes!("../../keyboard_service.rs"), "bbfb6f586e3bfc3ca1647058b44f2d5bef7f2144199f4fd212cb4d5b65ad79c6"),
+            ("rust-native/src/native_keyboard.rs", include_bytes!("../../native_keyboard.rs"), "bd02dd40ff7bb4fd700a2fac1cb8874556cd1e90a3547594858a4f8bf5ded00a"),
+            ("config/default.json", include_bytes!("../../../../config/default.json"), "a13a90a2ccfd5c92cc39dba19e3792a55c04700c26118721636ad036eb7ebd7c"),
         ],
 
         "--check-interactions" => &[
+            ("rust-native/tests/native_process.rs", include_bytes!("../../../tests/native_process.rs"), "f86e9575dbaee80d9c8e00471abfeece4c5b416c0852cfa6e426cd84352254c7"),
+            ("rust-native/tests/remaining_macos_process.rs", include_bytes!("../../../tests/remaining_macos_process.rs"), "1039a6072a74f984cac6fcdd19110eb475cb6fa163b0c0d9f0c0169bdfd1bd20"),
+            ("rust-native/tests/clipboard_history_host_process.rs", include_bytes!("../../../tests/clipboard_history_host_process.rs"), "0d58b800263b4891d79c9ddf12b41be9b2328d296311ab57d4e681bd875a9b26"),
+            ("rust-native/src/native_clipboard_preferences.rs", include_bytes!("../../native_clipboard_preferences.rs"), "543b821350085b99f29e919a696605e87d6f34645953d6e786b5ccaf24408ee0"),
+            ("rust-native/src/native_settings.rs", include_bytes!("../../native_settings.rs"), "5d662f5ad70e3be4407acf74babbf97345ac0b05079fcdd88069181d63a23041"),
             ("rust-native/tests/native_open_basic_process.rs", include_bytes!("../../../tests/native_open_basic_process.rs"), "629c4befb66bc921ed3b645ee44cc25052374a9a131c53e53ddeab20a72c4c32"),
             ("rust-native/tests/fixtures/workspace_fixture.rs", include_bytes!("../../../tests/fixtures/workspace_fixture.rs"), "893eaba2a1a537958085554a78d7cd69131003c0c705d0a6c5952b16a9f5cb06"),
             ("rust-native/tests/fixtures/workspace_sdk.rs", include_bytes!("../../../tests/fixtures/workspace_sdk.rs"), "750f2ab8558a4ee887d64ad21c4022527019af91ca5390ccf89f23a6c125ef05"),
@@ -942,7 +1028,7 @@ fn settings_sources(id: &str) -> &'static [(&'static str, &'static [u8], &'stati
             // Original local-data conjunctions and retained native-choice/open
             // components are qualified separately from full matrix execution.
             ("rust-native/src/runtime.rs", include_bytes!("../../runtime.rs"), "e122f9c8cc68f007bdd60d5db097e7fdfef44a411d867cd4a42b99ee1ad5efb2"),
-            ("rust-native/src/native.rs", include_bytes!("../../native.rs"), "a7783ba352e6456fea2fb0caf3bb2e15107558e8a0b0264624050cfb6b7e5089"),
+            ("rust-native/src/native.rs", include_bytes!("../../native.rs"), "be92befe7d5ea918c96afffc7033cf437e9b5eb589164d58fdd6013e92d71c96"),
             ("rust-native/src/actions.rs", include_bytes!("../../actions.rs"), "584c7ced0c27437458f68f028177ae86089b899d5ecb39be95d3a0875c9c93a7"),
             ("rust-native/src/processes.rs", include_bytes!("../../processes.rs"), "3dd132e3eaaf7c74c5e73c1cbeb11fc32bee276f88d9fe5764149b8fd3800de5"),
             ("rust-native/src/system_search/providers.rs", include_bytes!("../../system_search/providers.rs"), "446b1ecb5c9784957d5f8df22a3b3d1135e801f24f9ba6c60ca25aadbd216f0b"),
@@ -985,44 +1071,58 @@ fn settings_sources(id: &str) -> &'static [(&'static str, &'static [u8], &'stati
         ],
         "--check-rich-resources" => &[
             ("rust-native/tests/support/child_output.rs", include_bytes!("../../../tests/support/child_output.rs"), "417c818c0cf77cd5fb87dfa96ecf139860771791327090bcb157ca38e14d4e28"),
-            ("rust-native/src/runtime.rs", include_bytes!("../../runtime.rs"), "e122f9c8cc68f007bdd60d5db097e7fdfef44a411d867cd4a42b99ee1ad5efb2"),
-            ("rust-native/src/runtime_system.rs", include_bytes!("../../runtime_system.rs"), "4e296e302592ba61095c77d5413cca15065b7542b3d062e9a3051930f9c27a08"),
-            ("rust-native/src/connected.rs", include_bytes!("../../connected.rs"), "17769646332f47f378d01874f7186dcbafc0f9b9acad7ec875992165463036cd"),
-            ("rust-native/src/native.rs", include_bytes!("../../native.rs"), "a7783ba352e6456fea2fb0caf3bb2e15107558e8a0b0264624050cfb6b7e5089"),
+            ("rust-native/src/runtime.rs", include_bytes!("../../runtime.rs"), "b10073dd82947ff97b7f0c8112ffa03eb02a890c765784604801806f5130a72b"),
+            ("rust-native/src/runtime_system.rs", include_bytes!("../../runtime_system.rs"), "078c68ecb20f029becff638f751212142eb9e248a1563d323e5aa2af2dbce1c4"),
+            ("rust-native/src/connected.rs", include_bytes!("../../connected.rs"), "35c330a818367ec1bfe4c8d2de22eb9c967c9b30b5fe5a73ff3e92aecffa84b2"),
+            ("rust-native/src/native.rs", include_bytes!("../../native.rs"), "be92befe7d5ea918c96afffc7033cf437e9b5eb589164d58fdd6013e92d71c96"),
             ("rust-native/src/native_model.rs", include_bytes!("../../native_model.rs"), "edf6196b295eadc26e546b99fb741a378d0f775c3cbcdf1b7636546ed2581d31"),
             ("rust-native/src/native_surface.rs", include_bytes!("../../native_surface.rs"), "b082600f153f668be65cb5fbf5953547c7d6d29b8bff478f5f87180fbd077750"),
-            ("rust-native/src/native_rows.rs", include_bytes!("../../native_rows.rs"), "f6c5ae61b701dcd876c09220c6900a86be261d957d6708ce968e70ce3d73d309"),
+            ("rust-native/src/native_rows.rs", include_bytes!("../../native_rows.rs"), "bb4002d7fb567b0f68f5cfdcb4e2ed7f5e096ba74b38e5a23f809138e5f75113"),
             ("rust-native/src/native_services.rs", include_bytes!("../../native_services.rs"), "13e89ec76488a84fb9c9970aff9285e62639742fca6e3b0bc4723b382b8504f7"),
-            ("rust-native/src/native_monitor.rs", include_bytes!("../../native_monitor.rs"), "54716cd3c8d6d03f0c5da68ec83d723621854d9647d5dbc62e38d0eb2ffd89c2"),
-            ("rust-native/src/native_clipboard.rs", include_bytes!("../../native_clipboard.rs"), "6a3db88c4184426dae72431087af17177caa1f7bb3f2cff1bc2c4d7ed621c62f"),
+            ("rust-native/src/native_monitor.rs", include_bytes!("../../native_monitor.rs"), "5f75244250743b408c5e9bd2902cb6a2c3b5398f85aa7efca78e6539ba3835a1"),
+            ("rust-native/src/native_clipboard.rs", include_bytes!("../../native_clipboard.rs"), "715178d1ecde14fc0f8f9b49115236322a6a5b355d4df76897f77c1ead3077d3"),
             ("rust-native/src/processes.rs", include_bytes!("../../processes.rs"), "3dd132e3eaaf7c74c5e73c1cbeb11fc32bee276f88d9fe5764149b8fd3800de5"),
-            ("rust-native/src/monitor.rs", include_bytes!("../../monitor.rs"), "a0332045b3c8cb7f2ca8c2acf0a4c76c52acd5efff0b0a2b1d50f7822d25cf91"),
-            ("rust-native/src/resource_sampler.rs", include_bytes!("../../resource_sampler.rs"), "14e577615f4d9807aed14da0f103e9338193cb50d1ccec6c75b6f667af755a98"),
+            ("rust-native/src/monitor.rs", include_bytes!("../../monitor.rs"), "9949d2e1e10077931d07f1312e635a77e4882a9ee9845c16073ecc51506c45f4"),
+            ("rust-native/src/resource_sampler.rs", include_bytes!("../../resource_sampler.rs"), "2cc25e93bdce216ac36cd57ec765f5082b88367e74112ddd998b5a00faefc00c"),
             ("rust-native/src/system_search/mod.rs", include_bytes!("../../system_search/mod.rs"), "358221b1edab478fa8eda8dbf3d6cc74050f948f483cbbf251ab824a920c41e1"),
             ("rust-native/src/system_search/providers.rs", include_bytes!("../../system_search/providers.rs"), "446b1ecb5c9784957d5f8df22a3b3d1135e801f24f9ba6c60ca25aadbd216f0b"),
             ("rust-native/src/system_search/service.rs", include_bytes!("../../system_search/service.rs"), "da7a087cdd593525e6d4314655ea245bd9cc6954b89efcf87e43b8b3cb17595a"),
             ("rust-native/src/system_search/fixture.rs", include_bytes!("../../system_search/fixture.rs"), "4a450aa2eb6a0eec8e681a67f241c0147726229de742adbd741aa9bdce980367"),
             ("rust-native/src/system_search/native.rs", include_bytes!("../../system_search/native.rs"), "57120a83ce2817e210a7cfff555985d9cff398cea55d44d34e0a9a619846f6fb"),
-            ("rust-native/src/clipboard_history.rs", include_bytes!("../../clipboard_history.rs"), "59bc0cc716ba16dea07bbd20d1f8951ed3b4580c7cc7ea9a56116156b9c17556"),
+            ("rust-native/src/clipboard_history.rs", include_bytes!("../../clipboard_history.rs"), "d74cfb170ccecb1f1bcd023377f3aeb4ce7df03d8114036a101eb014b1634a6f"),
             ("rust-native/src/clipboard_preview.rs", include_bytes!("../../clipboard_preview.rs"), "1406185c311781ff5be404caaa0d92ac76746a68f44fb54e3eedff5419241738"),
             ("rust-native/src/clipboard_image.rs", include_bytes!("../../clipboard_image.rs"), "37bc43506344b20c0334bc4737e29e5769d10384a908abd891134293ca1625db"),
             ("rust-native/src/clipboard_ownership.rs", include_bytes!("../../clipboard_ownership.rs"), "b38329314cae144ece5ca7063135db60c9deea8e3df6d3728e0b631c1f0e68b4"),
-            ("rust-native/src/activity.rs", include_bytes!("../../activity.rs"), "15c93afc3731db2ca870db6d824dcc90bc6f0f367fe9d3ca12497b90f26df97a"),
-            ("rust-native/src/actions.rs", include_bytes!("../../actions.rs"), "584c7ced0c27437458f68f028177ae86089b899d5ecb39be95d3a0875c9c93a7"),
+            ("rust-native/src/activity.rs", include_bytes!("../../activity.rs"), "508c58ad825acf502ebef3be98d7218bea873154bd4bf02ddd19e38e912110d6"),
+            ("rust-native/src/actions.rs", include_bytes!("../../actions.rs"), "ef75d8ef3de247b8e45e29fed46d9b94ea288c319e6ab5cb7b8cf337543e92be"),
             ("rust/src/private_storage.rs", include_bytes!("../../../../rust/src/private_storage.rs"), "cefa77c11c4cd3543dc547f0696854d4e4601550fc701440803b74f4a8287092"),
-            ("rust-native/tests/remaining_macos_process.rs", include_bytes!("../../../tests/remaining_macos_process.rs"), "a9a557cd215f5accd26f146fe433d97d9355f7b240e4772664bb52ee26a82f58"),
-            ("rust-native/tests/clipboard_history_host_process.rs", include_bytes!("../../../tests/clipboard_history_host_process.rs"), "8cf10e2943cf3f48c6a2a7edebbf1721ad305a34116e9fe357ae66b93eb7a0f8"),
+            ("rust-native/tests/remaining_macos_process.rs", include_bytes!("../../../tests/remaining_macos_process.rs"), "1039a6072a74f984cac6fcdd19110eb475cb6fa163b0c0d9f0c0169bdfd1bd20"),
+            ("rust-native/tests/clipboard_history_host_process.rs", include_bytes!("../../../tests/clipboard_history_host_process.rs"), "0d58b800263b4891d79c9ddf12b41be9b2328d296311ab57d4e681bd875a9b26"),
             ("rust-native/tests/clipboard_rich_paste.rs", include_bytes!("../../../tests/clipboard_rich_paste.rs"), "263551b7339fbf2e7e714fc277af9840262f796fe9c9851ca972cd9f8cc014d8"),
             ("rust-native/tests/fixtures/workspace_sdk.rs", include_bytes!("../../../tests/fixtures/workspace_sdk.rs"), "750f2ab8558a4ee887d64ad21c4022527019af91ca5390ccf89f23a6c125ef05"),
             ("rust-native/tests/fixtures/snippet_effects_sdk.rs", include_bytes!("../../../tests/fixtures/snippet_effects_sdk.rs"), "4070c904b8d6cd406487561c108d03ea7870da176b64e66b14de718bfcadb4af"),
             ("rust-native/tests/fixtures/clipboard_history_sdk.rs", include_bytes!("../../../tests/fixtures/clipboard_history_sdk.rs"), "712c823e91e7670f738c52aff5781dbeac77314983434e19ec4c0b2e7984aae3"),
             ("rust-native/tests/fixtures/clipboard_history_fixture.rs", include_bytes!("../../../tests/fixtures/clipboard_history_fixture.rs"), "94473b2d9d0000dfd436c4acdcec048e6ae771d4f4a745d8686359709549ce92"),
-            ("rust-native/Cargo.toml", include_bytes!("../../../Cargo.toml"), "46c6731dc2e6663f33aa6ff9d8b806bb12b486688aab60416ab855711850520c"),
+            ("rust-native/Cargo.toml", include_bytes!("../../../Cargo.toml"), "95d22a5e0bbdc73aaaf428693a0976344bc91c61624959184d8ff74c7adf4cb7"),
             ("rust-native/Cargo.lock", include_bytes!("../../../Cargo.lock"), "3ea0eb855d24f0b7b143746b49fa4dd1f311116e46c6561c7b5984e2383094e5"),
             ("rust/Cargo.toml", include_bytes!("../../../../rust/Cargo.toml"), "35f9cfa76ee0df1d4c8596264d5daf64c5683395330cc5db35be1a6e70138949"),
             ("rust-toolchain.toml", include_bytes!("../../../../rust-toolchain.toml"), "d0c46cd3a68028a2d8bad683c5016ddafb0218922f8b2bb09e7fbae0ee73cf82"),
             ("rust-native/tests/support/status_rpc.rs", include_bytes!("../../../tests/support/status_rpc.rs"), "5e90f9727e654f4d7428506950cc212691bd0b888d302b73b42017c722e52311"),
             ("rust-native/tests/fixtures/workspace_fixture.rs", include_bytes!("../../../tests/fixtures/workspace_fixture.rs"), "893eaba2a1a537958085554a78d7cd69131003c0c705d0a6c5952b16a9f5cb06"),
+            ("rust-native/tests/support/native_bridge.rs", include_bytes!("../../../tests/support/native_bridge.rs"), "3daa927ea7f7312fced525cfcbdba488a0a5a178cedeb0e12d403e00d44f0dc4"),
+            ("rust-native/tests/support/runtime_host.rs", include_bytes!("../../../tests/support/runtime_host.rs"), "7ee547661e2140346ef50fdbcad5d4979382fe7085a73c546a722f7d93fde323"),
+            ("rust-native/src/benchmark_host/rpc.rs", include_bytes!("../../benchmark_host/rpc.rs"), "1faf3f1955d922d30dc409fddb6ab499931c3ae3918b651f32cec21c97d206f9"),
+            ("rust-native/src/main.rs", include_bytes!("../../main.rs"), "02a941d732a306edd70e0c5fee5c9002ee2890ecb524ce07cf72d01cb8a6c010"),
+            ("rust-native/src/control.rs", include_bytes!("../../control.rs"), "8bada8394b665164f0245bd242acf5e5a977605cec5198e09ed8ce760f2f7692"),
+            ("rust-native/src/native_paste.rs", include_bytes!("../../native_paste.rs"), "aa76bdf2224e9ed4a249b91d9a41712ae067b4f6a47a265bb9bcb6365da3d626"),
+            ("rust-native/src/native_text.rs", include_bytes!("../../native_text.rs"), "d97046e7f650773173e74fc2d5db4319e146df25e324cf5857f250523dc68bd3"),
+            ("rust-native/src/snippet_clipboard.rs", include_bytes!("../../snippet_clipboard.rs"), "679f57b5149bfa885e6710396a9d1d749b6981459b4e9cbd8bcef41f96b37911"),
+            ("rust-native/src/session.rs", include_bytes!("../../session.rs"), "42c95e55850a8e140324f867a2cdea37b32b9d9fc2054327ef53badc8947463f"),
+            ("rust-native/src/presentation.rs", include_bytes!("../../presentation.rs"), "13cc2a198286d16a81e16ec676640a1ca2ade77c0776b144f5a53bee2f7890df"),
+            ("rust/src/lib.rs", include_bytes!("../../../../rust/src/lib.rs"), "49b5fd77ea0b7da38b8bc162880f45170751042dff0d3cb911dbd650c20be988"),
+            ("rust/src/bin/ruycast.rs", include_bytes!("../../../../rust/src/bin/ruycast.rs"), "4f12cba96b820b6b9011a680a83d45f11a5bba7d294adccbb9fc19d73addd75f"),
+            ("rust/Cargo.lock", include_bytes!("../../../../rust/Cargo.lock"), "9b563b47f7392024bdb8f0eabccc687835bcb5ce04c5f69ff350a4139ac1a7ca"),
+            ("config/default.json", include_bytes!("../../../../config/default.json"), "a13a90a2ccfd5c92cc39dba19e3792a55c04700c26118721636ad036eb7ebd7c"),
         ],
         "--check-menu-actions" => &[
             ("rust-native/tests/support/native_actions.rs", include_bytes!("../../../tests/support/native_actions.rs"), "b972915f1a9cfabe18298d65e45e3442bbccd48bff002333e1c38f20562bc2fb"),
@@ -1031,14 +1131,14 @@ fn settings_sources(id: &str) -> &'static [(&'static str, &'static [u8], &'stati
             ("rust-native/tests/support/runtime_host.rs", include_bytes!("../../../tests/support/runtime_host.rs"), "7ee547661e2140346ef50fdbcad5d4979382fe7085a73c546a722f7d93fde323"),
             ("rust-native/tests/support/status_rpc.rs", include_bytes!("../../../tests/support/status_rpc.rs"), "5e90f9727e654f4d7428506950cc212691bd0b888d302b73b42017c722e52311"),
             ("rust-native/tests/support/child_output.rs", include_bytes!("../../../tests/support/child_output.rs"), "417c818c0cf77cd5fb87dfa96ecf139860771791327090bcb157ca38e14d4e28"),
-            ("rust-native/src/runtime.rs", include_bytes!("../../runtime.rs"), "e122f9c8cc68f007bdd60d5db097e7fdfef44a411d867cd4a42b99ee1ad5efb2"),
-            ("rust-native/src/runtime_system.rs", include_bytes!("../../runtime_system.rs"), "4e296e302592ba61095c77d5413cca15065b7542b3d062e9a3051930f9c27a08"),
-            ("rust-native/src/connected.rs", include_bytes!("../../connected.rs"), "17769646332f47f378d01874f7186dcbafc0f9b9acad7ec875992165463036cd"),
-            ("rust-native/src/native.rs", include_bytes!("../../native.rs"), "a7783ba352e6456fea2fb0caf3bb2e15107558e8a0b0264624050cfb6b7e5089"),
+            ("rust-native/src/runtime.rs", include_bytes!("../../runtime.rs"), "b10073dd82947ff97b7f0c8112ffa03eb02a890c765784604801806f5130a72b"),
+            ("rust-native/src/runtime_system.rs", include_bytes!("../../runtime_system.rs"), "078c68ecb20f029becff638f751212142eb9e248a1563d323e5aa2af2dbce1c4"),
+            ("rust-native/src/connected.rs", include_bytes!("../../connected.rs"), "35c330a818367ec1bfe4c8d2de22eb9c967c9b30b5fe5a73ff3e92aecffa84b2"),
+            ("rust-native/src/native.rs", include_bytes!("../../native.rs"), "be92befe7d5ea918c96afffc7033cf437e9b5eb589164d58fdd6013e92d71c96"),
             ("rust-native/src/native_model.rs", include_bytes!("../../native_model.rs"), "edf6196b295eadc26e546b99fb741a378d0f775c3cbcdf1b7636546ed2581d31"),
             ("rust-native/src/native_surface.rs", include_bytes!("../../native_surface.rs"), "b082600f153f668be65cb5fbf5953547c7d6d29b8bff478f5f87180fbd077750"),
             ("rust-native/src/native_editor.rs", include_bytes!("../../native_editor.rs"), "42e192f5f311792de41ec9a6e1d0cdc5db3c09efe96a902fba509826d5eb3b14"),
-            ("rust-native/src/native_rows.rs", include_bytes!("../../native_rows.rs"), "f6c5ae61b701dcd876c09220c6900a86be261d957d6708ce968e70ce3d73d309"),
+            ("rust-native/src/native_rows.rs", include_bytes!("../../native_rows.rs"), "bb4002d7fb567b0f68f5cfdcb4e2ed7f5e096ba74b38e5a23f809138e5f75113"),
             ("rust-native/src/native_services.rs", include_bytes!("../../native_services.rs"), "13e89ec76488a84fb9c9970aff9285e62639742fca6e3b0bc4723b382b8504f7"),
             ("rust-native/src/system_search/mod.rs", include_bytes!("../../system_search/mod.rs"), "358221b1edab478fa8eda8dbf3d6cc74050f948f483cbbf251ab824a920c41e1"),
             ("rust-native/src/system_search/fixture.rs", include_bytes!("../../system_search/fixture.rs"), "4a450aa2eb6a0eec8e681a67f241c0147726229de742adbd741aa9bdce980367"),
@@ -1055,14 +1155,19 @@ fn settings_sources(id: &str) -> &'static [(&'static str, &'static [u8], &'stati
             ("rust-native/tests/fixtures/system_apps.rs", include_bytes!("../../../tests/fixtures/system_apps.rs"), "6b32b83ad723be97e1d237dcc29bbfcc49a6d7bc533d3847dbafcbe70a48965e"),
             ("rust-native/tests/fixtures/system_events.rs", include_bytes!("../../../tests/fixtures/system_events.rs"), "82c84bb1550a848ac851073d84ae93fe98a75b2ca50765125b9ba151b672870b"),
             ("rust-native/tests/fixtures/system_fixture.rs", include_bytes!("../../../tests/fixtures/system_fixture.rs"), "01482b9077efd5d418c533f9879d6fc31c7b7359259f3d2d5f45fff310e44e98"),
-            ("rust-native/Cargo.toml", include_bytes!("../../../Cargo.toml"), "46c6731dc2e6663f33aa6ff9d8b806bb12b486688aab60416ab855711850520c"),
+            ("rust-native/Cargo.toml", include_bytes!("../../../Cargo.toml"), "95d22a5e0bbdc73aaaf428693a0976344bc91c61624959184d8ff74c7adf4cb7"),
             ("rust-native/Cargo.lock", include_bytes!("../../../Cargo.lock"), "3ea0eb855d24f0b7b143746b49fa4dd1f311116e46c6561c7b5984e2383094e5"),
             ("rust/Cargo.toml", include_bytes!("../../../../rust/Cargo.toml"), "35f9cfa76ee0df1d4c8596264d5daf64c5683395330cc5db35be1a6e70138949"),
             ("rust-toolchain.toml", include_bytes!("../../../../rust-toolchain.toml"), "d0c46cd3a68028a2d8bad683c5016ddafb0218922f8b2bb09e7fbae0ee73cf82"),
-            ("rust-native/src/actions.rs", include_bytes!("../../actions.rs"), "584c7ced0c27437458f68f028177ae86089b899d5ecb39be95d3a0875c9c93a7"),
-            ("rust-native/src/activity.rs", include_bytes!("../../activity.rs"), "15c93afc3731db2ca870db6d824dcc90bc6f0f367fe9d3ca12497b90f26df97a"),
+            ("rust-native/src/actions.rs", include_bytes!("../../actions.rs"), "ef75d8ef3de247b8e45e29fed46d9b94ea288c319e6ab5cb7b8cf337543e92be"),
+            ("rust-native/src/activity.rs", include_bytes!("../../activity.rs"), "508c58ad825acf502ebef3be98d7218bea873154bd4bf02ddd19e38e912110d6"),
             ("rust-native/src/analytics.rs", include_bytes!("../../analytics.rs"), "da2b82369139cbdf6bb843136f24094daa0bbf083daacc51d99ec502b7e67736"),
             ("config/default.json", include_bytes!("../../../../config/default.json"), "a13a90a2ccfd5c92cc39dba19e3792a55c04700c26118721636ad036eb7ebd7c"),
+            ("rust-native/tests/support/owned_keyboard.rs", include_bytes!("../../../tests/support/owned_keyboard.rs"), "9f7b84a4b6d51ea856919538703291c071658d581258b712063a243cc7f1e466"),
+            ("rust-native/tests/fixtures/keyboard_host_loader.json", include_bytes!("../../../tests/fixtures/keyboard_host_loader.json"), "e386ad6acd031f7122d15f0f3e05a7b94e2ce2d9047c96293d406ad96716ae25"),
+            ("rust/src/bin/ruycast.rs", include_bytes!("../../../../rust/src/bin/ruycast.rs"), "4f12cba96b820b6b9011a680a83d45f11a5bba7d294adccbb9fc19d73addd75f"),
+            ("rust-native/src/ranking.rs", include_bytes!("../../ranking.rs"), "797f6fe0b4f904f24c2e29336cbc2ce1e2b490b7cba7e69ea9575dcd2baee606"),
+            ("rust-native/src/presentation.rs", include_bytes!("../../presentation.rs"), "13cc2a198286d16a81e16ec676640a1ca2ade77c0776b144f5a53bee2f7890df"),
         ],
         "--check-window-search" => &[
             ("rust-native/tests/support/native_actions.rs", include_bytes!("../../../tests/support/native_actions.rs"), "b972915f1a9cfabe18298d65e45e3442bbccd48bff002333e1c38f20562bc2fb"),
@@ -1071,14 +1176,14 @@ fn settings_sources(id: &str) -> &'static [(&'static str, &'static [u8], &'stati
             ("rust-native/tests/support/runtime_host.rs", include_bytes!("../../../tests/support/runtime_host.rs"), "7ee547661e2140346ef50fdbcad5d4979382fe7085a73c546a722f7d93fde323"),
             ("rust-native/tests/support/status_rpc.rs", include_bytes!("../../../tests/support/status_rpc.rs"), "5e90f9727e654f4d7428506950cc212691bd0b888d302b73b42017c722e52311"),
             ("rust-native/tests/support/child_output.rs", include_bytes!("../../../tests/support/child_output.rs"), "417c818c0cf77cd5fb87dfa96ecf139860771791327090bcb157ca38e14d4e28"),
-            ("rust-native/src/runtime.rs", include_bytes!("../../runtime.rs"), "e122f9c8cc68f007bdd60d5db097e7fdfef44a411d867cd4a42b99ee1ad5efb2"),
-            ("rust-native/src/runtime_system.rs", include_bytes!("../../runtime_system.rs"), "4e296e302592ba61095c77d5413cca15065b7542b3d062e9a3051930f9c27a08"),
-            ("rust-native/src/connected.rs", include_bytes!("../../connected.rs"), "17769646332f47f378d01874f7186dcbafc0f9b9acad7ec875992165463036cd"),
-            ("rust-native/src/native.rs", include_bytes!("../../native.rs"), "a7783ba352e6456fea2fb0caf3bb2e15107558e8a0b0264624050cfb6b7e5089"),
+            ("rust-native/src/runtime.rs", include_bytes!("../../runtime.rs"), "b10073dd82947ff97b7f0c8112ffa03eb02a890c765784604801806f5130a72b"),
+            ("rust-native/src/runtime_system.rs", include_bytes!("../../runtime_system.rs"), "078c68ecb20f029becff638f751212142eb9e248a1563d323e5aa2af2dbce1c4"),
+            ("rust-native/src/connected.rs", include_bytes!("../../connected.rs"), "35c330a818367ec1bfe4c8d2de22eb9c967c9b30b5fe5a73ff3e92aecffa84b2"),
+            ("rust-native/src/native.rs", include_bytes!("../../native.rs"), "be92befe7d5ea918c96afffc7033cf437e9b5eb589164d58fdd6013e92d71c96"),
             ("rust-native/src/native_model.rs", include_bytes!("../../native_model.rs"), "edf6196b295eadc26e546b99fb741a378d0f775c3cbcdf1b7636546ed2581d31"),
             ("rust-native/src/native_surface.rs", include_bytes!("../../native_surface.rs"), "b082600f153f668be65cb5fbf5953547c7d6d29b8bff478f5f87180fbd077750"),
             ("rust-native/src/native_editor.rs", include_bytes!("../../native_editor.rs"), "42e192f5f311792de41ec9a6e1d0cdc5db3c09efe96a902fba509826d5eb3b14"),
-            ("rust-native/src/native_rows.rs", include_bytes!("../../native_rows.rs"), "f6c5ae61b701dcd876c09220c6900a86be261d957d6708ce968e70ce3d73d309"),
+            ("rust-native/src/native_rows.rs", include_bytes!("../../native_rows.rs"), "bb4002d7fb567b0f68f5cfdcb4e2ed7f5e096ba74b38e5a23f809138e5f75113"),
             ("rust-native/src/native_services.rs", include_bytes!("../../native_services.rs"), "13e89ec76488a84fb9c9970aff9285e62639742fca6e3b0bc4723b382b8504f7"),
             ("rust-native/src/system_search/mod.rs", include_bytes!("../../system_search/mod.rs"), "358221b1edab478fa8eda8dbf3d6cc74050f948f483cbbf251ab824a920c41e1"),
             ("rust-native/src/system_search/fixture.rs", include_bytes!("../../system_search/fixture.rs"), "4a450aa2eb6a0eec8e681a67f241c0147726229de742adbd741aa9bdce980367"),
@@ -1095,10 +1200,17 @@ fn settings_sources(id: &str) -> &'static [(&'static str, &'static [u8], &'stati
             ("rust-native/tests/fixtures/system_apps.rs", include_bytes!("../../../tests/fixtures/system_apps.rs"), "6b32b83ad723be97e1d237dcc29bbfcc49a6d7bc533d3847dbafcbe70a48965e"),
             ("rust-native/tests/fixtures/system_events.rs", include_bytes!("../../../tests/fixtures/system_events.rs"), "82c84bb1550a848ac851073d84ae93fe98a75b2ca50765125b9ba151b672870b"),
             ("rust-native/tests/fixtures/system_fixture.rs", include_bytes!("../../../tests/fixtures/system_fixture.rs"), "01482b9077efd5d418c533f9879d6fc31c7b7359259f3d2d5f45fff310e44e98"),
-            ("rust-native/Cargo.toml", include_bytes!("../../../Cargo.toml"), "46c6731dc2e6663f33aa6ff9d8b806bb12b486688aab60416ab855711850520c"),
+            ("rust-native/Cargo.toml", include_bytes!("../../../Cargo.toml"), "95d22a5e0bbdc73aaaf428693a0976344bc91c61624959184d8ff74c7adf4cb7"),
             ("rust-native/Cargo.lock", include_bytes!("../../../Cargo.lock"), "3ea0eb855d24f0b7b143746b49fa4dd1f311116e46c6561c7b5984e2383094e5"),
             ("rust/Cargo.toml", include_bytes!("../../../../rust/Cargo.toml"), "35f9cfa76ee0df1d4c8596264d5daf64c5683395330cc5db35be1a6e70138949"),
             ("rust-toolchain.toml", include_bytes!("../../../../rust-toolchain.toml"), "d0c46cd3a68028a2d8bad683c5016ddafb0218922f8b2bb09e7fbae0ee73cf82"),
+            ("rust-native/tests/support/owned_keyboard.rs", include_bytes!("../../../tests/support/owned_keyboard.rs"), "9f7b84a4b6d51ea856919538703291c071658d581258b712063a243cc7f1e466"),
+            ("rust-native/tests/fixtures/keyboard_host_loader.json", include_bytes!("../../../tests/fixtures/keyboard_host_loader.json"), "e386ad6acd031f7122d15f0f3e05a7b94e2ce2d9047c96293d406ad96716ae25"),
+            ("rust/src/bin/ruycast.rs", include_bytes!("../../../../rust/src/bin/ruycast.rs"), "4f12cba96b820b6b9011a680a83d45f11a5bba7d294adccbb9fc19d73addd75f"),
+            ("rust-native/src/ranking.rs", include_bytes!("../../ranking.rs"), "797f6fe0b4f904f24c2e29336cbc2ce1e2b490b7cba7e69ea9575dcd2baee606"),
+            ("rust-native/src/presentation.rs", include_bytes!("../../presentation.rs"), "13cc2a198286d16a81e16ec676640a1ca2ade77c0776b144f5a53bee2f7890df"),
+            ("config/default.json", include_bytes!("../../../../config/default.json"), "a13a90a2ccfd5c92cc39dba19e3792a55c04700c26118721636ad036eb7ebd7c"),
+            ("rust-native/src/analytics.rs", include_bytes!("../../analytics.rs"), "da2b82369139cbdf6bb843136f24094daa0bbf083daacc51d99ec502b7e67736"),
         ],
         "--check-apple-shortcuts" => &[
             ("rust-native/tests/support/native_actions.rs", include_bytes!("../../../tests/support/native_actions.rs"), "b972915f1a9cfabe18298d65e45e3442bbccd48bff002333e1c38f20562bc2fb"),
@@ -1107,14 +1219,14 @@ fn settings_sources(id: &str) -> &'static [(&'static str, &'static [u8], &'stati
             ("rust-native/tests/support/runtime_host.rs", include_bytes!("../../../tests/support/runtime_host.rs"), "7ee547661e2140346ef50fdbcad5d4979382fe7085a73c546a722f7d93fde323"),
             ("rust-native/tests/support/status_rpc.rs", include_bytes!("../../../tests/support/status_rpc.rs"), "5e90f9727e654f4d7428506950cc212691bd0b888d302b73b42017c722e52311"),
             ("rust-native/tests/support/child_output.rs", include_bytes!("../../../tests/support/child_output.rs"), "417c818c0cf77cd5fb87dfa96ecf139860771791327090bcb157ca38e14d4e28"),
-            ("rust-native/src/runtime.rs", include_bytes!("../../runtime.rs"), "e122f9c8cc68f007bdd60d5db097e7fdfef44a411d867cd4a42b99ee1ad5efb2"),
-            ("rust-native/src/runtime_system.rs", include_bytes!("../../runtime_system.rs"), "4e296e302592ba61095c77d5413cca15065b7542b3d062e9a3051930f9c27a08"),
-            ("rust-native/src/connected.rs", include_bytes!("../../connected.rs"), "17769646332f47f378d01874f7186dcbafc0f9b9acad7ec875992165463036cd"),
-            ("rust-native/src/native.rs", include_bytes!("../../native.rs"), "a7783ba352e6456fea2fb0caf3bb2e15107558e8a0b0264624050cfb6b7e5089"),
+            ("rust-native/src/runtime.rs", include_bytes!("../../runtime.rs"), "b10073dd82947ff97b7f0c8112ffa03eb02a890c765784604801806f5130a72b"),
+            ("rust-native/src/runtime_system.rs", include_bytes!("../../runtime_system.rs"), "078c68ecb20f029becff638f751212142eb9e248a1563d323e5aa2af2dbce1c4"),
+            ("rust-native/src/connected.rs", include_bytes!("../../connected.rs"), "35c330a818367ec1bfe4c8d2de22eb9c967c9b30b5fe5a73ff3e92aecffa84b2"),
+            ("rust-native/src/native.rs", include_bytes!("../../native.rs"), "be92befe7d5ea918c96afffc7033cf437e9b5eb589164d58fdd6013e92d71c96"),
             ("rust-native/src/native_model.rs", include_bytes!("../../native_model.rs"), "edf6196b295eadc26e546b99fb741a378d0f775c3cbcdf1b7636546ed2581d31"),
             ("rust-native/src/native_surface.rs", include_bytes!("../../native_surface.rs"), "b082600f153f668be65cb5fbf5953547c7d6d29b8bff478f5f87180fbd077750"),
             ("rust-native/src/native_editor.rs", include_bytes!("../../native_editor.rs"), "42e192f5f311792de41ec9a6e1d0cdc5db3c09efe96a902fba509826d5eb3b14"),
-            ("rust-native/src/native_rows.rs", include_bytes!("../../native_rows.rs"), "f6c5ae61b701dcd876c09220c6900a86be261d957d6708ce968e70ce3d73d309"),
+            ("rust-native/src/native_rows.rs", include_bytes!("../../native_rows.rs"), "bb4002d7fb567b0f68f5cfdcb4e2ed7f5e096ba74b38e5a23f809138e5f75113"),
             ("rust-native/src/native_services.rs", include_bytes!("../../native_services.rs"), "13e89ec76488a84fb9c9970aff9285e62639742fca6e3b0bc4723b382b8504f7"),
             ("rust-native/src/system_search/mod.rs", include_bytes!("../../system_search/mod.rs"), "358221b1edab478fa8eda8dbf3d6cc74050f948f483cbbf251ab824a920c41e1"),
             ("rust-native/src/system_search/fixture.rs", include_bytes!("../../system_search/fixture.rs"), "4a450aa2eb6a0eec8e681a67f241c0147726229de742adbd741aa9bdce980367"),
@@ -1131,7 +1243,7 @@ fn settings_sources(id: &str) -> &'static [(&'static str, &'static [u8], &'stati
             ("rust-native/tests/fixtures/system_apps.rs", include_bytes!("../../../tests/fixtures/system_apps.rs"), "6b32b83ad723be97e1d237dcc29bbfcc49a6d7bc533d3847dbafcbe70a48965e"),
             ("rust-native/tests/fixtures/system_events.rs", include_bytes!("../../../tests/fixtures/system_events.rs"), "82c84bb1550a848ac851073d84ae93fe98a75b2ca50765125b9ba151b672870b"),
             ("rust-native/tests/fixtures/system_fixture.rs", include_bytes!("../../../tests/fixtures/system_fixture.rs"), "01482b9077efd5d418c533f9879d6fc31c7b7359259f3d2d5f45fff310e44e98"),
-            ("rust-native/Cargo.toml", include_bytes!("../../../Cargo.toml"), "46c6731dc2e6663f33aa6ff9d8b806bb12b486688aab60416ab855711850520c"),
+            ("rust-native/Cargo.toml", include_bytes!("../../../Cargo.toml"), "95d22a5e0bbdc73aaaf428693a0976344bc91c61624959184d8ff74c7adf4cb7"),
             ("rust-native/Cargo.lock", include_bytes!("../../../Cargo.lock"), "3ea0eb855d24f0b7b143746b49fa4dd1f311116e46c6561c7b5984e2383094e5"),
             ("rust/Cargo.toml", include_bytes!("../../../../rust/Cargo.toml"), "35f9cfa76ee0df1d4c8596264d5daf64c5683395330cc5db35be1a6e70138949"),
             ("rust-toolchain.toml", include_bytes!("../../../../rust-toolchain.toml"), "d0c46cd3a68028a2d8bad683c5016ddafb0218922f8b2bb09e7fbae0ee73cf82"),
@@ -1139,29 +1251,43 @@ fn settings_sources(id: &str) -> &'static [(&'static str, &'static [u8], &'stati
             ("rust-native/src/runtime_private.rs", include_bytes!("../../runtime_private.rs"), "88c10d0c32c7fa0e163ee6c3a320bde9ee81828852c0d204effaf1d6a151219b"),
             ("rust-native/src/script_result.rs", include_bytes!("../../script_result.rs"), "6e311e6045f6f3e5d3bf8998e7e34d23323ad324d449dcac3be1ecb1e9547cbf"),
             ("rust-native/src/script_session.rs", include_bytes!("../../script_session.rs"), "0323530ebe9eacfea569ce5da1b123a2c47d43c140a24340e1d97b3c4cc3774a"),
-            ("rust-native/src/execution.rs", include_bytes!("../../execution.rs"), "41ae33fa1a09c352548df68fa55be78568b7dfeb23f25d6db29559866238d820"),
-            ("rust-native/src/activity.rs", include_bytes!("../../activity.rs"), "15c93afc3731db2ca870db6d824dcc90bc6f0f367fe9d3ca12497b90f26df97a"),
-            ("rust/src/script.rs", include_bytes!("../../../../rust/src/script.rs"), "16974362c399c6c5a92596d7563d501eb0492df9f5e2463d8147eeb70108bfb0"),
+            ("rust-native/src/execution.rs", include_bytes!("../../execution.rs"), "e9c60969defea2b0c23eb0f91c1edaaaa5a9a369ded9c53f331084402b287627"),
+            ("rust-native/src/activity.rs", include_bytes!("../../activity.rs"), "508c58ad825acf502ebef3be98d7218bea873154bd4bf02ddd19e38e912110d6"),
+            ("rust/src/script.rs", include_bytes!("../../../../rust/src/script.rs"), "2f7926a92c76a98d214d596768c1da542a8af4cf57e44749bd931f5819b74144"),
             ("rust-native/tests/script_result_basic_process.rs", include_bytes!("../../../tests/script_result_basic_process.rs"), "70e1a2de21b80f8702438acb49b03fac13576c84cc90e3857af8fc3aa48eb498"),
-            ("rust-native/tests/script_result_native_process.rs", include_bytes!("../../../tests/script_result_native_process.rs"), "6791270af079e8a05e679dc86de1528dd4dfb7f881b7a291dc8b9878a8786410"),
+            ("rust-native/tests/script_result_native_process.rs", include_bytes!("../../../tests/script_result_native_process.rs"), "411547032977d9fdf57ee3760ad9b1ff2557af26c3767b7626e1d3a756ea3a5b"),
             ("rust-native/src/bin/private_results_fixture.rs", include_bytes!("../private_results_fixture.rs"), "7e6e2194d2de003c6d1dcc80544298bfe171d692553bbffa42ed0fec070db098"),
-            ("rust-native/tests/private_results.rs", include_bytes!("../../../tests/private_results.rs"), "8ad1dc20d40cecdc49ff11225da7be8f53b97052fda463d2b22b24b61001a33a"),
+            ("rust-native/tests/private_results.rs", include_bytes!("../../../tests/private_results.rs"), "e5ad23993267d95a108a27ad65a0ec47af37c218e0c951514aac8e3325bfe4c8"),
             ("config/default.json", include_bytes!("../../../../config/default.json"), "a13a90a2ccfd5c92cc39dba19e3792a55c04700c26118721636ad036eb7ebd7c"),
+            ("rust-native/tests/support/owned_keyboard.rs", include_bytes!("../../../tests/support/owned_keyboard.rs"), "9f7b84a4b6d51ea856919538703291c071658d581258b712063a243cc7f1e466"),
+            ("rust-native/tests/fixtures/keyboard_host_loader.json", include_bytes!("../../../tests/fixtures/keyboard_host_loader.json"), "e386ad6acd031f7122d15f0f3e05a7b94e2ce2d9047c96293d406ad96716ae25"),
+            ("rust/src/bin/ruycast.rs", include_bytes!("../../../../rust/src/bin/ruycast.rs"), "4f12cba96b820b6b9011a680a83d45f11a5bba7d294adccbb9fc19d73addd75f"),
+            ("rust-native/src/ranking.rs", include_bytes!("../../ranking.rs"), "797f6fe0b4f904f24c2e29336cbc2ce1e2b490b7cba7e69ea9575dcd2baee606"),
+            ("rust-native/src/presentation.rs", include_bytes!("../../presentation.rs"), "13cc2a198286d16a81e16ec676640a1ca2ade77c0776b144f5a53bee2f7890df"),
+            ("rust-native/src/actions.rs", include_bytes!("../../actions.rs"), "ef75d8ef3de247b8e45e29fed46d9b94ea288c319e6ab5cb7b8cf337543e92be"),
+            ("rust-native/src/profile.rs", include_bytes!("../../profile.rs"), "6c32d019b3df9d25a8ce5543c17ab33d6c1acd1fc67b1f53eb2898b805e66426"),
+            ("rust-native/tests/script_basic_process.rs", include_bytes!("../../../tests/script_basic_process.rs"), "40e729c2a20d0f41973382219c223d8227abc2e85415a31ef730b3061272dd78"),
+            ("rust-native/src/bin/script_probe.rs", include_bytes!("../script_probe.rs"), "ff3cf05372e439c9039244d6ff5bf636f24f34cc2598c9474f39885dcb1e4063"),
+            ("rust-native/src/supervision.rs", include_bytes!("../../supervision.rs"), "6ccbd11596e7859711bad7d2e107254a5802415af9b8de01c35cd7ee20a58157"),
         ],
+        // #1945: revalidated the original render crosswalk on d4754e6 using
+        // render-updates-process (26 hidden AppKit captures across both themes).
         "--check-render-updates" => &[
-            ("rust-native/src/runtime.rs", include_bytes!("../../runtime.rs"), "e122f9c8cc68f007bdd60d5db097e7fdfef44a411d867cd4a42b99ee1ad5efb2"),
-            ("rust-native/src/connected.rs", include_bytes!("../../connected.rs"), "17769646332f47f378d01874f7186dcbafc0f9b9acad7ec875992165463036cd"),
-            ("rust-native/src/native.rs", include_bytes!("../../native.rs"), "a7783ba352e6456fea2fb0caf3bb2e15107558e8a0b0264624050cfb6b7e5089"),
+            ("rust-native/src/runtime.rs", include_bytes!("../../runtime.rs"), "b10073dd82947ff97b7f0c8112ffa03eb02a890c765784604801806f5130a72b"),
+            ("rust-native/src/connected.rs", include_bytes!("../../connected.rs"), "35c330a818367ec1bfe4c8d2de22eb9c967c9b30b5fe5a73ff3e92aecffa84b2"),
+            ("rust-native/src/native.rs", include_bytes!("../../native.rs"), "be92befe7d5ea918c96afffc7033cf437e9b5eb589164d58fdd6013e92d71c96"),
             ("rust-native/src/native_model.rs", include_bytes!("../../native_model.rs"), "edf6196b295eadc26e546b99fb741a378d0f775c3cbcdf1b7636546ed2581d31"),
             ("rust-native/src/native_surface.rs", include_bytes!("../../native_surface.rs"), "b082600f153f668be65cb5fbf5953547c7d6d29b8bff478f5f87180fbd077750"),
             ("rust-native/src/native_editor.rs", include_bytes!("../../native_editor.rs"), "42e192f5f311792de41ec9a6e1d0cdc5db3c09efe96a902fba509826d5eb3b14"),
-            ("rust-native/src/native_rows.rs", include_bytes!("../../native_rows.rs"), "f6c5ae61b701dcd876c09220c6900a86be261d957d6708ce968e70ce3d73d309"),
+            ("rust-native/src/native_rows.rs", include_bytes!("../../native_rows.rs"), "bb4002d7fb567b0f68f5cfdcb4e2ed7f5e096ba74b38e5a23f809138e5f75113"),
+            ("rust-native/src/presentation.rs", include_bytes!("../../presentation.rs"), "13cc2a198286d16a81e16ec676640a1ca2ade77c0776b144f5a53bee2f7890df"),
+            ("rust-native/src/session.rs", include_bytes!("../../session.rs"), "42c95e55850a8e140324f867a2cdea37b32b9d9fc2054327ef53badc8947463f"),
             ("rust-native/src/native_services.rs", include_bytes!("../../native_services.rs"), "13e89ec76488a84fb9c9970aff9285e62639742fca6e3b0bc4723b382b8504f7"),
             ("rust-native/src/configuration_jobs.rs", include_bytes!("../../configuration_jobs.rs"), "d2a7fa23998199283807ab0e0506c04420b34c2a6166557e16adaa77ee4afc25"),
             ("rust-native/src/config_effects.rs", include_bytes!("../../config_effects.rs"), "7eb5168b123f15def09d4b22d8ce15a31e7e8cc7ead68cbdc95789af869e169e"),
             ("rust-native/src/observe.rs", include_bytes!("../../observe.rs"), "b12d21a4673556e09d603c69cae28eb720c92287b195f7244110fce5769cef8f"),
             ("rust-native/src/profile.rs", include_bytes!("../../profile.rs"), "6c32d019b3df9d25a8ce5543c17ab33d6c1acd1fc67b1f53eb2898b805e66426"),
-            ("rust-native/examples/ui_completion.rs", include_bytes!("../../../examples/ui_completion.rs"), "032f978254959e4d8ef7a05314ac2937243a93dca17f848b120a7895804ac349"),
+            ("rust-native/examples/ui_completion.rs", include_bytes!("../../../examples/ui_completion.rs"), "922a8da56e038eae29599dbfbb6c99f24014c3776967bd2f859861f57d2df7c6"),
         ],
         "--check-browser-tabs" => &[
             ("rust-native/tests/support/native_actions.rs", include_bytes!("../../../tests/support/native_actions.rs"), "b972915f1a9cfabe18298d65e45e3442bbccd48bff002333e1c38f20562bc2fb"),
@@ -1171,10 +1297,10 @@ fn settings_sources(id: &str) -> &'static [(&'static str, &'static [u8], &'stati
             ("rust-native/tests/support/status_rpc.rs", include_bytes!("../../../tests/support/status_rpc.rs"), "5e90f9727e654f4d7428506950cc212691bd0b888d302b73b42017c722e52311"),
             ("rust-native/src/benchmark_host/rpc.rs", include_bytes!("../../benchmark_host/rpc.rs"), "1faf3f1955d922d30dc409fddb6ab499931c3ae3918b651f32cec21c97d206f9"),
             ("rust-native/tests/support/child_output.rs", include_bytes!("../../../tests/support/child_output.rs"), "417c818c0cf77cd5fb87dfa96ecf139860771791327090bcb157ca38e14d4e28"),
-            ("rust-native/src/runtime.rs", include_bytes!("../../runtime.rs"), "e122f9c8cc68f007bdd60d5db097e7fdfef44a411d867cd4a42b99ee1ad5efb2"),
-            ("rust-native/src/runtime_system.rs", include_bytes!("../../runtime_system.rs"), "4e296e302592ba61095c77d5413cca15065b7542b3d062e9a3051930f9c27a08"),
-            ("rust-native/src/connected.rs", include_bytes!("../../connected.rs"), "17769646332f47f378d01874f7186dcbafc0f9b9acad7ec875992165463036cd"),
-            ("rust-native/src/native.rs", include_bytes!("../../native.rs"), "a7783ba352e6456fea2fb0caf3bb2e15107558e8a0b0264624050cfb6b7e5089"),
+            ("rust-native/src/runtime.rs", include_bytes!("../../runtime.rs"), "b10073dd82947ff97b7f0c8112ffa03eb02a890c765784604801806f5130a72b"),
+            ("rust-native/src/runtime_system.rs", include_bytes!("../../runtime_system.rs"), "078c68ecb20f029becff638f751212142eb9e248a1563d323e5aa2af2dbce1c4"),
+            ("rust-native/src/connected.rs", include_bytes!("../../connected.rs"), "35c330a818367ec1bfe4c8d2de22eb9c967c9b30b5fe5a73ff3e92aecffa84b2"),
+            ("rust-native/src/native.rs", include_bytes!("../../native.rs"), "be92befe7d5ea918c96afffc7033cf437e9b5eb589164d58fdd6013e92d71c96"),
             ("rust-native/src/native_model.rs", include_bytes!("../../native_model.rs"), "edf6196b295eadc26e546b99fb741a378d0f775c3cbcdf1b7636546ed2581d31"),
             ("rust-native/src/native_surface.rs", include_bytes!("../../native_surface.rs"), "b082600f153f668be65cb5fbf5953547c7d6d29b8bff478f5f87180fbd077750"),
             ("rust-native/src/native_services.rs", include_bytes!("../../native_services.rs"), "13e89ec76488a84fb9c9970aff9285e62639742fca6e3b0bc4723b382b8504f7"),
@@ -1192,54 +1318,77 @@ fn settings_sources(id: &str) -> &'static [(&'static str, &'static [u8], &'stati
             ("rust-native/tests/fixtures/system_apps.rs", include_bytes!("../../../tests/fixtures/system_apps.rs"), "6b32b83ad723be97e1d237dcc29bbfcc49a6d7bc533d3847dbafcbe70a48965e"),
             ("rust-native/tests/fixtures/system_events.rs", include_bytes!("../../../tests/fixtures/system_events.rs"), "82c84bb1550a848ac851073d84ae93fe98a75b2ca50765125b9ba151b672870b"),
             ("rust-native/tests/fixtures/system_fixture.rs", include_bytes!("../../../tests/fixtures/system_fixture.rs"), "01482b9077efd5d418c533f9879d6fc31c7b7359259f3d2d5f45fff310e44e98"),
-            ("rust-native/Cargo.toml", include_bytes!("../../../Cargo.toml"), "46c6731dc2e6663f33aa6ff9d8b806bb12b486688aab60416ab855711850520c"),
+            ("rust-native/Cargo.toml", include_bytes!("../../../Cargo.toml"), "95d22a5e0bbdc73aaaf428693a0976344bc91c61624959184d8ff74c7adf4cb7"),
             ("rust-native/Cargo.lock", include_bytes!("../../../Cargo.lock"), "3ea0eb855d24f0b7b143746b49fa4dd1f311116e46c6561c7b5984e2383094e5"),
             ("rust/Cargo.toml", include_bytes!("../../../../rust/Cargo.toml"), "35f9cfa76ee0df1d4c8596264d5daf64c5683395330cc5db35be1a6e70138949"),
             ("rust-toolchain.toml", include_bytes!("../../../../rust-toolchain.toml"), "d0c46cd3a68028a2d8bad683c5016ddafb0218922f8b2bb09e7fbae0ee73cf82"),
+            ("rust-native/src/system_search/main_bridge.rs", include_bytes!("../../system_search/main_bridge.rs"), "d0267d4a14fbefc08a7c17a50c4e1f9872abb11fe414fe32f7507274552c908e"),
+            ("rust-native/src/activity.rs", include_bytes!("../../activity.rs"), "508c58ad825acf502ebef3be98d7218bea873154bd4bf02ddd19e38e912110d6"),
+            ("rust-native/src/session.rs", include_bytes!("../../session.rs"), "42c95e55850a8e140324f867a2cdea37b32b9d9fc2054327ef53badc8947463f"),
+            ("rust-native/src/catalog.rs", include_bytes!("../../catalog.rs"), "db5d870f3b07ae27a678002adc9d444c07632a4f95a515175f9cfb6b9e01aa5c"),
+            ("config/default.json", include_bytes!("../../../../config/default.json"), "a13a90a2ccfd5c92cc39dba19e3792a55c04700c26118721636ad036eb7ebd7c"),
+            ("rust-native/src/presentation.rs", include_bytes!("../../presentation.rs"), "13cc2a198286d16a81e16ec676640a1ca2ade77c0776b144f5a53bee2f7890df"),
+            ("rust-native/tests/support/owned_keyboard.rs", include_bytes!("../../../tests/support/owned_keyboard.rs"), "9f7b84a4b6d51ea856919538703291c071658d581258b712063a243cc7f1e466"),
+            ("rust-native/tests/fixtures/keyboard_host_loader.json", include_bytes!("../../../tests/fixtures/keyboard_host_loader.json"), "e386ad6acd031f7122d15f0f3e05a7b94e2ce2d9047c96293d406ad96716ae25"),
+            ("rust/src/bin/ruycast.rs", include_bytes!("../../../../rust/src/bin/ruycast.rs"), "4f12cba96b820b6b9011a680a83d45f11a5bba7d294adccbb9fc19d73addd75f"),
         ],
         "--check-performance-pipeline" => &[
             ("rust-native/tests/support/child_output.rs", include_bytes!("../../../tests/support/child_output.rs"), "417c818c0cf77cd5fb87dfa96ecf139860771791327090bcb157ca38e14d4e28"),
-            ("rust-native/src/runtime.rs", include_bytes!("../../runtime.rs"), "e122f9c8cc68f007bdd60d5db097e7fdfef44a411d867cd4a42b99ee1ad5efb2"),
-            ("rust-native/src/runtime_private_tests.rs", include_bytes!("../../runtime_private_tests.rs"), "c102789a5dfa97e9512a6ad7bcc95e8085bf158ed836c4cf6cbf932663c52e95"),
-            ("rust-native/src/native.rs", include_bytes!("../../native.rs"), "a7783ba352e6456fea2fb0caf3bb2e15107558e8a0b0264624050cfb6b7e5089"),
-            ("rust-native/src/connected.rs", include_bytes!("../../connected.rs"), "17769646332f47f378d01874f7186dcbafc0f9b9acad7ec875992165463036cd"),
+            ("rust-native/src/runtime.rs", include_bytes!("../../runtime.rs"), "b10073dd82947ff97b7f0c8112ffa03eb02a890c765784604801806f5130a72b"),
+            ("rust-native/src/runtime_private_tests.rs", include_bytes!("../../runtime_private_tests.rs"), "2448462f511e52c4f0483d52a4e832754afae6ab7cdca28f578dab2ec736b9e9"),
+            ("rust-native/src/native.rs", include_bytes!("../../native.rs"), "be92befe7d5ea918c96afffc7033cf437e9b5eb589164d58fdd6013e92d71c96"),
+            ("rust-native/src/connected.rs", include_bytes!("../../connected.rs"), "35c330a818367ec1bfe4c8d2de22eb9c967c9b30b5fe5a73ff3e92aecffa84b2"),
             ("rust-native/src/native_services.rs", include_bytes!("../../native_services.rs"), "13e89ec76488a84fb9c9970aff9285e62639742fca6e3b0bc4723b382b8504f7"),
-            ("rust-native/src/clipboard_history.rs", include_bytes!("../../clipboard_history.rs"), "59bc0cc716ba16dea07bbd20d1f8951ed3b4580c7cc7ea9a56116156b9c17556"),
+            ("rust-native/src/clipboard_history.rs", include_bytes!("../../clipboard_history.rs"), "d74cfb170ccecb1f1bcd023377f3aeb4ce7df03d8114036a101eb014b1634a6f"),
             ("rust-native/src/configuration_jobs.rs", include_bytes!("../../configuration_jobs.rs"), "d2a7fa23998199283807ab0e0506c04420b34c2a6166557e16adaa77ee4afc25"),
             ("rust-native/src/config_effects.rs", include_bytes!("../../config_effects.rs"), "7eb5168b123f15def09d4b22d8ce15a31e7e8cc7ead68cbdc95789af869e169e"),
             ("rust-native/src/profile.rs", include_bytes!("../../profile.rs"), "6c32d019b3df9d25a8ce5543c17ab33d6c1acd1fc67b1f53eb2898b805e66426"),
             ("rust-native/src/observe.rs", include_bytes!("../../observe.rs"), "b12d21a4673556e09d603c69cae28eb720c92287b195f7244110fce5769cef8f"),
             ("rust-native/src/clipboard_preview.rs", include_bytes!("../../clipboard_preview.rs"), "1406185c311781ff5be404caaa0d92ac76746a68f44fb54e3eedff5419241738"),
-            ("rust-native/src/native_clipboard.rs", include_bytes!("../../native_clipboard.rs"), "6a3db88c4184426dae72431087af17177caa1f7bb3f2cff1bc2c4d7ed621c62f"),
+            ("rust-native/src/native_clipboard.rs", include_bytes!("../../native_clipboard.rs"), "715178d1ecde14fc0f8f9b49115236322a6a5b355d4df76897f77c1ead3077d3"),
             ("rust-native/src/clipboard_image.rs", include_bytes!("../../clipboard_image.rs"), "37bc43506344b20c0334bc4737e29e5769d10384a908abd891134293ca1625db"),
             ("rust-native/src/clipboard_ownership.rs", include_bytes!("../../clipboard_ownership.rs"), "b38329314cae144ece5ca7063135db60c9deea8e3df6d3728e0b631c1f0e68b4"),
             ("rust/src/private_storage.rs", include_bytes!("../../../../rust/src/private_storage.rs"), "cefa77c11c4cd3543dc547f0696854d4e4601550fc701440803b74f4a8287092"),
-            ("rust/src/lib.rs", include_bytes!("../../../../rust/src/lib.rs"), "291731f83d4278ad4b1f892558a6b155de3288e8478cf64caed9489b9fa61d49"),
+            ("rust/src/lib.rs", include_bytes!("../../../../rust/src/lib.rs"), "49b5fd77ea0b7da38b8bc162880f45170751042dff0d3cb911dbd650c20be988"),
             ("rust-native/tests/clipboard_rich_paste.rs", include_bytes!("../../../tests/clipboard_rich_paste.rs"), "263551b7339fbf2e7e714fc277af9840262f796fe9c9851ca972cd9f8cc014d8"),
-            ("rust-native/tests/clipboard_history_host_process.rs", include_bytes!("../../../tests/clipboard_history_host_process.rs"), "8cf10e2943cf3f48c6a2a7edebbf1721ad305a34116e9fe357ae66b93eb7a0f8"),
+            ("rust-native/tests/clipboard_history_host_process.rs", include_bytes!("../../../tests/clipboard_history_host_process.rs"), "0d58b800263b4891d79c9ddf12b41be9b2328d296311ab57d4e681bd875a9b26"),
             ("rust-native/tests/fixtures/workspace_sdk.rs", include_bytes!("../../../tests/fixtures/workspace_sdk.rs"), "750f2ab8558a4ee887d64ad21c4022527019af91ca5390ccf89f23a6c125ef05"),
             ("rust-native/tests/fixtures/snippet_effects_sdk.rs", include_bytes!("../../../tests/fixtures/snippet_effects_sdk.rs"), "4070c904b8d6cd406487561c108d03ea7870da176b64e66b14de718bfcadb4af"),
             ("rust-native/tests/fixtures/clipboard_history_sdk.rs", include_bytes!("../../../tests/fixtures/clipboard_history_sdk.rs"), "712c823e91e7670f738c52aff5781dbeac77314983434e19ec4c0b2e7984aae3"),
             ("rust-native/tests/fixtures/clipboard_history_fixture.rs", include_bytes!("../../../tests/fixtures/clipboard_history_fixture.rs"), "94473b2d9d0000dfd436c4acdcec048e6ae771d4f4a745d8686359709549ce92"),
-            ("rust-native/Cargo.toml", include_bytes!("../../../Cargo.toml"), "46c6731dc2e6663f33aa6ff9d8b806bb12b486688aab60416ab855711850520c"),
+            ("rust-native/Cargo.toml", include_bytes!("../../../Cargo.toml"), "95d22a5e0bbdc73aaaf428693a0976344bc91c61624959184d8ff74c7adf4cb7"),
             ("rust-native/Cargo.lock", include_bytes!("../../../Cargo.lock"), "3ea0eb855d24f0b7b143746b49fa4dd1f311116e46c6561c7b5984e2383094e5"),
             ("rust/Cargo.toml", include_bytes!("../../../../rust/Cargo.toml"), "35f9cfa76ee0df1d4c8596264d5daf64c5683395330cc5db35be1a6e70138949"),
             ("rust-toolchain.toml", include_bytes!("../../../../rust-toolchain.toml"), "d0c46cd3a68028a2d8bad683c5016ddafb0218922f8b2bb09e7fbae0ee73cf82"),
             ("rust-native/tests/support/status_rpc.rs", include_bytes!("../../../tests/support/status_rpc.rs"), "5e90f9727e654f4d7428506950cc212691bd0b888d302b73b42017c722e52311"),
+            ("rust-native/tests/support/native_bridge.rs", include_bytes!("../../../tests/support/native_bridge.rs"), "3daa927ea7f7312fced525cfcbdba488a0a5a178cedeb0e12d403e00d44f0dc4"),
+            ("rust-native/tests/support/runtime_host.rs", include_bytes!("../../../tests/support/runtime_host.rs"), "7ee547661e2140346ef50fdbcad5d4979382fe7085a73c546a722f7d93fde323"),
+            ("rust-native/src/benchmark_host/rpc.rs", include_bytes!("../../benchmark_host/rpc.rs"), "1faf3f1955d922d30dc409fddb6ab499931c3ae3918b651f32cec21c97d206f9"),
+            ("rust-native/src/test_fixtures.rs", include_bytes!("../../test_fixtures.rs"), "3ee56f1afc0008bda747798f54aa1d3a039603d16451ed24b67f6ea8fb0b06b5"),
+            ("rust-native/tests/fixtures/fcntl_sync_shim.rs", include_bytes!("../../../tests/fixtures/fcntl_sync_shim.rs"), "b32b17d5437aa5b96a2eb866c7977a35eeada6c575f78c2e731764f39a7731d9"),
+            ("rust-native/src/control.rs", include_bytes!("../../control.rs"), "8bada8394b665164f0245bd242acf5e5a977605cec5198e09ed8ce760f2f7692"),
+            ("rust-native/src/main.rs", include_bytes!("../../main.rs"), "02a941d732a306edd70e0c5fee5c9002ee2890ecb524ce07cf72d01cb8a6c010"),
+            ("rust-native/src/native_text.rs", include_bytes!("../../native_text.rs"), "d97046e7f650773173e74fc2d5db4319e146df25e324cf5857f250523dc68bd3"),
+            ("rust-native/src/snippet_clipboard.rs", include_bytes!("../../snippet_clipboard.rs"), "679f57b5149bfa885e6710396a9d1d749b6981459b4e9cbd8bcef41f96b37911"),
+            ("rust-native/src/native_paste.rs", include_bytes!("../../native_paste.rs"), "aa76bdf2224e9ed4a249b91d9a41712ae067b4f6a47a265bb9bcb6365da3d626"),
+            ("rust-native/src/session.rs", include_bytes!("../../session.rs"), "42c95e55850a8e140324f867a2cdea37b32b9d9fc2054327ef53badc8947463f"),
+            ("config/default.json", include_bytes!("../../../../config/default.json"), "a13a90a2ccfd5c92cc39dba19e3792a55c04700c26118721636ad036eb7ebd7c"),
+            ("rust/src/bin/ruycast.rs", include_bytes!("../../../../rust/src/bin/ruycast.rs"), "4f12cba96b820b6b9011a680a83d45f11a5bba7d294adccbb9fc19d73addd75f"),
+            ("rust/Cargo.lock", include_bytes!("../../../../rust/Cargo.lock"), "9b563b47f7392024bdb8f0eabccc687835bcb5ce04c5f69ff350a4139ac1a7ca"),
         ],
         "--check-settings" => &[
             ("rust-native/tests/native_keyboard_process.rs", include_bytes!("../../../tests/native_keyboard_process.rs"), "a4a171e74c80e06295d175dcb1d4858313a0a414fabf43926c6a9b72ebcaeef0"),
             ("rust-native/tests/support/native_keyboard.rs", include_bytes!("../../../tests/support/native_keyboard.rs"), "76ff8a46006068ede9b84376c3ee0f96293c5efbae60c8a82032dcc6fd89ada3"),
             ("rust-native/src/bin/private_results_fixture.rs", include_bytes!("../private_results_fixture.rs"), "7e6e2194d2de003c6d1dcc80544298bfe171d692553bbffa42ed0fec070db098"),
-            ("rust-native/tests/actions_process.rs", include_bytes!("../../../tests/actions_process.rs"), "efaba95818f4668834be05942525865bb261de779f08f702a25babbbe4d779dc"),
+            ("rust-native/tests/actions_process.rs", include_bytes!("../../../tests/actions_process.rs"), "c1af22025769b1ab01f1171b6c66138686e60c8aeb874226242e8cb85f02530c"),
             ("rust-native/tests/support/native_actions.rs", include_bytes!("../../../tests/support/native_actions.rs"), "b972915f1a9cfabe18298d65e45e3442bbccd48bff002333e1c38f20562bc2fb"),
             ("rust-native/tests/support/native_bridge.rs", include_bytes!("../../../tests/support/native_bridge.rs"), "3daa927ea7f7312fced525cfcbdba488a0a5a178cedeb0e12d403e00d44f0dc4"),
             ("rust-native/tests/support/runtime_host.rs", include_bytes!("../../../tests/support/runtime_host.rs"), "7ee547661e2140346ef50fdbcad5d4979382fe7085a73c546a722f7d93fde323"),
             ("rust-native/tests/support/status_rpc.rs", include_bytes!("../../../tests/support/status_rpc.rs"), "5e90f9727e654f4d7428506950cc212691bd0b888d302b73b42017c722e52311"),
             ("rust-native/tests/support/child_output.rs", include_bytes!("../../../tests/support/child_output.rs"), "417c818c0cf77cd5fb87dfa96ecf139860771791327090bcb157ca38e14d4e28"),
-            ("rust-native/examples/ui_completion.rs", include_bytes!("../../../examples/ui_completion.rs"), "032f978254959e4d8ef7a05314ac2937243a93dca17f848b120a7895804ac349"),
+            ("rust-native/examples/ui_completion.rs", include_bytes!("../../../examples/ui_completion.rs"), "922a8da56e038eae29599dbfbb6c99f24014c3776967bd2f859861f57d2df7c6"),
             ("rust-native/src/bin/snippet_probe.rs", include_bytes!("../../bin/snippet_probe.rs"), "e8322e4076b5ddfe71b0e79c3039f34c7fe1dcfcf3f66f42f512e0207387361a"),
-            ("rust-native/src/clipboard_history.rs", include_bytes!("../../clipboard_history.rs"), "59bc0cc716ba16dea07bbd20d1f8951ed3b4580c7cc7ea9a56116156b9c17556"),
+            ("rust-native/src/clipboard_history.rs", include_bytes!("../../clipboard_history.rs"), "d74cfb170ccecb1f1bcd023377f3aeb4ce7df03d8114036a101eb014b1634a6f"),
             ("rust-native/src/config_effects.rs", include_bytes!("../../config_effects.rs"), "7eb5168b123f15def09d4b22d8ce15a31e7e8cc7ead68cbdc95789af869e169e"),
             ("rust-native/src/configuration_jobs.rs", include_bytes!("../../configuration_jobs.rs"), "d2a7fa23998199283807ab0e0506c04420b34c2a6166557e16adaa77ee4afc25"),
             ("rust-native/src/hotkeys.rs", include_bytes!("../../hotkeys.rs"), "2b9448c0540a378d5f338c554c74ad4614fb550ebccc084d29a3be9bf72b3258"),
@@ -1248,12 +1397,12 @@ fn settings_sources(id: &str) -> &'static [(&'static str, &'static [u8], &'stati
             ("rust-native/src/native_editor.rs", include_bytes!("../../native_editor.rs"), "42e192f5f311792de41ec9a6e1d0cdc5db3c09efe96a902fba509826d5eb3b14"),
             ("rust-native/src/native_library.rs", include_bytes!("../../native_library.rs"), "2da5d1b8b410bd90ae4f63855a0ff06be6b0677038b33acd0a2a69cde1542ecb"),
             ("rust-native/src/native_paste.rs", include_bytes!("../../native_paste.rs"), "aa76bdf2224e9ed4a249b91d9a41712ae067b4f6a47a265bb9bcb6365da3d626"),
-            ("rust-native/src/native_rows.rs", include_bytes!("../../native_rows.rs"), "f6c5ae61b701dcd876c09220c6900a86be261d957d6708ce968e70ce3d73d309"),
+            ("rust-native/src/native_rows.rs", include_bytes!("../../native_rows.rs"), "bb4002d7fb567b0f68f5cfdcb4e2ed7f5e096ba74b38e5a23f809138e5f75113"),
             ("rust-native/src/native_services.rs", include_bytes!("../../native_services.rs"), "13e89ec76488a84fb9c9970aff9285e62639742fca6e3b0bc4723b382b8504f7"),
             ("rust-native/src/native_settings.rs", include_bytes!("../../native_settings.rs"), "5d662f5ad70e3be4407acf74babbf97345ac0b05079fcdd88069181d63a23041"),
             ("rust-native/src/native_snippet_editor.rs", include_bytes!("../../native_snippet_editor.rs"), "c047b34e4abf31b111d804f9bc1e5a9efe75a002e5e0ac612c0cb48fe71d6150"),
             ("rust-native/src/native_surface.rs", include_bytes!("../../native_surface.rs"), "b082600f153f668be65cb5fbf5953547c7d6d29b8bff478f5f87180fbd077750"),
-            ("rust-native/src/native.rs", include_bytes!("../../native.rs"), "a7783ba352e6456fea2fb0caf3bb2e15107558e8a0b0264624050cfb6b7e5089"),
+            ("rust-native/src/native.rs", include_bytes!("../../native.rs"), "be92befe7d5ea918c96afffc7033cf437e9b5eb589164d58fdd6013e92d71c96"),
             ("rust-native/src/profile.rs", include_bytes!("../../profile.rs"), "6c32d019b3df9d25a8ce5543c17ab33d6c1acd1fc67b1f53eb2898b805e66426"),
             ("rust-native/src/recorder.rs", include_bytes!("../../recorder.rs"), "582360a4be08b798ea4d798265af417143d6e0f88a388210a76cf8bce9a5334c"),
             ("rust-native/src/runtime_health.rs", include_bytes!("../../runtime_health.rs"), "ee787b5ccd193c1f1a400ce0da4798132d8dd68d48f85f40b63a776cfccf7d86"),
@@ -1274,20 +1423,64 @@ fn settings_sources(id: &str) -> &'static [(&'static str, &'static [u8], &'stati
             ("rust-native/tests/snippet_process.rs", include_bytes!("../../../tests/snippet_process.rs"), "cfe1f20e499e4da81bb7c8508f1a5c951a0114da28a6b7feabd4ba58dee673c0"),
             ("rust-native/tests/snippet_reference.json", include_bytes!("../../../tests/snippet_reference.json"), "b19d5abc788642df64402065797d255db3fa399b0b763eb2cf66544746f1f746"),
             ("rust-native/tests/startup_process.rs", include_bytes!("../../../tests/startup_process.rs"), "cb1441b9c63056ed828df688e8af5a4f6cbfd3208352d37f493c51a8ef0a06cd"),
-            ("rust/src/lib.rs", include_bytes!("../../../../rust/src/lib.rs"), "291731f83d4278ad4b1f892558a6b155de3288e8478cf64caed9489b9fa61d49"),
+            ("rust/src/lib.rs", include_bytes!("../../../../rust/src/lib.rs"), "49b5fd77ea0b7da38b8bc162880f45170751042dff0d3cb911dbd650c20be988"),
+            ("rust-native/tests/hid_sdk_process.rs", include_bytes!("../../../tests/hid_sdk_process.rs"), "3c1ee6344215d23d7cceb3f98dd33839db406b7ea50fa05cd5502624f7dd664d"),
+            ("rust-native/tests/applications_discovery_process.rs", include_bytes!("../../../tests/applications_discovery_process.rs"), "2ee5c97267c9c915e0572c22c13c3a5bf327e1c218f3ad744b63978ca3a44dbb"),
+            ("rust-native/tests/app_picker_identity_process.rs", include_bytes!("../../../tests/app_picker_identity_process.rs"), "0378d72c649c001956cc6dd06bab5fb7bbf1dcca8caee10ae9284453623a8617"),
+            ("rust-native/tests/capture_native_process.rs", include_bytes!("../../../tests/capture_native_process.rs"), "17e6f192ef92ef31e6d1eff4a30f8def71b17b7c68a9016cea77d793f8f5daa7"),
+            ("rust-native/tests/bridge_process.rs", include_bytes!("../../../tests/bridge_process.rs"), "5e281d85d5122f4758e648ce78133657377df963c3fedf827a17b609e778ec3d"),
+            ("rust-native/tests/clipboard_history_host_process.rs", include_bytes!("../../../tests/clipboard_history_host_process.rs"), "0d58b800263b4891d79c9ddf12b41be9b2328d296311ab57d4e681bd875a9b26"),
+            ("rust-native/tests/support/owned_keyboard.rs", include_bytes!("../../../tests/support/owned_keyboard.rs"), "9f7b84a4b6d51ea856919538703291c071658d581258b712063a243cc7f1e466"),
+            ("rust-native/tests/fixtures/keyboard_host_loader.json", include_bytes!("../../../tests/fixtures/keyboard_host_loader.json"), "e386ad6acd031f7122d15f0f3e05a7b94e2ce2d9047c96293d406ad96716ae25"),
+            ("rust-native/tests/fixtures/workspace_fixture.rs", include_bytes!("../../../tests/fixtures/workspace_fixture.rs"), "893eaba2a1a537958085554a78d7cd69131003c0c705d0a6c5952b16a9f5cb06"),
+            ("rust-native/tests/fixtures/workspace_sdk.rs", include_bytes!("../../../tests/fixtures/workspace_sdk.rs"), "750f2ab8558a4ee887d64ad21c4022527019af91ca5390ccf89f23a6c125ef05"),
+            ("rust-native/tests/fixtures/clipboard_history_fixture.rs", include_bytes!("../../../tests/fixtures/clipboard_history_fixture.rs"), "94473b2d9d0000dfd436c4acdcec048e6ae771d4f4a745d8686359709549ce92"),
+            ("rust-native/tests/fixtures/clipboard_history_sdk.rs", include_bytes!("../../../tests/fixtures/clipboard_history_sdk.rs"), "712c823e91e7670f738c52aff5781dbeac77314983434e19ec4c0b2e7984aae3"),
+            ("rust-native/tests/fixtures/snippet_effects_fixture.rs", include_bytes!("../../../tests/fixtures/snippet_effects_fixture.rs"), "e15912ff7d35390930405b41d8cbf46abe15e62f13ae6fccbe163531d65d773f"),
+            ("rust-native/tests/fixtures/snippet_effects_sdk.rs", include_bytes!("../../../tests/fixtures/snippet_effects_sdk.rs"), "4070c904b8d6cd406487561c108d03ea7870da176b64e66b14de718bfcadb4af"),
+            ("rust-native/tests/fixtures/hid_fixture.rs", include_bytes!("../../../tests/fixtures/hid_fixture.rs"), "88ad76768fc9d2f7f54ccbe210afb21594e097319dcfd0b63981e70f53c43d9e"),
+            ("rust-native/tests/fixtures/hid_missing_post.rs", include_bytes!("../../../tests/fixtures/hid_missing_post.rs"), "a97b3a908350454e4888eff08c36a46b0b9e426a583a43cd873f3aadd3e89504"),
+            ("rust-native/tests/fixtures/snippet_board_fixture.rs", include_bytes!("../../../tests/fixtures/snippet_board_fixture.rs"), "317f5d6f053b7ea5de2d42a5bdf8eddc5dd632226433317c84d45b80bc4bf022"),
+            ("rust-native/tests/fixtures/snippet_faults.rs", include_bytes!("../../../tests/fixtures/snippet_faults.rs"), "46eb36179115e313b319788bf4df70674671d551830423260e4ef5119b1d7a7e"),
+            ("rust-native/tests/fixtures/keyword_fixture.rs", include_bytes!("../../../tests/fixtures/keyword_fixture.rs"), "d9cbb899b7e15bfcd4bf9173bc8dcc6098d1143b5adab818c340023b65b48e69"),
+            ("rust-native/tests/fixtures/keyword_missing_value_type.rs", include_bytes!("../../../tests/fixtures/keyword_missing_value_type.rs"), "42f9ff7232ab6de5835f047e010e9639e1a004029b9e0ba755bb81d9619f5b13"),
+            ("rust-native/src/main.rs", include_bytes!("../../main.rs"), "02a941d732a306edd70e0c5fee5c9002ee2890ecb524ce07cf72d01cb8a6c010"),
+            ("rust-native/src/control.rs", include_bytes!("../../control.rs"), "8bada8394b665164f0245bd242acf5e5a977605cec5198e09ed8ce760f2f7692"),
+            ("rust-native/src/runtime.rs", include_bytes!("../../runtime.rs"), "b10073dd82947ff97b7f0c8112ffa03eb02a890c765784604801806f5130a72b"),
+            ("rust-native/src/connected.rs", include_bytes!("../../connected.rs"), "35c330a818367ec1bfe4c8d2de22eb9c967c9b30b5fe5a73ff3e92aecffa84b2"),
+            ("rust-native/src/actions.rs", include_bytes!("../../actions.rs"), "ef75d8ef3de247b8e45e29fed46d9b94ea288c319e6ab5cb7b8cf337543e92be"),
+            ("rust-native/src/session.rs", include_bytes!("../../session.rs"), "42c95e55850a8e140324f867a2cdea37b32b9d9fc2054327ef53badc8947463f"),
+            ("rust-native/src/presentation.rs", include_bytes!("../../presentation.rs"), "13cc2a198286d16a81e16ec676640a1ca2ade77c0776b144f5a53bee2f7890df"),
+            ("rust-native/src/native_keyboard.rs", include_bytes!("../../native_keyboard.rs"), "bd02dd40ff7bb4fd700a2fac1cb8874556cd1e90a3547594858a4f8bf5ded00a"),
+            ("rust-native/src/permissions.rs", include_bytes!("../../permissions.rs"), "a7418b358ef08064ae684e3b30d33a5a4c7ff6bf0c397c4c4d2942f0384b9f3e"),
+            ("rust-native/src/native_clipboard_preferences.rs", include_bytes!("../../native_clipboard_preferences.rs"), "543b821350085b99f29e919a696605e87d6f34645953d6e786b5ccaf24408ee0"),
+            ("rust-native/src/applications.rs", include_bytes!("../../applications.rs"), "81940dcc93d40bcd013d9df036ecb6f5eab99f8d00348edea1f3131d22cab738"),
+            ("rust-native/src/snippet_clipboard.rs", include_bytes!("../../snippet_clipboard.rs"), "679f57b5149bfa885e6710396a9d1d749b6981459b4e9cbd8bcef41f96b37911"),
+            ("rust-native/src/benchmark_host/rpc.rs", include_bytes!("../../benchmark_host/rpc.rs"), "1faf3f1955d922d30dc409fddb6ab499931c3ae3918b651f32cec21c97d206f9"),
+            ("rust-native/src/bin/ruycast-build/validation.rs", include_bytes!("validation.rs"), "e0133f46270d064600caf7f26bf600d5228276a0c67feffd98a41b35c58bc485"),
+            ("rust/src/bin/ruycast.rs", include_bytes!("../../../../rust/src/bin/ruycast.rs"), "4f12cba96b820b6b9011a680a83d45f11a5bba7d294adccbb9fc19d73addd75f"),
+            ("rust/src/private_storage.rs", include_bytes!("../../../../rust/src/private_storage.rs"), "cefa77c11c4cd3543dc547f0696854d4e4601550fc701440803b74f4a8287092"),
+            ("config/default.json", include_bytes!("../../../../config/default.json"), "a13a90a2ccfd5c92cc39dba19e3792a55c04700c26118721636ad036eb7ebd7c"),
+            ("rust/Cargo.toml", include_bytes!("../../../../rust/Cargo.toml"), "35f9cfa76ee0df1d4c8596264d5daf64c5683395330cc5db35be1a6e70138949"),
+            ("rust/Cargo.lock", include_bytes!("../../../../rust/Cargo.lock"), "9b563b47f7392024bdb8f0eabccc687835bcb5ce04c5f69ff350a4139ac1a7ca"),
+            ("rust-native/Cargo.toml", include_bytes!("../../../Cargo.toml"), "95d22a5e0bbdc73aaaf428693a0976344bc91c61624959184d8ff74c7adf4cb7"),
+            ("rust-native/Cargo.lock", include_bytes!("../../../Cargo.lock"), "3ea0eb855d24f0b7b143746b49fa4dd1f311116e46c6561c7b5984e2383094e5"),
+            ("rust-toolchain.toml", include_bytes!("../../../../rust-toolchain.toml"), "d0c46cd3a68028a2d8bad683c5016ddafb0218922f8b2bb09e7fbae0ee73cf82"),
         ],
         "--check-command-log" => &[
-            ("rust-native/src/runtime.rs", include_bytes!("../../runtime.rs"), "e122f9c8cc68f007bdd60d5db097e7fdfef44a411d867cd4a42b99ee1ad5efb2"),
-            ("rust-native/src/runtime_system.rs", include_bytes!("../../runtime_system.rs"), "4e296e302592ba61095c77d5413cca15065b7542b3d062e9a3051930f9c27a08"),
-            ("rust-native/src/runtime_utilities.rs", include_bytes!("../../runtime_utilities.rs"), "209d90ba65f4fb8fd9a1341d419fddf5ada441dcebb641914cd2ac1e6692e8bd"),
+            ("rust-native/src/runtime.rs", include_bytes!("../../runtime.rs"), "b10073dd82947ff97b7f0c8112ffa03eb02a890c765784604801806f5130a72b"),
+            ("rust-native/src/runtime_system.rs", include_bytes!("../../runtime_system.rs"), "078c68ecb20f029becff638f751212142eb9e248a1563d323e5aa2af2dbce1c4"),
+            ("rust-native/src/runtime_utilities.rs", include_bytes!("../../runtime_utilities.rs"), "cbdd6463c7732149de3fbce06a3ea01070e8124f1b6e21d5048ca044f5cac6da"),
             ("rust-native/src/runtime_builtins.rs", include_bytes!("../../runtime_builtins.rs"), "43bc0ddfcfde25438465f7dc2f9c245bd7084d8906f44baf5f229be43e6f991c"),
-            ("rust-native/tests/private_results.rs", include_bytes!("../../../tests/private_results.rs"), "8ad1dc20d40cecdc49ff11225da7be8f53b97052fda463d2b22b24b61001a33a"),
+            ("rust-native/tests/private_results.rs", include_bytes!("../../../tests/private_results.rs"), "e5ad23993267d95a108a27ad65a0ec47af37c218e0c951514aac8e3325bfe4c8"),
             ("rust-native/src/bin/private_results_fixture.rs", include_bytes!("../private_results_fixture.rs"), "7e6e2194d2de003c6d1dcc80544298bfe171d692553bbffa42ed0fec070db098"),
             (
                 "rust-native/src/activity.rs",
                 include_bytes!("../../activity.rs"),
                 LOG_SOURCE_SHA256,
             ),
+            ("rust/src/private_storage.rs", include_bytes!("../../../../rust/src/private_storage.rs"), "cefa77c11c4cd3543dc547f0696854d4e4601550fc701440803b74f4a8287092"),
+            ("rust/src/bin/ruycast.rs", include_bytes!("../../../../rust/src/bin/ruycast.rs"), "4f12cba96b820b6b9011a680a83d45f11a5bba7d294adccbb9fc19d73addd75f"),
         ],
         "--check-edit-commands" => &[
             (
@@ -1302,7 +1495,7 @@ fn settings_sources(id: &str) -> &'static [(&'static str, &'static [u8], &'stati
             ),
         ],
         "--check-analytics" => &[
-            ("rust-native/tests/native_dashboard_dialog_process.rs", include_bytes!("../../../tests/native_dashboard_dialog_process.rs"), "7f6c542b17d14c05f5187475c0d7d4c76e135e0699397ae25233f8fd1ae1e32a"),
+            ("rust-native/tests/native_dashboard_dialog_process.rs", include_bytes!("../../../tests/native_dashboard_dialog_process.rs"), "004f758756d881b91281121616adbbea6a62e3983f45fce1eb193e7a868f70f9"),
             ("rust-native/tests/support/native_bridge.rs", include_bytes!("../../../tests/support/native_bridge.rs"), "3daa927ea7f7312fced525cfcbdba488a0a5a178cedeb0e12d403e00d44f0dc4"),
             ("rust-native/tests/support/runtime_host.rs", include_bytes!("../../../tests/support/runtime_host.rs"), "7ee547661e2140346ef50fdbcad5d4979382fe7085a73c546a722f7d93fde323"),
             ("rust-native/tests/support/status_rpc.rs", include_bytes!("../../../tests/support/status_rpc.rs"), "5e90f9727e654f4d7428506950cc212691bd0b888d302b73b42017c722e52311"),
@@ -1316,7 +1509,7 @@ fn settings_sources(id: &str) -> &'static [(&'static str, &'static [u8], &'stati
             (
                 "rust-native/src/analytics_dashboard.rs",
                 include_bytes!("../../analytics_dashboard.rs"),
-                "df90b83a49b965a6eeea0ee7c7810eace54a825d226a35f892d4d518d57e6e28",
+                "46d500960f7a03bd1aff24bd5c85619581fd3b7c2f82414d29f7d1acae7bc90d",
             ),
             (
                 "rust-native/src/native_dashboard.rs",
@@ -1362,8 +1555,28 @@ fn settings_sources(id: &str) -> &'static [(&'static str, &'static [u8], &'stati
             ("rust-native/tests/fixtures/analytics_decoder_reference.json", include_bytes!("../../../tests/fixtures/analytics_decoder_reference.json"), "22a3ec58d6f51df2173d686b2f98770a3b0d39ce015af85eaa674327a15b32cc"),
             ("rust-native/tests/fixtures/analytics_integer_reference.json", include_bytes!("../../../tests/fixtures/analytics_integer_reference.json"), "3c0fed3cabad017dc90b7d2396b27b455c57489eba80d58ef19682d524befc4c"),
             ("rust-native/tests/fixtures/analytics_limits_reference.json", include_bytes!("../../../tests/fixtures/analytics_limits_reference.json"), "e58f134fddec3a7ecb65a6c9fa341dca1feee40dde9abd7c3b03e11bc2563bfb"),
-            ("rust-native/tests/dashboard_presentation_reference.rs", include_bytes!("../../../tests/dashboard_presentation_reference.rs"), "bf3748beebc236ffecd75289e95011704dbef19dbe8f52083b263e0ff34efc85"),
+            ("rust-native/tests/dashboard_presentation_reference.rs", include_bytes!("../../../tests/dashboard_presentation_reference.rs"), "776ab452ecdac62b394488e46bfceb6b1ff9413ea5c737a0eae893fa1d7abab0"),
             ("rust-native/tests/fixtures/dashboard_presentation_reference.json", include_bytes!("../../../tests/fixtures/dashboard_presentation_reference.json"), "3e1bf1619960487cf831ad00001a7b575b1b434c89bb395522734e44a2cba283"),
+            ("rust-native/src/bin/analytics_probe.rs", include_bytes!("../analytics_probe.rs"), "255e8c929ce1d38cd4e41dcc1c35791d1b75d181b9273e59913af926a9db0df0"),
+            ("rust-native/src/bin/private_results_fixture.rs", include_bytes!("../private_results_fixture.rs"), "7e6e2194d2de003c6d1dcc80544298bfe171d692553bbffa42ed0fec070db098"),
+            ("rust-native/src/main.rs", include_bytes!("../../main.rs"), "02a941d732a306edd70e0c5fee5c9002ee2890ecb524ce07cf72d01cb8a6c010"),
+            ("rust-native/src/control.rs", include_bytes!("../../control.rs"), "8bada8394b665164f0245bd242acf5e5a977605cec5198e09ed8ce760f2f7692"),
+            ("rust-native/src/runtime.rs", include_bytes!("../../runtime.rs"), "b10073dd82947ff97b7f0c8112ffa03eb02a890c765784604801806f5130a72b"),
+            ("rust-native/src/execution.rs", include_bytes!("../../execution.rs"), "e9c60969defea2b0c23eb0f91c1edaaaa5a9a369ded9c53f331084402b287627"),
+            ("rust-native/src/connected.rs", include_bytes!("../../connected.rs"), "35c330a818367ec1bfe4c8d2de22eb9c967c9b30b5fe5a73ff3e92aecffa84b2"),
+            ("rust-native/src/native.rs", include_bytes!("../../native.rs"), "be92befe7d5ea918c96afffc7033cf437e9b5eb589164d58fdd6013e92d71c96"),
+            ("rust-native/src/native_library.rs", include_bytes!("../../native_library.rs"), "2da5d1b8b410bd90ae4f63855a0ff06be6b0677038b33acd0a2a69cde1542ecb"),
+            ("rust-native/src/profile.rs", include_bytes!("../../profile.rs"), "6c32d019b3df9d25a8ce5543c17ab33d6c1acd1fc67b1f53eb2898b805e66426"),
+            ("rust-native/src/hotkeys.rs", include_bytes!("../../hotkeys.rs"), "2b9448c0540a378d5f338c554c74ad4614fb550ebccc084d29a3be9bf72b3258"),
+            ("rust-native/tests/fixtures/keyboard_host_loader.json", include_bytes!("../../../tests/fixtures/keyboard_host_loader.json"), "e386ad6acd031f7122d15f0f3e05a7b94e2ce2d9047c96293d406ad96716ae25"),
+            ("rust-native/Cargo.toml", include_bytes!("../../../Cargo.toml"), "95d22a5e0bbdc73aaaf428693a0976344bc91c61624959184d8ff74c7adf4cb7"),
+            ("rust-native/Cargo.lock", include_bytes!("../../../Cargo.lock"), "3ea0eb855d24f0b7b143746b49fa4dd1f311116e46c6561c7b5984e2383094e5"),
+            ("rust/src/bin/ruycast.rs", include_bytes!("../../../../rust/src/bin/ruycast.rs"), "4f12cba96b820b6b9011a680a83d45f11a5bba7d294adccbb9fc19d73addd75f"),
+            ("rust/src/private_storage.rs", include_bytes!("../../../../rust/src/private_storage.rs"), "cefa77c11c4cd3543dc547f0696854d4e4601550fc701440803b74f4a8287092"),
+            ("rust/Cargo.toml", include_bytes!("../../../../rust/Cargo.toml"), "35f9cfa76ee0df1d4c8596264d5daf64c5683395330cc5db35be1a6e70138949"),
+            ("rust/Cargo.lock", include_bytes!("../../../../rust/Cargo.lock"), "9b563b47f7392024bdb8f0eabccc687835bcb5ce04c5f69ff350a4139ac1a7ca"),
+            ("rust-toolchain.toml", include_bytes!("../../../../rust-toolchain.toml"), "d0c46cd3a68028a2d8bad683c5016ddafb0218922f8b2bb09e7fbae0ee73cf82"),
+            ("config/default.json", include_bytes!("../../../../config/default.json"), "a13a90a2ccfd5c92cc39dba19e3792a55c04700c26118721636ad036eb7ebd7c"),
         ],
         "--check-visual-assets" => &[
             ("rust-native/tests/native_process.rs", include_bytes!("../../../tests/native_process.rs"), "f86e9575dbaee80d9c8e00471abfeece4c5b416c0852cfa6e426cd84352254c7"),
@@ -1389,13 +1602,16 @@ fn settings_sources(id: &str) -> &'static [(&'static str, &'static [u8], &'stati
             (
                 "rust-native/src/native_rows.rs",
                 include_bytes!("../../native_rows.rs"),
-                "f6c5ae61b701dcd876c09220c6900a86be261d957d6708ce968e70ce3d73d309",
+                "bb4002d7fb567b0f68f5cfdcb4e2ed7f5e096ba74b38e5a23f809138e5f75113",
             ),
             (
                 "rust-native/src/native.rs",
                 include_bytes!("../../native.rs"),
-                "a7783ba352e6456fea2fb0caf3bb2e15107558e8a0b0264624050cfb6b7e5089",
+                "be92befe7d5ea918c96afffc7033cf437e9b5eb589164d58fdd6013e92d71c96",
             ),
+            ("rust-native/src/local_icons.rs", include_bytes!("../../local_icons.rs"), "f248208cd056de353c428ffcc7839f4bb15af1ec1b8e0fcd3b1577cacd0613c5"),
+            ("rust-native/src/native_model.rs", include_bytes!("../../native_model.rs"), "edf6196b295eadc26e546b99fb741a378d0f775c3cbcdf1b7636546ed2581d31"),
+            ("rust-native/src/session.rs", include_bytes!("../../session.rs"), "42c95e55850a8e140324f867a2cdea37b32b9d9fc2054327ef53badc8947463f"),
         ],
         _ => &[],
     }
@@ -1661,10 +1877,10 @@ const SEARCH_CASES: &[(&str, &str, &str)] = &[
 ];
 fn search_source_bindings() -> Vec<(&'static str, &'static str, &'static str)> {
     vec![
-        ("rust-native/src/runtime_private_tests.rs", include_str!("../../runtime_private_tests.rs"), "c102789a5dfa97e9512a6ad7bcc95e8085bf158ed836c4cf6cbf932663c52e95"),
-        ("rust-native/src/runtime_system.rs", include_str!("../../runtime_system.rs"), "4e296e302592ba61095c77d5413cca15065b7542b3d062e9a3051930f9c27a08"),
-        ("rust/src/lib.rs", include_str!("../../../../rust/src/lib.rs"), "291731f83d4278ad4b1f892558a6b155de3288e8478cf64caed9489b9fa61d49"),
-        ("rust-native/src/session.rs", include_str!("../../session.rs"), "c23e3d163e5cc8b87e6cdd11c80ed5380980885281499e5472065a169aac6d61"),
+        ("rust-native/src/runtime_private_tests.rs", include_str!("../../runtime_private_tests.rs"), "2448462f511e52c4f0483d52a4e832754afae6ab7cdca28f578dab2ec736b9e9"),
+        ("rust-native/src/runtime_system.rs", include_str!("../../runtime_system.rs"), "078c68ecb20f029becff638f751212142eb9e248a1563d323e5aa2af2dbce1c4"),
+        ("rust/src/lib.rs", include_str!("../../../../rust/src/lib.rs"), "49b5fd77ea0b7da38b8bc162880f45170751042dff0d3cb911dbd650c20be988"),
+        ("rust-native/src/session.rs", include_str!("../../session.rs"), "42c95e55850a8e140324f867a2cdea37b32b9d9fc2054327ef53badc8947463f"),
     ]
 }
 fn search_crosswalk(mappings: &serde_json::Value) -> Result<serde_json::Value> {
@@ -1747,11 +1963,14 @@ pub(super) fn inventory(kind: &str) -> Result<serde_json::Value> {
     let mut inventory =
         serde_json::json!({"schema":"ruycast.original-gate-inventory.v1","pipeline":kind,"gates":gates,"unmappedGateIDs":unresolved,"settingsCaseCrosswalk":if kind=="settings"{serde_json::to_value(SETTINGS).map_err(error)?}else{serde_json::Value::Null},"qualifiedCaseSourceBindings":if kind=="settings"{serde_json::to_value(qualified).map_err(error)?}else{serde_json::Value::Null},"requiresCurrentCompleteNativeValidation":true,"pythonModuleInventory":python_modules,"pythonPackageInitializers":python_packages,"rustRootTestCrosswalk":if kind=="check"{serde_json::json!({"Tests/test_config_activation.py":{"scope":"both original activation rollback scenarios ported using actual Rust CLI and owned Unix socket; no live host","originalMethods":["test_rejected_candidate_restores_previous_bytes_and_runtime","test_newer_external_edit_is_never_rolled_back"],"nativeTarget":"startup_config_repair","nativeCases":["rejected_candidate_restores_previous_bytes_and_runtime","newer_external_edit_is_never_rolled_back"],"remainingPythonCases":0},"Tests/test_product_version.py":{"authority":"rust/src/product_version.rs","scope":"retired historical Swift-authority test consumer; five scenario intents now covered against actual Rust authority","originalMethods":["test_reader_and_actual_swift_compiler_agree_after_one_version_edit","test_missing_linked_ambiguous_or_nonliteral_version_is_rejected","test_export_follows_changed_compiled_version","test_invalid_version_creates_no_export_or_archive","test_nonregular_source_is_rejected_without_waiting_for_a_writer"],"nativeCases":["version::tests::owned_literal_matches_the_rust_compiler_and_rejects_link_fifo_directory_or_missing","version::tests::owned_rust_literal_tokens_preserve_whitespace_and_reject_ambiguity","version::tests::changed_compiled_version_exports_and_invalid_source_leaves_no_outputs"]},"Tests/test_config_directory.py":{"scope":"all fourteen scenarios ported, including qualified current-Rust manual-selector contract and actual Rust Raycast importer","originalMethods":["test_offline_relocation_preserves_bytes_and_runtime_files","test_existing_destination_is_not_overwritten","test_busy_writer_cannot_be_relocated","test_environment_pinned_directory_cannot_be_relocated","test_default_remains_compatible","test_invalid_selector_never_falls_back_to_stale_config","test_unavailable_persisted_config_is_not_initialized","test_persisted_directory_is_shared_and_survives_cli_restart","test_host_restart_uses_relocated_configuration","test_parent_component_after_symlink_is_rejected_by_cli_and_host","test_live_relocation_keeps_host_and_observer_on_new_file","test_manual_selector_change_does_not_silently_activate_wrong_file","test_environment_overrides_persisted_location","test_raycast_import_defaults_to_active_cli_config"],"currentContractDifferences":{"test_manual_selector_change_does_not_silently_activate_wrong_file":"Current Rust host automatically rebinds valid selectors; historical immediate CLI refusal and old host path are not guaranteed. Actual stale ConfigStore write refusal and unchanged copies are preserved; subsequent actual CLI edits target only the rebound selected file."},"additionalNativeTargets":{"runtime_process":["persisted_directory_is_shared_between_cli_and_owned_host_startup","owned_host_restart_uses_relocated_configuration","relocate_keeps_original_then_cli_edits_new_target","external_selector_rebinds_observation_to_portable_directory"]},"nativeTarget":"startup_config_repair","nativeCases":["offline_cli_relocation_retains_source_and_refuses_existing_target","offline_cli_busy_writer_and_environment_pin_refuse_relocation","offline_cli_default_path_and_invalid_selectors_never_use_stale_config","offline_cli_and_host_initializer_refuse_unavailable_persisted_config","offline_cli_and_host_initializer_refuse_parent_component_after_symlink","offline_cli_and_host_initializer_override_persisted_location_without_overwrite","raycast_import_defaults_to_active_cli_config"],"remainingPythonCases":0},"Tests/test_install_migration.py":{"scope":"all sixteen original scenarios ported; Python module and unused helper retired","originalMethods":["test_failed_bootstrap_restores_old_app_cli_and_registration","test_wrong_running_version_restores_old_app_and_registration","test_installer_migrates_single_service_and_both_cli_names","test_other_rustcast_app_cli_and_profile_are_preserved","test_existing_compatibility_alias_does_not_own_other_rustcast_app","test_signing_failure_keeps_existing_host_and_profile_untouched","test_installer_pins_explicit_configuration_for_login_startup","test_receipt_failure_never_stops_installed_app","test_invalid_canonical_version_never_stages_or_stops_current_app","test_profile_preserves_bytes_and_idempotent_alias","test_custom_config_is_backed_up_and_checked_separately_from_runtime","test_conflicting_profiles_and_links_are_preserved","test_unrelated_cli_symlink_is_not_hijacked","test_external_local_adapter_stages_without_entering_public_source","test_public_source_update_preserves_existing_local_adapter","test_wrong_bundle_identity_refused"],"authority":"rust/src/product_version.rs","buildAuthorityCases":["tests::genuine_owned_cargo_pair_emits_v4_and_rejects_stale_or_tampered_authority"],"nativeBinary":"ruycast-install","nativeCases":["installer::tests::installer_owned_failures_rollback_or_fail_before_stopping_without_config_changes","installer::tests::installer_owned_legacy_migration_preserves_authored_state_and_both_cli_names","installer::tests::installer_owned_unrelated_product_and_unknown_stage_are_preserved","installer::tests::installer_owned_explicit_app_profile_config_and_relative_legacy_alias","installer::tests::installer_owned_tampered_receipts_links_bundles_and_config_fail_before_stop","installer::tests::installer_owned_profile_filesystem_preserves_bytes_and_idempotent_alias","installer::tests::installer_owned_profile_filesystem_selected_config_hash_is_separate_from_runtime","installer::tests::installer_owned_profile_filesystem_conflicts_and_unrelated_cli_are_preserved","installer::tests::installer_owned_personal_adapter_external_stages_without_public_source_copy","installer::tests::installer_owned_personal_adapter_installed_bytes_preserved_and_link_refused","installer::tests::installer_owned_bundle_identity_refuses_unrelated_app_without_mutation"],"faults":["bootstrap","version","sign"],"remainingPythonFlowConsumers":0,"remainingPythonFilesystemCases":0}})}else{serde_json::Value::Null},"pythonDiscovery":"The original Tests/test_*.py unittest discovery is source-qualified from the actual package-aware Tests tree; any discovered module remains unresolved until its cases are transported and mapped","retiredSwiftChecks":if kind=="check"{serde_json::json!({"Tests/LauncherCoreTests/ScriptChoiceChecks.swift":{"status":"source-qualified-rust-case-crosswalk","scope":"The data-only helper is retired; the exact two original choices and all five search/validation scenarios remain explicit in one Rust test. The separate RuycastApp UI helper is now retired under its own assertion crosswalk; the no-op LauncherCoreChecks target is retired.","nativeSource":"rust-native/src/script_result.rs","originalScenarios":["accent-insensitive multi-term title/subtitle search","unmatched query returns no rows","empty query preserves all original rows in order","exact duplicate choice is rejected","empty choices validate"],"nativeCases":["script_result::tests::original_script_choice_search_and_validation_scenarios"]},"Tests/LauncherCoreTests/TaskDateInputChecks.swift":{"status":"source-qualified-rust-case-crosswalk","scope":"The data-only Swift helper is retired; all fourteen valid inputs, seven invalid inputs, three calendar boundaries, Dutch label and both prompt-support assertions remain in the existing Rust tests. The separate RuycastApp compile/link smoke remains active.","nativeSource":"rust-native/src/task_date.rs","nativeCases":["task_date::tests::original_natural_date_vectors_and_labels_match","task_date::tests::calendar_month_year_and_amsterdam_dst_boundaries_are_not_fixed_seconds","task_date::tests::strict_absolute_roundtrip_year_bounds_invalid_and_frozen_clock","task_date::tests::only_script_prompts_with_the_original_case_sensitive_hint_opt_in"]},"--check-concurrency":{"status":"source-qualified-rust-case-crosswalk","scope":"The Swift helper and its pre-main entry point are retired after mapping current Rust behavior. The Swift LockedValue stress assertion tested a Swift-only primitive, not a shared product contract. The old one-pending/latest/fair-order assertion has no exact Rust equivalent: Rust bounds the lane and returns busy for a second request. Synchronous-main ReplySink timing also differs; Rust uses asynchronous owner replies.","retiredAssertions":["Swift LockedValue 1000-update primitive stress test; the helper-only assertion is retired with its Swift primitive.","One queued latest request and fair [0,2000,1000] ordering; Rust uses busy-error admission and cancellation/revision fencing instead.","Synchronous-main intent reply; Rust completion is asynchronous through the owner queue."],"nativeCases":["control::tests::failed_start_retains_nonsocket_then_retry_releases_profile_lock","control::tests::failed_directory_bind_preserves_path_and_releases_profile_lock","control::tests::active_owner_and_replacement_paths_are_preserved","control::tests::large_wire_reply_roundtrips_without_truncation","system_search::service::tests::held_worker_bounds_admission_and_dropped_receipt_revokes_late_work","runtime::system::shortcut_budget_tests::browser_superseded_query_and_old_deadline_cannot_cancel_or_republish_latest_rows","runtime::system::shortcut_budget_tests::browser_busy_main_cli_preserves_local_results_and_exactly_one_response","system_search::tests::empty_files_query_returns_successful_empty_results_without_effects"]}})}else{serde_json::Value::Null},"unmappedIsFailure":true,"productionAccepted":false});
     if kind == "settings" {
+        let settings_gate = SETTINGS.iter().find(|gate| gate.id == "--check-settings")
+            .ok_or("Missing Settings gate.")?;
+        let settings_mapping = settings_mapping_state(settings_gate);
         inventory["retiredSwiftChecks"] = serde_json::json!({
             "Sources/RuycastApp/SnippetEditingChecks.swift::checkSnippetEditing": {
                 "originalSourceSHA256": SNIPPET_EDITING_ORACLE_SHA256,
-                "status": "source-qualified-rust-case-crosswalk; Swift helper retired",
-                "scope": "Only the snippet-specific Swift check helper/caller is retired. The broader SettingsChecks helper and product snippet editor remain active; the --check-settings mapping stays source-qualified and productionAccepted=false.",
+                "status": format!("{settings_mapping}; Swift helper retired"),
+                "scope": "The original Swift Settings and snippet-specific helpers are historical provenance. The current native snippet editor and its validation cases are part of the Rust --check-settings crosswalk.",
                 "productionAccepted": false,
                 "contractDifferences": [
                     "The Rust native view records its actual ruler/text geometry; it does not reproduce the old SwiftUI screenshot widths or pixel captures.",
@@ -1770,9 +1989,12 @@ pub(super) fn inventory(kind: &str) -> Result<serde_json::Value> {
                 }
             }
         });
+        let polish_gate = SETTINGS.iter().find(|gate| gate.id == "--check-polish")
+            .ok_or("Missing Polish gate.")?;
+        let polish_mapping = settings_mapping_state(polish_gate);
         inventory["retiredSwiftChecks"]["Sources/RuycastApp/PolishChecks.swift::checkPolish.keyboardHealth"] = serde_json::json!({
             "originalSourceSHA256": POLISH_ORACLE_SHA256,
-            "status": "source-qualified-rust-case-crosswalk; duplicate Swift keyboard-health tuples retired",
+            "status": format!("{polish_mapping}; duplicate Swift keyboard-health tuples retired"),
             "scope": "Earlier incremental retirement: Only the combined Swift assertion covering three AppState.keyboardHealth preference/trust/conflict tuples is retired. The healthStates output, menu icon, catalog check, captures, and the Rust historical --check-polish gate selector and Rust case bindings are retained. The separate configuration-error assertion is retired under checkPolish.configurationErrorHealth and remains in the Rust unit crosswalk. Current state: this change removes the Swift helper, its fixtures and result fields, and every remaining Swift capture; it retains the Rust historical selector and Rust validation cases.",
             "nativeSteps": ["unit"],
             "nativeCases": ["runtime_health::tests::actual_hook_and_keyword_state_are_required_without_fabricating_permissions"],
@@ -1781,7 +2003,7 @@ pub(super) fn inventory(kind: &str) -> Result<serde_json::Value> {
         });
         inventory["retiredSwiftChecks"]["Sources/RuycastApp/PolishChecks.swift::checkPolish.configurationErrorHealth"] = serde_json::json!({
             "originalSourceSHA256": POLISH_ORACLE_SHA256,
-            "status": "source-qualified-rust-case-crosswalk; duplicate Swift configuration-health assertion retired",
+            "status": format!("{polish_mapping}; duplicate Swift configuration-health assertion retired"),
             "scope": "Earlier incremental retirement: Only the Swift runtime-health assertion and its local fixture error set/reset are retired. Other Polish fixtures, health output, captures and the Rust historical --check-polish gate selector and Rust case bindings are retained. Current state: this change removes the Swift helper, its fixtures and result fields, and every remaining Swift capture; it retains the Rust historical selector and Rust validation cases.",
             "nativeSteps": ["unit"],
             "nativeCases": ["runtime::inline_tests::settings_presentation_ignores_palette_navigation_and_clears_configuration_error"],
@@ -1790,7 +2012,7 @@ pub(super) fn inventory(kind: &str) -> Result<serde_json::Value> {
         });
         inventory["retiredSwiftChecks"]["Sources/RuycastApp/PolishChecks.swift::checkPolish.menuIconTemplateState"] = serde_json::json!({
             "originalSourceSHA256": POLISH_ORACLE_SHA256,
-            "status": "source-qualified-rust-case-crosswalk; duplicate Swift menu-icon template assertion retired",
+            "status": format!("{polish_mapping}; duplicate Swift menu-icon template assertion retired"),
             "scope": "Earlier incremental retirement: Only the local assertion that the healthy AppBrand menu image is a template and the unhealthy image is not is retired. Production Swift menu-icon code and all other Polish checks remain active. Current state: this change removes the Swift helper, its fixtures and result fields, and every remaining Swift capture; it retains the Rust historical selector and Rust validation cases.",
             "nativeSteps": ["unit"],
             "nativeCases": ["native_menu_bar::tests::genuine_health_images_preserve_template_state_and_accessible_description"],
@@ -1799,7 +2021,7 @@ pub(super) fn inventory(kind: &str) -> Result<serde_json::Value> {
         });
         inventory["retiredSwiftChecks"]["Sources/RuycastApp/PolishChecks.swift::checkPolish.partialDateValidity"] = serde_json::json!({
             "originalSourceSHA256": POLISH_ORACLE_SHA256,
-            "status": "source-qualified-rust-case-crosswalk; duplicate Swift Polish partial-date validity assertion retired",
+            "status": format!("{polish_mapping}; duplicate Swift Polish partial-date validity assertion retired"),
             "scope": "Earlier incremental retirement: The Swift `in 3` input and invalid-date preview capture are retired with the date-preview block. The Rust task-date process renders `Date not recognized`, refuses submission without execution, and retains the frozen-date checks; the Rust historical --check-polish selector and Rust case bindings are retained. Current state: this change removes the Swift helper, its fixtures and result fields, and every remaining Swift capture; it retains the Rust historical selector and Rust validation cases.",
             "nativeSteps": ["unit", "task-date-process"],
             "nativeCases": ["task_date::tests::strict_absolute_roundtrip_year_bounds_invalid_and_frozen_clock", "ui_completion::task_date"],
@@ -1808,7 +2030,7 @@ pub(super) fn inventory(kind: &str) -> Result<serde_json::Value> {
         });
         inventory["retiredSwiftChecks"]["Sources/RuycastApp/PolishChecks.swift::checkPolish.invalidDateSubmission"] = serde_json::json!({
             "originalSourceSHA256": POLISH_ORACLE_SHA256,
-            "status": "source-qualified-rust-case-crosswalk; duplicate Swift invalid-date submission/refusal assertion retired",
+            "status": format!("{polish_mapping}; duplicate Swift invalid-date submission/refusal assertion retired"),
             "scope": "Earlier incremental retirement: The Swift `in 3` submission/refusal and preview captures are retired with the date-preview block. The Rust task-date process sends Return and verifies editor-token/inline-mode retention with no child or usage, while retaining invalid and clear preview captures in both themes. Current state: this change removes the Swift helper, its fixtures and result fields, and every remaining Swift capture; it retains the Rust historical selector and Rust validation cases.",
             "nativeSteps": ["task-date-process"],
             "nativeCases": ["ui_completion::task_date"],
@@ -1817,7 +2039,7 @@ pub(super) fn inventory(kind: &str) -> Result<serde_json::Value> {
         });
         inventory["retiredSwiftChecks"]["Sources/RuycastApp/PolishChecks.swift::checkPolish.snippetAliasSearch"] = serde_json::json!({
             "originalSourceSHA256": POLISH_ORACLE_SHA256,
-            "status": "source-qualified-rust-case-crosswalk; duplicate Swift snippet-alias search assertion retired",
+            "status": format!("{polish_mapping}; duplicate Swift snippet-alias search assertion retired"),
             "scope": "Earlier incremental retirement: Only the Swift `salutation` query result-set assertion is retired. The Rust native bindings process covers alias, keyword, and arrow selection; the now-unused Swift snippet fixture/captures and result summary are retired under checkPolish.snippetBindingCaptures, while the Rust historical --check-polish gate selector and Rust case bindings are retained. Current state: this change removes the Swift helper, its fixtures and result fields, and every remaining Swift capture; it retains the Rust historical selector and Rust validation cases.",
             "nativeSteps": ["polish-bindings-process"],
             "nativeCases": ["ui_completion::polish_bindings"],
@@ -1826,7 +2048,7 @@ pub(super) fn inventory(kind: &str) -> Result<serde_json::Value> {
         });
         inventory["retiredSwiftChecks"]["Sources/RuycastApp/PolishChecks.swift::checkPolish.snippetKeywordSearch"] = serde_json::json!({
             "originalSourceSHA256": POLISH_ORACLE_SHA256,
-            "status": "source-qualified-rust-case-crosswalk; duplicate Swift snippet-keyword search assertion retired",
+            "status": format!("{polish_mapping}; duplicate Swift snippet-keyword search assertion retired"),
             "scope": "Earlier incremental retirement: Only the Swift `longsnippet` keyword-result assertion is retired. The Rust native bindings process covers alias, keyword, and arrow selection; the now-unused Swift snippet fixture/captures and result summary are retired under checkPolish.snippetBindingCaptures, while the Rust historical --check-polish gate selector and Rust case bindings are retained. Current state: this change removes the Swift helper, its fixtures and result fields, and every remaining Swift capture; it retains the Rust historical selector and Rust validation cases.",
             "nativeSteps": ["polish-bindings-process"],
             "nativeCases": ["ui_completion::polish_bindings"],
@@ -1835,7 +2057,7 @@ pub(super) fn inventory(kind: &str) -> Result<serde_json::Value> {
         });
         inventory["retiredSwiftChecks"]["Sources/RuycastApp/PolishChecks.swift::checkPolish.snippetArrowSelection"] = serde_json::json!({
             "originalSourceSHA256": POLISH_ORACLE_SHA256,
-            "status": "source-qualified-rust-case-crosswalk; duplicate Swift snippet arrow-selection assertion retired",
+            "status": format!("{polish_mapping}; duplicate Swift snippet arrow-selection assertion retired"),
             "scope": "Earlier incremental retirement: Only the Swift arrow-key selected-snippet assertion is retired. The Rust native bindings process covers alias, keyword, and arrow selection; the now-unused Swift snippet fixture/captures and result summary are retired under checkPolish.snippetBindingCaptures, while the Rust historical --check-polish gate selector and Rust case bindings are retained. Current state: this change removes the Swift helper, its fixtures and result fields, and every remaining Swift capture; it retains the Rust historical selector and Rust validation cases.",
             "nativeSteps": ["polish-bindings-process"],
             "nativeCases": ["ui_completion::polish_bindings"],
@@ -1844,7 +2066,7 @@ pub(super) fn inventory(kind: &str) -> Result<serde_json::Value> {
         });
         inventory["retiredSwiftChecks"]["Sources/RuycastApp/PolishChecks.swift::checkPolish.clipboardGeometry"] = serde_json::json!({
             "originalSourceSHA256": POLISH_ORACLE_SHA256,
-            "status": "source-qualified-rust-case-crosswalk; duplicate Swift clipboard geometry assertion retired",
+            "status": format!("{polish_mapping}; duplicate Swift clipboard geometry assertion retired"),
             "scope": "Earlier incremental retirement: Only the Swift clipboard-frame growth and screen-containment assertion is retired. The native Rust polish-original process checks the same screen bounds in both context themes; the three Swift clipboard preview captures are retired separately under checkPolish.clipboardPreviewCaptures. Current state: this change removes the Swift helper, its fixtures and result fields, and every remaining Swift capture; it retains the Rust historical selector and Rust validation cases.",
             "nativeSteps": ["polish-original-process"],
             "nativeCases": ["ui_completion::polish_original"],
@@ -1853,7 +2075,7 @@ pub(super) fn inventory(kind: &str) -> Result<serde_json::Value> {
         });
         inventory["retiredSwiftChecks"]["Sources/RuycastApp/PolishChecks.swift::checkPolish.clipboardPreviewCaptures"] = serde_json::json!({
             "originalSourceSHA256": POLISH_ORACLE_SHA256,
-            "status": "source-qualified-rust-case-crosswalk; Swift clipboard preview captures retired",
+            "status": format!("{polish_mapping}; Swift clipboard preview captures retired"),
             "scope": "Earlier incremental retirement: Only the Swift clipboard-large, clipboard-small and clipboard-cleared Vision captures and their clipboard-only fixture setup are retired. The Rust polish-original process retains native PNG captures, visible-text checks, size checks and the separate clipboard-geometry assertion in light and dark themes. Current state: this change removes the Swift helper, its fixtures and result fields, and every remaining Swift capture; it retains the Rust historical selector and Rust validation cases.",
             "nativeSteps": ["polish-original-process"],
             "nativeCases": ["ui_completion::polish_original"],
@@ -1863,7 +2085,7 @@ pub(super) fn inventory(kind: &str) -> Result<serde_json::Value> {
         });
         inventory["retiredSwiftChecks"]["Sources/RuycastApp/PolishChecks.swift::checkPolish.naturalDatePreviewValidity"] = serde_json::json!({
             "originalSourceSHA256": POLISH_ORACLE_SHA256,
-            "status": "source-qualified-rust-case-crosswalk; duplicate Swift natural-date validity assertion retired",
+            "status": format!("{polish_mapping}; duplicate Swift natural-date validity assertion retired"),
             "scope": "Earlier incremental retirement: The Swift `morgen` input, inline-preview capture, and date-preview setup are retired. Rust task-date checks the actual localized AppKit label against the resolver at timestamps bracketing native input; its native PNG capture and the remaining frozen submission, refusal, and clear assertions remain. Current state: this change removes the Swift helper, its fixtures and result fields, and every remaining Swift capture; it retains the Rust historical selector and Rust validation cases.",
             "nativeSteps": ["unit", "task-date-process"],
             "nativeCases": ["task_date::tests::original_natural_date_vectors_and_labels_match", "ui_completion::task_date"],
@@ -1872,7 +2094,7 @@ pub(super) fn inventory(kind: &str) -> Result<serde_json::Value> {
         });
         inventory["retiredSwiftChecks"]["Sources/RuycastApp/PolishChecks.swift::checkPolish.datePreviewCaptures"] = serde_json::json!({
             "originalSourceSHA256": POLISH_ORACLE_SHA256,
-            "status": "source-qualified-rust-case-crosswalk; Swift task-date preview captures retired",
+            "status": format!("{polish_mapping}; Swift task-date preview captures retired"),
             "scope": "Earlier incremental retirement: Only the three Swift date-valid/date-invalid/date-clear Vision captures and their Swift-only fixture setup are retired. The Rust historical --check-polish selector and its Rust case bindings are retained; the Rust task-date process retains native PNG captures in both themes. Current state: this change removes the Swift helper, its fixtures and result fields, and every remaining Swift capture; it retains the Rust historical selector and Rust validation cases.",
             "nativeSteps": ["task-date-process"],
             "nativeCases": ["ui_completion::task_date"],
@@ -1882,7 +2104,7 @@ pub(super) fn inventory(kind: &str) -> Result<serde_json::Value> {
         });
         inventory["retiredSwiftChecks"]["Sources/RuycastApp/PolishChecks.swift::checkPolish.frozenDateSubmissionValue"] = serde_json::json!({
             "originalSourceSHA256": POLISH_ORACLE_SHA256,
-            "status": "source-qualified-rust-case-crosswalk; duplicate Swift frozen-date submission value assertion retired",
+            "status": format!("{polish_mapping}; duplicate Swift frozen-date submission value assertion retired"),
             "scope": "Earlier incremental retirement: The Swift frozen-preview and date-valid/date-invalid/date-clear captures are retired with the date-preview block. Rust task-date retains a frozen preview capture and verifies that the actual child output equals its displayed date; the refusal checks and the Rust historical --check-polish gate selector and Rust case bindings are retained. Current state: this change removes the Swift helper, its fixtures and result fields, and every remaining Swift capture; it retains the Rust historical selector and Rust validation cases.",
             "nativeSteps": ["task-date-process"],
             "nativeCases": ["ui_completion::task_date"],
@@ -1891,7 +2113,7 @@ pub(super) fn inventory(kind: &str) -> Result<serde_json::Value> {
         });
         inventory["retiredSwiftChecks"]["Sources/RuycastApp/PolishChecks.swift::checkPolish.defaultManagementCommands"] = serde_json::json!({
             "originalSourceSHA256": POLISH_ORACLE_SHA256,
-            "status": "source-qualified-rust-case-crosswalk; duplicate Swift default management-command assertion retired",
+            "status": format!("{polish_mapping}; duplicate Swift default management-command assertion retired"),
             "scope": "Earlier incremental retirement: Only the Swift assertion that the default systemCommands contain four built-in IDs is retired. The custom system-monitor override assertion has its own retirement crosswalk. The managementBuiltins output, captures, and the Rust historical --check-polish gate selector and Rust case bindings are retained; configuration-error health is covered by the Rust settings-presentation unit case. Current state: this change removes the Swift helper, its fixtures and result fields, and every remaining Swift capture; it retains the Rust historical selector and Rust validation cases.",
             "nativeSteps": ["unit"],
             "nativeCases": ["management_commands::catalog_tests::original_nine_defaults_keep_source_order_and_saved_overrides"],
@@ -1900,7 +2122,7 @@ pub(super) fn inventory(kind: &str) -> Result<serde_json::Value> {
         });
         inventory["retiredSwiftChecks"]["Sources/RuycastApp/PolishChecks.swift::checkPolish.customSystemMonitorOverride"] = serde_json::json!({
             "originalSourceSHA256": POLISH_ORACLE_SHA256,
-            "status": "source-qualified-rust-case-crosswalk; duplicate Swift system-monitor override assertion retired",
+            "status": format!("{polish_mapping}; duplicate Swift system-monitor override assertion retired"),
             "scope": "Earlier incremental retirement: Only the Swift custom system-monitor target override fixture/assertion is retired. The Rust catalog test now covers this exact target collision; default command ordering, managementBuiltins output, captures, and the Rust historical --check-polish gate selector and Rust case bindings are retained. Configuration-error health is covered by the Rust settings-presentation unit case. Current state: this change removes the Swift helper, its fixtures and result fields, and every remaining Swift capture; it retains the Rust historical selector and Rust validation cases.",
             "nativeSteps": ["unit"],
             "nativeCases": ["management_commands::catalog_tests::original_nine_defaults_keep_source_order_and_saved_overrides"],
@@ -1909,7 +2131,7 @@ pub(super) fn inventory(kind: &str) -> Result<serde_json::Value> {
         });
         inventory["retiredSwiftChecks"]["Sources/RuycastApp/PolishChecks.swift::checkPolish.inlineAliasEnter"] = serde_json::json!({
             "originalSourceSHA256": POLISH_ORACLE_SHA256,
-            "status": "source-qualified-rust-case-crosswalk; duplicate Swift inline-alias Enter assertion retired",
+            "status": format!("{polish_mapping}; duplicate Swift inline-alias Enter assertion retired"),
             "scope": "Earlier incremental retirement: Only the Swift duplicate one-shot Enter assertion and its result-summary fields are retired here. The alias fixture/input mode assertion is crosswalked separately as checkPolish.inlineAliasMode; the inline-query screenshot/setup is retired separately as checkPolish.inlineQueryCapture, while expanded-input behavior and the Rust historical --check-polish gate selector and Rust case bindings are retained. Escape restoration has its own crosswalk. Current state: this change removes the Swift helper, its fixtures and result fields, and every remaining Swift capture; it retains the Rust historical selector and Rust validation cases.",
             "nativeSteps": ["polish-original-process"],
             "nativeCases": ["ui_completion::polish_original"],
@@ -1918,7 +2140,7 @@ pub(super) fn inventory(kind: &str) -> Result<serde_json::Value> {
         });
         inventory["retiredSwiftChecks"]["Sources/RuycastApp/PolishChecks.swift::checkPolish.inlineAliasMode"] = serde_json::json!({
             "originalSourceSHA256": POLISH_ORACLE_SHA256,
-            "status": "source-qualified-rust-case-crosswalk; duplicate Swift inline-alias mode assertion retired",
+            "status": format!("{polish_mapping}; duplicate Swift inline-alias mode assertion retired"),
             "scope": "Earlier incremental retirement: Only the direct inline-alias mode/state assertion is retired. Keep its input fixture and expanded-input scenario; the inline-query screenshot/setup is retired separately as checkPolish.inlineQueryCapture. The Rust runtime test proves a launcher alias resets a prior hotkey source and opens script.fixture as an inline editor, while polish-original-process checks selection, active editor, row 0, no form and exact Unicode input. Escape restoration has its own crosswalk. Current state: this change removes the Swift helper, its fixtures and result fields, and every remaining Swift capture; it retains the Rust historical selector and Rust validation cases.",
             "nativeSteps": ["unit", "polish-original-process"],
             "nativeCases": ["runtime::inline_tests::interactive_alias_capture_resets_hotkey_source", "ui_completion::polish_original"],
@@ -1927,7 +2149,7 @@ pub(super) fn inventory(kind: &str) -> Result<serde_json::Value> {
         });
         inventory["retiredSwiftChecks"]["Sources/RuycastApp/PolishChecks.swift::checkPolish.expandedInlineInput"] = serde_json::json!({
             "originalSourceSHA256": POLISH_ORACLE_SHA256,
-            "status": "source-qualified-rust-case-crosswalk; duplicate Swift expanded inline-input assertion retired",
+            "status": format!("{polish_mapping}; duplicate Swift expanded inline-input assertion retired"),
             "scope": "Earlier incremental retirement: Only the duplicate Swift expanded-inline-input assertion and its result-summary field are retired. Alias mode is crosswalked separately as checkPolish.inlineAliasMode; the inline-query screenshot/setup has its own retirement crosswalk, and the Rust historical --check-polish gate selector and Rust case bindings are retained. Escape restoration has its own crosswalk. Current state: this change removes the Swift helper, its fixtures and result fields, and every remaining Swift capture; it retains the Rust historical selector and Rust validation cases.",
             "nativeSteps": ["polish-original-process"],
             "nativeCases": ["ui_completion::polish_original"],
@@ -1936,7 +2158,7 @@ pub(super) fn inventory(kind: &str) -> Result<serde_json::Value> {
         });
         inventory["retiredSwiftChecks"]["Sources/RuycastApp/PolishChecks.swift::checkPolish.inlineAliasEscape"] = serde_json::json!({
             "originalSourceSHA256": POLISH_ORACLE_SHA256,
-            "status": "source-qualified-rust-case-crosswalk; duplicate Swift inline-alias Escape assertion retired",
+            "status": format!("{polish_mapping}; duplicate Swift inline-alias Escape assertion retired"),
             "scope": "Earlier incremental retirement: Only the Swift assertion that Escape closes inline alias input and restores its alias query is retired. The inline-query preview setup/capture has its own retirement crosswalk; the input fixture and expanded-input scenario remain. The existing polish-original-process checks Escape before submission, then reopens the alias for the existing Enter scenario. Current state: this change removes the Swift helper, its fixtures and result fields, and every remaining Swift capture; it retains the Rust historical selector and Rust validation cases.",
             "nativeSteps": ["polish-original-process"],
             "nativeCases": ["ui_completion::polish_original"],
@@ -1945,7 +2167,7 @@ pub(super) fn inventory(kind: &str) -> Result<serde_json::Value> {
         });
         inventory["retiredSwiftChecks"]["Sources/RuycastApp/PolishChecks.swift::checkPolish.dateDoubleSubmit"] = serde_json::json!({
             "originalSourceSHA256": POLISH_ORACLE_SHA256,
-            "status": "source-qualified-rust-case-crosswalk; duplicate Swift task-date double-submit assertion retired",
+            "status": format!("{polish_mapping}; duplicate Swift task-date double-submit assertion retired"),
             "scope": "Earlier incremental retirement: The Swift date-writer fixture, two-submit assertion, natural preview and date-valid/date-invalid/date-clear captures are retired. Rust task-date-process retains exact localized preview, invalid-date refusal, clear and single-execution checks. Current state: this change removes the Swift helper, its fixtures and result fields, and every remaining Swift capture; it retains the Rust historical selector and Rust validation cases.",
             "nativeSteps": ["task-date-process"],
             "nativeCases": ["ui_completion::task_date"],
@@ -1954,7 +2176,7 @@ pub(super) fn inventory(kind: &str) -> Result<serde_json::Value> {
         });
         inventory["retiredSwiftChecks"]["Sources/RuycastApp/PolishChecks.swift::checkPolish.primaryActionSelection"] = serde_json::json!({
             "originalSourceSHA256": POLISH_ORACLE_SHA256,
-            "status": "source-qualified-rust-case-crosswalk; duplicate Swift primary-action selection assertion retired",
+            "status": format!("{polish_mapping}; duplicate Swift primary-action selection assertion retired"),
             "scope": "Earlier incremental retirement: Only the Swift selectedCommand ID assertion is retired. The five action fixtures, theme/width variants, captures, and the Rust historical --check-polish gate selector and Rust case bindings are retained. Current state: this change removes the Swift helper, its fixtures and result fields, and every remaining Swift capture; it retains the Rust historical selector and Rust validation cases.",
             "nativeSteps": ["polish-original-process"],
             "nativeCases": ["ui_completion::polish_original"],
@@ -1963,7 +2185,7 @@ pub(super) fn inventory(kind: &str) -> Result<serde_json::Value> {
         });
         inventory["retiredSwiftChecks"]["Sources/RuycastApp/PolishChecks.swift::checkPolish.busyPrimaryAction"] = serde_json::json!({
             "originalSourceSHA256": POLISH_ORACLE_SHA256,
-            "status": "source-qualified-rust-case-crosswalk; duplicate Swift busy primary-action assertion retired",
+            "status": format!("{polish_mapping}; duplicate Swift busy primary-action assertion retired"),
             "scope": "Earlier incremental retirement: Only the duplicate direct busy activateSelection/counts assertion is retired. Keep the busy state, five action fixtures, both widths/themes and cleanup; its Swift busy preview captures have a separate retirement crosswalk. Rust polish-original-process verifies a busy Return leaves input intact, does not start a second child and records one usage. Current state: this change removes the Swift helper, its fixtures and result fields, and every remaining Swift capture; it retains the Rust historical selector and Rust validation cases.",
             "nativeSteps": ["polish-original-process"],
             "nativeCases": ["ui_completion::polish_original"],
@@ -1972,7 +2194,7 @@ pub(super) fn inventory(kind: &str) -> Result<serde_json::Value> {
         });
         inventory["retiredSwiftChecks"]["Sources/RuycastApp/PolishChecks.swift::checkPolish.emptyActionResult"] = serde_json::json!({
             "originalSourceSHA256": POLISH_ORACLE_SHA256,
-            "status": "source-qualified-rust-case-crosswalk; duplicate Swift empty-action result assertion retired",
+            "status": format!("{polish_mapping}; duplicate Swift empty-action result assertion retired"),
             "scope": "Earlier incremental retirement: Only the selectedCommand-is-nil assertion for the empty action query is retired here. The Swift no-result preview setup/captures have a separate retirement crosswalk; Rust polish-original-process still checks selectedId is null and captures the empty state without Open. Current state: this change removes the Swift helper, its fixtures and result fields, and every remaining Swift capture; it retains the Rust historical selector and Rust validation cases.",
             "nativeSteps": ["polish-original-process"],
             "nativeCases": ["ui_completion::polish_original"],
@@ -1981,7 +2203,7 @@ pub(super) fn inventory(kind: &str) -> Result<serde_json::Value> {
         });
         inventory["retiredSwiftChecks"]["Sources/RuycastApp/PolishChecks.swift::checkPolish.processSelectionAfterCapture"] = serde_json::json!({
             "originalSourceSHA256": POLISH_ORACLE_SHA256,
-            "status": "source-qualified-rust-case-crosswalk; Swift process selection assertion retired",
+            "status": format!("{polish_mapping}; Swift process selection assertion retired"),
             "scope": "Earlier incremental retirement: Only the synthetic process selectedCommand identity assertion after each theme capture is retired. The separate process fixture and Swift preview captures are retired under checkPolish.processActionCaptures; the Rust test still checks identity before and after capture and exactly-once termination. Current state: this change removes the Swift helper, its fixtures and result fields, and every remaining Swift capture; it retains the Rust historical selector and Rust validation cases.",
             "nativeSteps": ["remaining-macos-process"],
             "nativeCases": ["remaining_macos_process::native_process_actions_remain_ephemeral_and_direct_kill_is_once_in_both_themes"],
@@ -1990,7 +2212,7 @@ pub(super) fn inventory(kind: &str) -> Result<serde_json::Value> {
         });
         inventory["retiredSwiftChecks"]["Sources/RuycastApp/PolishChecks.swift::checkPolish.processActionCaptures"] = serde_json::json!({
             "originalSourceSHA256": POLISH_ORACLE_SHA256,
-            "status": "source-qualified-rust-case-crosswalk; Swift process-action preview captures retired",
+            "status": format!("{polish_mapping}; Swift process-action preview captures retired"),
             "scope": "Earlier incremental retirement: Only the synthetic system.kill:fixture setup and its action-process-light/action-process-dark Vision captures are retired. The Rust native process-action test retains light/dark AppKit coverage, the visible Kill-label assertion, owned process identity, selection across palette capture and exactly-once termination. Current state: this change removes the Swift helper, its fixtures and result fields, and every remaining Swift capture; it retains the Rust historical selector and Rust validation cases.",
             "nativeSteps": ["remaining-macos-process"],
             "nativeCases": ["remaining_macos_process::native_process_actions_remain_ephemeral_and_direct_kill_is_once_in_both_themes"],
@@ -2000,7 +2222,7 @@ pub(super) fn inventory(kind: &str) -> Result<serde_json::Value> {
         });
         inventory["retiredSwiftChecks"]["Sources/RuycastApp/PolishChecks.swift::checkPolish.commandEditorLayoutCaptures"] = serde_json::json!({
             "originalSourceSHA256": POLISH_ORACLE_SHA256,
-            "status": "source-qualified-rust-case-crosswalk; Swift command-editor layout captures retired",
+            "status": format!("{polish_mapping}; Swift command-editor layout captures retired"),
             "scope": "Earlier incremental retirement: Only the one-off script CommandEditor fixture and its editor-closed/editor-expanded Vision captures are retired. The Rust script-advanced process retains both themes, visible Name and Advanced labels, hidden closed fields, visible expanded labels, unhidden expanded fields, document growth and native captures at multiple sizes. Current state: this change removes the Swift helper, its fixtures and result fields, and every remaining Swift capture; it retains the Rust historical selector and Rust validation cases.",
             "nativeSteps": ["script-advanced-process"],
             "nativeCases": ["ui_completion::script_advanced"],
@@ -2010,7 +2232,7 @@ pub(super) fn inventory(kind: &str) -> Result<serde_json::Value> {
         });
         inventory["retiredSwiftChecks"]["Sources/RuycastApp/PolishChecks.swift::checkPolish.launcherPreviewCaptures"] = serde_json::json!({
             "originalSourceSHA256": POLISH_ORACLE_SHA256,
-            "status": "source-qualified-rust-case-crosswalk; Swift launcher preview captures retired",
+            "status": format!("{polish_mapping}; Swift launcher preview captures retired"),
             "scope": "Earlier incremental retirement: Only the four Swift launcher-system/light/dark/graphite Vision captures and their Create-absent OCR assertion/summary field are retired. The settings preview set has its own crosswalk; remaining action previews and the Rust historical --check-polish gate selector and Rust case bindings are retained. Snippet-binding captures are retired under checkPolish.snippetBindingCaptures. Current state: this change removes the Swift helper, its fixtures and result fields, and every remaining Swift capture; it retains the Rust historical selector and Rust validation cases.",
             "nativeSteps": ["polish-original-process"],
             "nativeCases": ["ui_completion::polish_original"],
@@ -2020,7 +2242,7 @@ pub(super) fn inventory(kind: &str) -> Result<serde_json::Value> {
         });
         inventory["retiredSwiftChecks"]["Sources/RuycastApp/PolishChecks.swift::checkPolish.settingsPreviewCaptures"] = serde_json::json!({
             "originalSourceSHA256": POLISH_ORACLE_SHA256,
-            "status": "source-qualified-rust-case-crosswalk; Swift settings preview captures retired",
+            "status": format!("{polish_mapping}; Swift settings preview captures retired"),
             "scope": "Earlier incremental retirement: Only the four Swift General-settings system/light/dark/graphite Vision captures and their Theme/Menu Bar Icon OCR assertions are retired. The existing Rust four-theme settings capture remains; other Polish cases stay active. Snippet-binding captures are retired under checkPolish.snippetBindingCaptures. Current state: this change removes the Swift helper, its fixtures and result fields, and every remaining Swift capture; it retains the Rust historical selector and Rust validation cases.",
             "nativeSteps": ["polish-original-process"],
             "nativeCases": ["ui_completion::polish_original"],
@@ -2030,7 +2252,7 @@ pub(super) fn inventory(kind: &str) -> Result<serde_json::Value> {
         });
         inventory["retiredSwiftChecks"]["Sources/RuycastApp/PolishChecks.swift::checkPolish.inlineQueryCapture"] = serde_json::json!({
             "originalSourceSHA256": POLISH_ORACLE_SHA256,
-            "status": "source-qualified-rust-case-crosswalk; Swift inline-query preview capture retired",
+            "status": format!("{polish_mapping}; Swift inline-query preview capture retired"),
             "scope": "Earlier incremental retirement: Only the Swift hotkey-source setup, one inline-query Vision capture and its related cancellation are retired. The subsequent form/query reset remains. Rust polish-original-process retains the exact Unicode inline text, selected command/editor, visible action label, native captures, Escape restoration, Enter submission and expanded-input behavior; remaining action captures remain. Snippet-binding captures are retired under checkPolish.snippetBindingCaptures. Current state: this change removes the Swift helper, its fixtures and result fields, and every remaining Swift capture; it retains the Rust historical selector and Rust validation cases.",
             "nativeSteps": ["polish-original-process"],
             "nativeCases": ["ui_completion::polish_original"],
@@ -2040,7 +2262,7 @@ pub(super) fn inventory(kind: &str) -> Result<serde_json::Value> {
         });
         inventory["retiredSwiftChecks"]["Sources/RuycastApp/PolishChecks.swift::checkPolish.inlineSaveCaptures"] = serde_json::json!({
             "originalSourceSHA256": POLISH_ORACLE_SHA256,
-            "status": "source-qualified-rust-case-crosswalk; Swift idle inline-save preview captures retired",
+            "status": format!("{polish_mapping}; Swift idle inline-save preview captures retired"),
             "scope": "Earlier incremental retirement: Only the four idle action-inline-save light/dark 600/760 Vision captures and their Save-present/Open-absent OCR assertion are retired. Keep the shared command/input setup and other action/inline cases; busy-save captures have a separate retirement crosswalk. Snippet-binding captures are retired under checkPolish.snippetBindingCaptures. Current state: this change removes the Swift helper, its fixtures and result fields, and every remaining Swift capture; it retains the Rust historical selector and Rust validation cases.",
             "nativeSteps": ["polish-original-process"],
             "nativeCases": ["ui_completion::polish_original"],
@@ -2050,7 +2272,7 @@ pub(super) fn inventory(kind: &str) -> Result<serde_json::Value> {
         });
         inventory["retiredSwiftChecks"]["Sources/RuycastApp/PolishChecks.swift::checkPolish.inlineBusyCaptures"] = serde_json::json!({
             "originalSourceSHA256": POLISH_ORACLE_SHA256,
-            "status": "source-qualified-rust-case-crosswalk; Swift busy inline-save preview captures retired",
+            "status": format!("{polish_mapping}; Swift busy inline-save preview captures retired"),
             "scope": "Earlier incremental retirement: Only the four busy action-inline-busy light/dark 600/760 Vision captures and their Save-present/Open-absent OCR assertion are retired. Keep input setup, busy-state mutation/reset, and other action cases. Current state: this change removes the Swift helper, its fixtures and result fields, and every remaining Swift capture; it retains the Rust historical selector and Rust validation cases.",
             "nativeSteps": ["polish-original-process"],
             "nativeCases": ["ui_completion::polish_original"],
@@ -2060,7 +2282,7 @@ pub(super) fn inventory(kind: &str) -> Result<serde_json::Value> {
         });
         inventory["retiredSwiftChecks"]["Sources/RuycastApp/PolishChecks.swift::checkPolish.emptyActionCaptures"] = serde_json::json!({
             "originalSourceSHA256": POLISH_ORACLE_SHA256,
-            "status": "source-qualified-rust-case-crosswalk; Swift empty-action preview captures retired",
+            "status": format!("{polish_mapping}; Swift empty-action preview captures retired"),
             "scope": "Earlier incremental retirement: Only the four Swift action-empty light/dark 600/760 no-result preview setups/captures and their Open-absent OCR assertion are retired. The surrounding command reset and other action/inline cases remain. Snippet-binding captures are retired under checkPolish.snippetBindingCaptures. Current state: this change removes the Swift helper, its fixtures and result fields, and every remaining Swift capture; it retains the Rust historical selector and Rust validation cases.",
             "nativeSteps": ["polish-original-process"],
             "nativeCases": ["ui_completion::polish_original"],
@@ -2070,7 +2292,7 @@ pub(super) fn inventory(kind: &str) -> Result<serde_json::Value> {
         });
         inventory["retiredSwiftChecks"]["Sources/RuycastApp/PolishChecks.swift::checkPolish.snippetBindingCaptures"] = serde_json::json!({
             "originalSourceSHA256": POLISH_ORACLE_SHA256,
-            "status": "source-qualified-rust-case-crosswalk; Swift snippet-binding preview captures retired",
+            "status": format!("{polish_mapping}; Swift snippet-binding preview captures retired"),
             "scope": "Earlier incremental retirement: Only the four Swift snippet-binding light/dark captures at 600/760 widths and their OCR checks, their now-unused snippet fixture setup and two stale success-summary fields are retired. Rust polish-bindings-process retains both themes and widths, verifies snippet titles, aliases, keywords and Set Hotkey in native screen text, confirms the technical Keyword label stays hidden, checks that the footer is present/enabled with the expected title, and captures the native palette. The shared form/query cleanup and unrelated action previews remain. Current state: this change removes the Swift helper, its fixtures and result fields, and every remaining Swift capture; it retains the Rust historical selector and Rust validation cases.",
             "nativeSteps": ["polish-bindings-process"],
             "nativeCases": ["ui_completion::polish_bindings"],
@@ -2080,7 +2302,7 @@ pub(super) fn inventory(kind: &str) -> Result<serde_json::Value> {
         });
         inventory["retiredSwiftChecks"]["Sources/RuycastApp/PolishChecks.swift::checkPolish.actionPreviewCaptures"] = serde_json::json!({
             "originalSourceSHA256": POLISH_ORACLE_SHA256,
-            "status": "source-qualified-rust-case-crosswalk; Swift action preview captures retired",
+            "status": format!("{polish_mapping}; Swift action preview captures retired"),
             "scope": "Retires the final twenty Swift screenshots: five action preview archetypes across light/dark themes and 600/760 widths. These screenshots had no required or forbidden OCR assertions; no pixel-equivalence claim is made.",
             "nativeSteps": ["polish-original-process"],
             "nativeCases": ["ui_completion::polish_original"],
@@ -2191,11 +2413,12 @@ pub(super) fn inventory(kind: &str) -> Result<serde_json::Value> {
         let gate = SETTINGS.iter().find(|gate| gate.id == "--check-apple-shortcuts").unwrap();
         inventory["retiredSwiftChecks"]["Sources/RuycastApp/AppleShortcutChecks.swift::checkAppleShortcuts"] = serde_json::json!({
             "originalSourceSHA256": APPLE_SHORTCUTS_ORACLE_SHA256,
-            "status": "source-qualified-rust-case-crosswalk; Swift check route retired",
+            "status": format!("{}; Swift check route retired", settings_mapping_state(gate)),
             "scope": "Only --check-apple-shortcuts and checkAppleShortcuts are retired. The production Apple Shortcuts provider and Rust search/runtime paths remain active.",
             "nativeSteps": gate.required_native_steps,
             "nativeCases": gate.native_cases,
             "originalScenarios": ["A second provider search for café uses cached discovery, and the production shortcut merge returns exactly the matching Unicode result."],
+            "currentContractDifference": "The native provider returns a typed result. Corrupt Swift runner-envelope JSON has no Rust counterpart. Rust discards Shortcut workflow stdout and publishes a generic failure for native runner errors, start failures and nonzero exits.",
             "productionAccepted": false
         });
     }
@@ -2210,9 +2433,10 @@ pub(super) fn inventory(kind: &str) -> Result<serde_json::Value> {
     }
     if kind == "check" {
         let gate = SETTINGS.iter().find(|gate| gate.id == "--check-rich-resources").unwrap();
+        let mapping_status = settings_mapping_state(gate);
         inventory["retiredSwiftChecks"]["Sources/RuycastApp/RichResourceChecks.swift::checkRichResources.processQueries"] = serde_json::json!({
             "originalSourceSHA256": RICH_RESOURCES_ORACLE_SHA256,
-            "status": "source-qualified-rust-case-crosswalk; Swift process assertions retired",
+            "status": format!("{mapping_status}; Swift process assertions retired"),
             "scope": "This retirement covers only the concurrent process-query metadata assertion and the 2,100-row cap assertion. The read-only CLI and real-sampler retirements are recorded independently; all remaining rich-resource assertions stay active.",
             "nativeCases": ["system_search::providers::gate_tests::concurrent_process_queries_keep_each_result_and_metadata_snapshot", "system_search::providers::gate_tests::process_result_cap_bounds_opaque_target_registration"],
             "originalAssertions": ["Concurrent Syncthing and Safari queries retain their own result metadata.", "2,100 process rows produce exactly 1,000 registered results with CPU 2099 first."],
@@ -2220,113 +2444,102 @@ pub(super) fn inventory(kind: &str) -> Result<serde_json::Value> {
             "requiredNativeSteps": gate.required_native_steps,
             "productionAccepted": false
         });
-    }
-    if kind == "check" {
+
         inventory["retiredSwiftChecks"]["Sources/RuycastApp/RichResourceChecks.swift::checkRichResources.monitorAndProcessCLI"] = serde_json::json!({
             "originalSourceSHA256": RICH_RESOURCES_ORACLE_SHA256,
-            "status": "source-qualified-rust-case-crosswalk; read-only CLI smoke retired",
+            "status": format!("{mapping_status}; read-only CLI smoke retired"),
             "scope": "Only the Swift monitor and processes Syncthing CLI smoke and its result field are retired. The visible-window assertion, active selector and shared ControlServer/CLI helpers remain; the real-sampler retirement is recorded separately.",
             "nativeCases": ["remaining_macos_process::actual_cli_monitor_and_process_query_use_the_owned_running_host"],
             "originalAssertions": ["The actual monitor CLI returns JSON with ok=true.", "The actual processes Syncthing CLI returns JSON with ok=true."],
             "productionAccepted": false
         });
-    }
-    if kind == "check" {
+
         inventory["retiredSwiftChecks"]["Sources/RuycastApp/RichResourceChecks.swift::checkRichResources.realReadOnlySystemSampling"] = serde_json::json!({
             "originalSourceSHA256": RICH_RESOURCES_ORACLE_SHA256,
-            "status": "source-qualified-rust-case-crosswalk; real read-only sampler assertion retired",
+            "status": format!("{mapping_status}; real read-only sampler assertion retired"),
             "scope": "Only the four real-sampler bounds and the realReadOnlySystemSampling result field are retired. The Swift sample remains as visual-fixture input; monitor lifecycle, renders and selector remain, while the separately recorded process-query and CLI retirements stay excluded.",
             "nativeCases": ["remaining_macos_process::real_read_only_resource_sample_satisfies_original_bounds_without_serializing_metadata"],
             "originalAssertions": ["memoryTotal > 0", "diskTotal > 0", "diskAvailable <= diskTotal", "processCount > 0"],
             "productionAccepted": false
         });
-    }
-    if kind == "check" {
+
         inventory["retiredSwiftChecks"]["Sources/RuycastApp/RichResourceChecks.swift::checkRichResources.unsafeAssetPathRejected"] = serde_json::json!({
             "originalSourceSHA256": RICH_RESOURCES_ORACLE_SHA256,
-            "status": "source-qualified-rust-case-crosswalk; unsafe clipboard asset path assertion retired",
+            "status": format!("{mapping_status}; unsafe clipboard asset path assertion retired"),
             "scope": "Only the ../outside.png preview rejection and unsafeAssetPathRejected result field are retired. Positive Swift image/file preview checks and captures remain; process-query, CLI and real-sampler retirements remain separately recorded.",
             "nativeCases": ["clipboard_preview::tests::original_two_color_image_and_local_file_previews_preserve_pixels_and_refuse_bad_assets"],
             "originalAssertions": ["Preview rejects image dataFile ../outside.png.", "The Swift resource check reports unsafeAssetPathRejected=true."],
             "productionAccepted": false
         });
-    }
-    if kind == "check" {
+
         inventory["retiredSwiftChecks"]["Sources/RuycastApp/RichResourceChecks.swift::checkRichResources.positivePreviewDecoderAssertions"] = serde_json::json!({
             "originalSourceSHA256": RICH_RESOURCES_ORACLE_SHA256,
-            "status": "source-qualified-rust-case-crosswalk; positive preview decoder assertions retired",
+            "status": format!("{mapping_status}; positive preview decoder assertions retired"),
             "scope": "Only the Swift preview decoder calls and direct positive pixel/dimension assertions are retired. Clipboard fixture creation, six theme captures and clipboardTextImageAndImageFilePreview remain; other resource assertions and separately recorded retirements keep their scoped status.",
             "nativeCases": ["clipboard_preview::tests::original_two_color_image_and_local_file_previews_preserve_pixels_and_refuse_bad_assets"],
             "originalAssertions": ["Decoded image and local file previews are 240x140.", "Image alpha at (60,70) exceeds 0.9 and red/blue pixels differ.", "Local-file preview width is 240."],
             "productionAccepted": false
         });
-    }
-    if kind == "check" {
+
         inventory["retiredSwiftChecks"]["Sources/RuycastApp/RichResourceChecks.swift::checkRichResources.monitorStopsSamplingWhenClosed"] = serde_json::json!({
             "originalSourceSHA256": RICH_RESOURCES_ORACLE_SHA256,
-            "status": "source-qualified-rust-case-crosswalk; monitor close stops sampling assertion retired",
+            "status": format!("{mapping_status}; monitor close stops sampling assertion retired"),
             "scope": "Only the standalone Swift model start/stop, 2.1-second idle-history assertion and monitorStopsSamplingWhenClosed result field are retired. A plain monitor model remains for visual fixture setup; controller/window routing and renders remain. Separate process-query, CLI, real-sampler and clipboard preview retirements retain their own scopes.",
             "nativeCases": ["remaining_macos_process::native_monitor_delegate_pause_resume_close_and_reopen_use_actual_callback_route"],
             "originalAssertions": ["The Swift monitor becomes inactive after stop.", "The Swift monitor history remains unchanged for 2.1 seconds after stop."],
             "productionAccepted": false
         });
-    }
-    if kind == "check" {
+
         inventory["retiredSwiftChecks"]["Sources/RuycastApp/RichResourceChecks.swift::checkRichResources.monitorColdStart"] = serde_json::json!({
             "originalSourceSHA256": RICH_RESOURCES_ORACLE_SHA256,
-            "status": "source-qualified-rust-case-crosswalk; redundant monitor cold-start assertion retired",
+            "status": format!("{mapping_status}; redundant monitor cold-start assertion retired"),
             "scope": "Only the standalone Swift SystemMonitorController allocation, deferred close and initial hidden/inactive assertion are retired. The monitor model and six themed tab captures plus the palette-to-monitor window routing assertion remain.",
             "nativeCases": ["monitor::lifecycle_tests::visible_only_two_second_sampling_history_bound_and_reopen_preserve_state", "remaining_macos_process::native_monitor_delegate_pause_resume_close_and_reopen_use_actual_callback_route"],
             "originalAssertions": ["A newly constructed monitor starts hidden and inactive before the monitor is explicitly opened."],
             "productionAccepted": false
         });
-    }
-    if kind == "check" {
+
         inventory["retiredSwiftChecks"]["Sources/RuycastApp/RichResourceChecks.swift::checkRichResources.clipboardStaticWhileIdle"] = serde_json::json!({
             "originalSourceSHA256": RICH_RESOURCES_ORACLE_SHA256,
-            "status": "source-qualified-rust-case-crosswalk; Swift idle clipboard assertion and orphaned captures retired",
+            "status": format!("{mapping_status}; Swift idle clipboard assertion and orphaned captures retired"),
             "scope": "The historical Swift byte-equality assertion and result field were retired earlier; this change removes their now-unconsumed before/after PNG captures and dedicated 200 ms settle plus 1.2-second wait. The six themed clipboard captures, lightDarkRenders and active selector remain.",
             "nativeCases": ["remaining_macos_process::native_clipboard_two_color_image_file_pixels_and_idle_text_are_preserved_in_both_themes"],
             "originalAssertions": ["Clipboard PNG bytes before and after a 1.2-second idle interval are equal.", "The Swift resource result reports clipboardStaticWhileIdle=true."],
             "productionAccepted": false
         });
-    }
-    if kind == "check" {
+
         inventory["retiredSwiftChecks"]["Sources/RuycastApp/RichResourceChecks.swift::checkRichResources.coloredClipboardPixels"] = serde_json::json!({
             "originalSourceSHA256": RICH_RESOURCES_ORACLE_SHA256,
-            "status": "source-qualified-rust-case-crosswalk; duplicate Swift rendered clipboard pixel assertion retired",
+            "status": format!("{mapping_status}; duplicate Swift rendered clipboard pixel assertion retired"),
             "scope": "Only the >300 colored-pixel scan on clipboard image and image-file captures is retired. All six themed clipboard captures, OCR, result fields, render count, fixtures and the --check-rich-resources route remain active.",
             "nativeCases": ["remaining_macos_process::native_clipboard_two_color_image_file_pixels_and_idle_text_are_preserved_in_both_themes"],
             "originalAssertions": ["In each light/dark image and image-file capture, sample every fourth pixel in the right three-fifths; require alpha >229/255, red >204/255 with blue <51/255 or blue >204/255 with red <51/255, and more than 300 matches."],
             "productionAccepted": false
         });
-    }
-    if kind == "check" {
+
         inventory["retiredSwiftChecks"]["Sources/RuycastApp/RichResourceChecks.swift::checkRichResources.vanishedSelectionCannotKillNext"] = serde_json::json!({
             "originalSourceSHA256": RICH_RESOURCES_ORACLE_SHA256,
-            "status": "source-qualified-rust-case-crosswalk; vanished process selection assertion retired",
+            "status": format!("{mapping_status}; vanished process selection assertion retired"),
             "scope": "Only the Swift filtered-result removal, activateSelection and vanishedSelectionCannotKillNext assertion/result field are retired. Sort/refresh identity, subsequent Obsidian direct-kill flow, fixture restoration, captures and active selector remain.",
             "nativeCases": ["remaining_macos_process::vanished_native_process_selection_cannot_kill_the_remaining_owned_row"],
             "originalAssertions": ["Removing the selected process leaves no selection.", "Return does not kill or replace the remaining process row."],
             "compatibilityNotes": ["The Rust fixture records the explicit removal as one baseline termination effect, then verifies Return adds no further termination effect."],
             "productionAccepted": false
         });
-    }
-    if kind == "check" {
+
         inventory["retiredSwiftChecks"]["Sources/RuycastApp/RichResourceChecks.swift::checkRichResources.sortAndRefreshPreserveProcessIdentity"] = serde_json::json!({
             "originalSourceSHA256": RICH_RESOURCES_ORACLE_SHA256,
-            "status": "source-qualified-rust-case-crosswalk; Swift sort/refresh selection assertions retired",
+            "status": format!("{mapping_status}; Swift sort/refresh selection assertions retired"),
             "scope": "Only the Swift memory-sort/selected-ID assertion, synthetic CPU update with direct result replacement, refresh selected-ID assertion and sortAndRefreshPreserveProcessIdentity result field are retired. The process fixture, following Obsidian direct-kill flow/restoration, captures and active selector remain.",
             "nativeCases": ["remaining_macos_process::native_process_sort_refresh_keeps_identity_and_kill_keeps_palette_open", "processes::tests::owned_table_sort_and_immutable_kill_identity"],
             "originalAssertions": ["Memory sorting places Obsidian first and retains the selected command ID.", "A synthetic CPU refresh retains the same selected command ID."],
             "compatibilityNotes": ["The Rust unit test checks memory ordering. The native process test uses production sort/refresh routes and the normal provider TTL rather than direct result replacement."],
             "productionAccepted": false
         });
-    }
-    if kind == "check" {
+
         inventory["retiredSwiftChecks"]["Sources/RuycastApp/RichResourceChecks.swift::checkRichResources.directKillNoConfirmation"] = serde_json::json!({
             "originalSourceSHA256": RICH_RESOURCES_ORACLE_SHA256,
-            "status": "source-qualified-rust-case-crosswalk; duplicate Swift direct-kill smoke retired",
+            "status": format!("{mapping_status}; duplicate Swift direct-kill smoke retired"),
             "scope": "Only the synthetic Swift process termination, its confirmation/effect assertions and directKillNoConfirmation/fakeTerminationOnly result fields are retired. The three process fixtures, visual captures, sort/selector behavior and all other resource checks remain.",
             "nativeCases": ["remaining_macos_process::native_process_actions_remain_ephemeral_and_direct_kill_is_once_in_both_themes", "processes::tests::owned_table_sort_and_immutable_kill_identity"],
             "originalAssertions": ["Direct Kill terminates the verified fixture exactly once without confirmation.", "Fixture termination never targets a real process."],
@@ -3204,9 +3417,12 @@ pub(super) fn inventory(kind: &str) -> Result<serde_json::Value> {
         });
     }
     if kind == "check" {
+        let feedback_gate = SETTINGS.iter().find(|gate| gate.id == "--check-feedback")
+            .ok_or("Missing Feedback gate.")?;
+        let feedback_mapping = settings_mapping_state(feedback_gate);
         inventory["retiredSwiftChecks"]["Sources/RuycastApp/FeedbackChecks.swift::checkFeedback"] = serde_json::json!({
             "originalSourceSHA256":FEEDBACK_ORACLE_SHA256,
-            "status":"source-qualified-rust-case-crosswalk; Swift helper retired",
+            "status":format!("{feedback_mapping}; Swift helper retired"),
             "scope":"Only the Swift feedback-check helper and --check-feedback entrypoint are retired. Product creation, capture, bindings and clipboard code remain active. The historical SETTINGS selector, 23 cases, nine steps and Actions/Interactions provenance remain preserved.",
             "productionAccepted":false,
             "contractDifferences":[
@@ -3280,7 +3496,7 @@ pub(super) fn inventory(kind: &str) -> Result<serde_json::Value> {
         inventory["retiredSwiftChecks"]["Sources/RuycastApp/SystemChecks.swift::checkSystemServices"] = serde_json::json!({
             "originalSourceSHA256": SYSTEM_CHECKS_ORACLE_SHA256,
             "originalFeedbackSourceSHA256": "1f91b690d51f82c2c2d6ea653c0f0ec4c06747dc21603472302c30c098cfaa04",
-            "status": "source-qualified-rust-case-crosswalk",
+            "status": feedback_mapping,
             "scope": "The isolated helper, --check-system entry point and nested Feedback call/result flag are retired. SystemServices.swift product behavior remains active. This is historical assertion provenance, not a current Swift helper or whole-product acceptance.",
             "productionAccepted": false,
             "contractDifferences": {
@@ -3309,9 +3525,12 @@ pub(super) fn inventory(kind: &str) -> Result<serde_json::Value> {
                 "Stale results or background callbacks reached the consumer.": ["runtime::system::shortcut_budget_tests::system_search_worker_completion_requires_current_owner_adoption_before_publication", "system_search::tests::main_service_queued_effect_is_revoked_before_native_adapter", "system_search::tests::empty_files_query_returns_successful_empty_results_without_effects"]
             }
         });
+        let analytics_gate = SETTINGS.iter().find(|gate| gate.id == "--check-analytics")
+            .ok_or("Missing Analytics gate.")?;
+        let analytics_mapping = settings_mapping_state(analytics_gate);
         inventory["retiredSwiftChecks"]["Sources/RuycastApp/AnalyticsChecks.swift::checkAnalytics.staleLoadRetention"] = serde_json::json!({
             "originalSourceSHA256": "80a8968e86e157a262368fe98484335d7022e6fc61591edb6b4be5e7eabedecd",
-            "status": "source-qualified-rust-case-crosswalk",
+            "status": analytics_mapping,
             "scope": "Only the stale-event pruning-on-open fixture and assertion are retired. The remaining analytics helper, dashboard rendering, command execution and other checks remain active.",
             "nativeSource": "rust-native/src/analytics.rs",
             "originalScenarios": ["opening a valid analytics document removes a runtime event older than the configured seven-day retention"],
@@ -3319,7 +3538,7 @@ pub(super) fn inventory(kind: &str) -> Result<serde_json::Value> {
         });
         inventory["retiredSwiftChecks"]["Sources/RuycastApp/AnalyticsChecks.swift::checkAnalytics.managementRouting"] = serde_json::json!({
             "originalSourceSHA256": "926b61901b45c6623d0c68a60379ec3926f71275aadae47ce5978fb6b36ad65b",
-            "status": "source-qualified-rust-case-crosswalk",
+            "status": analytics_mapping,
             "scope": "Only opening Analytics through management routing and confirming the main launcher panel stays hidden are retired. Remaining analytics fixture, command execution and rendering work remains active.",
             "nativeSource": "rust-native/tests/native_dashboard_dialog_process.rs",
             "originalScenarios": ["opening analytics routes to the management dashboard and leaves the main palette hidden"],
@@ -3327,7 +3546,7 @@ pub(super) fn inventory(kind: &str) -> Result<serde_json::Value> {
         });
         inventory["retiredSwiftChecks"]["Sources/RuycastApp/AnalyticsChecks.swift::checkAnalytics.concurrentWorkload"] = serde_json::json!({
             "originalSourceSHA256": "64fca861ac1a01105517d4e4c16546deccc9bf054f16bf29b1e62af34f2c62c9",
-            "status": "source-qualified-rust-case-crosswalk",
+            "status": analytics_mapping,
             "scope": "The unasserted eight-worker Swift workload is removed. Rust checks the same workload and exact counters; this does not claim to test Swift DispatchQueue thread safety.",
             "nativeSource": "rust-native/src/analytics.rs",
             "originalScenarios": ["eight workers each record 125 attempts, completions and timings with exact aggregate and per-command counts"],
@@ -3335,7 +3554,7 @@ pub(super) fn inventory(kind: &str) -> Result<serde_json::Value> {
         });
         inventory["retiredSwiftChecks"]["Sources/RuycastApp/AnalyticsChecks.swift::checkAnalytics.detachedStoreFixture"] = serde_json::json!({
             "originalSourceSHA256": "24e8731e4bf1da3622e28ef982f3ad085b374a5135bb0ac3fa16b6348c5671ab",
-            "status": "source-qualified-rust-case-crosswalk",
+            "status": analytics_mapping,
             "scope": "The detached local Swift store had no remaining assertions or consumer and is removed. Its historical constant result keys are retained for output compatibility and are not evidence. Existing Rust analytics tests cover the asserted storage, import and pause behavior.",
             "nativeSource": "rust-native/src/analytics.rs",
             "originalScenarios": ["import a legacy successful count once", "complete an in-flight command while collection is paused", "omit unknown diagnostic and timing names from persisted analytics", "flush the writer before later execution and rendering fixtures"],
@@ -3343,7 +3562,7 @@ pub(super) fn inventory(kind: &str) -> Result<serde_json::Value> {
         });
         inventory["retiredSwiftChecks"]["Sources/RuycastApp/AnalyticsChecks.swift::checkAnalytics.dryRunFixture"] = serde_json::json!({
             "originalSourceSHA256": "189f08d3eda7409b3f5487c3c7d2cb84d66c56b7c1e753e825511b951f4ad25f",
-            "status": "source-qualified-rust-case-crosswalk",
+            "status": analytics_mapping,
             "scope": "The Swift dry-run invocation and helper parameter are removed. Existing Rust process tests verify that dry-runs add no analytics records; this does not claim Swift callback parity.",
             "nativeSource": "rust-native/tests/startup_process.rs",
             "originalScenarios": ["a CLI dry-run returns without execution or analytics side effects"],
@@ -3366,11 +3585,13 @@ pub(super) fn inventory(kind: &str) -> Result<serde_json::Value> {
             "status": "source-retired; unconsumed development preview",
             "scope": "The --render-icons developer route and its standalone sheet have no tracked consumers. The shared CommandGlyph remains for palette validation and WebsiteIcons."
         });
+        let visual_assets = SETTINGS.iter().find(|gate| gate.id == "--check-visual-assets")
+            .ok_or("Missing Visual Assets gate.")?;
         inventory["retiredSwiftChecks"]["Sources/RuycastApp/VisualAssetChecks.swift::checkVisualAssets"] = serde_json::json!({
-            "originalSourceSHA256": "4bd5994c6cc34a504e3f1576a0a21ca903636ed8293986ccde561a4c3b7304f0",
-            "status": "source-qualified-rust-case-crosswalk; Swift check route retired",
+            "originalSourceSHA256": VISUAL_ASSET_ORACLE_SHA256,
+            "status": format!("{}; Swift check route retired", settings_mapping_state(visual_assets)),
             "scope": "The visual-assets check and both unconsumed SwiftUI screenshot generators are retired. Product WebsiteIcons behavior remains in the dedicated app module and Rust implementation.",
-            "nativeCases": ["presentation::icon_tests::original_compact_keycaps_and_sided_accessibility_labels", "website_icons::tests::origin_and_candidate_privacy", "website_icons::tests::actual_transport_stream_bounds_status_cookies_and_redirects", "website_icons::tests::four_workers_cache_publication_and_cancel_join", "website_icons::tests::two_thousand_origins_bound_admission_and_deduplicate_while_four_workers_wait", "website_icons::tests::cache_special_files_and_close_are_bounded", "website_icons::tests::active_download_close_cancels_and_joins_without_cache_publication", "native_rows::check_cache", "native_process::loaded_config_alias_unicode_disabled_and_native_labels"]
+            "nativeCases": visual_assets.native_cases
         });
         inventory["retiredSwiftChecks"]["Sources/RuycastApp/AnalyticsChecks.swift::file"] = serde_json::json!({
             "originalSourceSHA256": "e86146a3b3d15a10c652d34d9158b93efce730157b175407f7a0852bcce93f55",
@@ -3405,8 +3626,8 @@ pub(super) fn inventory(kind: &str) -> Result<serde_json::Value> {
                 "clipboard_history::tests::external_edits_are_the_transaction_base_and_links_never_become_assets"
             ],
             "qualifiedCaseSourceBindings": {
-                "rust-native/tests/clipboard_history_host_process.rs": "8cf10e2943cf3f48c6a2a7edebbf1721ad305a34116e9fe357ae66b93eb7a0f8",
-                "rust-native/src/clipboard_history.rs": "59bc0cc716ba16dea07bbd20d1f8951ed3b4580c7cc7ea9a56116156b9c17556"
+                "rust-native/tests/clipboard_history_host_process.rs": "0d58b800263b4891d79c9ddf12b41be9b2328d296311ab57d4e681bd875a9b26",
+                "rust-native/src/clipboard_history.rs": "d74cfb170ccecb1f1bcd023377f3aeb4ce7df03d8114036a101eb014b1634a6f"
             },
             "retiredAssertions": [
                 "The Swift JSON/CLI wrapper shape is retired with this helper; no product CLI compatibility claim follows.",
@@ -5727,10 +5948,10 @@ mod tests {
         assert_eq!(gate.required_native_steps, &["render-updates-process"]);
         assert_eq!(gate.native_cases, &["ui_completion::render_updates"]);
         let inputs = settings_sources(gate.id);
-        assert_eq!(inputs.len(), 13);
+        assert_eq!(inputs.len(), 15);
         assert!(inputs.iter().all(|(path, _, _)| path.starts_with("rust-native/")));
         let bindings = settings_source_bindings(gate.id);
-        assert_eq!(bindings.len(), 14);
+        assert_eq!(bindings.len(), 16);
         for (path, _, hash) in inputs {
             assert!(bindings.contains(&(*path, *hash)), "missing Rust source binding {path}");
         }
@@ -5785,7 +6006,7 @@ mod tests {
         assert_eq!(monitor_cold_start["productionAccepted"], false);
         assert!(gate.native_cases.contains(&"remaining_macos_process::native_monitor_delegate_pause_resume_close_and_reopen_use_actual_callback_route"));
         let inputs = settings_sources(gate.id);
-        assert_eq!(inputs.len(), 39);
+        assert_eq!(inputs.len(), 53);
         for case in [
             "system_search::providers::gate_tests::concurrent_process_queries_keep_each_result_and_metadata_snapshot",
             "system_search::providers::gate_tests::process_result_cap_bounds_opaque_target_registration",
@@ -5886,10 +6107,10 @@ mod tests {
         assert_eq!(gate.required_native_steps, &["unit", "system-search-cli-process", "system-search-sdk"]);
         assert_eq!(gate.native_cases.len(), 18);
         let inputs = settings_sources(gate.id);
-        assert_eq!(inputs.len(), 34);
-        assert!(inputs.iter().all(|(path, _, _)| path.starts_with("rust-native/") || path.starts_with("rust/") || *path == "rust-toolchain.toml"));
+        assert_eq!(inputs.len(), 41);
+        assert!(inputs.iter().all(|(path, _, _)| path.starts_with("rust-native/") || path.starts_with("rust/") || *path == "rust-toolchain.toml" || *path == "config/default.json"));
         let bindings = settings_source_bindings(gate.id);
-        assert_eq!(bindings.len(), 35);
+        assert_eq!(bindings.len(), 42);
         for (path, _, hash) in inputs {
             assert!(bindings.contains(&(*path, *hash)), "missing current window-search binding {path}");
         }
@@ -5903,12 +6124,12 @@ mod tests {
     fn visual_assets_provenance_keeps_all_current_inputs_and_gate_status() {
         let gate = SETTINGS.iter().find(|gate| gate.id == "--check-visual-assets").unwrap();
         assert_eq!(gate.required_native_steps, &["unit", "native-profile-process"]);
-        assert_eq!(gate.native_cases.len(), 9);
+        assert_eq!(gate.native_cases.len(), 12);
         let inputs = settings_sources(gate.id);
-        assert_eq!(inputs.len(), 10);
+        assert_eq!(inputs.len(), 13);
         assert!(inputs.iter().all(|(path, _, _)| path.starts_with("rust-native/") || path.starts_with("config/")));
         let bindings = settings_source_bindings(gate.id);
-        assert_eq!(bindings.len(), 11);
+        assert_eq!(bindings.len(), 14);
         for (path, _, hash) in inputs {
             assert!(bindings.contains(&(*path, *hash)), "missing current source binding {path}");
         }
@@ -6034,10 +6255,10 @@ mod tests {
         assert_eq!(gate.required_native_steps, &["unit", "analytics-runtime-process", "analytics-cast-reference", "dashboard-presentation-process", "native-dashboard-dialog-process", "dashboard-export-process", "startup-process"]);
         assert_eq!(gate.native_cases.len(), 26);
         let entries=super::settings_sources(gate.id);
-        assert_eq!(entries.len(), 26);
-        assert!(entries.iter().all(|(path, _, _)| path.starts_with("rust-native/")));
+        assert_eq!(entries.len(), 46);
+        assert!(entries.iter().all(|(path, _, _)| path.starts_with("rust-native/") || path.starts_with("rust/") || *path == "rust-toolchain.toml" || *path == "config/default.json"));
         let bindings = super::settings_source_bindings(gate.id);
-        assert_eq!(bindings.len(), 27);
+        assert_eq!(bindings.len(), 47);
         for (path, _, hash) in entries {
             assert!(bindings.contains(&(*path, *hash)), "missing current analytics binding {path}");
         }
@@ -6163,11 +6384,11 @@ mod tests {
         let additional = super::settings_additional_provenance_sources(gate.id);
         let bindings = super::settings_source_bindings(gate.id);
 
-        assert_eq!(gate.native_cases.len(), 98);
+        assert_eq!(gate.native_cases.len(), 99);
         assert_eq!(gate.required_native_steps.len(), 26);
-        assert_eq!(inputs.len(), 47);
-        assert_eq!(bindings.len(), 49);
-        assert_eq!(bindings.iter().collect::<std::collections::BTreeSet<_>>().len(), 49);
+        assert_eq!(inputs.len(), 89);
+        assert_eq!(bindings.len(), 91);
+        assert_eq!(bindings.iter().collect::<std::collections::BTreeSet<_>>().len(), 91);
         assert_eq!(super::settings_provenance_source(gate.id), Some(provenance));
         assert!(bindings.contains(&provenance));
         assert_eq!(additional, &[("Sources/RuycastApp/SnippetEditingChecks.swift", "adfae471c755454375ff7af2b1c99108ab08bd4a9c2a50556809e2dad5f0b99e")]);
@@ -6177,7 +6398,7 @@ mod tests {
         assert_eq!(super::settings_additional_provenance_sources("--check-feedback"), &[("Sources/RuycastApp/SystemChecks.swift", "c70cc5149a16a43102cc8a853bfb5a38bc6a9b3b542b4f6b7388339f1737ffa4"), ("Sources/RuycastApp/ActionMenuChecks.swift", "7aa714222112b9d350949dc96992d9ac34f8afe21082ecacc2d60c62d0c6bb9f"), ("Sources/RuycastApp/InteractionChecks.swift", "7f629804da223ea12989179e5a7f87c0fa374e1b0b237c659d3d0196c0b57858")]);
         assert_eq!(super::settings_additional_provenance_sources("--check-actions-menu"), &[("Sources/RuycastApp/FeedbackChecks.swift", "03e96e9101f7a9045606962dbf23d3f1082f5e8adfa1ffaea84e37cd26ffadde"), ("Sources/RuycastApp/InteractionChecks.swift", "7f629804da223ea12989179e5a7f87c0fa374e1b0b237c659d3d0196c0b57858")]);
         assert_eq!(super::settings_additional_provenance_sources("--check-interactions"), &[("Sources/RuycastApp/FeedbackChecks.swift", "03e96e9101f7a9045606962dbf23d3f1082f5e8adfa1ffaea84e37cd26ffadde"), ("Sources/RuycastApp/ActionMenuChecks.swift", "7aa714222112b9d350949dc96992d9ac34f8afe21082ecacc2d60c62d0c6bb9f")]);
-        assert!(inputs.iter().all(|(path, _, _)| path.starts_with("rust-native/") || path.starts_with("rust/") || *path == "rust-toolchain.toml"));
+        assert!(inputs.iter().all(|(path, _, _)| path.starts_with("rust-native/") || path.starts_with("rust/") || matches!(*path, "config/default.json" | "rust-toolchain.toml")));
         for (path, _, sha) in inputs {
             assert!(bindings.contains(&(path, sha)), "missing current settings binding: {path}");
         }
@@ -6196,7 +6417,7 @@ mod tests {
         let inventory = super::inventory("settings").unwrap();
         assert_eq!(inventory["productionAccepted"], false);
         assert!(!inventory["unmappedGateIDs"].as_array().unwrap().contains(&serde_json::json!(gate.id)));
-        assert_eq!(inventory["qualifiedCaseSourceBindings"][gate.id].as_object().unwrap().len(), 49);
+        assert_eq!(inventory["qualifiedCaseSourceBindings"][gate.id].as_object().unwrap().len(), 91);
     }
     #[test]
     fn general_keyboard_crosswalk_names_both_rust_tests() {
@@ -7041,14 +7262,14 @@ mod tests {
             .find(|gate| gate.id == "--check-interactions")
             .unwrap();
         let inputs = settings_sources(gate.id);
-        assert_eq!(inputs.len(), 44);
+        assert_eq!(inputs.len(), 49);
         assert_eq!(
             inputs
                 .iter()
                 .map(|entry| entry.0)
                 .collect::<std::collections::BTreeSet<_>>()
                 .len(),
-            44
+            49
         );
         let source = std::str::from_utf8(
             inputs
@@ -7272,10 +7493,12 @@ mod tests {
         assert_eq!(log.native_cases.len(), 13);
         assert_eq!(log.required_native_steps, &["unit", "private-results-process"]);
         let rust_sources = settings_sources(log.id);
-        assert_eq!(rust_sources.len(), 7);
-        assert!(rust_sources.iter().all(|(path, _, _)| path.starts_with("rust-native/")));
+        assert_eq!(rust_sources.len(), 9);
+        let core_inputs = rust_sources.iter().map(|input| input.0)
+            .filter(|path| !path.starts_with("rust-native/")).collect::<BTreeSet<_>>();
+        assert_eq!(core_inputs, BTreeSet::from(["rust/src/bin/ruycast.rs", "rust/src/private_storage.rs"]));
         let bindings = settings_source_bindings(log.id);
-        assert_eq!(bindings.len(), 8);
+        assert_eq!(bindings.len(), 10);
         assert_eq!(
             bindings.iter().find(|(path, _)| *path == log.original_source),
             Some(&(log.original_source, "9dd2ff68552ebcae0979530623309cafeb7a145a193444dc55a717e94a953455")),
@@ -7297,7 +7520,16 @@ mod tests {
         }
     }
     #[test]
-    fn browser_and_performance_maps_name_existing_assertions_and_complete_routes() {
+    fn browser_map_names_existing_assertions_and_complete_routes() {
+        assert_browser_or_performance_map("--check-browser-tabs");
+    }
+
+    #[test]
+    fn performance_map_names_existing_assertions_and_complete_routes() {
+        assert_browser_or_performance_map("--check-performance-pipeline");
+    }
+
+    fn assert_browser_or_performance_map(selector: &str) {
         let sources = [
             (
                 "runtime::system::shortcut_budget_tests::",
@@ -7345,23 +7577,23 @@ mod tests {
             (
                 "--check-browser-tabs",
                 &["unit",  "system-search-cli-process", "system-search-sdk"][..],
-                32,
+                41,
             ),
             (
                 "--check-performance-pipeline",
                 &["unit", "clipboard-history-host-process", "clipboard-rich-paste"][..],
-                28,
+                42,
             ),
-        ] {
+        ].into_iter().filter(|(id, _, _)| *id == selector) {
             let gate = SETTINGS.iter().find(|gate| gate.id == id).unwrap();
             assert_eq!(gate.required_native_steps, expected_steps);
             let entries = settings_sources(id);
             assert_eq!(entries.len(), expected_sources);
             if id == "--check-browser-tabs" {
-                assert_eq!(gate.native_cases.len(), 28);
+                assert_eq!(gate.native_cases.len(), 30);
                 assert!(!entries.iter().any(|(path, _, _)| *path == gate.original_source));
                 let bindings = settings_source_bindings(id);
-                assert_eq!(bindings.len(), 33);
+                assert_eq!(bindings.len(), 42);
                 for (path, _, hash) in entries {
                     assert!(bindings.contains(&(*path, *hash)), "missing current browser binding {path}");
                 }
@@ -7381,7 +7613,7 @@ mod tests {
                 assert_eq!(gate.native_cases.len(), 14);
                 assert!(!entries.iter().any(|(path, _, _)| *path == gate.original_source));
                 let bindings = settings_source_bindings(id);
-                assert_eq!(bindings.len(), 29);
+                assert_eq!(bindings.len(), 43);
                 for (path, _, hash) in entries {
                     assert!(bindings.contains(&(*path, *hash)), "missing current performance binding {path}");
                 }
@@ -7424,13 +7656,14 @@ mod tests {
             ("runtime::system::shortcut_budget_tests::", "rust-native/src/runtime_system.rs"),
             ("system_search_sdk::", "rust-native/tests/system_search_sdk.rs"),
             ("system_search_cli_process::", "rust-native/tests/system_search_cli_process.rs"),
+            ("script_result_native_process::", "rust-native/tests/script_result_native_process.rs"),
             ("script_result_basic_process::", "rust-native/tests/script_result_basic_process.rs"),
             ("ui_completion::", "rust-native/examples/ui_completion.rs"),
         ];
         for (id, steps, case_count, source_count) in [
-            ("--check-window-search", &["unit",  "system-search-cli-process", "system-search-sdk"][..], 18, 34),
-            ("--check-apple-shortcuts", &["unit",  "system-search-cli-process", "system-search-sdk", "private-results-process", "script-process", "script-result-process", "script-result-native-process"][..], 10, 46),
-            ("--check-render-updates", &["render-updates-process"][..], 1, 13),
+            ("--check-window-search", &["unit",  "system-search-cli-process", "system-search-sdk"][..], 18, 41),
+            ("--check-apple-shortcuts", &["unit",  "system-search-cli-process", "system-search-sdk", "private-results-process", "script-process", "script-result-process", "script-result-native-process"][..], 11, 56),
+            ("--check-render-updates", &["render-updates-process"][..], 1, 15),
         ] {
             let gate = SETTINGS.iter().find(|gate| gate.id == id).unwrap();
             assert_eq!(gate.required_native_steps, steps);
@@ -7441,19 +7674,19 @@ mod tests {
             if id == "--check-window-search" {
                 assert!(!inputs.iter().any(|(path, _, _)| *path == gate.original_source));
                 let bindings = settings_source_bindings(id);
-                assert_eq!(bindings.len(), 35);
+                assert_eq!(bindings.len(), 42);
                 assert!(bindings.contains(&(gate.original_source, WINDOW_SEARCH_ORACLE_SHA256)));
                 assert_eq!(settings_mapping_state(gate), "source-qualified-rust-case-crosswalk");
             } else if id == "--check-render-updates" {
                 assert!(!inputs.iter().any(|(path, _, _)| *path == gate.original_source));
                 let bindings = settings_source_bindings(id);
-                assert_eq!(bindings.len(), 14);
+                assert_eq!(bindings.len(), 16);
                 assert!(bindings.contains(&(gate.original_source, RENDER_UPDATES_ORACLE_SHA256)));
                 assert_eq!(settings_mapping_state(gate), "source-qualified-rust-case-crosswalk");
             } else if id == "--check-apple-shortcuts" {
                 assert!(!inputs.iter().any(|(path, _, _)| *path == gate.original_source));
                 let bindings = settings_source_bindings(id);
-                assert_eq!(bindings.len(), 47);
+                assert_eq!(bindings.len(), 57);
                 assert!(bindings.contains(&(gate.original_source, APPLE_SHORTCUTS_ORACLE_SHA256)));
                 assert_eq!(settings_mapping_state(gate), "source-qualified-rust-case-crosswalk");
             } else {
@@ -7471,8 +7704,10 @@ mod tests {
                 }
             }
         }
-        assert!(require_complete("settings").is_ok());
-        assert_eq!(inventory("settings").unwrap()["productionAccepted"], false);
+        let inventory = inventory("settings").unwrap();
+        assert_eq!(inventory["unmappedGateIDs"], serde_json::json!(["--check-interactions"]));
+        assert!(require_complete("settings").is_err());
+        assert_eq!(inventory["productionAccepted"], false);
     }
     #[test]
     fn menu_actions_provenance_keeps_current_inputs_and_gate_status() {
@@ -7480,10 +7715,10 @@ mod tests {
         assert_eq!(gate.required_native_steps, &["unit", "system-search-cli-process", "system-search-sdk"]);
         assert_eq!(gate.native_cases.len(), 22);
         let inputs = settings_sources(gate.id);
-        assert_eq!(inputs.len(), 38);
+        assert_eq!(inputs.len(), 43);
         assert!(inputs.iter().all(|(path, _, _)| path.starts_with("rust-native/") || path.starts_with("rust/" ) || *path == "rust-toolchain.toml" || *path == "config/default.json"));
         let bindings = settings_source_bindings(gate.id);
-        assert_eq!(bindings.len(), 39);
+        assert_eq!(bindings.len(), 44);
         for (path, _, hash) in inputs {
             assert!(bindings.contains(&(*path, *hash)), "missing current menu-actions binding {path}");
         }
@@ -7501,9 +7736,9 @@ mod tests {
         let bindings = settings_source_bindings(gate.id);
 
         assert_eq!(gate.required_native_steps, &["unit", "system-search-cli-process", "system-search-sdk", "private-results-process", "script-process", "script-result-process", "script-result-native-process"]);
-        assert_eq!(gate.native_cases.len(), 10);
-        assert_eq!(inputs.len(), 46);
-        assert_eq!(bindings.len(), 47);
+        assert_eq!(gate.native_cases.len(), 11);
+        assert_eq!(inputs.len(), 56);
+        assert_eq!(bindings.len(), 57);
         assert_eq!(settings_provenance_source(gate.id), Some(provenance));
         assert!(bindings.contains(&provenance));
         assert!(inputs.iter().all(|(path, _, _)| path.starts_with("rust-native/") || path.starts_with("rust/") || *path == "rust-toolchain.toml" || *path == "config/default.json"));
@@ -7532,9 +7767,9 @@ mod tests {
         let bindings = settings_source_bindings(gate.id);
         assert_eq!(gate.original_source, retired);
         assert_eq!(gate.required_native_steps, &["unit", "system-search-cli-process", "system-search-sdk", "private-results-process", "script-process", "script-result-process", "script-result-native-process"]);
-        assert_eq!(gate.native_cases.len(), 10);
-        assert_eq!(inputs.len(), 46);
-        assert_eq!(bindings.len(), 47);
+        assert_eq!(gate.native_cases.len(), 11);
+        assert_eq!(inputs.len(), 56);
+        assert_eq!(bindings.len(), 57);
         assert!(bindings.contains(&(retired, APPLE_SHORTCUTS_ORACLE_SHA256)));
         assert_eq!(settings_mapping_state(gate), "source-qualified-rust-case-crosswalk");
         let inventory = inventory("check").unwrap();
@@ -7588,9 +7823,9 @@ mod tests {
 
         assert_eq!(gate.required_native_steps, &["actions-process", "actions-menu-process", "input-process-rust", "feedback-actions-process", "snippet-hotkey-process", "native-keyboard-process", "polish-original-process", "item-binding-original-process"]);
         assert_eq!(gate.native_cases.len(), 11);
-        assert_eq!(inputs.len(), 25);
-        assert_eq!(bindings.len(), 28);
-        assert_eq!(bindings.iter().collect::<std::collections::BTreeSet<_>>().len(), 28);
+        assert_eq!(inputs.len(), 32);
+        assert_eq!(bindings.len(), 35);
+        assert_eq!(bindings.iter().collect::<std::collections::BTreeSet<_>>().len(), 35);
         assert_eq!(provenance.1, "7aa714222112b9d350949dc96992d9ac34f8afe21082ecacc2d60c62d0c6bb9f");
         assert!(!inputs.iter().any(|(path, _, _)| *path == gate.original_source));
         assert!(!inputs.iter().any(|(path, _, _)| *path == "Sources/RuycastApp/FeedbackChecks.swift"));
@@ -7632,13 +7867,13 @@ mod tests {
         assert_eq!(gate.native_cases.len(), 22);
         assert!(gate.unproven_invariants.is_empty());
         let inputs = settings_sources(gate.id);
-        assert_eq!(inputs.len(), 38);
+        assert_eq!(inputs.len(), 43);
         assert!(!inputs.iter().any(|(path, _, _)| *path == gate.original_source));
         let bindings = settings_source_bindings(gate.id);
-        assert_eq!(bindings.len(), 39);
+        assert_eq!(bindings.len(), 44);
         assert!(bindings.contains(&(gate.original_source, MENU_ACTIONS_ORACLE_SHA256)));
         assert!(inputs.iter().any(|(path, _, _)| *path == "rust-native/tests/fixtures/shortcut_child.rs"));
-        assert_eq!(inputs.iter().map(|(path, _, _)| *path).collect::<std::collections::BTreeSet<_>>().len(), 38);
+        assert_eq!(inputs.iter().map(|(path, _, _)| *path).collect::<std::collections::BTreeSet<_>>().len(), 43);
         let sources = [
             ("system_search::tests::", "rust-native/src/system_search/tests.rs"),
             ("system_search::native::tests::", "rust-native/src/system_search/native.rs"),
@@ -7720,9 +7955,9 @@ mod tests {
         assert_eq!(gate.native_cases.len(), 16);
         assert!(gate.unproven_invariants.is_empty());
         let inputs = settings_sources(gate.id);
-        assert_eq!(inputs.len(), 39);
+        assert_eq!(inputs.len(), 53);
         assert!(!inputs.iter().any(|(path, _, _)| *path == gate.original_source));
-        assert_eq!(inputs.iter().map(|(path, _, _)| *path).collect::<std::collections::BTreeSet<_>>().len(), 39);
+        assert_eq!(inputs.iter().map(|(path, _, _)| *path).collect::<std::collections::BTreeSet<_>>().len(), 53);
         let sources = [
             ("remaining_macos_process::", "rust-native/tests/remaining_macos_process.rs"),
             ("clipboard_preview::tests::", "rust-native/src/clipboard_preview.rs"),
@@ -7750,11 +7985,11 @@ mod tests {
 
         assert_eq!(gate.required_native_steps, &["unit", "clipboard-preview-original", "remaining-macos-process", "clipboard-history-host-process", "clipboard-rich-paste"]);
         assert_eq!(gate.native_cases.len(), 16);
-        assert_eq!(inputs.len(), 39);
-        assert_eq!(bindings.len(), 40);
+        assert_eq!(inputs.len(), 53);
+        assert_eq!(bindings.len(), 54);
         assert!(bindings.contains(&provenance));
         assert_eq!(settings_provenance_source(gate.id), Some(provenance));
-        assert!(inputs.iter().all(|(path, _, _)| path.starts_with("rust-native/") || path.starts_with("rust/") || *path == "rust-toolchain.toml"));
+        assert!(inputs.iter().all(|(path, _, _)| path.starts_with("rust-native/") || path.starts_with("rust/") || *path == "rust-toolchain.toml" || *path == "config/default.json"));
         for (path, _, sha) in inputs {
             assert!(bindings.contains(&(path, sha)), "missing current binding: {path}");
         }
@@ -7783,11 +8018,11 @@ mod tests {
         assert_eq!(gate.required_native_steps, &["unit", "polish-original-process", "script-advanced-process", "task-date-process", "polish-bindings-process", "remaining-macos-process", "clipboard-preview-cancel-original", "clipboard-preview-owner-different-id", "clipboard-preview-cancel-before-publish", "clipboard-preview-failure-after-success", "clipboard-preview-stale-success-same-id"]);
         assert_eq!(gate.native_cases.len(), 16);
         assert!(gate.unproven_invariants.is_empty());
-        assert_eq!(inputs.len(), 33);
-        assert_eq!(bindings.len(), 34);
+        assert_eq!(inputs.len(), 56);
+        assert_eq!(bindings.len(), 57);
         assert_eq!(settings_provenance_source(gate.id), Some(provenance));
         assert!(bindings.contains(&provenance));
-        assert!(inputs.iter().all(|(path, _, _)| path.starts_with("rust-native/")));
+        assert!(inputs.iter().all(|(path, _, _)| path.starts_with("rust-native/") || path.starts_with("rust/") || *path == "rust-toolchain.toml" || *path == "config/default.json"));
         for (path, _, sha) in inputs {
             assert!(bindings.contains(&(path, sha)), "missing current Polish binding: {path}");
         }
@@ -7868,12 +8103,12 @@ mod tests {
             .find(|(path, _, _)| *path == "rust-native/src/catalog.rs")
             .unwrap();
         assert_eq!(format!("{:x}", Sha256::digest(bytes)), *expected);
-        assert_eq!(*expected, "a9848cc7ab9e9432d4ae87c5a3ffb75b3f5a709bbe2cc83a803e19cc916fa72b");
+        assert_eq!(*expected, "db5d870f3b07ae27a678002adc9d444c07632a4f95a515175f9cfb6b9e01aa5c");
         assert!(settings_source_bindings("--check-polish").contains(&(*path, *expected)));
     }
     #[test]
     fn history_source_pins_match_current_rust_bytes() {
-        let expected = "291731f83d4278ad4b1f892558a6b155de3288e8478cf64caed9489b9fa61d49";
+        let expected = "49b5fd77ea0b7da38b8bc162880f45170751042dff0d3cb911dbd650c20be988";
         for gate in ["--check-performance-pipeline", "--check-settings"] {
             let (path, bytes, pin) = settings_sources(gate)
                 .iter()
@@ -7896,16 +8131,10 @@ mod tests {
                         "{} source pin",
                         gate.id
                     );
-                    assert_eq!(
-                        *pin,
-                        "a7783ba352e6456fea2fb0caf3bb2e15107558e8a0b0264624050cfb6b7e5089",
-                        "{} pinned an unexpected native.rs revision",
-                        gate.id
-                    );
                 }
             }
         }
-        assert_eq!(uses, 13, "every existing native.rs consumer must be pinned");
+        assert_eq!(uses, 14, "every existing native.rs consumer must be pinned");
     }
     #[test]
     fn feedback_provenance_preserves_inputs_cases_routes_and_status() {
@@ -7933,9 +8162,9 @@ mod tests {
 
         assert_eq!(gate.required_native_steps, &["unit", "creation-process", "input-process-rust", "actions-process", "feedback-actions-process", "utility-process", "polish-original-process", "system-search-cli-process", "remaining-macos-process"]);
         assert_eq!(gate.native_cases.len(), 23);
-        assert_eq!(inputs.len(), 36);
-        assert_eq!(bindings.len(), 40);
-        assert_eq!(bindings.iter().collect::<std::collections::BTreeSet<_>>().len(), 40);
+        assert_eq!(inputs.len(), 68);
+        assert_eq!(bindings.len(), 72);
+        assert_eq!(bindings.iter().collect::<std::collections::BTreeSet<_>>().len(), 72);
         assert_eq!(provenance.1, "03e96e9101f7a9045606962dbf23d3f1082f5e8adfa1ffaea84e37cd26ffadde");
         assert_eq!(settings_provenance_source(gate.id), Some(provenance));
         assert_eq!(additional, &[("Sources/RuycastApp/SystemChecks.swift", "c70cc5149a16a43102cc8a853bfb5a38bc6a9b3b542b4f6b7388339f1737ffa4"), ("Sources/RuycastApp/ActionMenuChecks.swift", "7aa714222112b9d350949dc96992d9ac34f8afe21082ecacc2d60c62d0c6bb9f"), ("Sources/RuycastApp/InteractionChecks.swift", "7f629804da223ea12989179e5a7f87c0fa374e1b0b237c659d3d0196c0b57858")]);
@@ -7979,6 +8208,11 @@ mod tests {
         let provenance = (gate.original_source, RENDER_UPDATES_ORACLE_SHA256);
         let bindings = settings_source_bindings(gate.id);
         let case_sources = [
+            ("native_process::", "rust-native/tests/native_process.rs"),
+            ("library_navigation_process::", "rust-native/tests/library_navigation_process.rs"),
+            ("remaining_macos_process::", "rust-native/tests/remaining_macos_process.rs"),
+            ("clipboard_history_host_process::", "rust-native/tests/clipboard_history_host_process.rs"),
+            ("actions_process::", "rust-native/tests/actions_process.rs"),
             ("bridge_process::", "rust-native/tests/bridge_process.rs"),
             ("input_process::", "rust-native/tests/input_process.rs"),
             ("native_open_basic_process::", "rust-native/tests/native_open_basic_process.rs"),
@@ -7991,10 +8225,10 @@ mod tests {
             ("native_snippet_choice_process::", "rust-native/tests/native_snippet_choice_process.rs"),
         ];
 
-        assert_eq!(gate.required_native_steps, &["bridge-process", "native-profile-process", "input-process-rust", "native-choice-host-process", "native-open-basic-process", "creation-process", "library-process", "settings-preferences-process", "feedback-actions-process", "native-snippet-choice-process-rust", "native-light-600", "native-light-760", "native-dark-600", "native-dark-760"]);
-        assert_eq!(gate.native_cases.len(), 16);
-        assert_eq!(inputs.len(), 44);
-        assert_eq!(bindings.len(), 47);
+        assert_eq!(gate.required_native_steps, &["bridge-process", "native-profile-process", "input-process-rust", "native-choice-host-process", "native-open-basic-process", "creation-process", "library-process", "library-navigation-process", "settings-preferences-process", "clipboard-history-host-process", "actions-process", "feedback-actions-process", "native-snippet-choice-process-rust", "remaining-macos-process", "native-light-600", "native-light-760", "native-dark-600", "native-dark-760"]);
+        assert_eq!(gate.native_cases.len(), 24);
+        assert_eq!(inputs.len(), 49);
+        assert_eq!(bindings.len(), 52);
         assert_eq!(provenance.1, "7f629804da223ea12989179e5a7f87c0fa374e1b0b237c659d3d0196c0b57858");
         assert_eq!(settings_provenance_source(gate.id), Some(provenance));
         assert!(!inputs.iter().any(|(path, _, _)| *path == gate.original_source));
@@ -8018,8 +8252,20 @@ mod tests {
             let name = case.strip_prefix(*prefix).unwrap().rsplit('.').next().unwrap();
             assert!(source.contains(&format!("fn {name}(")) || source.contains(&format!("def {name}(")), "{}: {case}", gate.id);
         }
-        assert_eq!(gate.required_native_steps.len(), 14);
-        assert_eq!(settings_mapping_state(gate), "source-qualified-rust-case-crosswalk");
+        assert_eq!(gate.unproven_invariants.len(), 1);
+        assert!(gate.unproven_invariants[0].contains("enabled snippet expansion"));
+        assert_eq!(settings_mapping_state(gate), "mapped-with-unproven-invariants");
+        let plan = super::super::validation::plan("aarch64-apple-darwin").unwrap();
+        let render_steps = plan["renders"].as_array().unwrap().iter().map(|entry| {
+            format!("native-{}-{}", entry[0].as_str().unwrap(), entry[1].as_str().unwrap())
+        }).collect::<BTreeSet<_>>();
+        for step in gate.required_native_steps {
+            assert!(
+                render_steps.contains(*step)
+                    || plan["steps"].as_array().unwrap().iter().any(|entry| entry["name"] == *step),
+                "missing interactions route: {step}"
+            );
+        }
         let settings_inventory = inventory("settings").unwrap();
         assert_eq!(settings_inventory["productionAccepted"], false);
         let crosswalk = inventory("check").unwrap();
@@ -8076,7 +8322,7 @@ mod tests {
         assert_eq!(settings_routing["nativeSteps"], serde_json::json!(["library-navigation-process", "remaining-macos-process"]));
         assert_eq!(settings_routing["nativeCases"], serde_json::json!(["library_navigation_process::cli_settings_is_separate_and_reusable_without_showing_a_window", "remaining_macos_process::builtin_reload_uses_existing_writer_and_headless_ui_builtins_fail_explicitly"]));
         assert_eq!(settings_routing["productionAccepted"], false);
-        assert!(!settings_inventory["unmappedGateIDs"].as_array().unwrap().contains(&serde_json::json!(gate.id)));
+        assert!(settings_inventory["unmappedGateIDs"].as_array().unwrap().contains(&serde_json::json!(gate.id)));
     }
     #[test]
     fn polish_composition_and_partial_original_gates_keep_precise_cases_and_refusals() {
@@ -8111,13 +8357,16 @@ mod tests {
             ("library_drafts_process::", "rust-native/tests/library_drafts_process.rs"),
             ("library_navigation_process::", "rust-native/tests/library_navigation_process.rs"),
             ("settings_preferences_process::", "rust-native/tests/settings_preferences_process.rs"),
+            ("native_process::", "rust-native/tests/native_process.rs"),
+            ("remaining_macos_process::", "rust-native/tests/remaining_macos_process.rs"),
+            ("clipboard_history_host_process::", "rust-native/tests/clipboard_history_host_process.rs"),
             ("native_choice_host_process::", "rust-native/tests/native_choice_host_process.rs"),
         ];
         for (id, count, input_count, complete) in [
-            ("--check-polish", 16, 33, true),
-            ("--check-feedback", 23, 36, true),
-            ("--check-actions-menu", 11, 25, true),
-            ("--check-interactions", 16, 44, true),
+            ("--check-polish", 16, 56, true),
+            ("--check-feedback", 23, 68, true),
+            ("--check-actions-menu", 11, 32, true),
+            ("--check-interactions", 24, 49, false),
         ] {
             let gate = SETTINGS.iter().find(|gate| gate.id == id).unwrap();
             assert_eq!(gate.native_cases.len(), count);
@@ -8150,14 +8399,14 @@ mod tests {
         assert!(matrix.contains("clipboard-preview-failure-after-success|c|test --manifest-path rust-native/Cargo.toml --features test-tools --lib clipboard_preview::tests::failed_reopen_releases_published_preview_and_clears_on_deselect --locked -- --exact"));
         assert!(matrix.contains("clipboard-preview-stale-success-same-id|c|test --manifest-path rust-native/Cargo.toml --features test-tools --lib clipboard_preview::tests::stale_success_cannot_replace_same_id_reopened_preview --locked -- --exact"));
         assert!(matrix.contains("actions-menu-process|c|run --manifest-path rust-native/Cargo.toml --features test-tools --example ui_completion --locked -- --actions-menu-only"));
-        assert!(require_complete("settings").is_ok());
+        assert!(require_complete("settings").is_err());
         assert_eq!(inventory("settings").unwrap()["productionAccepted"], false);
     }
     #[test]
-    fn settings_inventory_qualifies_all_crosswalks_without_product_acceptance() {
+    fn settings_inventory_retains_unproven_interactions_without_product_acceptance() {
         let value = inventory("settings").unwrap();
         let unresolved = value["unmappedGateIDs"].as_array().unwrap();
-        let expected_unresolved = serde_json::json!([]);
+        let expected_unresolved = serde_json::json!(["--check-interactions"]);
         assert_eq!(
             unresolved,
             expected_unresolved
@@ -8177,7 +8426,6 @@ mod tests {
                 || gate[0] == "--check-actions-menu"
                 || gate[0] == "--check-performance-pipeline"
                 || gate[0] == "--check-feedback"
-                || gate[0] == "--check-interactions"
                 || gate[0] == "--check-window-search"
                 || gate[0] == "--check-menu-actions"
                 || gate[0] == "--check-rich-resources"
@@ -8186,6 +8434,8 @@ mod tests {
                 || gate[0] == "--check-settings"
             {
                 assert_eq!(gate[1], "source-qualified-rust-case-crosswalk");
+            } else if gate[0] == "--check-interactions" {
+                assert_eq!(gate[1], "mapped-with-unproven-invariants");
             } else {
                 assert_eq!(gate[1], "mapped-requires-source-requalification");
             }
@@ -8240,7 +8490,7 @@ mod tests {
             .iter()
             .any(|id| gate["id"] == *id)
                 || !gate["unprovenInvariants"].as_array().unwrap().is_empty()));
-        assert!(require_complete("settings").is_ok());
+        assert!(require_complete("settings").is_err());
         assert_eq!(inventory("check").unwrap()["unmappedGateIDs"], serde_json::json!([]));
         assert_eq!(
             inventory("check").unwrap()["gates"].as_array().unwrap().iter()
