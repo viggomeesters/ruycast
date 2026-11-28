@@ -1647,8 +1647,10 @@ fn snippet_links(root: &Path) {
         });
         results.push(json!({"theme":theme,"nativeLinkCreateEditCancel":true,"logicalRuler":true,"undoRedo":true,"staleSourceRefused":true,"oldControlsRetired":true,"parentSaveAndCancel":true,"nativeRender":true}));
     }
+    let evidence = ui_validation_output(root)
+        .unwrap_or_else(|| root.join("rust-native/target/ui-evidence"));
     let mut copy = std::collections::BTreeSet::new();
-    for entry in fs::read_dir(root.join("rust-native/target/ui-evidence")).unwrap() {
+    for entry in fs::read_dir(&evidence).unwrap() {
         let path = entry.unwrap().path();
         let name = path.file_name().unwrap().to_string_lossy();
         if !name.starts_with("snippet-link-")
@@ -1668,7 +1670,7 @@ fn snippet_links(root: &Path) {
         }
     }
     fs::write(
-        root.join("rust-native/target/ui-evidence/snippet-link-copy.txt"),
+        evidence.join("snippet-link-copy.txt"),
         copy.into_iter().collect::<Vec<_>>().join("\n"),
     )
     .unwrap();
@@ -2161,7 +2163,7 @@ fn feedback_actions(root: &Path) {
         h.wait(|_|h.probe(false,"read",json!({}))["selectedId"]=="snippet.fixture");
         key(40,1<<20,"k");
         let largest=h.probe(false,"read",json!({}));
-        assert_eq!(largest["actionLabels"],json!(["Insert Snippet","Copy Template","Edit","Set Alias…   ⌥ ⌘ ,","Set Hotkey…   ⇧ ⌘ ,","Disable","Remove","Settings","New Snippet…","New Quicklink…","New Shell Command…"]));
+        assert_eq!(largest["actionLabels"],json!(["Insert Snippet","Copy Template","Edit   ⌘ E","Set Alias…   ⌥ ⌘ ,","Set Hotkey…   ⇧ ⌘ ,","Disable","Remove","Settings","New Snippet…","New Quicklink…","New Shell Command…"]));
         for _ in 0..20 {key(125,0,"");}
         assert_eq!(h.probe(false,"read",json!({}))["actionSelection"],10);
         for width in [600.,760.] {

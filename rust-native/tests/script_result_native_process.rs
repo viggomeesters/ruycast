@@ -1,4 +1,4 @@
-//! Native script failure details preserve the owned input draft.
+//! Native script success details and failure recovery on owned input drafts.
 #![cfg(feature = "test-tools")]
 #[allow(dead_code)]
 #[path = "support/native_actions.rs"]
@@ -12,6 +12,35 @@ use actions::{
 };
 use serde_json::json;
 use std::fs;
+
+#[test]
+fn ordinary_script_success_shows_native_detail_without_input() {
+    let mut h = Bridge::new(Config::current(), false);
+    let marker = h.base.join("ordinary-script-marker");
+    let payload = json!({"ok":true,"detail":"Ordinary report"});
+    let mut config = default_config();
+    config["commands"].as_array_mut().unwrap().push(json!({
+        "id":"fixture.ordinary",
+        "title":"Ordinary",
+        "kind":"script",
+        "target":env!("CARGO_BIN_EXE_private-results-fixture"),
+        "arguments":["fake","write",marker,format!("{payload}\n")],
+        "timeout":3
+    }));
+    h.replace(&config, None);
+    h.start();
+    show(&h, "Ordinary");
+    key(&h, 36, 0, "\r", false);
+    let report = view(&h, |v| v["resultPanel"]["detailVisible"] == true);
+    assert_eq!(report["resultPanel"]["detail"], "Ordinary report");
+    assert_eq!(report["resultPanel"]["editable"], false);
+    assert_eq!(report["formVisible"], false);
+    assert!(report["editorToken"].is_null());
+    assert_eq!(report["windowShown"], false);
+    assert_eq!(h.rpc(&json!({"op":"usage"}))["result"]["fixture.ordinary"], 1);
+    assert!(marker.is_file());
+}
+
 #[test]
 fn native_provider_and_process_failure_details_keep_the_same_input_draft() {
     for (ok, status) in [(false, 0), (false, 7), (true, 7)] {
