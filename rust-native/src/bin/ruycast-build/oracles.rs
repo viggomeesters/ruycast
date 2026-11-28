@@ -3626,8 +3626,8 @@ pub(super) fn inventory(kind: &str) -> Result<serde_json::Value> {
                 "clipboard_history::tests::external_edits_are_the_transaction_base_and_links_never_become_assets"
             ],
             "qualifiedCaseSourceBindings": {
-                "rust-native/tests/clipboard_history_host_process.rs": "8cf10e2943cf3f48c6a2a7edebbf1721ad305a34116e9fe357ae66b93eb7a0f8",
-                "rust-native/src/clipboard_history.rs": "59bc0cc716ba16dea07bbd20d1f8951ed3b4580c7cc7ea9a56116156b9c17556"
+                "rust-native/tests/clipboard_history_host_process.rs": "0d58b800263b4891d79c9ddf12b41be9b2328d296311ab57d4e681bd875a9b26",
+                "rust-native/src/clipboard_history.rs": "d74cfb170ccecb1f1bcd023377f3aeb4ce7df03d8114036a101eb014b1634a6f"
             },
             "retiredAssertions": [
                 "The Swift JSON/CLI wrapper shape is retired with this helper; no product CLI compatibility claim follows.",
@@ -7704,8 +7704,10 @@ mod tests {
                 }
             }
         }
-        assert!(require_complete("settings").is_ok());
-        assert_eq!(inventory("settings").unwrap()["productionAccepted"], false);
+        let inventory = inventory("settings").unwrap();
+        assert_eq!(inventory["unmappedGateIDs"], serde_json::json!(["--check-interactions"]));
+        assert!(require_complete("settings").is_err());
+        assert_eq!(inventory["productionAccepted"], false);
     }
     #[test]
     fn menu_actions_provenance_keeps_current_inputs_and_gate_status() {
