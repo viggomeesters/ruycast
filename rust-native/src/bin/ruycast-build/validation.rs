@@ -689,7 +689,7 @@ fn step(
     } else {
         None
     };
-    let example_ui = if matches!(entry.name.as_str(), "render-updates-process" | "polish-bindings-process" | "polish-original-process" | "task-date-process" | "actions-menu-process" | "item-binding-original-process" | "palette-lifecycle-process" | "interaction-trace-process" | "feedback-actions-process") {
+    let example_ui = if uses_isolated_example_ui(&entry.name) {
         let owned = preparation::Stage::in_parent(&root.join(".build"), "u")?;
         example_ui_socket_budget(owned.path())?;
         let inputs = example_ui_environment(root, entry, owned.path(), &mut command)?;
@@ -1037,6 +1037,16 @@ fn example_ui_inputs(root: &Path, target: &str, evidence: &Path, uses_fixture: b
     }
     Ok(serde_json::json!({"sources":sources,"artifacts":artifacts,"evidenceDirectory":evidence.strip_prefix(root).map_err(error)?.to_string_lossy()}))
 }
+fn uses_isolated_example_ui(name: &str) -> bool {
+    matches!(
+        name,
+        "render-updates-process" | "polish-bindings-process" | "polish-original-process"
+            | "task-date-process" | "actions-menu-process" | "item-binding-original-process"
+            | "palette-lifecycle-process" | "interaction-trace-process" | "feedback-actions-process"
+            | "snippet-links-process" | "settings-ui-process"
+    )
+}
+
 fn example_ui_environment(root: &Path, entry: &Step, fixture: &Path, command: &mut Command) -> Result<serde_json::Value> {
     use std::os::unix::fs::DirBuilderExt;
     let target = entry.arguments.windows(2).find(|pair|pair[0]=="--target").map(|pair|pair[1].as_str()).ok_or("Missing example UI target.")?;
@@ -2072,7 +2082,7 @@ pub(super) fn verify(root: &Path, lease: &BuildLock) -> Result<serde_json::Value
         if step["name"] == "system-search-sdk" {
             check_system_ui_inputs(root, &receipt.target, &receipt, &step["systemUiInputs"])?;
         }
-        if matches!(step["name"].as_str(), Some("render-updates-process" | "polish-bindings-process" | "polish-original-process" | "task-date-process" | "actions-menu-process" | "item-binding-original-process" | "palette-lifecycle-process" | "interaction-trace-process" | "feedback-actions-process")) {
+        if step["name"].as_str().is_some_and(uses_isolated_example_ui) {
             check_example_ui_inputs(root, &receipt.target, &step["exampleUiInputs"], matches!(step["name"].as_str(), Some("task-date-process" | "polish-original-process")), step["name"]=="item-binding-original-process")?;
         }
         if step["name"].as_str().is_some_and(|name|name.starts_with("benchmark-contract-")) {
@@ -2759,7 +2769,8 @@ mod tests {
         assert!(example_ui_socket_budget(Path::new("relative")).is_err());
         assert!(example_ui_socket_budget(Path::new("/a/repository/path/that/is/far/too/long/to/fit/any/owned/native/unix/socket/under/its/own/fixture/root")).is_err());
         assert!(steps.iter().position(|s|s.name=="private-results-process").unwrap() < steps.iter().position(|s|s.name=="task-date-process").unwrap());
-        for name in ["render-updates-process", "polish-bindings-process", "polish-original-process", "task-date-process", "actions-menu-process", "item-binding-original-process", "palette-lifecycle-process", "interaction-trace-process", "feedback-actions-process"] {
+        for name in ["render-updates-process", "polish-bindings-process", "polish-original-process", "task-date-process", "actions-menu-process", "item-binding-original-process", "palette-lifecycle-process", "interaction-trace-process", "feedback-actions-process", "snippet-links-process", "settings-ui-process"] {
+            assert!(uses_isolated_example_ui(name));
             let entry = steps.iter().find(|step|step.name==name).unwrap();
             let parent = root.join(format!(".u-{}", entry.name));
             fs::create_dir(&parent).unwrap();

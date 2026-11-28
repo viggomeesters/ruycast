@@ -87,7 +87,7 @@ fn keyboard_fixture_sources() -> BTreeMap<PathBuf, String> {
         ),
         (
             "rust-native/Cargo.toml",
-            "9de2408564b5c751b1dbe084a49ce25e4267176e88205c95fbd49d6748a03c1c",
+            "95d22a5e0bbdc73aaaf428693a0976344bc91c61624959184d8ff74c7adf4cb7",
         ),
         (
             "rust-native/Cargo.lock",
