@@ -880,7 +880,7 @@ fn settings_sources(id: &str) -> &'static [(&'static str, &'static [u8], &'stati
         ],
         "--check-feedback" => &[
             ("rust-native/tests/system_search_cli_process.rs", include_bytes!("../../../tests/system_search_cli_process.rs"), "678189cafb3553f8f72747fdb56c8f09e61efd9ab1c8a1855872c328f38474f2"),
-            ("rust-native/tests/actions_process.rs", include_bytes!("../../../tests/actions_process.rs"), "efaba95818f4668834be05942525865bb261de779f08f702a25babbbe4d779dc"),
+            ("rust-native/tests/actions_process.rs", include_bytes!("../../../tests/actions_process.rs"), "c1af22025769b1ab01f1171b6c66138686e60c8aeb874226242e8cb85f02530c"),
             ("rust-native/tests/support/native_actions.rs", include_bytes!("../../../tests/support/native_actions.rs"), "b972915f1a9cfabe18298d65e45e3442bbccd48bff002333e1c38f20562bc2fb"),
             ("rust-native/tests/support/native_bridge.rs", include_bytes!("../../../tests/support/native_bridge.rs"), "3daa927ea7f7312fced525cfcbdba488a0a5a178cedeb0e12d403e00d44f0dc4"),
             ("rust-native/tests/support/runtime_host.rs", include_bytes!("../../../tests/support/runtime_host.rs"), "7ee547661e2140346ef50fdbcad5d4979382fe7085a73c546a722f7d93fde323"),
@@ -890,12 +890,12 @@ fn settings_sources(id: &str) -> &'static [(&'static str, &'static [u8], &'stati
             // Feedback and the retired nested system helper have scoped Rust
             // evidence; historical helper provenance is not an active caller,
             // a host/matrix grant or exact callback-thread/token parity.
-            ("rust-native/src/runtime.rs", include_bytes!("../../runtime.rs"), "e122f9c8cc68f007bdd60d5db097e7fdfef44a411d867cd4a42b99ee1ad5efb2"),
-            ("rust-native/src/native.rs", include_bytes!("../../native.rs"), "a7783ba352e6456fea2fb0caf3bb2e15107558e8a0b0264624050cfb6b7e5089"),
-            ("rust-native/src/actions.rs", include_bytes!("../../actions.rs"), "584c7ced0c27437458f68f028177ae86089b899d5ecb39be95d3a0875c9c93a7"),
+            ("rust-native/src/runtime.rs", include_bytes!("../../runtime.rs"), "b10073dd82947ff97b7f0c8112ffa03eb02a890c765784604801806f5130a72b"),
+            ("rust-native/src/native.rs", include_bytes!("../../native.rs"), "be92befe7d5ea918c96afffc7033cf437e9b5eb589164d58fdd6013e92d71c96"),
+            ("rust-native/src/actions.rs", include_bytes!("../../actions.rs"), "ef75d8ef3de247b8e45e29fed46d9b94ea288c319e6ab5cb7b8cf337543e92be"),
             ("rust-native/src/processes.rs", include_bytes!("../../processes.rs"), "3dd132e3eaaf7c74c5e73c1cbeb11fc32bee276f88d9fe5764149b8fd3800de5"),
             ("rust-native/src/system_search/providers.rs", include_bytes!("../../system_search/providers.rs"), "446b1ecb5c9784957d5f8df22a3b3d1135e801f24f9ba6c60ca25aadbd216f0b"),
-            ("rust-native/examples/ui_completion.rs", include_bytes!("../../../examples/ui_completion.rs"), "032f978254959e4d8ef7a05314ac2937243a93dca17f848b120a7895804ac349"),
+            ("rust-native/examples/ui_completion.rs", include_bytes!("../../../examples/ui_completion.rs"), "9c0ff67d51c0a00cfe47d35bd9b5e637a3f8296119b5d209c03845d1d0fda1bf"),
             ("rust-native/tests/creation_process.rs", include_bytes!("../../../tests/creation_process.rs"), "0163bdfdaae3a99825d9a680dca56d9af7cdad280af50b61e5bed89b62859b6f"),
             ("rust-native/tests/input_process.rs", include_bytes!("../../../tests/input_process.rs"), "ed5a3adb94c3e9c24feb333265969c18e197a62d3928508a0e5f33c414527d17"),
             ("rust-native/tests/library_checkbox_process.rs", include_bytes!("../../../tests/library_checkbox_process.rs"), "5f9c6a687290d3f516d4b08f7c733652e582ee9c10a3dd222c4abdb2e4e80557"),
@@ -914,10 +914,42 @@ fn settings_sources(id: &str) -> &'static [(&'static str, &'static [u8], &'stati
             ("rust-native/src/system_search/fixture.rs", include_bytes!("../../system_search/fixture.rs"), "4a450aa2eb6a0eec8e681a67f241c0147726229de742adbd741aa9bdce980367"),
             ("rust-native/src/system_search/main_bridge.rs", include_bytes!("../../system_search/main_bridge.rs"), "d0267d4a14fbefc08a7c17a50c4e1f9872abb11fe414fe32f7507274552c908e"),
             ("rust-native/src/system_search/service.rs", include_bytes!("../../system_search/service.rs"), "da7a087cdd593525e6d4314655ea245bd9cc6954b89efcf87e43b8b3cb17595a"),
-            ("rust-native/src/runtime_system.rs", include_bytes!("../../runtime_system.rs"), "4e296e302592ba61095c77d5413cca15065b7542b3d062e9a3051930f9c27a08"),
-            ("rust-native/tests/remaining_macos_process.rs", include_bytes!("../../../tests/remaining_macos_process.rs"), "a9a557cd215f5accd26f146fe433d97d9355f7b240e4772664bb52ee26a82f58"),
+            ("rust-native/src/runtime_system.rs", include_bytes!("../../runtime_system.rs"), "078c68ecb20f029becff638f751212142eb9e248a1563d323e5aa2af2dbce1c4"),
+            ("rust-native/tests/remaining_macos_process.rs", include_bytes!("../../../tests/remaining_macos_process.rs"), "1039a6072a74f984cac6fcdd19110eb475cb6fa163b0c0d9f0c0169bdfd1bd20"),
             ("rust-native/tests/support/native_keyboard.rs", include_bytes!("../../../tests/support/native_keyboard.rs"), "76ff8a46006068ede9b84376c3ee0f96293c5efbae60c8a82032dcc6fd89ada3"),
             ("rust-native/tests/native_keyboard_process.rs", include_bytes!("../../../tests/native_keyboard_process.rs"), "a4a171e74c80e06295d175dcb1d4858313a0a414fabf43926c6a9b72ebcaeef0"),
+            ("rust-native/src/main.rs", include_bytes!("../../main.rs"), "02a941d732a306edd70e0c5fee5c9002ee2890ecb524ce07cf72d01cb8a6c010"),
+            ("rust-native/src/control.rs", include_bytes!("../../control.rs"), "8bada8394b665164f0245bd242acf5e5a977605cec5198e09ed8ce760f2f7692"),
+            ("rust-native/src/connected.rs", include_bytes!("../../connected.rs"), "35c330a818367ec1bfe4c8d2de22eb9c967c9b30b5fe5a73ff3e92aecffa84b2"),
+            ("rust-native/src/native_surface.rs", include_bytes!("../../native_surface.rs"), "b082600f153f668be65cb5fbf5953547c7d6d29b8bff478f5f87180fbd077750"),
+            ("rust-native/src/native_editor.rs", include_bytes!("../../native_editor.rs"), "42e192f5f311792de41ec9a6e1d0cdc5db3c09efe96a902fba509826d5eb3b14"),
+            ("rust-native/src/native_services.rs", include_bytes!("../../native_services.rs"), "13e89ec76488a84fb9c9970aff9285e62639742fca6e3b0bc4723b382b8504f7"),
+            ("rust-native/src/native_library.rs", include_bytes!("../../native_library.rs"), "2da5d1b8b410bd90ae4f63855a0ff06be6b0677038b33acd0a2a69cde1542ecb"),
+            ("rust-native/src/native_settings.rs", include_bytes!("../../native_settings.rs"), "5d662f5ad70e3be4407acf74babbf97345ac0b05079fcdd88069181d63a23041"),
+            ("rust-native/src/native_keyboard.rs", include_bytes!("../../native_keyboard.rs"), "bd02dd40ff7bb4fd700a2fac1cb8874556cd1e90a3547594858a4f8bf5ded00a"),
+            ("rust-native/src/session.rs", include_bytes!("../../session.rs"), "42c95e55850a8e140324f867a2cdea37b32b9d9fc2054327ef53badc8947463f"),
+            ("rust-native/src/profile.rs", include_bytes!("../../profile.rs"), "6c32d019b3df9d25a8ce5543c17ab33d6c1acd1fc67b1f53eb2898b805e66426"),
+            ("rust-native/src/execution.rs", include_bytes!("../../execution.rs"), "e9c60969defea2b0c23eb0f91c1edaaaa5a9a369ded9c53f331084402b287627"),
+            ("rust-native/src/runtime_utilities.rs", include_bytes!("../../runtime_utilities.rs"), "cbdd6463c7732149de3fbce06a3ea01070e8124f1b6e21d5048ca044f5cac6da"),
+            ("rust-native/src/system_search/native.rs", include_bytes!("../../system_search/native.rs"), "57120a83ce2817e210a7cfff555985d9cff398cea55d44d34e0a9a619846f6fb"),
+            ("rust-native/src/native_monitor.rs", include_bytes!("../../native_monitor.rs"), "5f75244250743b408c5e9bd2902cb6a2c3b5398f85aa7efca78e6539ba3835a1"),
+            ("rust-native/src/monitor.rs", include_bytes!("../../monitor.rs"), "9949d2e1e10077931d07f1312e635a77e4882a9ee9845c16073ecc51506c45f4"),
+            ("rust-native/src/bin/private_results_fixture.rs", include_bytes!("../private_results_fixture.rs"), "7e6e2194d2de003c6d1dcc80544298bfe171d692553bbffa42ed0fec070db098"),
+            ("rust-native/tests/fixtures/workspace_fixture.rs", include_bytes!("../../../tests/fixtures/workspace_fixture.rs"), "893eaba2a1a537958085554a78d7cd69131003c0c705d0a6c5952b16a9f5cb06"),
+            ("rust-native/tests/fixtures/workspace_sdk.rs", include_bytes!("../../../tests/fixtures/workspace_sdk.rs"), "750f2ab8558a4ee887d64ad21c4022527019af91ca5390ccf89f23a6c125ef05"),
+            ("rust-native/tests/fixtures/clipboard_history_fixture.rs", include_bytes!("../../../tests/fixtures/clipboard_history_fixture.rs"), "94473b2d9d0000dfd436c4acdcec048e6ae771d4f4a745d8686359709549ce92"),
+            ("rust-native/tests/fixtures/clipboard_history_sdk.rs", include_bytes!("../../../tests/fixtures/clipboard_history_sdk.rs"), "712c823e91e7670f738c52aff5781dbeac77314983434e19ec4c0b2e7984aae3"),
+            ("rust-native/tests/fixtures/snippet_effects_sdk.rs", include_bytes!("../../../tests/fixtures/snippet_effects_sdk.rs"), "4070c904b8d6cd406487561c108d03ea7870da176b64e66b14de718bfcadb4af"),
+            ("rust-native/tests/fixtures/utility_security_fixture.rs", include_bytes!("../../../tests/fixtures/utility_security_fixture.rs"), "b3975f3e42a0a1a859c149ef4dd77d7aee36caefe0906f857445d4787a291a1f"),
+            ("rust-native/tests/fixtures/fcntl_sync_shim.rs", include_bytes!("../../../tests/fixtures/fcntl_sync_shim.rs"), "b32b17d5437aa5b96a2eb866c7977a35eeada6c575f78c2e731764f39a7731d9"),
+            ("rust-native/Cargo.toml", include_bytes!("../../../Cargo.toml"), "95d22a5e0bbdc73aaaf428693a0976344bc91c61624959184d8ff74c7adf4cb7"),
+            ("rust-native/Cargo.lock", include_bytes!("../../../Cargo.lock"), "3ea0eb855d24f0b7b143746b49fa4dd1f311116e46c6561c7b5984e2383094e5"),
+            ("rust/src/bin/ruycast.rs", include_bytes!("../../../../rust/src/bin/ruycast.rs"), "4f12cba96b820b6b9011a680a83d45f11a5bba7d294adccbb9fc19d73addd75f"),
+            ("rust/src/private_storage.rs", include_bytes!("../../../../rust/src/private_storage.rs"), "cefa77c11c4cd3543dc547f0696854d4e4601550fc701440803b74f4a8287092"),
+            ("rust/Cargo.toml", include_bytes!("../../../../rust/Cargo.toml"), "35f9cfa76ee0df1d4c8596264d5daf64c5683395330cc5db35be1a6e70138949"),
+            ("rust/Cargo.lock", include_bytes!("../../../../rust/Cargo.lock"), "9b563b47f7392024bdb8f0eabccc687835bcb5ce04c5f69ff350a4139ac1a7ca"),
+            ("rust-toolchain.toml", include_bytes!("../../../../rust-toolchain.toml"), "d0c46cd3a68028a2d8bad683c5016ddafb0218922f8b2bb09e7fbae0ee73cf82"),
+            ("config/default.json", include_bytes!("../../../../config/default.json"), "a13a90a2ccfd5c92cc39dba19e3792a55c04700c26118721636ad036eb7ebd7c"),
         ],
 
         // #1945: revalidated all eight original Actions routes on d4754e6 plus the
@@ -3313,9 +3345,12 @@ pub(super) fn inventory(kind: &str) -> Result<serde_json::Value> {
         });
     }
     if kind == "check" {
+        let feedback_gate = SETTINGS.iter().find(|gate| gate.id == "--check-feedback")
+            .ok_or("Missing Feedback gate.")?;
+        let feedback_mapping = settings_mapping_state(feedback_gate);
         inventory["retiredSwiftChecks"]["Sources/RuycastApp/FeedbackChecks.swift::checkFeedback"] = serde_json::json!({
             "originalSourceSHA256":FEEDBACK_ORACLE_SHA256,
-            "status":"source-qualified-rust-case-crosswalk; Swift helper retired",
+            "status":format!("{feedback_mapping}; Swift helper retired"),
             "scope":"Only the Swift feedback-check helper and --check-feedback entrypoint are retired. Product creation, capture, bindings and clipboard code remain active. The historical SETTINGS selector, 23 cases, nine steps and Actions/Interactions provenance remain preserved.",
             "productionAccepted":false,
             "contractDifferences":[
@@ -3389,7 +3424,7 @@ pub(super) fn inventory(kind: &str) -> Result<serde_json::Value> {
         inventory["retiredSwiftChecks"]["Sources/RuycastApp/SystemChecks.swift::checkSystemServices"] = serde_json::json!({
             "originalSourceSHA256": SYSTEM_CHECKS_ORACLE_SHA256,
             "originalFeedbackSourceSHA256": "1f91b690d51f82c2c2d6ea653c0f0ec4c06747dc21603472302c30c098cfaa04",
-            "status": "source-qualified-rust-case-crosswalk",
+            "status": feedback_mapping,
             "scope": "The isolated helper, --check-system entry point and nested Feedback call/result flag are retired. SystemServices.swift product behavior remains active. This is historical assertion provenance, not a current Swift helper or whole-product acceptance.",
             "productionAccepted": false,
             "contractDifferences": {
@@ -8053,9 +8088,9 @@ mod tests {
 
         assert_eq!(gate.required_native_steps, &["unit", "creation-process", "input-process-rust", "actions-process", "feedback-actions-process", "utility-process", "polish-original-process", "system-search-cli-process", "remaining-macos-process"]);
         assert_eq!(gate.native_cases.len(), 23);
-        assert_eq!(inputs.len(), 36);
-        assert_eq!(bindings.len(), 40);
-        assert_eq!(bindings.iter().collect::<std::collections::BTreeSet<_>>().len(), 40);
+        assert_eq!(inputs.len(), 68);
+        assert_eq!(bindings.len(), 72);
+        assert_eq!(bindings.iter().collect::<std::collections::BTreeSet<_>>().len(), 72);
         assert_eq!(provenance.1, "03e96e9101f7a9045606962dbf23d3f1082f5e8adfa1ffaea84e37cd26ffadde");
         assert_eq!(settings_provenance_source(gate.id), Some(provenance));
         assert_eq!(additional, &[("Sources/RuycastApp/SystemChecks.swift", "c70cc5149a16a43102cc8a853bfb5a38bc6a9b3b542b4f6b7388339f1737ffa4"), ("Sources/RuycastApp/ActionMenuChecks.swift", "7aa714222112b9d350949dc96992d9ac34f8afe21082ecacc2d60c62d0c6bb9f"), ("Sources/RuycastApp/InteractionChecks.swift", "7f629804da223ea12989179e5a7f87c0fa374e1b0b237c659d3d0196c0b57858")]);
@@ -8255,7 +8290,7 @@ mod tests {
         ];
         for (id, count, input_count, complete) in [
             ("--check-polish", 16, 33, true),
-            ("--check-feedback", 23, 36, true),
+            ("--check-feedback", 23, 68, true),
             ("--check-actions-menu", 11, 32, true),
             ("--check-interactions", 24, 49, false),
         ] {
