@@ -1028,7 +1028,7 @@ fn settings_sources(id: &str) -> &'static [(&'static str, &'static [u8], &'stati
             // Original local-data conjunctions and retained native-choice/open
             // components are qualified separately from full matrix execution.
             ("rust-native/src/runtime.rs", include_bytes!("../../runtime.rs"), "e122f9c8cc68f007bdd60d5db097e7fdfef44a411d867cd4a42b99ee1ad5efb2"),
-            ("rust-native/src/native.rs", include_bytes!("../../native.rs"), "a7783ba352e6456fea2fb0caf3bb2e15107558e8a0b0264624050cfb6b7e5089"),
+            ("rust-native/src/native.rs", include_bytes!("../../native.rs"), "be92befe7d5ea918c96afffc7033cf437e9b5eb589164d58fdd6013e92d71c96"),
             ("rust-native/src/actions.rs", include_bytes!("../../actions.rs"), "584c7ced0c27437458f68f028177ae86089b899d5ecb39be95d3a0875c9c93a7"),
             ("rust-native/src/processes.rs", include_bytes!("../../processes.rs"), "3dd132e3eaaf7c74c5e73c1cbeb11fc32bee276f88d9fe5764149b8fd3800de5"),
             ("rust-native/src/system_search/providers.rs", include_bytes!("../../system_search/providers.rs"), "446b1ecb5c9784957d5f8df22a3b3d1135e801f24f9ba6c60ca25aadbd216f0b"),
@@ -8101,12 +8101,12 @@ mod tests {
             .find(|(path, _, _)| *path == "rust-native/src/catalog.rs")
             .unwrap();
         assert_eq!(format!("{:x}", Sha256::digest(bytes)), *expected);
-        assert_eq!(*expected, "a9848cc7ab9e9432d4ae87c5a3ffb75b3f5a709bbe2cc83a803e19cc916fa72b");
+        assert_eq!(*expected, "db5d870f3b07ae27a678002adc9d444c07632a4f95a515175f9cfb6b9e01aa5c");
         assert!(settings_source_bindings("--check-polish").contains(&(*path, *expected)));
     }
     #[test]
     fn history_source_pins_match_current_rust_bytes() {
-        let expected = "291731f83d4278ad4b1f892558a6b155de3288e8478cf64caed9489b9fa61d49";
+        let expected = "49b5fd77ea0b7da38b8bc162880f45170751042dff0d3cb911dbd650c20be988";
         for gate in ["--check-performance-pipeline", "--check-settings"] {
             let (path, bytes, pin) = settings_sources(gate)
                 .iter()
@@ -8132,7 +8132,7 @@ mod tests {
                 }
             }
         }
-        assert_eq!(uses, 13, "every existing native.rs consumer must be pinned");
+        assert_eq!(uses, 14, "every existing native.rs consumer must be pinned");
     }
     #[test]
     fn feedback_provenance_preserves_inputs_cases_routes_and_status() {
