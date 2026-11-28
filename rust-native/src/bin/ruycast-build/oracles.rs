@@ -1397,7 +1397,7 @@ fn settings_sources(id: &str) -> &'static [(&'static str, &'static [u8], &'stati
             ),
         ],
         "--check-analytics" => &[
-            ("rust-native/tests/native_dashboard_dialog_process.rs", include_bytes!("../../../tests/native_dashboard_dialog_process.rs"), "7f6c542b17d14c05f5187475c0d7d4c76e135e0699397ae25233f8fd1ae1e32a"),
+            ("rust-native/tests/native_dashboard_dialog_process.rs", include_bytes!("../../../tests/native_dashboard_dialog_process.rs"), "004f758756d881b91281121616adbbea6a62e3983f45fce1eb193e7a868f70f9"),
             ("rust-native/tests/support/native_bridge.rs", include_bytes!("../../../tests/support/native_bridge.rs"), "3daa927ea7f7312fced525cfcbdba488a0a5a178cedeb0e12d403e00d44f0dc4"),
             ("rust-native/tests/support/runtime_host.rs", include_bytes!("../../../tests/support/runtime_host.rs"), "7ee547661e2140346ef50fdbcad5d4979382fe7085a73c546a722f7d93fde323"),
             ("rust-native/tests/support/status_rpc.rs", include_bytes!("../../../tests/support/status_rpc.rs"), "5e90f9727e654f4d7428506950cc212691bd0b888d302b73b42017c722e52311"),
@@ -1411,7 +1411,7 @@ fn settings_sources(id: &str) -> &'static [(&'static str, &'static [u8], &'stati
             (
                 "rust-native/src/analytics_dashboard.rs",
                 include_bytes!("../../analytics_dashboard.rs"),
-                "df90b83a49b965a6eeea0ee7c7810eace54a825d226a35f892d4d518d57e6e28",
+                "46d500960f7a03bd1aff24bd5c85619581fd3b7c2f82414d29f7d1acae7bc90d",
             ),
             (
                 "rust-native/src/native_dashboard.rs",
@@ -1457,8 +1457,28 @@ fn settings_sources(id: &str) -> &'static [(&'static str, &'static [u8], &'stati
             ("rust-native/tests/fixtures/analytics_decoder_reference.json", include_bytes!("../../../tests/fixtures/analytics_decoder_reference.json"), "22a3ec58d6f51df2173d686b2f98770a3b0d39ce015af85eaa674327a15b32cc"),
             ("rust-native/tests/fixtures/analytics_integer_reference.json", include_bytes!("../../../tests/fixtures/analytics_integer_reference.json"), "3c0fed3cabad017dc90b7d2396b27b455c57489eba80d58ef19682d524befc4c"),
             ("rust-native/tests/fixtures/analytics_limits_reference.json", include_bytes!("../../../tests/fixtures/analytics_limits_reference.json"), "e58f134fddec3a7ecb65a6c9fa341dca1feee40dde9abd7c3b03e11bc2563bfb"),
-            ("rust-native/tests/dashboard_presentation_reference.rs", include_bytes!("../../../tests/dashboard_presentation_reference.rs"), "bf3748beebc236ffecd75289e95011704dbef19dbe8f52083b263e0ff34efc85"),
+            ("rust-native/tests/dashboard_presentation_reference.rs", include_bytes!("../../../tests/dashboard_presentation_reference.rs"), "776ab452ecdac62b394488e46bfceb6b1ff9413ea5c737a0eae893fa1d7abab0"),
             ("rust-native/tests/fixtures/dashboard_presentation_reference.json", include_bytes!("../../../tests/fixtures/dashboard_presentation_reference.json"), "3e1bf1619960487cf831ad00001a7b575b1b434c89bb395522734e44a2cba283"),
+            ("rust-native/src/bin/analytics_probe.rs", include_bytes!("../analytics_probe.rs"), "255e8c929ce1d38cd4e41dcc1c35791d1b75d181b9273e59913af926a9db0df0"),
+            ("rust-native/src/bin/private_results_fixture.rs", include_bytes!("../private_results_fixture.rs"), "7e6e2194d2de003c6d1dcc80544298bfe171d692553bbffa42ed0fec070db098"),
+            ("rust-native/src/main.rs", include_bytes!("../../main.rs"), "02a941d732a306edd70e0c5fee5c9002ee2890ecb524ce07cf72d01cb8a6c010"),
+            ("rust-native/src/control.rs", include_bytes!("../../control.rs"), "8bada8394b665164f0245bd242acf5e5a977605cec5198e09ed8ce760f2f7692"),
+            ("rust-native/src/runtime.rs", include_bytes!("../../runtime.rs"), "b10073dd82947ff97b7f0c8112ffa03eb02a890c765784604801806f5130a72b"),
+            ("rust-native/src/execution.rs", include_bytes!("../../execution.rs"), "e9c60969defea2b0c23eb0f91c1edaaaa5a9a369ded9c53f331084402b287627"),
+            ("rust-native/src/connected.rs", include_bytes!("../../connected.rs"), "35c330a818367ec1bfe4c8d2de22eb9c967c9b30b5fe5a73ff3e92aecffa84b2"),
+            ("rust-native/src/native.rs", include_bytes!("../../native.rs"), "be92befe7d5ea918c96afffc7033cf437e9b5eb589164d58fdd6013e92d71c96"),
+            ("rust-native/src/native_library.rs", include_bytes!("../../native_library.rs"), "2da5d1b8b410bd90ae4f63855a0ff06be6b0677038b33acd0a2a69cde1542ecb"),
+            ("rust-native/src/profile.rs", include_bytes!("../../profile.rs"), "6c32d019b3df9d25a8ce5543c17ab33d6c1acd1fc67b1f53eb2898b805e66426"),
+            ("rust-native/src/hotkeys.rs", include_bytes!("../../hotkeys.rs"), "2b9448c0540a378d5f338c554c74ad4614fb550ebccc084d29a3be9bf72b3258"),
+            ("rust-native/tests/fixtures/keyboard_host_loader.json", include_bytes!("../../../tests/fixtures/keyboard_host_loader.json"), "e386ad6acd031f7122d15f0f3e05a7b94e2ce2d9047c96293d406ad96716ae25"),
+            ("rust-native/Cargo.toml", include_bytes!("../../../Cargo.toml"), "95d22a5e0bbdc73aaaf428693a0976344bc91c61624959184d8ff74c7adf4cb7"),
+            ("rust-native/Cargo.lock", include_bytes!("../../../Cargo.lock"), "3ea0eb855d24f0b7b143746b49fa4dd1f311116e46c6561c7b5984e2383094e5"),
+            ("rust/src/bin/ruycast.rs", include_bytes!("../../../../rust/src/bin/ruycast.rs"), "4f12cba96b820b6b9011a680a83d45f11a5bba7d294adccbb9fc19d73addd75f"),
+            ("rust/src/private_storage.rs", include_bytes!("../../../../rust/src/private_storage.rs"), "cefa77c11c4cd3543dc547f0696854d4e4601550fc701440803b74f4a8287092"),
+            ("rust/Cargo.toml", include_bytes!("../../../../rust/Cargo.toml"), "35f9cfa76ee0df1d4c8596264d5daf64c5683395330cc5db35be1a6e70138949"),
+            ("rust/Cargo.lock", include_bytes!("../../../../rust/Cargo.lock"), "9b563b47f7392024bdb8f0eabccc687835bcb5ce04c5f69ff350a4139ac1a7ca"),
+            ("rust-toolchain.toml", include_bytes!("../../../../rust-toolchain.toml"), "d0c46cd3a68028a2d8bad683c5016ddafb0218922f8b2bb09e7fbae0ee73cf82"),
+            ("config/default.json", include_bytes!("../../../../config/default.json"), "a13a90a2ccfd5c92cc39dba19e3792a55c04700c26118721636ad036eb7ebd7c"),
         ],
         "--check-visual-assets" => &[
             ("rust-native/tests/native_process.rs", include_bytes!("../../../tests/native_process.rs"), "f86e9575dbaee80d9c8e00471abfeece4c5b416c0852cfa6e426cd84352254c7"),
@@ -3398,9 +3418,12 @@ pub(super) fn inventory(kind: &str) -> Result<serde_json::Value> {
                 "Stale results or background callbacks reached the consumer.": ["runtime::system::shortcut_budget_tests::system_search_worker_completion_requires_current_owner_adoption_before_publication", "system_search::tests::main_service_queued_effect_is_revoked_before_native_adapter", "system_search::tests::empty_files_query_returns_successful_empty_results_without_effects"]
             }
         });
+        let analytics_gate = SETTINGS.iter().find(|gate| gate.id == "--check-analytics")
+            .ok_or("Missing Analytics gate.")?;
+        let analytics_mapping = settings_mapping_state(analytics_gate);
         inventory["retiredSwiftChecks"]["Sources/RuycastApp/AnalyticsChecks.swift::checkAnalytics.staleLoadRetention"] = serde_json::json!({
             "originalSourceSHA256": "80a8968e86e157a262368fe98484335d7022e6fc61591edb6b4be5e7eabedecd",
-            "status": "source-qualified-rust-case-crosswalk",
+            "status": analytics_mapping,
             "scope": "Only the stale-event pruning-on-open fixture and assertion are retired. The remaining analytics helper, dashboard rendering, command execution and other checks remain active.",
             "nativeSource": "rust-native/src/analytics.rs",
             "originalScenarios": ["opening a valid analytics document removes a runtime event older than the configured seven-day retention"],
@@ -3408,7 +3431,7 @@ pub(super) fn inventory(kind: &str) -> Result<serde_json::Value> {
         });
         inventory["retiredSwiftChecks"]["Sources/RuycastApp/AnalyticsChecks.swift::checkAnalytics.managementRouting"] = serde_json::json!({
             "originalSourceSHA256": "926b61901b45c6623d0c68a60379ec3926f71275aadae47ce5978fb6b36ad65b",
-            "status": "source-qualified-rust-case-crosswalk",
+            "status": analytics_mapping,
             "scope": "Only opening Analytics through management routing and confirming the main launcher panel stays hidden are retired. Remaining analytics fixture, command execution and rendering work remains active.",
             "nativeSource": "rust-native/tests/native_dashboard_dialog_process.rs",
             "originalScenarios": ["opening analytics routes to the management dashboard and leaves the main palette hidden"],
@@ -3416,7 +3439,7 @@ pub(super) fn inventory(kind: &str) -> Result<serde_json::Value> {
         });
         inventory["retiredSwiftChecks"]["Sources/RuycastApp/AnalyticsChecks.swift::checkAnalytics.concurrentWorkload"] = serde_json::json!({
             "originalSourceSHA256": "64fca861ac1a01105517d4e4c16546deccc9bf054f16bf29b1e62af34f2c62c9",
-            "status": "source-qualified-rust-case-crosswalk",
+            "status": analytics_mapping,
             "scope": "The unasserted eight-worker Swift workload is removed. Rust checks the same workload and exact counters; this does not claim to test Swift DispatchQueue thread safety.",
             "nativeSource": "rust-native/src/analytics.rs",
             "originalScenarios": ["eight workers each record 125 attempts, completions and timings with exact aggregate and per-command counts"],
@@ -3424,7 +3447,7 @@ pub(super) fn inventory(kind: &str) -> Result<serde_json::Value> {
         });
         inventory["retiredSwiftChecks"]["Sources/RuycastApp/AnalyticsChecks.swift::checkAnalytics.detachedStoreFixture"] = serde_json::json!({
             "originalSourceSHA256": "24e8731e4bf1da3622e28ef982f3ad085b374a5135bb0ac3fa16b6348c5671ab",
-            "status": "source-qualified-rust-case-crosswalk",
+            "status": analytics_mapping,
             "scope": "The detached local Swift store had no remaining assertions or consumer and is removed. Its historical constant result keys are retained for output compatibility and are not evidence. Existing Rust analytics tests cover the asserted storage, import and pause behavior.",
             "nativeSource": "rust-native/src/analytics.rs",
             "originalScenarios": ["import a legacy successful count once", "complete an in-flight command while collection is paused", "omit unknown diagnostic and timing names from persisted analytics", "flush the writer before later execution and rendering fixtures"],
@@ -3432,7 +3455,7 @@ pub(super) fn inventory(kind: &str) -> Result<serde_json::Value> {
         });
         inventory["retiredSwiftChecks"]["Sources/RuycastApp/AnalyticsChecks.swift::checkAnalytics.dryRunFixture"] = serde_json::json!({
             "originalSourceSHA256": "189f08d3eda7409b3f5487c3c7d2cb84d66c56b7c1e753e825511b951f4ad25f",
-            "status": "source-qualified-rust-case-crosswalk",
+            "status": analytics_mapping,
             "scope": "The Swift dry-run invocation and helper parameter are removed. Existing Rust process tests verify that dry-runs add no analytics records; this does not claim Swift callback parity.",
             "nativeSource": "rust-native/tests/startup_process.rs",
             "originalScenarios": ["a CLI dry-run returns without execution or analytics side effects"],
@@ -6125,10 +6148,10 @@ mod tests {
         assert_eq!(gate.required_native_steps, &["unit", "analytics-runtime-process", "analytics-cast-reference", "dashboard-presentation-process", "native-dashboard-dialog-process", "dashboard-export-process", "startup-process"]);
         assert_eq!(gate.native_cases.len(), 26);
         let entries=super::settings_sources(gate.id);
-        assert_eq!(entries.len(), 26);
-        assert!(entries.iter().all(|(path, _, _)| path.starts_with("rust-native/")));
+        assert_eq!(entries.len(), 46);
+        assert!(entries.iter().all(|(path, _, _)| path.starts_with("rust-native/") || path.starts_with("rust/") || *path == "rust-toolchain.toml" || *path == "config/default.json"));
         let bindings = super::settings_source_bindings(gate.id);
-        assert_eq!(bindings.len(), 27);
+        assert_eq!(bindings.len(), 47);
         for (path, _, hash) in entries {
             assert!(bindings.contains(&(*path, *hash)), "missing current analytics binding {path}");
         }
