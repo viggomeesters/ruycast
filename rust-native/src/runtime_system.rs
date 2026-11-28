@@ -499,8 +499,12 @@ pub(super) fn tick(w: &mut WindowRuntime, state: &SharedState, ui: &Arc<Connecti
                         state.system.remember(&results);
                         let mut rows = combine(state, w.system.scope, &w.session.query, &results, 100, 100);
                         if w.system.scope==Scope::Processes {sort_process_rows(&mut rows,&results,w.system.process_sort);}
-                        w.session
-                            .set_external_results(rows, w.system.refreshing || search.intent != ui.latest_intent());
+                        // The admission watermark may already include queued arrows.
+                        // Preserve a selection the owner has applied for this query.
+                        let preserve = w.system.refreshing
+                            || search.intent != ui.latest_intent()
+                            || (w.system.scope == Scope::MainTabs && w.session.selection_is_explicit());
+                        w.session.set_external_results(rows, preserve);
                         w.system.snapshot = results;
                     }
                 }
@@ -529,7 +533,12 @@ pub(super) fn tick(w: &mut WindowRuntime, state: &SharedState, ui: &Arc<Connecti
     }
     let scope = w.system.scope;
     let empty = Results::default();
-    if !w.system.refreshing {w.session.set_external_results(combine(state, scope, &w.session.query, &empty, 100, 100), false);w.system.snapshot = empty;}
+    if !w.system.refreshing {
+        let rows = combine(state, scope, &w.session.query, &empty, 100, 100);
+        let preserve = scope == Scope::MainTabs && w.session.selection_is_explicit();
+        w.session.set_external_results(rows, preserve);
+        w.system.snapshot = empty;
+    }
     let config = state.system.pin(revision);
     let weak = Arc::downgrade(ui);
     let epoch = w.epoch;
@@ -2400,6 +2409,36 @@ mod shortcut_budget_tests {
             assert!(case.fixture.effects.lock().unwrap().is_empty());
         }
     }
+
+    #[test]
+    fn browser_main_provider_keeps_navigation_queued_before_admission() {
+        for apply_before_admission in [false, true] {
+            let mut case = BrowserCase::new();
+            let (entered, release) = case.hold();
+            case.ui.query("Owned");
+            assert!(!process_inputs(&mut case.state, &mut case.window, &case.ui));
+            case.ui.action(Action::Key("moveDown:".into()));
+            if apply_before_admission {
+                assert!(!process_inputs(&mut case.state, &mut case.window, &case.ui));
+            }
+            tick(&mut case.window, &case.state, &case.ui);
+            entered.recv_timeout(Duration::from_secs(1)).unwrap();
+            if !apply_before_admission {
+                assert!(!process_inputs(&mut case.state, &mut case.window, &case.ui));
+            }
+            assert_eq!(case.window.session.selected().unwrap().id, "fixture.second");
+
+            release.send(()).unwrap();
+            case.settle();
+            assert!(case.window.session.row(0).unwrap().id.starts_with("system.tab:"));
+            assert_eq!(case.window.session.selected().unwrap().id, "fixture.second");
+
+            case.query("owned");
+            case.settle();
+            assert!(case.window.session.selected().unwrap().id.starts_with("system.tab:"));
+        }
+    }
+
     #[test]
     fn browser_late_main_provider_never_crosses_hide_or_mode_change() {
         for hide in [true,false] {
