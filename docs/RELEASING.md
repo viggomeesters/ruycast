@@ -11,11 +11,16 @@ Production build, version, diagnostic preparation and packaging policy are Rust.
 Export an explicit reviewed public source snapshot first and verify its clean archive before compilation. The accepted source-export policy excludes `.go`, profiles, signing material, private adapters and Actions. After building, packaging permits `.build` outputs but rebinds every PUBLIC-SOURCE.v2 file/mode and the entire production inventory. Unreviewed new production files, source changes, private checkouts, stale/pre-v4/debug receipts and existing outputs are refused. Use the direct Rust build and verification commands below.
 
 ```sh
-RUYCAST_SOURCE="$PWD/.dist/public-source"
+set -euo pipefail
+RUYCAST_CHECKOUT="$(pwd -P)"
+RUYCAST_PUBLIC_COMMIT="$(git -C "$RUYCAST_CHECKOUT" rev-parse --verify 'HEAD^{commit}')"
+git -C "$RUYCAST_CHECKOUT" diff --quiet "$RUYCAST_PUBLIC_COMMIT" --
+RUYCAST_SOURCE="$RUYCAST_CHECKOUT/.dist/public-source"
 : "${RUYCAST_BUILD_NUMBER:?Set this to a positive number greater than the last distributed build}"
-cargo run --locked --offline --manifest-path rust-native/Cargo.toml --bin ruycast-source -- export --repo "$PWD" --out "$RUYCAST_SOURCE"
-cargo run --locked --offline --manifest-path rust-native/Cargo.toml --bin ruycast-source -- verify --source "$RUYCAST_SOURCE" --repo "$PWD"
-cd "$RUYCAST_SOURCE"
+cargo run --locked --offline --manifest-path rust-native/Cargo.toml --bin ruycast-source -- export --repo "$RUYCAST_CHECKOUT" --out "$RUYCAST_SOURCE"
+cargo run --locked --offline --manifest-path rust-native/Cargo.toml --bin ruycast-source -- verify --source "$RUYCAST_SOURCE" --repo "$RUYCAST_CHECKOUT"
+git -C "$RUYCAST_CHECKOUT" diff --quiet "$RUYCAST_PUBLIC_COMMIT" --
+cd -P "$RUYCAST_SOURCE"
 cargo run --quiet --locked --offline --manifest-path rust-native/Cargo.toml --target-dir .build/delivery-tools --bin ruycast-build -- disk-status --repo "$PWD"
 cargo run --locked --offline --release --manifest-path rust-native/Cargo.toml --target-dir .build/delivery-tools --bin ruycast-build -- build --repo "$PWD"
 cargo run --locked --offline --release --manifest-path rust-native/Cargo.toml --target-dir .build/delivery-tools --bin ruycast-build -- verify --repo "$PWD"
@@ -24,6 +29,8 @@ cargo run --locked --offline --release --manifest-path rust-native/Cargo.toml --
 ```
 
 Choose a fresh output and an explicit positive build number greater than the previous distributed build. Release preparation retains matching original binaries/dSYM privately, verifies code/data sections and UUID, and binds the preparation record into v4. The app contains only host, CLI, optional icon and fixed plist, including the Safari Automation purpose. It contains no profile, signing material, runtime adapters or diagnostics.
+
+Record `RUYCAST_PUBLIC_COMMIT` with the verified export. Carry that exact value forward if signing in a different shell. The clean export does not carry Git history.
 
 Before distributing a candidate, check the changed behavior, verify installation and permissions, and confirm rollback. See the [installation guide](INSTALLATION.md) and [checks before publication](#required-acceptance-before-publication).
 
@@ -124,14 +131,15 @@ Revisit these checks when [public app distribution](https://github.com/viggomees
 
 ### Signing and notarization procedure (pending live validation)
 
-Only continue once the prerequisites exist. Set `RUYCAST_SIGNING_IDENTITY` to the Developer ID certificate SHA-1, `RUYCAST_TEAM_ID` to its team, and `RUYCAST_NOTARY_PROFILE` to the credential profile name. Work on the staged copy; do not sign over `/Applications/Ruycast.app`.
+Only continue once the prerequisites exist. Set `RUYCAST_SIGNING_IDENTITY` to the Developer ID certificate SHA-1, `RUYCAST_TEAM_ID` to its team, and `RUYCAST_NOTARY_PROFILE` to the credential profile name. Run from the verified source export and sign its staged copy. The host needs the [Apple Events entitlement](https://developer.apple.com/documentation/bundleresources/entitlements/com.apple.security.automation.apple-events) to request Safari Automation permission under Hardened Runtime.
 
 ```sh
 set -euo pipefail
 : "${RUYCAST_SIGNING_IDENTITY:?Developer ID identity required}"
 : "${RUYCAST_TEAM_ID:?Developer team required}"
 : "${RUYCAST_NOTARY_PROFILE:?Notary keychain profile required}"
-RUYCAST_CANDIDATE=".dist/public-candidate"
+: "${RUYCAST_PUBLIC_COMMIT:?Use the reviewed commit recorded before source export}"
+RUYCAST_CANDIDATE="$(pwd -P)/.dist/public-candidate"
 RUYCAST_APP="$RUYCAST_CANDIDATE/Ruycast.app"
 # A candidate may enter this procedure once, including after an interrupted run.
 mkdir "$RUYCAST_CANDIDATE/.distribution-run"
@@ -142,12 +150,24 @@ for RUYCAST_OUTPUT in notary-upload.zip notary-result.json Ruycast-macOS.zip Ruy
     exit 1
   fi
 done
-cargo run --locked --offline --release --manifest-path rust-native/Cargo.toml --bin ruycast-build -- compat package --repo "$PWD" -- --verify "$RUYCAST_CANDIDATE"
+cargo run --locked --offline --release --manifest-path rust-native/Cargo.toml \
+  --target-dir .build/delivery-tools --bin ruycast-build -- compat package --repo "$PWD" -- --verify "$RUYCAST_CANDIDATE"
+RUYCAST_HOST_ENTITLEMENTS="$RUYCAST_CANDIDATE/.distribution-run/host.entitlements"
+cat > "$RUYCAST_HOST_ENTITLEMENTS" <<'PLIST'
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+  <key>com.apple.security.automation.apple-events</key><true/>
+</dict></plist>
+PLIST
+plutil -lint "$RUYCAST_HOST_ENTITLEMENTS"
 codesign --force --options runtime --timestamp --sign "$RUYCAST_SIGNING_IDENTITY" \
   "$RUYCAST_APP/Contents/Resources/ruycast"
-codesign --force --options runtime --timestamp --sign "$RUYCAST_SIGNING_IDENTITY" "$RUYCAST_APP"
+codesign --force --options runtime --timestamp --sign "$RUYCAST_SIGNING_IDENTITY" \
+  --entitlements "$RUYCAST_HOST_ENTITLEMENTS" "$RUYCAST_APP"
 codesign --verify --deep --strict -R "=anchor apple generic and certificate leaf[field.1.2.840.113635.100.6.1.13] exists and certificate leaf[subject.OU] = \"$RUYCAST_TEAM_ID\"" "$RUYCAST_APP"
 codesign --display --verbose=4 "$RUYCAST_APP"
+codesign --display --entitlements - "$RUYCAST_APP"
 lipo -archs "$RUYCAST_APP/Contents/MacOS/RuycastApp"
 lipo -archs "$RUYCAST_APP/Contents/Resources/ruycast"
 ditto -c -k --keepParent "$RUYCAST_APP" "$RUYCAST_CANDIDATE/notary-upload.zip"
@@ -163,7 +183,6 @@ xcrun stapler validate "$RUYCAST_APP"
 spctl --assess --type execute --verbose=2 "$RUYCAST_APP"
 ditto -c -k --keepParent "$RUYCAST_APP" "$RUYCAST_CANDIDATE/Ruycast-macOS.zip"
 (cd "$RUYCAST_CANDIDATE" && shasum -a 256 Ruycast-macOS.zip > Ruycast-macOS.zip.sha256)
-RUYCAST_PUBLIC_COMMIT="$(git rev-parse HEAD)"
 RUYCAST_SIGNATURE="$(codesign --display --verbose=4 "$RUYCAST_APP" 2>&1)"
 cargo run --locked --offline --release --manifest-path rust-native/Cargo.toml \
   --target-dir .build/delivery-tools --bin ruycast-build -- release-receipt \
@@ -175,7 +194,7 @@ The final ZIP must be created **after** stapling. Keep the separate final receip
 
 ### Required acceptance before publication
 
-Test the downloaded final ZIP on a clean Mac with Gatekeeper and quarantine intact, including an offline launch after stapling. Verify first launch, Accessibility/Input Monitoring enrollment, launcher/app activation, clipboard, snippets, window management and login startup with one silent instance. Record exact OS/architecture, signature/team, notarization ID, final checksum and test results. A successful `spctl` assessment on the build host alone is insufficient.
+Test the downloaded final ZIP on a clean Mac with Gatekeeper and quarantine intact, including an offline launch after stapling. Verify first launch, Accessibility/Input Monitoring enrollment, launcher/app activation, clipboard, snippets, window management and login startup with one silent instance. Confirm the signed host has the Apple Events entitlement and test the Safari Automation prompt, tab search and switching to a result. Record exact OS/architecture, signature/team, notarization ID, final checksum and test results. A successful `spctl` assessment on the build host alone is insufficient.
 
 Test upgrades with preexisting configuration/history and permissions. Preserve `nl.viggomeesters.ruycast` and the distribution team's designated requirement in subsequent releases. The first transition from a local certificate to Developer ID changes the signing requirement and may need one new permission enrollment; do not promise zero prompts. The source installer deliberately refuses an unexpected signing identity: it must not overwrite a distribution installation. Prepare and validate that transition separately before changing the maintainer's daily app.
 
