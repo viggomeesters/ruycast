@@ -76,6 +76,17 @@ cargo run --quiet --locked --offline --manifest-path rust-native/Cargo.toml \
   --out "$PWD/.build/performance/benchmark-short.json"
 ```
 
+## Measuring an installed build
+
+Record the app version and bundle build number, macOS version and build, hardware model, memory, power source, and host, CLI and probe SHA-256 hashes. Run one sampling phase at a time. Note foreground workloads, system load and any events that affect the interval. Choose the duration and workload before collecting data. Keep the raw samples with their summary.
+
+1. **Passive native resources.** Get the running PID with `ruycast status` and confirm `headless: false`. Verify that its executable is the installed host. Record its process start time, run `sample-performance`, and verify the executable, PID and start time again. Keep only the relevant status metadata. Use the sample count and elapsed interval to report CPU, physical footprint at start/end and maximum sampled footprint, wakeups and I/O. Describe an uncontrolled window as ordinary usage. Use a controlled idle or active label only when the workload was observed or coordinated.
+2. **Controlled resources and software response.** Use `benchmark-host` with the absolute executable paths inside the installed bundle. Unset both `RUYCAST_CONFIG_DIR` and `RUSTCAST_CONFIG_DIR`. Keep the live app separate from the disposable headless host. Record the cold process-to-ready values, warm CLI status and search timings, active request count, and separate active and idle resource summaries. Preserve the driver’s sample counts and percentile convention. Verify the known result after idle and the graceful shutdown records for every owned host.
+3. **Offscreen native rendering.** Run the installed host with `--check-profile-native OUTPUT dark 760 QUERY` using a new owned profile set through `RUYCAST_HOME` and a synthetic catalog. Unset both configuration overrides. Use a new output PNG for each process. Record wall time from launch to exit and verify `windowShown: false`, `externalExecution: false`, and the expected selected command. This route measures AppKit setup, query, layout and PNG output together. Each launch is a fresh process with ordinary OS caches.
+4. **Visible launcher interaction.** With the owner’s agreement, have them perform the input. Start each trial with the launcher closed and keep the display, refresh rate, Space and wait between trials fixed. Record the chosen key-travel marker and the first frame with identifiable launcher content in the same fixed-frame-rate capture. Report frame uncertainty, missed openings and the count of first and later openings. Keep those timings separate from the software stages in `ruycast performance summary`. The first visible opening is counted once per process. Use before-and-after summaries for cumulative count changes. The percentiles describe rolling samples and cannot be differenced. Use a session-scoped trace for software timing during a dedicated session. Coordinate any live app restart or shutdown separately, and verify the resulting process state.
+
+Report p50, p95, maximum and sample count for each latency set. Name the percentile convention. Retain individual observations for manually timed trials and state which measurements could be performed.
+
 ## Retained F1 measurement contract
 
 Release comparisons use500,1000,5000 and 10000 commands, fixed queries/seed,200 approximately8kB clipboard items,1000 synthetic processes, a960k-pixel image and a native Finder icon. Paired baseline/current runs alternate on the same Apple M4 Mac with16GiB RAM, on mains power. Counts and timings are fixtures, not personal usage data.
@@ -151,6 +162,8 @@ The historical Swift-host comparison used the pre-migration Python runner. That 
 ## Interaction stages (0.7.13)
 
 `ruycast performance` reports bounded in-memory software timings (last256 durations per fixed stage, count, cancellations, p50/p95/max). `ruycast performance reset --confirm` clears them. No query text, command identifiers, snippet bodies or clipboard data is recorded or written. Signposts use only fixed stage names in `nl.viggomeesters.ruycast/Interaction` and can be inspected with Instruments.
+
+`menu.health` and its trigger stages measure the AppKit-thread Accessibility and Input Monitoring preflights. Running-app changes enter through the workspace running-apps observation and appear under `menu.health.state`; the old launch and terminate notification stages remain in the trace schema for historical comparisons. `menu.health.raycast` measures the separate cached-result check; `menu.health.raycastLookup` measures the actual running-app lookup on the worker. While that lookup is pending the status item shows a neutral checking state unless a previously confirmed conflict still requires attention; a lookup still unanswered after 15 seconds is shown as needing attention rather than checking indefinitely. These are independent samples, so a reset between phases can leave a cache sample without its earlier preflight sample. They do not establish physical display latency.
 
 - `hotkey.handler`: handler delivery to callback return; excludes hardware/OS delivery before the handler.
 - `hotkey.queue`: elapsed time from the registered shortcut callback to the runtime handler for a valid launcher shortcut, including toggling it closed.

@@ -681,7 +681,9 @@ mod tests {
         let original = b"broken diagnostic file";
         fs::write(&path, original).unwrap();
         fs::set_permissions(&path, fs::Permissions::from_mode(0o644)).unwrap();
-        let activity = Activity::open(&dir.0).unwrap();
+        let mut activity = Activity::open(&dir.0).unwrap();
+        assert!(activity.entries(&json!({})).is_empty());
+        activity.record("own", "fixture", "cli", None);
         assert!(activity.storage_error.is_some());
         assert_eq!(fs::metadata(&path).unwrap().mode() & 0o777, 0o600);
         assert_eq!(fs::read(&path).unwrap(), original);
@@ -744,6 +746,8 @@ mod tests {
         let cleaned = Activity::log_id(&"🙂".repeat(1000), &json!({}), &dir.0);
         assert_eq!(cleaned.len(), 512);
         assert!(cleaned.chars().all(|c| c == '🙂'));
+        let cleaned = Activity::clean(&"🙂".repeat(1000), &[], &dir.0, 512);
+        assert_eq!(cleaned, "🙂".repeat(128));
         loaded.clear();
         assert!(loaded.storage_error.is_none());
         assert!(Activity::open(&dir.0)

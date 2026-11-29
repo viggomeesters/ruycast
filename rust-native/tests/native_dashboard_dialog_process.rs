@@ -164,17 +164,29 @@ fn populated_paused_errors_confirmation_roles_values_and_local_key_loop() {
 fn actual_dashboard_renders_themes_widths_and_preserves_scroll() {
     for theme in ["light", "dark"] {
         let h = host_with_theme(Some(theme));
+        assert_eq!(h.rpc(&json!({"op":"show","query":"Own analytics fixture"}))["ok"], true);
+        h.settled(|status| status["nativeUI"]["visible"] == true
+            && status["nativeUI"]["selectedId"] == "analytics.fixture");
+        h.probe("key-event", json!({"code":36,"flags":0,"chars":"\r"}));
+        h.wait(|status| status["nativeUI"]["visible"] == false);
+        assert_eq!(h.cli(&["run", "analytics.fixture"])["ok"], true);
+        let failure = h.cli_output(&["run", "analytics.failure"]);
+        assert_eq!(failure.status.code(), Some(1));
+        assert_eq!(serde_json::from_slice::<Value>(&failure.stdout).unwrap()["ok"], false);
         open(&h);
+        let populated = wait(&h, |v| {
+            let surface = &v["surface"];
+            surface["uses"] == 3 && surface["successes"] == 2 && surface["failures"] == 1
+        });
+        assert_eq!(populated["surface"]["commands"].as_array().unwrap().len(), 2);
         for width in [680, 980] {
             probe(&h, "dashboard-size", json!({"width":width,"height":480}));
             let v = probe(&h, "dashboard-screenshot", json!({}));
             assert_eq!(v["width"].as_f64().unwrap(), f64::from(width));
             let accessibility = v["accessibility"].as_array().unwrap();
             assert!(accessibility.contains(&json!("Retention")));
-            assert!(accessibility.iter().any(|v| {
-                let text = v.as_str().unwrap();
-                text.contains("uses") || text == "Not recorded"
-            }));
+            assert!(accessibility.contains(&json!("Own analytics fixture")));
+            assert!(accessibility.contains(&json!("Own failure fixture")));
             if let Some(folder) = std::env::var_os("RUYCAST_NATIVE_EVIDENCE_DIR") {
                 let path = std::path::PathBuf::from(folder);
                 let out = path.parent().unwrap().join("dashboard");

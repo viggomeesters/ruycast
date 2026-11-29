@@ -171,7 +171,9 @@ fn inline_interpreter_call(mut node: &syn::ExprMethodCall) -> bool {
         "node" | "nodejs" => &["-e", "--eval", "-p", "--print"],
         _ => return false,
     };
-    let mut pending = false;
+    let mut awaiting_program = false;
+    let mut awaiting_language = false;
+    let mut allow_language_option = executable == "osascript";
     for method in groups.into_iter().rev() {
         if method.args.len() != 1 {
             continue;
@@ -190,26 +192,67 @@ fn inline_interpreter_call(mut node: &syn::ExprMethodCall) -> bool {
                     };
                     Box::new(array.elems.iter())
                 }
-                _ => {
-                    pending = false;
-                    continue;
-                }
+                _ => return false,
             }
         } else {
             continue;
         };
         for arg in args {
-            if pending && (literal_string(arg).is_some() || string_builder(arg, "format")) {
-                return true;
+            if awaiting_program {
+                return literal_string(arg).is_some() || format_has_program_text(arg);
             }
-            pending = literal_string(arg).is_some_and(|value| flags.contains(&value.as_str()));
+            let Some(value) = literal_string(arg) else {
+                return false;
+            };
+            if awaiting_language {
+                awaiting_language = false;
+                continue;
+            }
+            if allow_language_option && value == "-l" {
+                awaiting_language = true;
+                allow_language_option = false;
+                continue;
+            }
+            // The first positional or unrecognized option ends this bounded check.
+            if !flags.contains(&value.as_str()) {
+                return false;
+            }
+            awaiting_program = true;
         }
     }
     false
 }
 
-fn string_builder(expr: &syn::Expr, name: &str) -> bool {
-    matches!(expr, syn::Expr::Macro(mac) if mac.mac.path.is_ident(name))
+fn format_has_program_text(expr: &syn::Expr) -> bool {
+    if let syn::Expr::Paren(paren) = expr {
+        return format_has_program_text(&paren.expr);
+    }
+    let syn::Expr::Macro(format) = expr else {
+        return false;
+    };
+    if !format.mac.path.is_ident("format") {
+        return false;
+    }
+    let Ok(arguments) = format.mac.parse_body_with(
+        syn::punctuated::Punctuated::<syn::Expr, syn::Token![,]>::parse_terminated,
+    ) else {
+        return false;
+    };
+    let Some(template) = arguments.first().and_then(literal_string) else {
+        return false;
+    };
+    let mut in_field = false;
+    let mut chars = template.chars().peekable();
+    while let Some(ch) = chars.next() {
+        match ch {
+            '{' | '}' if !in_field && chars.next_if_eq(&ch).is_some() => return true,
+            '{' => in_field = true,
+            '}' => in_field = false,
+            ch if !in_field && !ch.is_whitespace() => return true,
+            _ => {}
+        }
+    }
+    false
 }
 
 fn literal_string(expr: &syn::Expr) -> Option<String> {
