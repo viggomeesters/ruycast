@@ -403,7 +403,11 @@ fn main() {
         return;
     }
     if std::env::args().nth(1).as_deref() == Some("--typing-phases-only") {
-        typing_phases(&root);
+        typing_phases(&root, false);
+        return;
+    }
+    if std::env::args().nth(1).as_deref() == Some("--typing-paired-only") {
+        typing_phases(&root, true);
         return;
     }
     if std::env::args().nth(1).as_deref() == Some("--polish-original-only") {
@@ -2850,7 +2854,7 @@ fn closed_creation(h: &Host, theme: &str) {
     }
 }
 
-fn typing_phases(root: &Path) {
+fn typing_phases(root: &Path, paired: bool) {
     let h = Host::new(root, "dark");
     let config_path = h.profile.join("config.json");
     let mut config: Value = serde_json::from_slice(&fs::read(&config_path).unwrap()).unwrap();
@@ -2892,19 +2896,34 @@ fn typing_phases(root: &Path) {
         for index in 0..12u64 {
             update(terms[index as usize % terms.len()], index + 1);
         }
-        h.rpc(json!({"op":"performance.reset"}));
-        for index in 0..100u64 {
-            update(terms[index as usize % terms.len()], index + 1);
+        let block = |samples: u64| {
+            h.rpc(json!({"op":"performance.reset"}));
+            for index in 0..samples {
+                update(terms[index as usize % terms.len()], index + 1);
+            }
+            let summary = h.rpc(json!({"op":"performance"}));
+            let mut phases = serde_json::Map::new();
+            for stage in ["typing.runtimeQueue", "typing.worker", "typing.mainQueue", "typing.appKit",
+                "typing.total", "input.reconcile"] {
+                let value = &summary["stages"][stage];
+                assert_eq!(value["count"], samples, "{stage}: {summary}");
+                phases.insert(stage.into(), value.clone());
+            }
+            Value::Object(phases)
+        };
+        if paired {
+            let mut blocks = Vec::new();
+            for round in 0..8 {
+                for enabled in [round % 2 != 0, round % 2 == 0] {
+                    h.probe(false, "skip-redundant-snapshots", json!({"enabled":enabled}));
+                    let phases = block(12);
+                    blocks.push(json!({"skipRedundantSnapshots":enabled, "phases":phases}));
+                }
+            }
+            results.insert(name.into(), json!(blocks));
+        } else {
+            results.insert(name.into(), block(100));
         }
-        let summary = h.rpc(json!({"op":"performance"}));
-        let mut phases = serde_json::Map::new();
-        for stage in ["typing.runtimeQueue", "typing.worker", "typing.mainQueue", "typing.appKit",
-            "typing.total", "input.reconcile"] {
-            let value = &summary["stages"][stage];
-            assert_eq!(value["count"], 100, "{stage}: {summary}");
-            phases.insert(stage.into(), value.clone());
-        }
-        results.insert(name.into(), json!(phases));
     }
     println!("{}", json!({"ok":true, "scope":"hidden native field notifications with a synthetic catalog", "scenarios":results}));
 }

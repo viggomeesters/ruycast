@@ -342,3 +342,34 @@ The fnider weak-path cost is about0.0052ms at343commands/~0.129ms at10k, rather 
 Six whole-app ordinary release model runs pass with equal checksums, but observed p95 ranges are wide: at10000commands,0.8.9ranges1.165708–4.454166ms and0.8.10ranges1.152667–5.871500ms. Median p95 values are2.098708→3.332709ms. The512-recent-choice medians are0.494834→0.503791ms, with ranges0.493792–0.498833 and0.493500–1.563417ms. Other catalog sizes also vary substantially, including the unchanged frozen baseline. These runs establish no causal speed improvement or universal relative regression bound; raw variation is retained. Existing absolute model gates remain mandatory.
 
 Prepared ordinary source-build host bytes are3414696→3414712(+16); CLI bytes stay729080. This is file size, not resident memory. No physical latency, general memory, energy or battery benefit is inferred.
+
+## Launcher typing by phase (build 36 baseline)
+
+The test-tools native completion example has two focused modes. Use the same qualified host and fixture environment as the other native completion checks.
+
+- `ui_completion --typing-phases-only` measures 100 acknowledged edits per scenario after 12 warm-up edits. The fixture alternates two queries with one result each at fixed height, then alternates a many-result query with a one-result query to exercise a height change. The 502 commands are synthetic. The probe delivers native text field notifications to a hidden AppKit host with its own profile.
+- `ui_completion --typing-paired-only` alternates the original and reduced snapshot paths in the same process. Each scenario uses eight pairs of 12 edits per mode, reversing the mode order every pair. The ordinary app uses reduced snapshots. Only the owned test host can select the original path.
+
+`typing.runtimeQueue` runs from query submission to runtime intake. `typing.worker` runs from intake to publication and includes search and other runtime publication work. `typing.mainQueue` runs from publication to the start of native application. It includes run-loop delivery and main-thread work ahead of adoption. `typing.appKit` ends after reconciliation and acknowledgement. `typing.total` is the elapsed time for the same completed edit. Compare its own percentiles directly. Each phase is matched to the acknowledged revision in this serialized workload. Physical keystrokes, compositor frames, overlapping edits, and an active user's catalog are outside the fixture.
+
+Two runs of build 36 source at `10fcba7` with the measurement probes, 200 edits per scenario, produced the following p95 values in milliseconds. Concurrent work on the host contributed timing variation.
+
+| Scenario | Runtime queue | Search worker and publication | Main queue | AppKit update | Total |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Fixed height | 1.32 | 12.89 | 19.71 | 6.34 | 40.09 |
+| Changing height | 1.11 | 9.49 | 32.49 | 18.49 | 47.63 |
+
+Moving result adoption ahead of ancillary main-thread work was rejected. In the alternating separate-process comparison it lowered the fixed-height total p95 from 40.09 to 37.82 ms and raised the changing-height total p95 from 47.63 to 74.91 ms. Alternating both modes inside the same process also showed a changing-height regression in both repeats.
+
+The smaller change skips the foreground target snapshot while the launcher is already visible and clones an adoption snapshot only if there is a pending revision. It preserves callback order and the existing adoption checks. Two in-process repeats with 192 measurements per mode and scenario produced these pooled p95 values in milliseconds.
+
+| Scenario and path | Runtime queue | Search worker and publication | Main queue | AppKit update | Total |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Fixed, original | 0.077 | 6.32 | 2.48 | 3.50 | 11.63 |
+| Fixed, fewer copies | 0.024 | 5.63 | 1.80 | 3.29 | 8.93 |
+| Changing, original | 0.026 | 6.11 | 3.86 | 7.92 | 14.36 |
+| Changing, fewer copies | 0.025 | 4.73 | 3.11 | 4.85 | 10.88 |
+
+The direction of the total p95 held when each repeat was pooled separately. Individual pairs were noisy: 5 of 16 improved at fixed height and 10 of 16 at changing height. The fixed-height total median increased from 4.60 to 5.22 ms. The changing-height median was 5.94 ms in both modes. Other phases also moved under the shared host load. The experiment establishes that fewer snapshots are copied and records an observed tail improvement in this fixture. It leaves the much larger stalls previously observed in the installed app unresolved.
+
+The final code was checked with another 96 edits per mode and scenario. Main-queue p95 again decreased, from 1.61 to 1.33 ms at fixed height and from 4.54 to 3.02 ms at changing height. Total p95 was essentially flat at fixed height (10.29 to 10.37 ms) and increased from 15.15 to 15.60 ms at changing height. This repeat strengthens the observation for the targeted queue phase and leaves the end-to-end effect inconclusive.

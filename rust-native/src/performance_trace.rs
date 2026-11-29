@@ -55,10 +55,15 @@ pub enum Stage {
     LauncherParkedCheck,
     LauncherParkedFallback,
     ScriptCapability,
+    #[cfg(feature = "test-tools")]
     TypingRuntimeQueue,
+    #[cfg(feature = "test-tools")]
     TypingWorker,
+    #[cfg(feature = "test-tools")]
     TypingMainQueue,
+    #[cfg(feature = "test-tools")]
     TypingAppKit,
+    #[cfg(feature = "test-tools")]
     TypingTotal,
 }
 #[derive(Clone, Copy)]
@@ -74,7 +79,7 @@ impl MenuHealthTrigger {
     }
 }
 impl Stage {
-    const ALL: [Self; 47] = [
+    const ALL: &'static [Self] = &[
         Self::SearchModel,
         Self::ClipboardSearchSlice,
         Self::InputModel,
@@ -117,10 +122,15 @@ impl Stage {
         Self::LauncherParkedCheck,
         Self::LauncherParkedFallback,
         Self::ScriptCapability,
+        #[cfg(feature = "test-tools")]
         Self::TypingRuntimeQueue,
+        #[cfg(feature = "test-tools")]
         Self::TypingWorker,
+        #[cfg(feature = "test-tools")]
         Self::TypingMainQueue,
+        #[cfg(feature = "test-tools")]
         Self::TypingAppKit,
+        #[cfg(feature = "test-tools")]
         Self::TypingTotal,
     ];
     fn name(self) -> &'static str {
@@ -167,10 +177,15 @@ impl Stage {
             Self::LauncherParkedCheck => "launcher.parkedCheck",
             Self::LauncherParkedFallback => "launcher.parkedFallback",
             Self::ScriptCapability => "script.writerCapability",
+            #[cfg(feature = "test-tools")]
             Self::TypingRuntimeQueue => "typing.runtimeQueue",
+            #[cfg(feature = "test-tools")]
             Self::TypingWorker => "typing.worker",
+            #[cfg(feature = "test-tools")]
             Self::TypingMainQueue => "typing.mainQueue",
+            #[cfg(feature = "test-tools")]
             Self::TypingAppKit => "typing.appKit",
+            #[cfg(feature = "test-tools")]
             Self::TypingTotal => "typing.total",
         }
     }
@@ -489,7 +504,7 @@ impl Trace {
             (state.active.len(), state.metrics.clone(), state.runs.len(), state.completed_runs.clone())
         };
         let mut stages = serde_json::Map::new();
-        for stage in Stage::ALL {
+        for &stage in Stage::ALL {
             let metric = &metrics[stage.index()];
             let mut samples: Vec<_> = metric.samples.iter().copied().collect();
             samples.sort_by(f64::total_cmp);

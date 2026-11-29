@@ -715,20 +715,19 @@ impl Connection {
         self.routing_revision.fetch_add(1, Ordering::AcqRel);
         self.intent.fetch_add(1, Ordering::AcqRel);
         let epoch = self.epoch.fetch_add(1, Ordering::AcqRel) + 1;
-        let received = Instant::now();
         #[cfg(feature = "test-tools")]
         if self.hidden_tests && !self.is_management {
             *self.typing_probe.lock().unwrap_or_else(|p| p.into_inner()) =
                 (token.is_none() && !marked).then(|| TypingProbe {
                     epoch,
                     dismissal: self.latest_dismissal(),
-                    submitted: received,
+                    submitted: Instant::now(),
                     worker_started: None,
                     published: None,
                 });
         }
         self.inputs.lock().unwrap_or_else(|p| p.into_inner()).query =
-            Some((epoch, query.into(), received, marked, token));
+            Some((epoch, query.into(), Instant::now(), marked, token));
         drop(submitted);
         drop(result_view);
         self.notify();
@@ -1104,6 +1103,10 @@ impl Connection {
 
     pub fn view(&self) -> View {
         self.view.lock().unwrap_or_else(|p| p.into_inner()).clone()
+    }
+    pub fn pending_view(&self) -> Option<View> {
+        let view = self.view.lock().unwrap_or_else(|p| p.into_inner());
+        (view.revision > self.applied_revision()).then(|| view.clone())
     }
     pub fn applied(&self, revision: u64) {
         self.applied.store(revision, Ordering::Release);
