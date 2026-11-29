@@ -996,7 +996,12 @@ mod tests {
             ] {
                 let path = root.join(name);
                 fs::create_dir_all(path.parent().unwrap()).unwrap();
-                fs::write(path, b"owned fixture input").unwrap();
+                let contents: &[u8] = if name.ends_with(".rs") {
+                    b"// owned fixture input\n"
+                } else {
+                    b"owned fixture input"
+                };
+                fs::write(path, contents).unwrap();
             }
             Self(root)
         }
