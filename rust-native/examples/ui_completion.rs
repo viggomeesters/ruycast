@@ -971,20 +971,41 @@ fn render_updates(root: &Path) {
             v
         };
         h.rpc(json!({"op":"show","mode":"commands","query":""}));
+        let launcher_layout = || h.probe(false, "launcher-layout-read", json!({}));
         let initial = frame(false, "initial", &[], &["Finder", "Obsidian"]);
+        let search_origin = launcher_layout()["searchOrigin"].clone();
+        let check_layout = |height: f64| {
+            let layout = launcher_layout();
+            assert_eq!(layout["height"], height, "{layout}");
+            assert_eq!(layout["searchOrigin"], search_origin, "Search field moved: {layout}");
+            layout
+        };
+        check_layout(72.);
         assert_eq!(initial["rows"], 0);
         assert!(initial["selectedId"].is_null());
         assert_eq!(initial["input"], "");
         for query in ["o", "ob", "obs", "obsidian"] { h.probe(false, "query", json!({"query":query})); }
         let filtered = frame(false, "filtered", &["Obsidian"], &["Finder"]);
+        assert_eq!(check_layout(215.)["selectedRowVisible"], true);
         assert_eq!(filtered["modelQuery"], "obsidian");
         assert_eq!(filtered["input"], "obsidian");
+        h.probe(false, "key-event", json!({"code":40,"flags":1u64<<20,"chars":"k"}));
+        h.wait(|_| h.probe(false, "read", json!({}))["actionsVisible"] == true);
+        check_layout(490.);
+        h.probe(false, "key-event", json!({"code":53,"flags":0,"chars":""}));
+        h.wait(|_| h.probe(false, "read", json!({}))["actionsVisible"] == false);
+        assert_eq!(check_layout(215.)["selectedRowVisible"], true);
+        h.probe(false, "query", json!({"query":"greeting"}));
+        h.wait(|_| h.probe(false, "read", json!({}))["selectedId"] == "render.greeting");
+        assert_eq!(check_layout(234.)["selectedRowVisible"], true);
         h.probe(false, "query", json!({"query":"missing zzxx"}));
         let empty = frame(false, "empty", &["No commands found"], &["Obsidian"]);
+        check_layout(196.);
         assert_eq!(empty["rows"], 0);
         assert!(empty["selectedId"].is_null());
         h.rpc(json!({"op":"show","mode":"snippets","query":""}));
         frame(false, "snippets", &["Greeting"], &["Finder"]);
+        assert_eq!(launcher_layout()["height"], 490.);
         h.rpc(json!({"op":"show","mode":"commands","query":""}));
         h.wait(|_| {
             let v = h.probe(false, "read", json!({}));
@@ -998,12 +1019,24 @@ fn render_updates(root: &Path) {
         assert!(empty_labels.iter().all(|label| !label.contains("Finder") && !label.contains("Obsidian")));
         h.probe(false, "query", json!({"query":"r"}));
         let restored = frame(false, "restored", &["Finder"], &[]);
+        assert!(restored["rows"].as_u64().unwrap() > 8);
+        let long_layout = launcher_layout();
+        assert_eq!(long_layout["height"], 490.);
         let before_image = fs::read(h.out.join(format!("render-restored-{theme}.png"))).unwrap();
         h.probe(false, "key", json!({"key":"down"}));
         h.wait(|_| h.probe(false,"read",json!({}))["selectedRow"] != restored["selectedRow"]);
         let moved = frame(false, "arrow-selection", &["Finder"], &[]);
         assert_ne!(moved["selectedId"], restored["selectedId"]);
         assert_ne!(fs::read(h.out.join(format!("render-arrow-selection-{theme}.png"))).unwrap(), before_image, "Actual arrow selection did not redraw");
+        for _ in 0..8 {
+            h.probe(false, "key", json!({"key":"down"}));
+            h.settled();
+        }
+        h.wait(|_| h.probe(false, "read", json!({}))["selectedRow"].as_i64().unwrap() >= 9);
+        let scrolled_layout = launcher_layout();
+        assert_eq!(scrolled_layout["height"], 490.);
+        assert_eq!(scrolled_layout["searchOrigin"], long_layout["searchOrigin"]);
+        assert_eq!(scrolled_layout["selectedRowVisible"], true);
         h.rpc(json!({"op":"show","mode":"commands","query":"obsidian"}));
         h.settled();
         watch(&mut config, "dark");
@@ -1026,15 +1059,44 @@ fn render_updates(root: &Path) {
         assert!(!management["appearance"].as_str().unwrap().contains("DarkAqua"));
         let geometry = h.probe(false, "palette-geometry", json!({"visible":[-20000.,-20000.,688.,448.],"clipboard":false}));
         assert_eq!(geometry["frame"][2], 640.);
-        assert_eq!(geometry["frame"][3], 400.);
+        assert_eq!(geometry["frame"][3], 215.);
         frame(false, "launcher-light-small", &["Obsidian"], &["Finder"]);
         let png = fs::read(h.out.join(format!("render-launcher-light-small-{theme}.png"))).unwrap();
         assert_eq!(&png[..8], b"\x89PNG\r\n\x1a\n");
         let width = u32::from_be_bytes(png[16..20].try_into().unwrap());
         let height = u32::from_be_bytes(png[20..24].try_into().unwrap());
         // NSPanel sizes are points; the cached bitmap uses the display's backing scale.
-        assert!(width >= 640 && height >= 400);
-        assert_eq!(u64::from(width) * 400, u64::from(height) * 640);
+        assert!(width >= 640 && height >= 215);
+        assert_eq!(u64::from(width) * 215, u64::from(height) * 640);
+        let narrow_origin = launcher_layout()["searchOrigin"].clone();
+        h.probe(false, "query", json!({"query":"r"}));
+        h.wait(|_| launcher_layout()["height"] == 400.);
+        let narrow_long = launcher_layout();
+        assert_eq!(narrow_long["width"], 640.);
+        assert_eq!(narrow_long["searchOrigin"], narrow_origin);
+
+        h.probe(false, "query", json!({"query":"missing zzxx"}));
+        h.wait(|_| launcher_layout()["height"] == 196.);
+        h.probe(false, "palette-geometry", json!({
+            "visible":[-20000.,-20000.,688.,448.],
+            "clipboard":false,
+            "alignToScreenBottom":true
+        }));
+        let low_origin = launcher_layout()["searchOrigin"].clone();
+        h.probe(false, "query", json!({"query":"obsidian"}));
+        h.wait(|_| launcher_layout()["height"] == 215.);
+        let short_at_bottom = launcher_layout();
+        assert!(short_at_bottom["searchOrigin"][1].as_f64().unwrap() > low_origin[1].as_f64().unwrap());
+        assert_eq!(short_at_bottom["selectedRowVisible"], true);
+        h.probe(false, "key-event", json!({"code":40,"flags":1u64<<20,"chars":"k"}));
+        h.wait(|_| h.probe(false, "read", json!({}))["actionsVisible"] == true);
+        assert_eq!(launcher_layout()["height"], 400.);
+        let menu = h.probe(false, "read", json!({}));
+        let controls = menu["menuControls"].as_array().unwrap();
+        assert!(!controls.is_empty());
+        assert!(controls.iter().all(|button| button["inside"] == true && button["hit"] == true));
+        h.probe(false, "key-event", json!({"code":53,"flags":0,"chars":""}));
+        h.wait(|_| launcher_layout()["height"] == 215.);
         captures += 12;
 
         // Genuine watcher publication, without an explicit reload or appearance setter.
