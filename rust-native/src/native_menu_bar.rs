@@ -181,8 +181,10 @@ impl Service {
         match reply {
             Some(Ok(Some((generation, answer)))) => {
                 let current = self.epoch.load(Ordering::Acquire);
-                if self.submitted_epoch.get() != Some((generation, current)) || current == u64::MAX {
-                    if !invalidated { self.invalidate(eligible); }
+                if (self.submitted_epoch.get() != Some((generation, current)) || current == u64::MAX)
+                    && !invalidated
+                {
+                    self.invalidate(eligible);
                 }
                 self.submitted_epoch.set(None);
                 let next = self.presence.borrow_mut().complete(generation, answer);

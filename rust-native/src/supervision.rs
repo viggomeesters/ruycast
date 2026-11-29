@@ -299,10 +299,13 @@ pub(crate) struct Invocation {
     pub id: String,
     pub at: String,
 }
+
+type AuthorizeWriter = dyn Fn(&mut UnixStream, &AtomicBool) -> io::Result<()> + Send + Sync;
+
 #[derive(Clone)]
 pub struct Admission {
     pub granted: Arc<AtomicBool>,
-    pub authorize: Arc<dyn Fn(&mut UnixStream, &AtomicBool) -> io::Result<()> + Send + Sync>,
+    pub authorize: Arc<AuthorizeWriter>,
     pub hard_stop: Arc<AtomicBool>,
     pub gate: Arc<Mutex<()>>,
 }
@@ -356,17 +359,29 @@ fn writer_supports_admission(command: &Command, home: &Path, cancelled: &mut dyn
     Err("The writer capability could not be verified.".into())
 }
 
+#[derive(Default)]
+pub(crate) struct RunOptions<'a> {
+    pub(crate) invocation: Option<&'a Invocation>,
+    pub(crate) diagnostic_id: Option<&'a str>,
+    pub(crate) admission: Option<Admission>,
+    pub(crate) deadline: Option<Instant>,
+    pub(crate) trace_run: Option<crate::performance_trace::Run>,
+}
+
 pub(crate) fn run(
     path: &Path,
     command: &Command,
     home: &Path,
-    invocation: Option<&Invocation>,
-    diagnostic_id: Option<&str>,
-    admission: Option<Admission>,
-    deadline: Option<Instant>,
-    run: Option<crate::performance_trace::Run>,
+    options: RunOptions<'_>,
     mut cancelled: impl FnMut() -> bool,
 ) -> Result<Outcome, String> {
+    let RunOptions {
+        invocation,
+        diagnostic_id,
+        admission,
+        deadline,
+        trace_run: run,
+    } = options;
     if cancelled() || deadline.is_some_and(|d| Instant::now() >= d) {
         return Err(CANCEL.into());
     }
@@ -573,7 +588,16 @@ pub fn probe(
     deadline: Option<Instant>,
     cancelled: impl FnMut() -> bool,
 ) -> Result<Value, String> {
-    let outcome = run(path, command, home, None, None, None, deadline, None, cancelled)?;
+    let outcome = run(
+        path,
+        command,
+        home,
+        RunOptions {
+            deadline,
+            ..RunOptions::default()
+        },
+        cancelled,
+    )?;
     Ok(json!({"response":outcome.response,"capture":outcome.capture}))
 }
 
