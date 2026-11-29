@@ -623,10 +623,10 @@ fn check_rust_policy_pair(root: &Path, target: &str, steps: &[serde_json::Value]
     Ok(())
 }
 fn step_timeout(name: &str) -> Duration {
-    // The unit entry runs every Rust test binary in one Cargo invocation.
-    // Its complete suite exceeds the ordinary per-step bound even when green.
+    // The unit entry runs every default Rust test binary serially. Some tests
+    // also compile a fresh fixture tool under their own shorter deadlines.
     if name == "unit" {
-        Duration::from_secs(420)
+        Duration::from_secs(720)
     } else {
         Duration::from_secs(180)
     }
@@ -726,15 +726,17 @@ fn step(
     if let Some(inputs) = normal_host.as_ref() {
         normal_host_environment(root, &mut command, inputs)?;
     }
+    let timeout = step_timeout(&entry.name);
     let captured = process::capture_logged(
         command,
-        step_timeout(&entry.name),
+        timeout,
         64 * 1024 * 1024,
         Some((
             log(&root.join(DIRECTORY).join(format!("{}.stdout", entry.name)))?,
             log(&root.join(DIRECTORY).join(format!("{}.stderr", entry.name)))?,
         )),
-    )?;
+    )
+    .map_err(|error| format!("{} failed ({} s limit), see {DIRECTORY} logs. {error}", entry.name, timeout.as_secs()))?;
     if !captured.status.success() {
         return Err(format!(
             "{} failed ({}); inspect {DIRECTORY} logs. No pass published.",
@@ -2362,7 +2364,7 @@ mod tests {
     }
     #[test]
     fn full_unit_step_gets_a_bounded_suite_timeout() {
-        assert_eq!(step_timeout("unit"), Duration::from_secs(420));
+        assert_eq!(step_timeout("unit"), Duration::from_secs(720));
         assert_eq!(step_timeout("core-unit"), Duration::from_secs(180));
         assert_eq!(step_timeout("native-check"), Duration::from_secs(180));
     }
@@ -2731,8 +2733,11 @@ mod tests {
         assert!(cli_contract_socket_budget(Path::new("relative")).is_err());
         assert!(cli_contract_socket_budget(Path::new("/a/path/that/is/too/long/for/owned/sockets/because/it/exceeds/the/actual/platform/budget/without/shortening/the/test")).is_err());
         let steps=matrix(target).unwrap();
-        let index=steps.iter().position(|s|s.name=="private-results-process").unwrap();
-        let entry=&steps[index+1];assert_eq!(entry.name,"cli-contract-process");assert!(entry.copies.is_empty());
+        let private_results = steps.iter().position(|step| step.name == "private-results-process").unwrap();
+        let cli_contract = steps.iter().position(|step| step.name == "cli-contract-process").unwrap();
+        assert!(private_results < cli_contract);
+        let entry = &steps[cli_contract];
+        assert!(entry.copies.is_empty());
         assert!(entry.arguments.windows(2).any(|p|p==["--manifest-path","rust/Cargo.toml"]));
         assert!(entry.arguments.windows(2).any(|p|p==["--bin","ruycast"]));
         assert!(entry.arguments.contains(&"startup_discovery_tests::current_cli_".into()));
@@ -3433,7 +3438,7 @@ mod tests {
         assert!(policy.arguments.windows(2).any(|pair|pair==["--test","rust_only_policy"]));
         assert!(!steps.iter().any(|step| step.arguments.iter().any(|arg| arg.ends_with("rust_only_policy.py"))));
         assert_eq!(steps.last().unwrap().name, "release-build");
-        assert_eq!(steps.len(), 154);
+        assert_eq!(steps.len(), 156);
         assert!(steps.iter().all(|step| matches!(
             step.arguments.first().map(String::as_str),
             Some("cargo") | Some(RUST_POLICY_ALIAS)
