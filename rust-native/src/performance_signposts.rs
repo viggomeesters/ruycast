@@ -55,6 +55,8 @@ fn name(stage: Stage) -> Option<&'static [u8]> {
         Stage::HostDraw => &HOST_DRAW,
         Stage::HotkeyHandler => &HOTKEY_HANDLER,
         Stage::HotkeyQueue | Stage::ClipboardSearchSlice => return None,
+        Stage::TypingRuntimeQueue | Stage::TypingWorker | Stage::TypingMainQueue
+        | Stage::TypingAppKit => return None,
         Stage::ScriptHelperSpawn | Stage::ScriptHelperReady | Stage::ScriptDispatch | Stage::ScriptResponse | Stage::ScriptFinalize | Stage::LauncherOpenFirst | Stage::LauncherOpenLater | Stage::LauncherFieldFocus | Stage::LauncherActiveSpace | Stage::LauncherFocusFallback | Stage::LauncherParkedCheck | Stage::LauncherParkedFallback | Stage::ScriptCapability => return None,
         Stage::OpenPublish => &OPEN_PUBLISH,
         Stage::OpenMainQueue => &OPEN_QUEUE,

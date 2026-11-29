@@ -55,6 +55,10 @@ pub enum Stage {
     LauncherParkedCheck,
     LauncherParkedFallback,
     ScriptCapability,
+    TypingRuntimeQueue,
+    TypingWorker,
+    TypingMainQueue,
+    TypingAppKit,
 }
 #[derive(Clone, Copy)]
 pub enum MenuHealthTrigger { State, Activation, Launch, Terminate }
@@ -69,7 +73,7 @@ impl MenuHealthTrigger {
     }
 }
 impl Stage {
-    const ALL: [Self; 42] = [
+    const ALL: [Self; 46] = [
         Self::SearchModel,
         Self::ClipboardSearchSlice,
         Self::InputModel,
@@ -112,6 +116,10 @@ impl Stage {
         Self::LauncherParkedCheck,
         Self::LauncherParkedFallback,
         Self::ScriptCapability,
+        Self::TypingRuntimeQueue,
+        Self::TypingWorker,
+        Self::TypingMainQueue,
+        Self::TypingAppKit,
     ];
     fn name(self) -> &'static str {
         match self {
@@ -157,6 +165,10 @@ impl Stage {
             Self::LauncherParkedCheck => "launcher.parkedCheck",
             Self::LauncherParkedFallback => "launcher.parkedFallback",
             Self::ScriptCapability => "script.writerCapability",
+            Self::TypingRuntimeQueue => "typing.runtimeQueue",
+            Self::TypingWorker => "typing.worker",
+            Self::TypingMainQueue => "typing.mainQueue",
+            Self::TypingAppKit => "typing.appKit",
         }
     }
     fn index(self) -> usize {

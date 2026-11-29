@@ -369,9 +369,20 @@ impl OpenTrace {
         trace.finish_run(self.run, if !cancelled && self.phase == Stage::OpenAppKit { RunOutcome::Ready } else { RunOutcome::Cancelled });
     }
 }
+#[cfg(feature = "test-tools")]
+struct TypingProbe {
+    epoch: u64,
+    dismissal: u64,
+    submitted: Instant,
+    worker_started: Option<Instant>,
+    published: Option<(u64, Instant)>,
+}
+
 pub struct Connection {
     open_hide: Mutex<Option<(HideKey, u8)>>,
     performance_open: Mutex<Option<OpenTrace>>,
+    #[cfg(feature = "test-tools")]
+    typing_probe: Mutex<Option<TypingProbe>>,
     sender: SyncSender<HostEvent>,
     inputs: Mutex<Inputs>,
     epoch: AtomicU64,
@@ -417,6 +428,8 @@ impl Connection {
         Arc::new(Self {
             open_hide: Mutex::new(None),
             performance_open: Mutex::new(None),
+            #[cfg(feature = "test-tools")]
+            typing_probe: Mutex::new(None),
             sender,
             probes: Mutex::new(VecDeque::new()),
             hidden_tests,
@@ -702,8 +715,20 @@ impl Connection {
         self.routing_revision.fetch_add(1, Ordering::AcqRel);
         self.intent.fetch_add(1, Ordering::AcqRel);
         let epoch = self.epoch.fetch_add(1, Ordering::AcqRel) + 1;
+        let received = Instant::now();
+        #[cfg(feature = "test-tools")]
+        if self.hidden_tests && !self.is_management {
+            *self.typing_probe.lock().unwrap_or_else(|p| p.into_inner()) =
+                (token.is_none() && !marked).then(|| TypingProbe {
+                    epoch,
+                    dismissal: self.latest_dismissal(),
+                    submitted: received,
+                    worker_started: None,
+                    published: None,
+                });
+        }
         self.inputs.lock().unwrap_or_else(|p| p.into_inner()).query =
-            Some((epoch, query.into(), Instant::now(), marked, token));
+            Some((epoch, query.into(), received, marked, token));
         drop(submitted);
         drop(result_view);
         self.notify();
@@ -1008,11 +1033,23 @@ impl Connection {
             actions.push(save);
         }
         actions.extend(input.actions.drain(..));
-        (
+        let batch = (
             input.query.take(),
             actions,
             std::mem::take(&mut input.overflow),
-        )
+        );
+        #[cfg(feature = "test-tools")]
+        {
+            drop(input);
+            if let Some((epoch, ..)) = &batch.0 {
+                if let Some(probe) = self.typing_probe.lock().unwrap_or_else(|p| p.into_inner()).as_mut()
+                    .filter(|probe| probe.epoch == *epoch)
+                {
+                    probe.worker_started = Some(Instant::now());
+                }
+            }
+        }
+        batch
     }
     pub fn publish(&self, mut next: View) {
         let mut view = self.view.lock().unwrap_or_else(|p| p.into_inner());
@@ -1046,6 +1083,16 @@ impl Connection {
             self.advance_open_trace(next.show_serial, Stage::OpenPublish, Stage::OpenMainQueue);
         }
         self.palette_visible.store(next.visible, Ordering::Release);
+        #[cfg(feature = "test-tools")]
+        if self.hidden_tests && next.visible && next.clipboard.is_none()
+            && next.script_result.is_none() && next.editor.is_none()
+        {
+            if let Some(probe) = self.typing_probe.lock().unwrap_or_else(|p| p.into_inner()).as_mut()
+                .filter(|probe| probe.epoch == next.epoch && probe.dismissal == next.dismissal)
+            {
+                probe.published = Some((next.revision, Instant::now()));
+            }
+        }
         *view = next;
         drop(view);
         self.signal();
@@ -1060,6 +1107,32 @@ impl Connection {
     }
     pub fn applied(&self, revision: u64) {
         self.applied.store(revision, Ordering::Release);
+    }
+    #[cfg(feature = "test-tools")]
+    pub fn finish_typing_probe(&self, view: &View, appkit_started: Instant) {
+        if !self.hidden_tests || !view.visible || view.clipboard.is_some()
+            || view.script_result.is_some() || view.editor.is_some()
+            || view.epoch != self.latest_epoch() || view.dismissal != self.latest_dismissal()
+        {
+            return;
+        }
+        let mut slot = self.typing_probe.lock().unwrap_or_else(|p| p.into_inner());
+        if let Some(probe) = slot.as_ref().filter(|probe| {
+            probe.epoch == view.epoch && probe.dismissal == view.dismissal
+                && probe.published.is_some_and(|(revision, published)| {
+                    revision == view.revision && published <= appkit_started
+                })
+        }) {
+            if let (Some(worker_started), Some((_, published))) = (probe.worker_started, probe.published) {
+                let finished = Instant::now();
+                let trace = crate::performance_trace::shared();
+                trace.record(Stage::TypingRuntimeQueue, worker_started - probe.submitted);
+                trace.record(Stage::TypingWorker, published - worker_started);
+                trace.record(Stage::TypingMainQueue, appkit_started - published);
+                trace.record(Stage::TypingAppKit, finished - appkit_started);
+            }
+            *slot = None;
+        }
     }
     pub fn applied_revision(&self) -> u64 {
         self.applied.load(Ordering::Acquire)

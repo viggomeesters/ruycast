@@ -402,6 +402,10 @@ fn main() {
         interaction_trace(&root);
         return;
     }
+    if std::env::args().nth(1).as_deref() == Some("--typing-phases-only") {
+        typing_phases(&root);
+        return;
+    }
     if std::env::args().nth(1).as_deref() == Some("--polish-original-only") {
         polish_original(&root);
         return;
@@ -2844,6 +2848,64 @@ fn closed_creation(h: &Host, theme: &str) {
         h.probe(false,"cancel-editor",json!({}));h.settled();
         assert_eq!(fs::read(h.profile.join("config.json")).unwrap(),baseline);
     }
+}
+
+fn typing_phases(root: &Path) {
+    let h = Host::new(root, "dark");
+    let config_path = h.profile.join("config.json");
+    let mut config: Value = serde_json::from_slice(&fs::read(&config_path).unwrap()).unwrap();
+    config["clipboard"]["enabled"] = json!(false);
+    let mut commands = (0..500).map(|index| json!({
+        "id":format!("example.{index}"), "title":format!("Example {index}"),
+        "kind":"snippet", "target":"Fixture text", "aliases":[]
+    })).collect::<Vec<_>>();
+    for (id, title) in [("mail", "Office Mail"), ("calendar", "Office Calendar")] {
+        commands.push(json!({"id":id,"title":title,"kind":"snippet","target":"Fixture text","aliases":[]}));
+    }
+    config["commands"] = json!(commands);
+    fs::write(config_path, serde_json::to_vec(&config).unwrap()).unwrap();
+    h.rpc(json!({"op":"reload"}));
+    h.wait(|status| status["configurationUpdating"] != true && status["commands"] == 502);
+    h.rpc(json!({"op":"show","mode":"commands","query":""}));
+    h.wait(|status| status["nativeUI"]["visible"] == true);
+    h.settled();
+
+    let update = |query: &str, count: u64| {
+        h.probe(false, "query", json!({"query":query}));
+        h.wait(|_| h.rpc(json!({"op":"performance"}))["stages"]["typing.appKit"]["count"] == count);
+        let view = h.probe(false, "read", json!({}));
+        assert_eq!(view["input"], query);
+        assert_eq!(view["modelQuery"], query);
+        if query == "Example" {
+            assert!(view["rows"].as_u64().unwrap() >= 10);
+        } else {
+            assert_eq!(view["rows"], 1);
+        }
+        for flag in ["windowShown", "windowKey", "windowMain"] {
+            assert_eq!(view[flag], false);
+        }
+    };
+    let mut results = serde_json::Map::new();
+    for (name, terms) in [("fixed-height", ["Office Mail", "Office Calendar"]),
+        ("changing-height", ["Example", "Office Mail"])] {
+        h.rpc(json!({"op":"performance.reset"}));
+        for index in 0..12u64 {
+            update(terms[index as usize % terms.len()], index + 1);
+        }
+        h.rpc(json!({"op":"performance.reset"}));
+        for index in 0..100u64 {
+            update(terms[index as usize % terms.len()], index + 1);
+        }
+        let summary = h.rpc(json!({"op":"performance"}));
+        let mut phases = serde_json::Map::new();
+        for stage in ["typing.runtimeQueue", "typing.worker", "typing.mainQueue", "typing.appKit", "input.reconcile"] {
+            let value = &summary["stages"][stage];
+            assert_eq!(value["count"], 100, "{stage}: {summary}");
+            phases.insert(stage.into(), value.clone());
+        }
+        results.insert(name.into(), json!(phases));
+    }
+    println!("{}", json!({"ok":true, "scope":"hidden native field notifications with a synthetic catalog", "scenarios":results}));
 }
 
 fn interaction_trace(root: &Path) {

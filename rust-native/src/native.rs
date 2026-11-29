@@ -4217,6 +4217,8 @@ fn apply_view(
     app: &NSApplication,
 ) -> bool {
     #[cfg(feature = "test-tools")]
+    let typing_appkit_started = std::time::Instant::now();
+    #[cfg(feature = "test-tools")]
     if controller.ivars().defer_input_child.get()
         && next
             .editor
@@ -4471,6 +4473,8 @@ fn apply_view(
                 state.panel.enforce_hidden_fixture();
             }
             connection.applied(next.revision);
+            #[cfg(feature = "test-tools")]
+            connection.finish_typing_probe(&next, typing_appkit_started);
             if opening { connection.finish_open_trace(next.show_serial, open_ready); }
         })
         .is_some()
