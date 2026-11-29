@@ -52,10 +52,11 @@ fn show(h: &Bridge, query: &str) {
     settled(h, |s| s["managementUI"]["visible"] == true);
     view(h, |v| v["input"] == query);
 }
-fn capture(h: &Bridge, name: &str) {
+fn capture(h: &Bridge, name: &str) -> (u32, u32) {
     let value = p(h, "screenshot");
     let image = h.profile.join("native-settings-probe.png");
-    assert!(fs::read(&image).unwrap().starts_with(b"\x89PNG\r\n\x1a\n"));
+    let png = fs::read(&image).unwrap();
+    assert!(png.starts_with(b"\x89PNG\r\n\x1a\n"));
     if let Some(evidence) = std::env::var_os("RUYCAST_NATIVE_EVIDENCE_DIR") {
         let directory = std::path::PathBuf::from(evidence)
             .parent()
@@ -69,6 +70,10 @@ fn capture(h: &Bridge, name: &str) {
         )
         .unwrap();
     }
+    (
+        u32::from_be_bytes(png[16..20].try_into().unwrap()),
+        u32::from_be_bytes(png[20..24].try_into().unwrap()),
+    )
 }
 fn begin(h: &Bridge, id: &str, hotkey: bool) -> Value {
     let before = p(h, "read")["editorToken"].clone();
@@ -105,6 +110,72 @@ fn duplicate(v: &Value) -> bool {
         .iter()
         .any(|s| s.as_str().unwrap().to_lowercase().contains("duplicate"))
 }
+
+#[test]
+fn outlook_bindings_are_editable_by_keyboard_at_minimum_settings_width() {
+    let h = host();
+    let id = "app.outlook";
+    let mut cfg = config(&h);
+    cfg["commands"].as_array_mut().unwrap().push(json!({
+        "id": id,
+        "title": "Microsoft Outlook",
+        "kind": "app",
+        "target": "com.microsoft.Outlook"
+    }));
+    h.replace(&cfg, None);
+    assert_eq!(h.rpc(&json!({"op":"reload"}))["ok"], true);
+    settled(&h, |_| true);
+
+    show(&h, "outlook");
+    settings(&h, "dashboard-size", json!({"width":680,"height":480}));
+    let view_before = view(&h, |v| v["selectedId"] == id);
+    for key in ["windowShown", "windowKey", "windowMain", "orderingAllowed"] {
+        assert_eq!(view_before[key], false, "{key}");
+    }
+    let accessibility = view_before["accessibilityText"].as_array().unwrap();
+    for label in ["Search commands…", "Application"] {
+        assert!(accessibility.contains(&json!(label)), "Missing {label}");
+    }
+    assert!(accessibility
+        .iter()
+        .any(|label| label.as_str().is_some_and(
+            |label| label.contains("Edit Alias ⌥⌘,") && label.contains("Edit Hotkey ⇧⌘,")
+        )));
+    for label in ["Microsoft Outlook", "Edit Alias ⌥⌘,", "Edit Hotkey ⇧⌘,"] {
+        assert!(text_contains(&view_before, label), "Missing {label}");
+    }
+    assert!(!text_contains(&view_before, "Suggestions"));
+    assert_eq!(capture(&h, "commands-outlook-680-before"), (680, 480));
+
+    press(&h, 43, CMD | OPT, ",");
+    view(&h, |v| v["formVisible"] == true && v["editorId"] == id);
+    settings(&h, "alias-type", json!({"text":"workoutlook"}));
+    press(&h, 36, 0, "");
+    done(&h);
+    assert_eq!(command(&h, id)["aliases"], json!(["workoutlook"]));
+    view(&h, |v| v["formVisible"] == false && v["selectedId"] == id);
+
+    press(&h, 43, CMD | SHIFT, ",");
+    view(&h, |v| v["recording"] == true && v["editorId"] == id);
+    press(&h, 31, CTRL | OPT, "o");
+    done(&h);
+    assert_eq!(command(&h, id)["hotkey"], "ctrl+alt+o");
+
+    press(&h, 13, CMD, "w");
+    settled(&h, |s| s["managementUI"]["visible"] == false);
+    show(&h, "workoutlook");
+    let reopened = view(&h, |v| v["selectedId"] == id);
+    assert!(text_contains(&reopened, "workoutlook"));
+    assert!(text_contains(&reopened, "⌃ ⌥ O"));
+    assert_eq!(capture(&h, "commands-outlook-680-after"), (680, 480));
+
+    settings(&h, "query", json!({"query":"zz-nothing-matched"}));
+    view(&h, |v| {
+        v["rows"] == 0 && text_contains(v, "No commands found")
+    });
+    capture(&h, "commands-empty-680");
+}
+
 #[test]
 fn alias_enter_and_unchanged_focus_loss_do_not_leak_form_or_rewrite() {
     let h = host();

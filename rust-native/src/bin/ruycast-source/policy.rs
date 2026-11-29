@@ -30,6 +30,7 @@ assets/launcher-card-compact-light.png
 assets/launcher-card-expanded-dark.png
 assets/launcher.png
 assets/menu-actions.png
+assets/settings-commands-680.png
 assets/settings.png
 assets/window-search.png
 config/default.json
