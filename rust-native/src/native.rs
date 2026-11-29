@@ -17,6 +17,9 @@ use std::panic::{catch_unwind, AssertUnwindSafe};
 
 const COMMANDS_SEARCH_PROMPT: &str = "Search commands…";
 const COMMANDS_TABLE_TOP_INSET: f64 = 156.;
+const LAUNCHER_RESULTS_INSET: f64 = 168.;
+const LAUNCHER_RESULTS_MIN_HEIGHT: f64 = 250.;
+const LAUNCHER_EMPTY_RESULTS_HEIGHT: f64 = 196.;
 
 define_class!(
     // SAFETY: NSView drawing remains on AppKit's main thread.
@@ -423,6 +426,8 @@ pub(crate) struct State {
     session: RefCell<Model>,
     panel: Retained<PalettePanel>,
     launcher_compact: Cell<bool>,
+    launcher_fitted_height: Cell<Option<f64>>,
+    hidden_launcher_screen: Cell<Option<NSRect>>,
     input: Retained<NSTextField>,
     table: Retained<ResultTable>,
     heading: Retained<NSTextField>,
@@ -1226,6 +1231,8 @@ impl Controller {
             session: RefCell::new(session),
             panel,
             launcher_compact: Cell::new(false),
+            launcher_fitted_height: Cell::new(None),
+            hidden_launcher_screen: Cell::new(None),
             input,
             table,
             heading,
@@ -1411,7 +1418,7 @@ impl Controller {
     /// inventory and cursor reads; injected geometry is never window ordering.
     pub(crate) fn layout_for_mode(&self,clipboard:bool,injected:Option<NSRect>) {
         let state=self.ivars();let hidden=!state.panel.ivars().ordering_allowed;
-        let compact=!hidden&&self.should_compact_search_bar();
+        let compact = !hidden && self.launcher_layout().0;
         let visible=if let Some(frame)=injected{Some(frame)}else if hidden{
             let width=std::env::var("RUYCAST_NATIVE_TEST_WIDTH").ok().and_then(|s|s.parse::<f64>().ok()).filter(|w|(480.0..=1200.0).contains(w));
             Some(rect(-20000.,-20000.,width.map_or(1440.,|w|w+48.),900.))
@@ -1428,63 +1435,118 @@ impl Controller {
                     state.panel.setFrame_display(frame, false);
                 }
                 state.launcher_compact.set(compact);
+                state.launcher_fitted_height.set(None);
+                if hidden {
+                    state.hidden_launcher_screen.set(visible);
+                }
                 if let Some(content)=state.panel.contentView(){let size=content.bounds().size;state.input.setFrame(rect(24.,size.height-70.,size.width-48.,44.));state.heading.setFrame(rect(24.,size.height-110.,size.width-48.,20.));state.scroll.setFrame(rect(16.,50.,size.width-32.,(size.height-168.).max(1.)));state.footer.setFrame(rect(24.,14.,size.width-48.,22.));state.notice.setFrame(rect(24.,42.,size.width-48.,24.));state.empty.setFrame(rect(24.,presentation::empty_results_y(size.height),size.width-48.,24.));state.result_panel.layout(size.width,size.height);}
             }
         }
     }
-    fn should_compact_search_bar(&self)->bool {
-        let model=self.ivars().session.borrow();
-        let surface=model.surface();
-        model.visible()
+    fn launcher_layout(&self) -> (bool, Option<f64>) {
+        let model = self.ivars().session.borrow();
+        let surface = model.surface();
+        let ordinary = model.visible()
             && !model.management()
             && model.clipboard().is_none()
-            && model.query().is_empty()
             && model.message().is_empty()
             && surface.launcher_scope.is_none()
             && matches!(surface.system_scope,None|Some(ruycast_native::system_search::Scope::MainTabs))
             && surface.editor.is_none()
             && !surface.actions_open
+            && model.dashboard().is_none()
             && model.script_result().is_none()
             && model.utility_scope().is_none()
-            && !model.execution_running()
+            && !model.execution_running();
+        if !ordinary {
+            return (false, None);
+        }
+        if model.query().is_empty() {
+            return (true, None);
+        }
+        let count = model.row_count();
+        if count == 0 {
+            return (false, Some(LAUNCHER_EMPTY_RESULTS_HEIGHT));
+        }
+
+        let (_, max_height) = presentation::palette_size(false, false);
+        // Measure at most one viewport using the same heights as the table delegate.
+        let mut height = LAUNCHER_RESULTS_INSET + 8.;
+        for index in 0..count {
+            if let Some(row) = model.row(index) {
+                height += crate::native_rows::height(&row, false);
+            }
+            if height >= max_height {
+                return (false, Some(max_height));
+            }
+        }
+        (false, Some(height))
     }
-    fn set_search_bar_compact(&self,compact:bool) {
+
+    fn resize_launcher(&self, compact: bool, fitted_height: Option<f64>) -> bool {
         let state=self.ivars();
         let frame=state.panel.frame();
         let search=state.input.frame();
         let center=NSPoint::new(frame.origin.x+frame.size.width/2.,frame.origin.y+frame.size.height/2.);
-        let visible=state.panel.ivars().ordering_allowed.then(||{
+        let visible = if state.panel.ivars().ordering_allowed {
             NSScreen::screens(self.mtm()).iter()
                 .find(|screen|objc2_foundation::NSPointInRect(center,screen.frame()))
                 .or_else(||NSScreen::mainScreen(self.mtm()))
                 .map(|screen|screen.visibleFrame())
-        }).flatten().map(|visible|[visible.origin.x,visible.origin.y,visible.size.width,visible.size.height]);
-        let [x,y,width,height]=presentation::resized_palette_frame(
+        } else {
+            state.hidden_launcher_screen.get()
+        }.map(|visible|[visible.origin.x,visible.origin.y,visible.size.width,visible.size.height]);
+        let [x, y, width, available_height] = presentation::resized_palette_frame(
             [frame.origin.x,frame.origin.y,frame.size.width,frame.size.height],
             [search.origin.x,search.origin.y,search.size.width,search.size.height],
             visible,false,compact);
-        state.panel.setFrame_display(rect(x,y,width,height),false);
+        let width = if compact == state.launcher_compact.get() {
+            frame.size.width
+        } else {
+            width
+        };
+        let mut height = fitted_height.map_or(available_height, |target| target.min(available_height));
+        let mut bottom = y + available_height - height;
+        if let Some([_, screen_y, _, screen_height]) = visible {
+            let minimum = match fitted_height {
+                Some(target) => target.min(LAUNCHER_RESULTS_MIN_HEIGHT),
+                None if !compact && state.launcher_fitted_height.get().is_some() => {
+                    presentation::palette_size(false, false).1
+                }
+                None => 0.,
+            }.min((screen_height - 48.).max(1.));
+            // Keep the search anchored unless a low window would clip results or a full surface.
+            if height < minimum {
+                height = minimum;
+                bottom = screen_y + 24.;
+            }
+        }
+        let next = rect(x, bottom, width, height);
+        if next != frame {
+            state.panel.setFrame_display(next, false);
+        }
         state.launcher_compact.set(compact);
+        state.launcher_fitted_height.set(fitted_height);
         if let Some(content)=state.panel.contentView(){
             let size=content.bounds().size;
             state.input.setFrame(rect(24.,size.height-70.,size.width-48.,44.));
             state.heading.setFrame(rect(24.,size.height-110.,size.width-48.,20.));
-            state.scroll.setFrame(rect(16.,50.,size.width-32.,(size.height-168.).max(1.)));
+            state.scroll.setFrame(rect(16., 50., size.width - 32., (size.height - LAUNCHER_RESULTS_INSET).max(1.)));
             state.footer.setFrame(rect(24.,14.,size.width-48.,22.));
             state.notice.setFrame(rect(24.,42.,size.width-48.,24.));
             state.empty.setFrame(rect(24.,presentation::empty_results_y(size.height),size.width-48.,24.));
             state.result_panel.layout(size.width,size.height);
         }
+        next.size != frame.size
     }
     fn reconcile(&self) {
         let state = self.ivars();
         state.reconciling.set(true);
-        let compact=self.should_compact_search_bar();
-        if state.session.borrow().visible()
-            && compact!=state.launcher_compact.get()
-        {
-            self.set_search_bar_compact(compact);
-        }
+        let (compact, fitted_height) = self.launcher_layout();
+        let needs_resize = state.session.borrow().visible()
+            && (compact != state.launcher_compact.get()
+                || fitted_height != state.launcher_fitted_height.get());
+        let viewport_resized = needs_resize && self.resize_launcher(compact, fitted_height);
         let show_scroller = {
             let model = state.session.borrow();
             model.management() || model.clipboard().is_some()
@@ -1525,7 +1587,7 @@ impl Controller {
             let selection = session.selection();
             let mut previous = state.rendered_navigation.borrow_mut();
             let scroll_serial = session.selection_scroll_serial();
-            let reveal = previous.as_ref().is_none_or(|(query, show, last_scroll)| {
+            let reveal = viewport_resized || previous.as_ref().is_none_or(|(query, show, last_scroll)| {
                 query != session.query()
                     || *show != session.show_serial()
                     || *last_scroll != scroll_serial
@@ -1570,10 +1632,11 @@ impl Controller {
         } else if hide_suggestions {
             140.
         } else {
-            168.
+            LAUNCHER_RESULTS_INSET
         };
+        let min_table_height = if fitted_height.is_some() { 1. } else { 80. };
         let table_height = state.panel.contentView()
-            .map(|view| (view.bounds().size.height - table_top_inset).max(80.))
+            .map(|view| (view.bounds().size.height - table_top_inset).max(min_table_height))
             .unwrap_or(state.table_height);
         state.scroll.setFrame(if message.is_empty() {
             rect(16., 50., width, table_height)
@@ -2467,7 +2530,7 @@ pub fn check(
             return Err("compact launcher screenshot has the wrong frame".into());
         }
         snapshot(&controller, output)?;
-        controller.set_search_bar_compact(false);
+        controller.resize_launcher(false, None);
         let screen_text = screen_text(&controller);
         if state.failed.get() {
             return Err("native callback failed".into());
@@ -6828,7 +6891,39 @@ fn native_probe(
             Some("clipboard-preferences")=>{controller.library_navigate("tab","clipboard");},
             Some("clipboard-control")=>{let model=state.session.borrow();let s=model.clipboard().ok_or("Clipboard unavailable.")?;model.clipboard_action(request["operation"].as_str().unwrap_or(""),s.selected_id.clone(),s.revision,model.epoch(),model.dismissal());},
             Some("clipboard-retained-control")=>{state.clipboard_panel.probe(request["operation"].as_str().unwrap_or("read"))?;},
-            Some("palette-geometry")=>{let a=request["visible"].as_array().filter(|a|a.len()==4).ok_or("Invalid fixture geometry")?;let mut f=[0.;4];for(i,v)in a.iter().enumerate(){f[i]=v.as_f64().filter(|v|v.is_finite()).ok_or("Invalid fixture geometry")?;}controller.layout_for_mode(request["clipboard"]==true,Some(rect(f[0],f[1],f[2],f[3])));controller.reconcile();let f=state.panel.frame();return Ok(serde_json::json!({"ok":true,"result":{"frame":[f.origin.x,f.origin.y,f.size.width,f.size.height]}}));},
+            Some("palette-geometry") => {
+                let bounds = request["visible"].as_array().filter(|a| a.len() == 4).ok_or("Invalid fixture geometry")?;
+                let mut f = [0.; 4];
+                for (i, value) in bounds.iter().enumerate() {
+                    f[i] = value.as_f64().filter(|v| v.is_finite()).ok_or("Invalid fixture geometry")?;
+                }
+                controller.layout_for_mode(request["clipboard"] == true, Some(rect(f[0], f[1], f[2], f[3])));
+                controller.reconcile();
+                if request["alignToScreenBottom"] == true {
+                    state.panel.setFrameOrigin(NSPoint::new(state.panel.frame().origin.x, f[1]));
+                }
+                let f = state.panel.frame();
+                return Ok(serde_json::json!({"ok":true,"result":{"frame":[f.origin.x,f.origin.y,f.size.width,f.size.height]}}));
+            }
+            Some("launcher-layout-read") => {
+                let frame = state.panel.frame();
+                let input = state.input.frame();
+                let selected = state.table.selectedRow();
+                let row_visible = if selected < 0 {
+                    false
+                } else {
+                    let row = state.table.rectOfRow(selected);
+                    let viewport = state.table.visibleRect();
+                    row.origin.y >= viewport.origin.y
+                        && row.origin.y + row.size.height <= viewport.origin.y + viewport.size.height
+                };
+                return Ok(serde_json::json!({"ok":true,"result":{
+                    "width": frame.size.width,
+                    "height": frame.size.height,
+                    "searchOrigin": [frame.origin.x + input.origin.x, frame.origin.y + input.origin.y],
+                    "selectedRowVisible": row_visible
+                }}));
+            }
             Some("dashboard-read") => return Ok(serde_json::json!({"ok":true,"result":state.dashboard.probe()})),
             Some("process-sort")=>state.process_controls.choose(request["index"].as_i64().unwrap_or(0) as isize),
             Some("monitor-read")=>return state.monitor.borrow().as_ref().map(|m|serde_json::json!({"ok":true,"result":m.probe()})).ok_or("Monitor window unavailable".into()),

@@ -2,6 +2,8 @@
 
 ## 0.9.0 — current development
 
+- Size the launcher to short result lists and keep the search field in place while the panel grows or shrinks.
+
 - Fit command search, filters and Add on one row in Settings. Give command names more room and show the keyboard shortcuts for changing aliases and hotkeys.
 
 - Check for a running Raycast app in the background. The Ruycast menu bar icon shows a pending status while the result is refreshed and keeps any confirmed conflict visible.
