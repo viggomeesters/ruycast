@@ -2,7 +2,7 @@
 
 ## 0.9.0 — current development
 
-- Check for a running Raycast app in the background and show a pending status on the Ruycast menu bar icon while the result is refreshed.
+- Check for a running Raycast app in the background. The Ruycast menu bar icon shows a pending status while the result is refreshed and keeps any confirmed conflict visible.
 
 - Open the selected editable item with Command-E directly from its list or Actions menu.
 
