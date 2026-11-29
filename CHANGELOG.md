@@ -2,6 +2,8 @@
 
 ## 0.9.0 — current development
 
+- Fit command search, filters and Add on one row in Settings. Give command names more room and show the keyboard shortcuts for changing aliases and hotkeys.
+
 - Check for a running Raycast app in the background. The Ruycast menu bar icon shows a pending status while the result is refreshed and keeps any confirmed conflict visible.
 
 - Open the selected editable item with Command-E directly from its list or Actions menu.

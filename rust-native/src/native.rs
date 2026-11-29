@@ -15,6 +15,9 @@ use ruycast_native::{
 use std::cell::{Cell, RefCell};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 
+const COMMANDS_SEARCH_PROMPT: &str = "Search commands…";
+const COMMANDS_TABLE_TOP_INSET: f64 = 156.;
+
 define_class!(
     // SAFETY: NSView drawing remains on AppKit's main thread.
     #[unsafe(super = NSView)]
@@ -693,17 +696,25 @@ define_class!(
                     _ => command.title.to_string(),
                 };
                 let identifier = column.identifier();
-                if !session.management() && identifier.to_string() == "kind" {
-                    let height = crate::native_rows::height(&command, false);
+                if identifier.to_string() == "kind" {
+                    let library = session.management();
+                    let height = crate::native_rows::height(&command, library);
                     let view = NSView::initWithFrame(NSView::alloc(self.mtm()), rect(0., 0., column.width(), height));
-                    let field = label(self.mtm(), &text, rect(0., 0., column.width(), 18.), 12.);
+                    let field = label(self.mtm(), &text, rect(0., 0., column.width(), 18.), if library { 11. } else { 12. });
                     let text_height = field.intrinsicContentSize().height.ceil();
-                    let label_width = (column.width() - 12.).max(0.);
+                    let label_width = if library { column.width() } else { (column.width() - 12.).max(0.) };
                     field.setFrame(rect(0., (height - text_height) / 2., label_width, text_height));
                     field.setTextColor(Some(&NSColor::secondaryLabelColor()));
-                    field.setAlignment(NSTextAlignment::Right);
+                    if !library {
+                        field.setAlignment(NSTextAlignment::Right);
+                    }
                     field.setLineBreakMode(NSLineBreakMode::ByTruncatingTail);
                     field.setAutoresizingMask(NSAutoresizingMaskOptions::ViewWidthSizable);
+                    if library {
+                        view.setAccessibilityElement(true);
+                        view.setAccessibilityRole(Some(unsafe { NSAccessibilityStaticTextRole }));
+                        view.setAccessibilityLabel(Some(&NSString::from_str(&text)));
+                    }
                     view.addSubview(&field);
                     return Some(view);
                 }
@@ -1073,19 +1084,25 @@ impl Controller {
         };
         panel.setContentView(Some(&view));
         let input = NSTextField::textFieldWithString(ns_string!(""), mtm);
-        input.setFrame(rect(24., if management {height-145.} else {420. + search_offset}, width - 48., 44.));
-        input.setFont(Some(&NSFont::systemFontOfSize(if management { 23. } else { 17. })));
-        let prompt = if management {
-            ns_string!("Search commands…")
+        input.setFrame(if management {
+            commands_search_frame(width, height, true)
         } else {
-            ns_string!("Search apps, tabs or commands…")
+            rect(24., 420. + search_offset, width - 48., 44.)
+        });
+        input.setFont(Some(&NSFont::systemFontOfSize(if management { 14. } else { 17. })));
+        let prompt = if management {
+            NSString::from_str(COMMANDS_SEARCH_PROMPT)
+        } else {
+            NSString::from_str("Search apps, tabs or commands…")
         };
-        input.setPlaceholderString(Some(prompt));
-        unsafe {
-            let _: () = msg_send![&*input, setAccessibilityLabel: prompt];
+        if management {
+            set_management_search_prompt(&input, &prompt);
+        } else {
+            input.setPlaceholderString(Some(&prompt));
+            input.setAccessibilityLabel(Some(&prompt));
         }
-        input.setBezeled(false);
-        input.setDrawsBackground(false);
+        input.setBezeled(management);
+        input.setDrawsBackground(management);
         if !management {
             input.setFocusRingType(NSFocusRingType::None);
             if let Some(cell) = input.cell() {
@@ -1131,11 +1148,11 @@ impl Controller {
         );
         let columns = if management {
             vec![
-                ("title", width - 514.),
-                ("aliases", 130.),
+                ("title", width - 456.),
+                ("aliases", 106.),
                 ("shortcut", 112.),
-                ("kind", 108.),
-                ("enabled", 72.),
+                ("kind", 82.),
+                ("enabled", 64.),
             ]
         } else {
             vec![("title", width - 292.), ("shortcut", 112.), ("kind", 108.)]
@@ -1203,7 +1220,7 @@ impl Controller {
             settings:crate::native_settings::Settings::new(mtm,&view,width,height),
             menu_bar:Default::default(),
             handled_dashboard_request:Cell::new(0),
-            table_height: if management {height-250.} else {322. + search_offset},
+            table_height: if management { height - COMMANDS_TABLE_TOP_INSET } else { 322. + search_offset },
             surface,
             result_panel,
             session: RefCell::new(session),
@@ -1327,9 +1344,16 @@ impl Controller {
     }
     fn update_footer(&self) {
         let session = self.ivars().session.borrow();
+        let commands = session.library_info().is_some_and(|library| library.tab == "commands");
         let value = session
             .selected()
-            .map(|c| format!("{} ↵", c.action))
+            .map(|command| {
+                if commands && !command.system {
+                    format!("{} ↵   Edit Alias ⌥⌘,   Edit Hotkey ⇧⌘,", command.action)
+                } else {
+                    format!("{} ↵", command.action)
+                }
+            })
             .unwrap_or_default();
         self.ivars()
             .footer
@@ -1469,15 +1493,20 @@ impl Controller {
             state.scroll.setHasVerticalScroller(show_scroller);
         }
         if let Some(parent)=state.panel.contentView(){let size=parent.bounds().size;state.surface.layout(size.width,size.height,state.session.borrow().management());state.result_panel.layout(size.width,size.height);state.empty.setFrame(rect(24.,presentation::empty_results_y(size.height),size.width-48.,24.));let graphite=self.management_graphite();if let Some(content)=parent.downcast_ref::<PaletteContent>(){content.ivars().graphite.set(graphite);content.setNeedsDisplay(true);}state.surface.theme(graphite);}
-        if state.session.borrow().management() {
+        let management = state.session.borrow().management();
+        let library_tab = state.session.borrow().library_info().map(|library| library.tab.clone());
+        if management {
             if let Some(parent)=state.panel.contentView(){
                 let size=parent.bounds().size;
-                state.input.setFrame(rect(24.,size.height-145.,size.width-48.,44.));
-                state.heading.setFrame(rect(24.,size.height-180.,size.width-48.,20.));
+                let has_filter = !matches!(library_tab.as_deref(), Some("snippets" | "quicklinks"));
+                state.input.setFrame(commands_search_frame(size.width, size.height, has_filter));
                 state.footer.setFrame(rect(24.,14.,size.width-48.,22.));
                 state.notice.setFrame(rect(24.,42.,size.width-48.,24.));
-                state.empty.setFrame(rect(24.,size.height-250.,size.width-48.,24.));
-                state.scroll.setFrameSize(NSSize::new(size.width-32.,(size.height-250.).max(80.)));
+                state.empty.setFrame(rect(24., size.height - COMMANDS_TABLE_TOP_INSET, size.width - 48., 24.));
+                state.scroll.setFrameSize(NSSize::new(
+                    size.width - 32.,
+                    (size.height - COMMANDS_TABLE_TOP_INSET).max(80.),
+                ));
             }
         }
         if let Some(surface)=state.session.borrow().monitor(){
@@ -1512,7 +1541,11 @@ impl Controller {
             let hide = !model.management() && model.clipboard().is_none() && heading == "Suggestions";
             (heading, hide)
         };
-        state.heading.setStringValue(&NSString::from_str(if hide_suggestions { "" } else { &heading }));
+        state.heading.setStringValue(&NSString::from_str(if management || hide_suggestions {
+            ""
+        } else {
+            &heading
+        }));
         let mut message = state.session.borrow().message().to_string();
         let date_preview = state.session.borrow().surface().editor
             .filter(|e|e.run_inline)
@@ -1532,7 +1565,16 @@ impl Controller {
         state.notice.setStringValue(&NSString::from_str(&message));
         state.notice.setHidden(message.is_empty());
         let width = state.scroll.frame().size.width;
-        let table_height=state.panel.contentView().map(|v|(v.bounds().size.height-if state.session.borrow().management(){250.}else if hide_suggestions {140.}else{168.}).max(80.)).unwrap_or(state.table_height);
+        let table_top_inset = if management {
+            COMMANDS_TABLE_TOP_INSET
+        } else if hide_suggestions {
+            140.
+        } else {
+            168.
+        };
+        let table_height = state.panel.contentView()
+            .map(|view| (view.bounds().size.height - table_top_inset).max(80.))
+            .unwrap_or(state.table_height);
         state.scroll.setFrame(if message.is_empty() {
             rect(16., 50., width, table_height)
         } else {
@@ -1644,7 +1686,7 @@ impl Controller {
                 && data.editor.is_none()
                 && !data.actions_open;
         state.input.setHidden(editing);
-        state.heading.setHidden(editing || hide_suggestions);
+        state.heading.setHidden(editing || management || hide_suggestions);
         state.scroll.setHidden(editing);
         state.footer.setHidden(editing);
         if editing {
@@ -1772,8 +1814,23 @@ impl Controller {
                 .empty
                 .setStringValue(&NSString::from_str("No commands found"));
             if !data.editor.as_ref().is_some_and(|e| e.run_inline) {
-                let prompt=NSString::from_str(data.launcher_scope.map(|s|s.placeholder()).or_else(|| data.system_scope.map(|s|s.placeholder())).unwrap_or("Search apps, tabs or commands…"));
-                state.input.setPlaceholderString(Some(&prompt));state.input.setAccessibilityLabel(Some(&prompt));
+                let prompt = NSString::from_str(if management {
+                    match library_tab.as_deref() {
+                        Some("snippets") => "Search snippets…",
+                        Some("quicklinks") => "Search quicklinks…",
+                        _ => COMMANDS_SEARCH_PROMPT,
+                    }
+                } else {
+                    data.launcher_scope.map(|s| s.placeholder())
+                        .or_else(|| data.system_scope.map(|s| s.placeholder()))
+                        .unwrap_or("Search apps, tabs or commands…")
+                });
+                if management {
+                    set_management_search_prompt(&state.input, &prompt);
+                } else {
+                    state.input.setPlaceholderString(Some(&prompt));
+                    state.input.setAccessibilityLabel(Some(&prompt));
+                }
                 state.empty.setStringValue(&NSString::from_str(if data.system_busy{"Loading…"}else if data.launcher_scope.is_none() && matches!(data.system_scope, None | Some(ruycast_native::system_search::Scope::MainTabs)){"No commands found"}else{"No results"}));
             }
         }
@@ -2019,6 +2076,33 @@ impl Drop for Cleanup<'_> {
 fn rect(x: f64, y: f64, w: f64, h: f64) -> NSRect {
     NSRect::new(NSPoint::new(x, y), NSSize::new(w, h))
 }
+
+fn commands_search_frame(width: f64, height: f64, has_filter: bool) -> NSRect {
+    let controls = if has_filter { 400. } else { 186. };
+    rect(24., height - 88., width - controls, 30.)
+}
+
+fn set_management_search_prompt(field: &NSTextField, prompt: &NSString) {
+    use objc2::AnyThread;
+    use objc2_foundation::{NSAttributedString, NSDictionary};
+
+    if field.placeholderAttributedString().is_some_and(|current| *current.string() == *prompt) {
+        return;
+    }
+    let foreground = NSColor::labelColor();
+    let attributes = NSDictionary::from_slices(
+        &[unsafe { NSForegroundColorAttributeName }],
+        &[&*foreground as &objc2::runtime::AnyObject],
+    );
+    let placeholder = unsafe {
+        NSAttributedString::initWithString_attributes(
+            NSAttributedString::alloc(), prompt, Some(&attributes),
+        )
+    };
+    field.setPlaceholderAttributedString(Some(&placeholder));
+    field.setAccessibilityLabel(Some(prompt));
+}
+
 fn label(mtm: MainThreadMarker, text: &str, frame: NSRect, size: f64) -> Retained<NSTextField> {
     let label = NSTextField::labelWithString(&NSString::from_str(text), mtm);
     label.setFrame(frame);
