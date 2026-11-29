@@ -252,7 +252,19 @@ fn record_finish(
     let ms = record.started.elapsed().as_secs_f64() * 1000.;
     let redaction = (record.secrets.as_slice(), state.configuration.paths.home.as_path());
     if response["code"] == "interrupted" {
-        state.activity.record_interruption(&record.trace, &record.logged_id, record.source, ms, response, redaction, response["cancellationReason"].as_str().unwrap_or("unknown"));
+        state.activity.record_response_context(
+            &record.trace,
+            &record.logged_id,
+            record.source,
+            ms,
+            response,
+            crate::activity::ResponseLog {
+                redaction,
+                context: crate::activity::ResponseContext::Interrupted(
+                    response["cancellationReason"].as_str().unwrap_or("unknown"),
+                ),
+            },
+        );
     } else {
         state.activity.record_response(&record.trace, &record.logged_id, record.source, ms, response, redaction);
     }
@@ -261,8 +273,10 @@ fn record_finish(
             success,
             if success {
                 "success"
+            } else if response["code"] == "interrupted" {
+                "interrupted"
             } else {
-                if response["code"] == "interrupted" { "interrupted" } else { crate::analytics::failure_code(response["error"].as_str().unwrap_or("")) }
+                crate::analytics::failure_code(response["error"].as_str().unwrap_or(""))
             },
         );
     }

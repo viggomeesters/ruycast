@@ -21,6 +21,17 @@ pub fn now() -> f64 {
         .unwrap_or_default()
         .as_secs_f64()
 }
+
+pub(crate) enum ResponseContext<'a> {
+    Ordinary,
+    Work(Option<&'a str>),
+    Interrupted(&'a str),
+}
+
+pub(crate) struct ResponseLog<'a> {
+    pub redaction: (&'a [String], &'a Path),
+    pub context: ResponseContext<'a>,
+}
 fn bytes(path: &Path, limit: usize, restrict: bool) -> Result<Option<Vec<u8>>, String> {
     let file = match OpenOptions::new()
         .read(true)
@@ -309,16 +320,25 @@ impl Activity {
         response: &Value,
         redaction: (&[String], &Path),
     ) {
-        self.record_response_context(trace, id, source, ms, response, redaction, None, None);
-    }
-    pub(crate) fn record_interruption(&mut self, trace: &str, id: &str, source: &str, ms: f64, response: &Value, redaction: (&[String], &Path), reason: &str) {
-        self.record_response_context(trace, id, source, ms, response, redaction, None, Some(reason));
+        self.record_response_context(
+            trace,
+            id,
+            source,
+            ms,
+            response,
+            ResponseLog { redaction, context: ResponseContext::Ordinary },
+        );
     }
     pub(crate) fn record_response_context(
         &mut self, trace: &str, id: &str, source: &str, ms: f64, response: &Value,
-        redaction: (&[String], &Path), work_context: Option<Option<&str>>, interruption: Option<&str>,
+        logging: ResponseLog<'_>,
     ) {
-        let trusted_work = work_context.is_some();
+        let ResponseLog { redaction, context } = logging;
+        let trusted_work = matches!(context, ResponseContext::Work(_));
+        let interruption = match context {
+            ResponseContext::Interrupted(reason) => Some(reason),
+            _ => None,
+        };
         let (secrets, home) = redaction;
         let ok = response["ok"] == true;
         let error = response["error"].as_str().unwrap_or("Action failed");
@@ -333,7 +353,9 @@ impl Activity {
             metadata["message"] = json!(Self::clean(error, secrets, home, 1800));
         }
         if !ok && trusted_work {
-            if let Some(Some(path)) = work_context { metadata["affectedFile"] = json!(path); }
+            if let ResponseContext::Work(Some(path)) = context {
+                metadata["affectedFile"] = json!(path);
+            }
         }
         if let Some(applied) = response["applied"]
             .as_bool()
@@ -474,16 +496,46 @@ mod tests {
         let dir = temp();
         let mut activity = Activity::open(&dir.0).unwrap();
         let safe = json!({"ok":false,"code":"interrupted","error":"Action interrupted"});
-        activity.record_interruption("trace", "fixture", "hotkey", 1., &safe, (&[], &dir.0), "dismissed");
+        activity.record_response_context(
+            "trace",
+            "fixture",
+            "hotkey",
+            1.,
+            &safe,
+            ResponseLog {
+                redaction: (&[], &dir.0),
+                context: ResponseContext::Interrupted("dismissed"),
+            },
+        );
         assert_eq!(activity.entries.last().unwrap()["cancellationReason"], "dismissed");
         let mut reopened = Activity::open(&dir.0).unwrap();
         assert_eq!(reopened.entries.last().unwrap()["cancellationReason"], "dismissed");
         let unsafe_reason = json!({"ok":false,"code":"interrupted","error":"Action interrupted","cancellationReason":"private content"});
         reopened.record_response("trace2", "fixture", "hotkey", 1., &unsafe_reason, (&[], &dir.0));
         assert!(reopened.entries.last().unwrap().get("cancellationReason").is_none());
-        activity.record_interruption("trace3", "fixture", "hotkey", 1., &safe, (&[], &dir.0), "private content");
+        activity.record_response_context(
+            "trace3",
+            "fixture",
+            "hotkey",
+            1.,
+            &safe,
+            ResponseLog {
+                redaction: (&[], &dir.0),
+                context: ResponseContext::Interrupted("private content"),
+            },
+        );
         assert!(activity.entries.last().unwrap().get("cancellationReason").is_none());
-        activity.record_interruption("trace4", "fixture", "hotkey", 1., &safe, (&["interrupted".into()], &dir.0), "scope");
+        activity.record_response_context(
+            "trace4",
+            "fixture",
+            "hotkey",
+            1.,
+            &safe,
+            ResponseLog {
+                redaction: (&["interrupted".into()], &dir.0),
+                context: ResponseContext::Interrupted("scope"),
+            },
+        );
         assert_eq!(activity.entries.last().unwrap()["code"], "interrupted");
     }
     use std::fs;
@@ -513,13 +565,33 @@ mod tests {
         let dir = temp();
         let mut activity = Activity::open(&dir.0).unwrap();
         let response = json!({"ok":false,"error":"PRIVATE text","exitCode":1,"diagnostics":{"providerStderr":"PRIVATE stderr"}});
-        activity.record_response_context("trace", "task", "launcher", 1., &response, (&[], &dir.0), Some(Some("00-inbox/demo/note.md")), None);
+        activity.record_response_context(
+            "trace",
+            "task",
+            "launcher",
+            1.,
+            &response,
+            ResponseLog {
+                redaction: (&[], &dir.0),
+                context: ResponseContext::Work(Some("00-inbox/demo/note.md")),
+            },
+        );
         let reopened = Activity::open(&dir.0).unwrap();
         let entries = reopened.entries(&json!({"errorsOnly":true}));
         assert_eq!(entries[0]["affectedFile"], "00-inbox/demo/note.md");
         let saved = fs::read_to_string(activity.path()).unwrap();
         assert!(!saved.contains("PRIVATE"));
-        activity.record_response_context("no-source", "task", "launcher", 1., &response, (&[], &dir.0), Some(None), None);
+        activity.record_response_context(
+            "no-source",
+            "task",
+            "launcher",
+            1.,
+            &response,
+            ResponseLog {
+                redaction: (&[], &dir.0),
+                context: ResponseContext::Work(None),
+            },
+        );
         let no_source = &activity.entries(&json!({"errorsOnly":true}))[0];
         assert!(no_source.get("affectedFile").is_none());
         assert!(no_source.get("message").is_none());

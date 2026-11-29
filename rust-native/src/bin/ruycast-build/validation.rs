@@ -2154,6 +2154,8 @@ pub(super) fn verify(root: &Path, lease: &BuildLock) -> Result<serde_json::Value
 }
 pub(super) fn run(root: &Path, lease: &BuildLock) -> Result<serde_json::Value> {
     lease.validate()?;
+    let receipt_path = root.join(OUTPUT).join("development-build.json");
+    regular_file(&receipt_path)?;
     super::disk_budget::require_capacity(
         root,
         super::disk_budget::VALIDATION_PEAK,
@@ -2197,10 +2199,7 @@ pub(super) fn run(root: &Path, lease: &BuildLock) -> Result<serde_json::Value> {
         Err(e) => return Err(error(e)),
     }
     let before = sources(root)?;
-    let receipt: Receipt = serde_json::from_slice(&regular_bytes(
-        &root.join(OUTPUT).join("development-build.json"),
-    )?)
-    .map_err(error)?;
+    let receipt: Receipt = serde_json::from_slice(&regular_bytes(&receipt_path)?).map_err(error)?;
     verify_value(root, &receipt)?;
     let target = receipt.target.clone();
     let cli = artifact_paths(&target)?[1].0.clone();

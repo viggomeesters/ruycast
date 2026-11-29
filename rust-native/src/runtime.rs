@@ -3358,7 +3358,13 @@ fn start_execution(
     };
     match state
         .execution
-        .admit(prepared, invocation_id, diagnostic_id, admission, source == "cli", live, deadline, context)
+        .admit(
+            crate::execution::ScriptRequest { command: prepared, invocation_id, diagnostic_id, admission },
+            source == "cli",
+            live,
+            deadline,
+            context,
+        )
     {
         Ok(_) => {
             state.activity.record(&trace, &logged_id, source, None);
@@ -4372,9 +4378,13 @@ fn finish_executions(
             context.source(),
             context.started.elapsed().as_secs_f64() * 1000.,
             &response,
-            (&context.log_secrets, &state.configuration.paths.home),
-            work_context.as_ref().map(|path| path.as_deref()),
-            None,
+            crate::activity::ResponseLog {
+                redaction: (&context.log_secrets, &state.configuration.paths.home),
+                context: work_context.as_ref().map_or(
+                    crate::activity::ResponseContext::Ordinary,
+                    |path| crate::activity::ResponseContext::Work(path.as_deref()),
+                ),
+            },
         );}
         if success && !history_operation && !matches!(context.origin, ExecutionOrigin::Service(_)) {
             if current_configuration && origin_valid(state, &context) {

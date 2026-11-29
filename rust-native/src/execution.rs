@@ -17,6 +17,12 @@ pub const CLI_LIMIT: usize = LIMIT - 1;
 pub type Live = Arc<dyn Fn() -> bool + Send + Sync>;
 pub type BeforeCommit = Box<dyn FnOnce() -> Result<(), String> + Send>;
 pub type OpenPrepare = Box<dyn FnOnce() -> Result<crate::workspace::OpenRequest, String> + Send>;
+pub struct ScriptRequest {
+    pub command: Command,
+    pub invocation_id: Option<String>,
+    pub diagnostic_id: Option<String>,
+    pub admission: Option<crate::supervision::Admission>,
+}
 pub struct CommitRequest {
     pub token: String,
     pub reply: std::sync::mpsc::SyncSender<Result<(), String>>,
@@ -188,15 +194,13 @@ impl<C> Manager<C> {
     }
     pub fn admit(
         &mut self,
-        command: Command,
-        invocation_id: Option<String>,
-        diagnostic_id: Option<String>,
-        admission: Option<crate::supervision::Admission>,
+        request: ScriptRequest,
         cli: bool,
         live: Live,
         deadline: Option<Instant>,
         context: C,
     ) -> Result<u64, (String, C)> {
+        let ScriptRequest { command, invocation_id, diagnostic_id, admission } = request;
         if let Err(error) = budget(&command, None) {
             return Err((error, context));
         }
@@ -236,11 +240,13 @@ impl<C> Manager<C> {
                     &helper,
                     &command,
                     &home,
-                    invocation.as_ref(),
-                    diagnostic_id.as_deref(),
-                    admission,
-                    deadline,
-                    run,
+                    crate::supervision::RunOptions {
+                        invocation: invocation.as_ref(),
+                        diagnostic_id: diagnostic_id.as_deref(),
+                        admission,
+                        deadline,
+                        trace_run: run,
+                    },
                     || !live(),
                 )
                 .map(Outcome::Script)
@@ -938,7 +944,18 @@ mod tests {
             true
         });
         manager
-            .admit(command(), None, None, None, true, live, None, ())
+            .admit(
+                ScriptRequest {
+                    command: command(),
+                    invocation_id: None,
+                    diagnostic_id: None,
+                    admission: None,
+                },
+                true,
+                live,
+                None,
+                (),
+            )
             .unwrap();
         rx.recv_timeout(Duration::from_secs(2)).unwrap();
         let result = manager.harvest();

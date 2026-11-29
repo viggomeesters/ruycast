@@ -1,12 +1,10 @@
 //! Native launcher execution on a real isolated hidden host.
 #![cfg(feature = "test-tools")]
-#[path = "support/child_output.rs"]
-mod child_output;
 #[allow(dead_code)]
 #[path = "support/native_actions.rs"]
 mod actions;
 use actions::native_bridge::{
-    runtime_host::{default_config, Config},
+    runtime_host::{default_config, run, Config},
     Bridge,
 };
 use serde_json::{json, Value};
@@ -68,7 +66,7 @@ fn real_work_status_admission_and_recovery_fixture() {
         .env("VIGGO_STATUS_FIXTURE_ENGINE_SHA256", &engine_sha)
         .env("VIGGO_STATUS_FIXTURE_FORMATTER_SHA256", &formatter_sha)
         .arg("--fixture-identity-v1").stdout(Stdio::piped()).stderr(Stdio::piped());
-    let identity = child_output::wait(identity.spawn().unwrap(), Duration::from_secs(10));
+    let identity = run(&mut identity, Duration::from_secs(10));
     assert!(identity.status.success(), "fixture identity refused");
     assert_eq!(serde_json::from_slice::<Value>(&identity.stdout).unwrap(), json!({"ok":true,"schema":"viggo.work-status-fixture.v1","capsule":capsule,"root":root,"note":"00-inbox/20261126-status-fixture/20261126-status-fixture.md"}));
     assert_eq!(root.canonicalize().unwrap(), root);
@@ -210,7 +208,7 @@ fn real_work_status_admission_and_recovery_fixture() {
         .env("VIGGO_STATUS_FIXTURE_ENGINE_SHA256", engine_sha)
         .env("VIGGO_STATUS_FIXTURE_FORMATTER_SHA256", formatter_sha)
         .arg("recover").arg(&root).stdout(Stdio::piped()).stderr(Stdio::piped());
-    let output = child_output::wait(recovery.spawn().unwrap(), Duration::from_secs(20));
+    let output = run(&mut recovery, Duration::from_secs(20));
     if let Some(drifted_hash) = drifted_hash {
         assert_eq!(output.status.code(), Some(1));
         let refusal: Value = serde_json::from_slice(&output.stdout).unwrap();

@@ -121,9 +121,7 @@ pub(crate) fn take(
             return None;
         }
     };
-    let Some(object) = payload.as_object_mut() else {
-        return None;
-    };
+    let object = payload.as_object_mut()?;
     let context = object.remove("failureContext")?;
     let is_failure = object.get("ok") == Some(&Value::Bool(false));
     let trusted = is_failure

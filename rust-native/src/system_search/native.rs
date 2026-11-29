@@ -98,7 +98,8 @@ fn placement_attribute<T>(
     mut remaining: impl FnMut() -> Result<f64, String>,
     mut pause: impl FnMut(f64) -> Result<(), String>,
 ) -> Result<T, String> {
-    for attempt in 0..=PLACEMENT_READ_BACKOFFS.len() {
+    let mut backoffs = PLACEMENT_READ_BACKOFFS.into_iter();
+    loop {
         before_read()?;
         let (status, value) = read();
         after_read()?;
@@ -108,14 +109,13 @@ fn placement_attribute<T>(
         if status != -25204 {
             return Err(format!("Cannot read {key} from this window ({status})."));
         }
-        if attempt == PLACEMENT_READ_BACKOFFS.len() {
+        let Some(backoff) = backoffs.next() else {
             return Err(format!(
                 "The app did not respond while reading {key}. Try again."
             ));
-        }
-        pause(PLACEMENT_READ_BACKOFFS[attempt].min(remaining()?))?;
+        };
+        pause(backoff.min(remaining()?))?;
     }
-    unreachable!()
 }
 #[derive(Default)]
 struct Handles {
