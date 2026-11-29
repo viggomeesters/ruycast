@@ -864,6 +864,7 @@ fn task_date(root: &Path) {
         type_value(true,"morgen");
         let preview_finished=SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs_f64();
         let valid=capture("valid",&["Task Deadline"],&["YYYY-MM-DD","Date not recognized"]);
+        assert_eq!(h.probe(false, "launcher-layout-read", json!({}))["heading"], "Task Deadline");
         require_visible_date(&valid);
         let expected=[preview_started,preview_finished].map(|now|ruycast_native::task_date::resolve("morgen",now).unwrap().label);
         let rendered=valid["screenText"].as_array().unwrap().iter().filter_map(Value::as_str)
@@ -985,8 +986,12 @@ fn render_updates(root: &Path) {
         assert!(initial["selectedId"].is_null());
         assert_eq!(initial["input"], "");
         for query in ["o", "ob", "obs", "obsidian"] { h.probe(false, "query", json!({"query":query})); }
-        let filtered = frame(false, "filtered", &["Obsidian"], &["Finder"]);
-        assert_eq!(check_layout(215.)["selectedRowVisible"], true);
+        let filtered = frame(false, "filtered", &["Obsidian"], &["Finder", "Results"]);
+        let single_row = check_layout(179.);
+        assert_eq!(single_row["selectedRowVisible"], true);
+        assert_eq!(single_row["searchToResultsGap"], 12.);
+        assert!(single_row["heading"].is_null());
+        assert!(filtered["accessibilityText"].as_array().unwrap().iter().any(|label| label == "Results"));
         assert_eq!(filtered["modelQuery"], "obsidian");
         assert_eq!(filtered["input"], "obsidian");
         h.probe(false, "key-event", json!({"code":40,"flags":1u64<<20,"chars":"k"}));
@@ -994,18 +999,25 @@ fn render_updates(root: &Path) {
         check_layout(490.);
         h.probe(false, "key-event", json!({"code":53,"flags":0,"chars":""}));
         h.wait(|_| h.probe(false, "read", json!({}))["actionsVisible"] == false);
-        assert_eq!(check_layout(215.)["selectedRowVisible"], true);
+        assert_eq!(check_layout(179.)["selectedRowVisible"], true);
         h.probe(false, "query", json!({"query":"greeting"}));
         h.wait(|_| h.probe(false, "read", json!({}))["selectedId"] == "render.greeting");
-        assert_eq!(check_layout(234.)["selectedRowVisible"], true);
+        assert_eq!(check_layout(198.)["selectedRowVisible"], true);
         h.probe(false, "query", json!({"query":"missing zzxx"}));
-        let empty = frame(false, "empty", &["No commands found"], &["Obsidian"]);
-        check_layout(196.);
+        let empty = frame(false, "empty", &["No commands found"], &["Obsidian", "Results"]);
+        check_layout(160.);
         assert_eq!(empty["rows"], 0);
         assert!(empty["selectedId"].is_null());
         h.rpc(json!({"op":"show","mode":"snippets","query":""}));
         frame(false, "snippets", &["Greeting"], &["Finder"]);
         assert_eq!(launcher_layout()["height"], 490.);
+        h.probe(false, "query", json!({"query":"greeting"}));
+        h.wait(|_| {
+            let view = h.probe(false, "read", json!({}));
+            view["modelQuery"] == "greeting"
+                && view["screenText"].as_array().unwrap().iter().any(|label| label == "Snippets")
+        });
+        assert_eq!(launcher_layout()["searchToResultsGap"], 48.);
         h.rpc(json!({"op":"show","mode":"commands","query":""}));
         h.wait(|_| {
             let v = h.probe(false, "read", json!({}));
@@ -1018,10 +1030,11 @@ fn render_updates(root: &Path) {
         let empty_labels = restored_empty["screenText"].as_array().unwrap().iter().filter_map(Value::as_str).collect::<Vec<_>>();
         assert!(empty_labels.iter().all(|label| !label.contains("Finder") && !label.contains("Obsidian")));
         h.probe(false, "query", json!({"query":"r"}));
-        let restored = frame(false, "restored", &["Finder"], &[]);
+        let restored = frame(false, "restored", &["Finder"], &["Results"]);
         assert!(restored["rows"].as_u64().unwrap() > 8);
         let long_layout = launcher_layout();
         assert_eq!(long_layout["height"], 490.);
+        assert_eq!(long_layout["searchToResultsGap"], 12.);
         let before_image = fs::read(h.out.join(format!("render-restored-{theme}.png"))).unwrap();
         h.probe(false, "key", json!({"key":"down"}));
         h.wait(|_| h.probe(false,"read",json!({}))["selectedRow"] != restored["selectedRow"]);
@@ -1059,15 +1072,15 @@ fn render_updates(root: &Path) {
         assert!(!management["appearance"].as_str().unwrap().contains("DarkAqua"));
         let geometry = h.probe(false, "palette-geometry", json!({"visible":[-20000.,-20000.,688.,448.],"clipboard":false}));
         assert_eq!(geometry["frame"][2], 640.);
-        assert_eq!(geometry["frame"][3], 215.);
-        frame(false, "launcher-light-small", &["Obsidian"], &["Finder"]);
+        assert_eq!(geometry["frame"][3], 179.);
+        frame(false, "launcher-light-small", &["Obsidian"], &["Finder", "Results"]);
         let png = fs::read(h.out.join(format!("render-launcher-light-small-{theme}.png"))).unwrap();
         assert_eq!(&png[..8], b"\x89PNG\r\n\x1a\n");
         let width = u32::from_be_bytes(png[16..20].try_into().unwrap());
         let height = u32::from_be_bytes(png[20..24].try_into().unwrap());
         // NSPanel sizes are points; the cached bitmap uses the display's backing scale.
-        assert!(width >= 640 && height >= 215);
-        assert_eq!(u64::from(width) * 215, u64::from(height) * 640);
+        assert!(width >= 640 && height >= 179);
+        assert_eq!(u64::from(width) * 179, u64::from(height) * 640);
         let narrow_origin = launcher_layout()["searchOrigin"].clone();
         h.probe(false, "query", json!({"query":"r"}));
         h.wait(|_| launcher_layout()["height"] == 400.);
@@ -1076,7 +1089,7 @@ fn render_updates(root: &Path) {
         assert_eq!(narrow_long["searchOrigin"], narrow_origin);
 
         h.probe(false, "query", json!({"query":"missing zzxx"}));
-        h.wait(|_| launcher_layout()["height"] == 196.);
+        h.wait(|_| launcher_layout()["height"] == 160.);
         h.probe(false, "palette-geometry", json!({
             "visible":[-20000.,-20000.,688.,448.],
             "clipboard":false,
@@ -1084,7 +1097,7 @@ fn render_updates(root: &Path) {
         }));
         let low_origin = launcher_layout()["searchOrigin"].clone();
         h.probe(false, "query", json!({"query":"obsidian"}));
-        h.wait(|_| launcher_layout()["height"] == 215.);
+        h.wait(|_| launcher_layout()["height"] == 179.);
         let short_at_bottom = launcher_layout();
         assert!(short_at_bottom["searchOrigin"][1].as_f64().unwrap() > low_origin[1].as_f64().unwrap());
         assert_eq!(short_at_bottom["selectedRowVisible"], true);
@@ -1096,7 +1109,7 @@ fn render_updates(root: &Path) {
         assert!(!controls.is_empty());
         assert!(controls.iter().all(|button| button["inside"] == true && button["hit"] == true));
         h.probe(false, "key-event", json!({"code":53,"flags":0,"chars":""}));
-        h.wait(|_| launcher_layout()["height"] == 215.);
+        h.wait(|_| launcher_layout()["height"] == 179.);
         captures += 12;
 
         // Genuine watcher publication, without an explicit reload or appearance setter.

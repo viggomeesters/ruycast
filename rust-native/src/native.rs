@@ -18,8 +18,9 @@ use std::panic::{catch_unwind, AssertUnwindSafe};
 const COMMANDS_SEARCH_PROMPT: &str = "Search commands…";
 const COMMANDS_TABLE_TOP_INSET: f64 = 156.;
 const LAUNCHER_RESULTS_INSET: f64 = 168.;
+const PLAIN_LAUNCHER_RESULTS_INSET: f64 = 132.;
 const LAUNCHER_RESULTS_MIN_HEIGHT: f64 = 250.;
-const LAUNCHER_EMPTY_RESULTS_HEIGHT: f64 = 196.;
+const LAUNCHER_EMPTY_RESULTS_HEIGHT: f64 = 160.;
 
 define_class!(
     // SAFETY: NSView drawing remains on AppKit's main thread.
@@ -1471,7 +1472,12 @@ impl Controller {
 
         let (_, max_height) = presentation::palette_size(false, false);
         // Measure at most one viewport using the same heights as the table delegate.
-        let mut height = LAUNCHER_RESULTS_INSET + 8.;
+        let results_inset = if model.results_heading() == "Results" {
+            PLAIN_LAUNCHER_RESULTS_INSET
+        } else {
+            LAUNCHER_RESULTS_INSET
+        };
+        let mut height = results_inset + 8.;
         for index in 0..count {
             if let Some(row) = model.row(index) {
                 height += crate::native_rows::height(&row, false);
@@ -1597,13 +1603,25 @@ impl Controller {
             }
             (session.row_count(), selection, reveal)
         };
-        let (heading, hide_suggestions) = {
+        let (heading, hide_suggestions, plain_results) = {
             let model = state.session.borrow();
             let heading = model.results_heading();
-            let hide = !model.management() && model.clipboard().is_none() && heading == "Suggestions";
-            (heading, hide)
+            let launcher_list = !management && model.clipboard().is_none();
+            let hide_suggestions = launcher_list && heading == "Suggestions";
+            let plain_results = launcher_list && heading == "Results"
+                && match &*model {
+                    Model::Fixture(_) => true,
+                    Model::Live { view, .. } => {
+                        view.launcher_scope.is_none()
+                            && view.utility_scope.is_none()
+                            && view.editor.is_none()
+                            && view.script_result.is_none()
+                    }
+                };
+            (heading, hide_suggestions, plain_results)
         };
-        state.heading.setStringValue(&NSString::from_str(if management || hide_suggestions {
+        let hide_heading = management || hide_suggestions || plain_results;
+        state.heading.setStringValue(&NSString::from_str(if hide_heading {
             ""
         } else {
             &heading
@@ -1629,6 +1647,8 @@ impl Controller {
         let width = state.scroll.frame().size.width;
         let table_top_inset = if management {
             COMMANDS_TABLE_TOP_INSET
+        } else if plain_results {
+            PLAIN_LAUNCHER_RESULTS_INSET
         } else if hide_suggestions {
             140.
         } else {
@@ -1643,6 +1663,13 @@ impl Controller {
         } else {
             rect(16., 76., width, table_height - 26.)
         });
+        if plain_results {
+            if let Some(content) = state.panel.contentView() {
+                let size = content.bounds().size;
+                let y = (size.height - PLAIN_LAUNCHER_RESULTS_INSET + 8.).max(0.);
+                state.empty.setFrame(rect(24., y, width - 16., 24.));
+            }
+        }
         state.empty.setHidden(count != 0 || hide_suggestions);
         if let Some(index) = selection {
             if state.table.selectedRow() != index as isize {
@@ -1749,7 +1776,7 @@ impl Controller {
                 && data.editor.is_none()
                 && !data.actions_open;
         state.input.setHidden(editing);
-        state.heading.setHidden(editing || management || hide_suggestions);
+        state.heading.setHidden(editing || hide_heading);
         state.scroll.setHidden(editing);
         state.footer.setHidden(editing);
         if editing {
@@ -6908,6 +6935,7 @@ fn native_probe(
             Some("launcher-layout-read") => {
                 let frame = state.panel.frame();
                 let input = state.input.frame();
+                let results = state.scroll.frame();
                 let selected = state.table.selectedRow();
                 let row_visible = if selected < 0 {
                     false
@@ -6921,6 +6949,8 @@ fn native_probe(
                     "width": frame.size.width,
                     "height": frame.size.height,
                     "searchOrigin": [frame.origin.x + input.origin.x, frame.origin.y + input.origin.y],
+                    "searchToResultsGap": input.origin.y - (results.origin.y + results.size.height),
+                    "heading": (!state.heading.isHidden()).then(|| state.heading.stringValue().to_string()),
                     "selectedRowVisible": row_visible
                 }}));
             }
