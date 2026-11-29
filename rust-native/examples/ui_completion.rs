@@ -991,9 +991,12 @@ fn render_updates(root: &Path) {
         assert_eq!(single_row["selectedRowVisible"], true);
         assert_eq!(single_row["searchToResultsGap"], 12.);
         assert!(single_row["heading"].is_null());
+        assert_eq!(single_row["accessibilitySelectedRows"], 1);
         assert!(filtered["accessibilityText"].as_array().unwrap().iter().any(|label| label == "Results"));
         assert_eq!(filtered["modelQuery"], "obsidian");
         assert_eq!(filtered["input"], "obsidian");
+        assert_eq!(filtered["selectedId"], "render.obsidian");
+        assert!(filtered["accessibilityText"].as_array().unwrap().iter().any(|label| label == "Obsidian"));
         h.probe(false, "key-event", json!({"code":40,"flags":1u64<<20,"chars":"k"}));
         h.wait(|_| h.probe(false, "read", json!({}))["actionsVisible"] == true);
         check_layout(490.);
@@ -1005,7 +1008,7 @@ fn render_updates(root: &Path) {
         assert_eq!(check_layout(198.)["selectedRowVisible"], true);
         h.probe(false, "query", json!({"query":"missing zzxx"}));
         let empty = frame(false, "empty", &["No commands found"], &["Obsidian", "Results"]);
-        check_layout(160.);
+        assert_eq!(check_layout(160.)["accessibilitySelectedRows"], 0);
         assert_eq!(empty["rows"], 0);
         assert!(empty["selectedId"].is_null());
         h.rpc(json!({"op":"show","mode":"snippets","query":""}));
@@ -1041,7 +1044,11 @@ fn render_updates(root: &Path) {
         let moved = frame(false, "arrow-selection", &["Finder"], &[]);
         assert_ne!(moved["selectedId"], restored["selectedId"]);
         assert_ne!(fs::read(h.out.join(format!("render-arrow-selection-{theme}.png"))).unwrap(), before_image, "Actual arrow selection did not redraw");
-        for _ in 0..8 {
+        assert_eq!(launcher_layout()["accessibilitySelectedRows"], 1);
+        h.probe(false, "key", json!({"key":"up"}));
+        h.wait(|_| h.probe(false, "read", json!({}))["selectedId"] == restored["selectedId"]);
+        assert_eq!(launcher_layout()["accessibilitySelectedRows"], 1);
+        for _ in 0..9 {
             h.probe(false, "key", json!({"key":"down"}));
             h.settled();
         }
@@ -1070,11 +1077,13 @@ fn render_updates(root: &Path) {
         h.probe(true, "dashboard-size", json!({"width":680,"height":480}));
         let management = frame(true, "settings-light-small", &["Greeting"], &["Finder"]);
         assert!(!management["appearance"].as_str().unwrap().contains("DarkAqua"));
+        watch(&mut config, theme);
         let geometry = h.probe(false, "palette-geometry", json!({"visible":[-20000.,-20000.,688.,448.],"clipboard":false}));
         assert_eq!(geometry["frame"][2], 640.);
         assert_eq!(geometry["frame"][3], 179.);
-        frame(false, "launcher-light-small", &["Obsidian"], &["Finder", "Results"]);
-        let png = fs::read(h.out.join(format!("render-launcher-light-small-{theme}.png"))).unwrap();
+        let small = frame(false, "launcher-small", &["Obsidian"], &["Finder", "Results"]);
+        assert_eq!(small["appearance"].as_str().unwrap().contains("DarkAqua"), theme == "dark");
+        let png = fs::read(h.out.join(format!("render-launcher-small-{theme}.png"))).unwrap();
         assert_eq!(&png[..8], b"\x89PNG\r\n\x1a\n");
         let width = u32::from_be_bytes(png[16..20].try_into().unwrap());
         let height = u32::from_be_bytes(png[20..24].try_into().unwrap());
