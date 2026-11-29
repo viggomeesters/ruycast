@@ -1130,6 +1130,7 @@ impl Connection {
                 trace.record(Stage::TypingWorker, published - worker_started);
                 trace.record(Stage::TypingMainQueue, appkit_started - published);
                 trace.record(Stage::TypingAppKit, finished - appkit_started);
+                trace.record(Stage::TypingTotal, finished - probe.submitted);
             }
             *slot = None;
         }

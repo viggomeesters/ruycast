@@ -59,6 +59,7 @@ pub enum Stage {
     TypingWorker,
     TypingMainQueue,
     TypingAppKit,
+    TypingTotal,
 }
 #[derive(Clone, Copy)]
 pub enum MenuHealthTrigger { State, Activation, Launch, Terminate }
@@ -73,7 +74,7 @@ impl MenuHealthTrigger {
     }
 }
 impl Stage {
-    const ALL: [Self; 46] = [
+    const ALL: [Self; 47] = [
         Self::SearchModel,
         Self::ClipboardSearchSlice,
         Self::InputModel,
@@ -120,6 +121,7 @@ impl Stage {
         Self::TypingWorker,
         Self::TypingMainQueue,
         Self::TypingAppKit,
+        Self::TypingTotal,
     ];
     fn name(self) -> &'static str {
         match self {
@@ -169,6 +171,7 @@ impl Stage {
             Self::TypingWorker => "typing.worker",
             Self::TypingMainQueue => "typing.mainQueue",
             Self::TypingAppKit => "typing.appKit",
+            Self::TypingTotal => "typing.total",
         }
     }
     fn index(self) -> usize {
@@ -495,7 +498,17 @@ impl Trace {
                     .get(((samples.len() as f64 * fraction).ceil() as usize).saturating_sub(1))
                     .copied()
             };
-            stages.insert(stage.name().into(), json!({"count":metric.total,"retainedSamples":samples.len(),"cancelled":metric.cancelled,"p50MS":percentile(0.5),"p95MS":percentile(0.95),"maxMS":samples.last()}));
+            let summary = json!({"count":metric.total,"retainedSamples":samples.len(),"cancelled":metric.cancelled,"p50MS":percentile(0.5),"p95MS":percentile(0.95),"maxMS":samples.last()});
+            #[cfg(feature = "test-tools")]
+            let summary = if matches!(stage, Stage::TypingRuntimeQueue | Stage::TypingWorker
+                | Stage::TypingMainQueue | Stage::TypingAppKit | Stage::TypingTotal) {
+                let mut summary = summary;
+                summary["samplesMS"] = json!(samples);
+                summary
+            } else {
+                summary
+            };
+            stages.insert(stage.name().into(), summary);
         }
         let completed_runs: Vec<_> = completed_runs.iter().map(CompletedRun::json).collect();
         json!({"schema":2,"scope":SCOPE,"sampleLimitPerStage":SAMPLE_LIMIT,"activeIntervals":active,"activeRuns":active_runs,"completedRunLimit":RUN_LIMIT,"completedRuns":completed_runs,"stages":stages})

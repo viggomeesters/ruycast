@@ -2872,7 +2872,7 @@ fn typing_phases(root: &Path) {
 
     let update = |query: &str, count: u64| {
         h.probe(false, "query", json!({"query":query}));
-        h.wait(|_| h.rpc(json!({"op":"performance"}))["stages"]["typing.appKit"]["count"] == count);
+        h.wait(|_| h.rpc(json!({"op":"performance"}))["stages"]["typing.total"]["count"] == count);
         let view = h.probe(false, "read", json!({}));
         assert_eq!(view["input"], query);
         assert_eq!(view["modelQuery"], query);
@@ -2898,7 +2898,8 @@ fn typing_phases(root: &Path) {
         }
         let summary = h.rpc(json!({"op":"performance"}));
         let mut phases = serde_json::Map::new();
-        for stage in ["typing.runtimeQueue", "typing.worker", "typing.mainQueue", "typing.appKit", "input.reconcile"] {
+        for stage in ["typing.runtimeQueue", "typing.worker", "typing.mainQueue", "typing.appKit",
+            "typing.total", "input.reconcile"] {
             let value = &summary["stages"][stage];
             assert_eq!(value["count"], 100, "{stage}: {summary}");
             phases.insert(stage.into(), value.clone());
