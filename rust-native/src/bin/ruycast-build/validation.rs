@@ -805,7 +805,8 @@ const BENCHMARK_CASES: [&str; 2] = [
     "benchmark_cli_contracts::real_rust_benchmark_ignores_external_configuration_with_500_commands",
     "benchmark_cli_contracts::real_rust_benchmark_rejects_changed_cli_and_quits_gracefully",
 ];
-const BENCHMARK_DRIVER_CASES: [&str; 4] = [
+const BENCHMARK_DRIVER_CASES: [&str; 5] = [
+    "benchmark_children_never_inherit_config_overrides",
     "shutdown_requires_acknowledged_quit_and_distinguishes_signals",
     "child_timeouts_write_failure_receipts",
     "idle_status_hang_and_drip_cannot_pass_on_healthy_counters",
@@ -1603,6 +1604,10 @@ fn selected_step_output(name: &str, stdout: &[u8]) -> Result<()> {
     }
     if name == "benchmark-driver-process" {
         let text = std::str::from_utf8(stdout).map_err(error)?;
+        let expected_summary = format!(
+            "test result: ok. {} passed; 0 failed; 0 ignored;",
+            BENCHMARK_DRIVER_CASES.len()
+        );
         if BENCHMARK_DRIVER_CASES.iter().any(|case| {
             text.lines()
                 .filter(|line| *line == format!("test {case} ... ok"))
@@ -1620,7 +1625,7 @@ fn selected_step_output(name: &str, stdout: &[u8]) -> Result<()> {
                 != 1
             || !text
                 .lines()
-                .any(|line| line.starts_with("test result: ok. 4 passed; 0 failed; 0 ignored;"))
+                .any(|line| line.starts_with(&expected_summary))
         {
             return Err(
                 "Every migrated Rust benchmark-driver case must pass exactly once without skips."
@@ -3736,6 +3741,14 @@ mod tests {
     }
     #[test]
     fn selected_routes_reject_zero_tests_and_a_different_example_branch() {
+        let benchmark_cases = BENCHMARK_DRIVER_CASES
+            .iter()
+            .map(|case| format!("test {case} ... ok\n"))
+            .collect::<String>();
+        let benchmark = format!("{benchmark_cases}test result: ok. 5 passed; 0 failed; 0 ignored;\n");
+        assert!(selected_step_output("benchmark-driver-process", benchmark.as_bytes()).is_ok());
+        let missing = benchmark.replace("test benchmark_children_never_inherit_config_overrides ... ok\n", "");
+        assert!(selected_step_output("benchmark-driver-process", missing.as_bytes()).is_err());
         let dashboard = format!("{}test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1s\n",
             DASHBOARD_EXPORT_CASES.iter().map(|case| format!("test {case} ... ok\n")).collect::<String>());
         assert!(selected_step_output("dashboard-export-process", dashboard.as_bytes()).is_ok());
