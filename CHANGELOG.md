@@ -2,6 +2,8 @@
 
 ## 0.9.0 — current development
 
+- Place launcher matches closer to the search field and remove the redundant Results heading.
+
 - Size the launcher to short result lists and keep the search field in place while the panel grows or shrinks.
 
 - Fit command search, filters and Add on one row in Settings. Give command names more room and show the keyboard shortcuts for changing aliases and hotkeys.
