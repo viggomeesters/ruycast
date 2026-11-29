@@ -2,6 +2,8 @@
 
 ## 0.9.0 — current development
 
+- Check for a running Raycast app in the background and show a pending status on the Ruycast menu bar icon while the result is refreshed.
+
 - Open the selected editable item with Command-E directly from its list or Actions menu.
 
 - Recover Rust Preview updates with a separate persistent signing identity while preserving the original keychain, stable app, profile and signed rollback; report renewed macOS privacy grants explicitly.
