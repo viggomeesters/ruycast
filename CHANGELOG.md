@@ -2,6 +2,8 @@
 
 ## 0.9.0 — current development
 
+- Outline the selected launcher result so the item that Enter will open is easy to spot.
+
 - Place launcher matches closer to the search field and remove the redundant Results heading.
 
 - Size the launcher to short result lists and keep the search field in place while the panel grows or shrinks.

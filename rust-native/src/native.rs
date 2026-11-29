@@ -231,13 +231,38 @@ define_class!(
     // SAFETY: View callbacks are confined to AppKit's main thread.
     #[unsafe(super = NSTableRowView)]
     #[thread_kind = MainThreadOnly]
+    #[ivars=bool]
     struct ResultRow;
     impl ResultRow {
         #[unsafe(method(drawSelectionInRect:))]
         fn draw_selection(&self, _: NSRect) {
-            let dark=self.effectiveAppearance().name().to_string().to_lowercase().contains("dark");
-            NSColor::labelColor().colorWithAlphaComponent(if dark{0.085}else{0.065}).setFill();
-            let b=self.bounds();NSBezierPath::bezierPathWithRoundedRect_xRadius_yRadius(rect(b.origin.x+2.,b.origin.y+1.,(b.size.width-4.).max(1.),(b.size.height-2.).max(1.)),8.,8.).fill();
+            let dark = self.effectiveAppearance().name().to_string().to_lowercase().contains("dark");
+            let outline = *self.ivars();
+            let bounds = self.bounds();
+            let (left, right) = if outline {
+                // The table document can extend beyond its horizontal viewport.
+                // Keep the rim inside the visible width while rows scroll vertically.
+                let visible = self.visibleRect();
+                (
+                    bounds.origin.x.max(visible.origin.x),
+                    (bounds.origin.x + bounds.size.width).min(visible.origin.x + visible.size.width),
+                )
+            } else {
+                (bounds.origin.x, bounds.origin.x + bounds.size.width)
+            };
+            let path = NSBezierPath::bezierPathWithRoundedRect_xRadius_yRadius(
+                rect(left + 2., bounds.origin.y + 1., (right - left - 4.).max(1.), (bounds.size.height - 2.).max(1.)),
+                8.,
+                8.,
+            );
+            NSColor::labelColor().colorWithAlphaComponent(if dark { 0.085 } else { 0.065 }).setFill();
+            path.fill();
+            if outline {
+                let palette = ruycast_native::settings_surface::Palette::new(dark, false);
+                crate::native_settings::color(palette.accent).setStroke();
+                path.setLineWidth(2.);
+                path.stroke();
+            }
         }
     }
 );
@@ -647,7 +672,9 @@ define_class!(
         #[unsafe(method_id(tableView:rowViewForRow:))]
         fn row_background(&self, _: &NSTableView, _: isize) -> Option<Retained<NSTableRowView>> {
             self.guard_callback(|| {
-                let row = ResultRow::alloc(self.mtm()).set_ivars(());
+                let model = self.ivars().session.borrow();
+                let outline = !model.management() && model.clipboard().is_none();
+                let row = ResultRow::alloc(self.mtm()).set_ivars(outline);
                 let row: Retained<ResultRow> = unsafe { msg_send![super(row), initWithFrame: rect(0.,0.,100.,39.)] };
                 row.into_super()
             })
@@ -6951,6 +6978,7 @@ fn native_probe(
                     "searchOrigin": [frame.origin.x + input.origin.x, frame.origin.y + input.origin.y],
                     "searchToResultsGap": input.origin.y - (results.origin.y + results.size.height),
                     "heading": (!state.heading.isHidden()).then(|| state.heading.stringValue().to_string()),
+                    "accessibilitySelectedRows": NSAccessibility::accessibilitySelectedRows(&**state.table).map_or(0, |rows| rows.len()),
                     "selectedRowVisible": row_visible
                 }}));
             }
