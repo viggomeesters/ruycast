@@ -67,6 +67,18 @@ pub enum Stage {
     TypingTotal,
     #[cfg(feature = "test-tools")]
     TypingBurst,
+    #[cfg(feature = "test-tools")]
+    TypingMainDelivery,
+    #[cfg(feature = "test-tools")]
+    TypingCallback,
+    #[cfg(feature = "test-tools")]
+    TypingLayoutTheme,
+    #[cfg(feature = "test-tools")]
+    TypingRows,
+    #[cfg(feature = "test-tools")]
+    TypingViewCopy,
+    #[cfg(feature = "test-tools")]
+    TypingFullReload,
 }
 #[derive(Clone, Copy)]
 pub enum MenuHealthTrigger { State, Activation, Launch, Terminate }
@@ -136,6 +148,18 @@ impl Stage {
         Self::TypingTotal,
         #[cfg(feature = "test-tools")]
         Self::TypingBurst,
+        #[cfg(feature = "test-tools")]
+        Self::TypingMainDelivery,
+        #[cfg(feature = "test-tools")]
+        Self::TypingCallback,
+        #[cfg(feature = "test-tools")]
+        Self::TypingLayoutTheme,
+        #[cfg(feature = "test-tools")]
+        Self::TypingRows,
+        #[cfg(feature = "test-tools")]
+        Self::TypingViewCopy,
+        #[cfg(feature = "test-tools")]
+        Self::TypingFullReload,
     ];
     fn name(self) -> &'static str {
         match self {
@@ -193,6 +217,18 @@ impl Stage {
             Self::TypingTotal => "typing.total",
             #[cfg(feature = "test-tools")]
             Self::TypingBurst => "typing.burst",
+            #[cfg(feature = "test-tools")]
+            Self::TypingMainDelivery => "typing.mainDelivery",
+            #[cfg(feature = "test-tools")]
+            Self::TypingCallback => "typing.callbackBeforeApply",
+            #[cfg(feature = "test-tools")]
+            Self::TypingLayoutTheme => "typing.layoutTheme",
+            #[cfg(feature = "test-tools")]
+            Self::TypingRows => "typing.rows",
+            #[cfg(feature = "test-tools")]
+            Self::TypingViewCopy => "typing.viewCopy",
+            #[cfg(feature = "test-tools")]
+            Self::TypingFullReload => "typing.fullReload",
         }
     }
     fn index(self) -> usize {
@@ -522,7 +558,8 @@ impl Trace {
             let summary = json!({"count":metric.total,"retainedSamples":samples.len(),"cancelled":metric.cancelled,"p50MS":percentile(0.5),"p95MS":percentile(0.95),"maxMS":samples.last()});
             #[cfg(feature = "test-tools")]
             let summary = if matches!(stage, Stage::TypingRuntimeQueue | Stage::TypingWorker
-                | Stage::TypingMainQueue | Stage::TypingAppKit | Stage::TypingTotal | Stage::TypingBurst) {
+                | Stage::TypingMainQueue | Stage::TypingAppKit | Stage::TypingTotal | Stage::TypingBurst
+                | Stage::TypingMainDelivery | Stage::TypingCallback | Stage::TypingLayoutTheme | Stage::TypingRows | Stage::TypingViewCopy) {
                 let mut summary = summary;
                 summary["samplesMS"] = json!(samples);
                 summary

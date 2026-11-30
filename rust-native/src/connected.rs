@@ -376,7 +376,7 @@ struct TypingProbe {
     submitted: Instant,
     burst_started: Option<Instant>,
     worker_started: Option<Instant>,
-    published: Option<(u64, Instant)>,
+    publications: VecDeque<(u64, Instant)>,
 }
 
 pub struct Connection {
@@ -725,7 +725,7 @@ impl Connection {
                     submitted: Instant::now(),
                     burst_started: None,
                     worker_started: None,
-                    published: None,
+                    publications: VecDeque::new(),
                 });
         }
         self.inputs.lock().unwrap_or_else(|p| p.into_inner()).query =
@@ -1091,7 +1091,10 @@ impl Connection {
             if let Some(probe) = self.typing_probe.lock().unwrap_or_else(|p| p.into_inner()).as_mut()
                 .filter(|probe| probe.epoch == next.epoch && probe.dismissal == next.dismissal)
             {
-                probe.published = Some((next.revision, Instant::now()));
+                if probe.publications.len() == 16 {
+                    probe.publications.pop_front();
+                }
+                probe.publications.push_back((next.revision, Instant::now()));
             }
         }
         *view = next;
@@ -1121,7 +1124,16 @@ impl Connection {
         }
     }
     #[cfg(feature = "test-tools")]
-    pub fn finish_typing_probe(&self, view: &View, appkit_started: Instant) {
+    pub fn finish_typing_probe(
+        &self,
+        view: &View,
+        callback_started: Option<Instant>,
+        appkit_started: Instant,
+        layout: std::time::Duration,
+        rows: std::time::Duration,
+        copy: std::time::Duration,
+        full_reloads: u8,
+    ) {
         if !self.hidden_tests || !view.visible || view.clipboard.is_some()
             || view.script_result.is_some() || view.editor.is_some()
             || view.epoch != self.latest_epoch() || view.dismissal != self.latest_dismissal()
@@ -1131,23 +1143,34 @@ impl Connection {
         let mut slot = self.typing_probe.lock().unwrap_or_else(|p| p.into_inner());
         if let Some(probe) = slot.as_ref().filter(|probe| {
             probe.epoch == view.epoch && probe.dismissal == view.dismissal
-                && probe.published.is_some_and(|(revision, published)| {
-                    revision == view.revision && published <= appkit_started
-                })
         }) {
-            if let (Some(worker_started), Some((_, published))) = (probe.worker_started, probe.published) {
+            let publication = probe.publications.iter().find(|&&(revision, published)| {
+                revision == view.revision && published <= appkit_started
+            });
+            if let (Some(worker_started), Some(&(_, published))) = (probe.worker_started, publication) {
                 let finished = Instant::now();
                 let trace = crate::performance_trace::shared();
                 trace.record(Stage::TypingRuntimeQueue, worker_started - probe.submitted);
                 trace.record(Stage::TypingWorker, published - worker_started);
                 trace.record(Stage::TypingMainQueue, appkit_started - published);
+                if let Some(callback_started) = callback_started {
+                    let ready_in_callback = callback_started.max(published).min(appkit_started);
+                    trace.record(Stage::TypingMainDelivery, ready_in_callback - published);
+                    trace.record(Stage::TypingCallback, appkit_started - ready_in_callback);
+                }
+                trace.record(Stage::TypingLayoutTheme, layout);
+                trace.record(Stage::TypingRows, rows);
+                trace.record(Stage::TypingViewCopy, copy);
+                for _ in 0..full_reloads {
+                    trace.record(Stage::TypingFullReload, std::time::Duration::ZERO);
+                }
                 trace.record(Stage::TypingAppKit, finished - appkit_started);
                 trace.record(Stage::TypingTotal, finished - probe.submitted);
                 if let Some(started) = probe.burst_started {
                     trace.record(Stage::TypingBurst, finished - started);
                 }
+                *slot = None;
             }
-            *slot = None;
         }
     }
     pub fn applied_revision(&self) -> u64 {

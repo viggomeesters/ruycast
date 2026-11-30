@@ -2886,12 +2886,12 @@ fn typing_phases(root: &Path, paired: bool, compare_injection: bool) {
         let view = h.probe(false, "read", json!({}));
         assert_eq!(view["input"], query);
         assert_eq!(view["modelQuery"], query);
-        if query.starts_with("Example") {
+        if query.starts_with("Exam") {
             assert!(view["rows"].as_u64().unwrap() >= 10);
             assert!(view["selectedId"].as_str().unwrap().starts_with("example."));
         } else {
             assert_eq!(view["rows"], 1);
-            assert_eq!(view["selectedId"], if query == "Office Mail" { "mail" } else { "calendar" });
+            assert_eq!(view["selectedId"], if query.starts_with("Office Mai") { "mail" } else { "calendar" });
         }
         for flag in ["windowShown", "windowKey", "windowMain"] {
             assert_eq!(view[flag], false);
@@ -2907,8 +2907,15 @@ fn typing_phases(root: &Path, paired: bool, compare_injection: bool) {
         assert_view(query);
     };
     let mut results = serde_json::Map::new();
-    for (name, terms) in [("fixed-height", ["Office Mail", "Office Calendar"]),
-        ("changing-height", ["Example", "Office Mail"])] {
+    let mut scenarios = vec![("fixed-height", ["Office Mail", "Office Calendar"]),
+        ("changing-height", ["Example", "Office Mail"])];
+    if !paired && !compare_injection {
+        scenarios.extend([
+            ("fixed-one-result", ["Office Mai", "Office Mail"]),
+            ("fixed-many-results", ["Exampl", "Example"]),
+        ]);
+    }
+    for (name, terms) in scenarios {
         h.rpc(json!({"op":"performance.reset"}));
         for index in 0..12u64 {
             update(terms[index as usize % terms.len()], index + 1, false);
@@ -2921,11 +2928,13 @@ fn typing_phases(root: &Path, paired: bool, compare_injection: bool) {
             let summary = h.rpc(json!({"op":"performance"}));
             let mut phases = serde_json::Map::new();
             for stage in ["typing.runtimeQueue", "typing.worker", "typing.mainQueue", "typing.appKit",
-                "typing.total", "input.reconcile"] {
+                "typing.total", "input.reconcile", "typing.mainDelivery", "typing.callbackBeforeApply",
+                "typing.layoutTheme", "typing.rows", "typing.viewCopy"] {
                 let value = &summary["stages"][stage];
                 assert_eq!(value["count"], samples, "{stage}: {summary}");
                 phases.insert(stage.into(), value.clone());
             }
+            phases.insert("fullReloadCount".into(), summary["stages"]["typing.fullReload"]["count"].clone());
             Value::Object(phases)
         };
         if compare_injection {

@@ -406,3 +406,32 @@ mailbox replacements. From the first field injection to the acknowledgement,
 p95 was 7.22 and 5.94 ms, with maxima of 7.94 and 6.50 ms. From the final
 query submission to that same acknowledgement, p95 was 6.27 and 5.37 ms,
 with maxima of 6.81 and 5.91 ms. The fixture measures software timings only.
+
+### AppKit delivery and result work
+
+`typing.mainDelivery` runs from publication to the start of the main source
+callback. When publication happens during that callback this interval is zero.
+`typing.callbackBeforeApply` covers the remainder of the published-to-apply
+interval. Publications are tracked by revision so an optional later view cannot
+overwrite the timing of the actual acknowledged view.
+
+Two repetitions of 100 edits per scenario used the minimal field probe. Figures
+below are the two-run ranges of p95 values in milliseconds. The layout interval
+includes launcher sizing, any window resize, and theme and redraw requests.
+It excludes the later compositor frame. The row interval covers the primary
+result-table reload branch. The reload count also includes the title-width branch.
+
+| Scenario | Main delivery | Callback before apply | Layout and theme | Row update | Full reloads per 100 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Different one-row matches | 0.04–0.60 | 0.47–0.55 | 0.17–0.19 | 0.44–0.47 | 100 |
+| Alternating window height | 1.35–1.89 | 0.43–0.44 | 1.33–1.51 | 1.22–1.34 | 100 |
+| Same one-row match | 0.05–0.57 | 0.47–0.50 | 0.20–0.21 | under 0.01 | 0 |
+| Fixed long result list | 1.42–1.86 | 0.43–0.50 | 0.15–0.18 | under 0.01 | 0 |
+
+Copying the adopted view cost at most 0.002 ms at p95 for both the one-row and
+long-list scenarios. Rows are already shared through an Arc. Keep the current
+copy for now. Resizing and table update are stronger candidates when rows
+change. The adjacent-prefix one-row case kept the same selected ID without
+a full reload. A separate measurement of changed visible rows across mixed
+lists, and a paired latency measurement for an actual rendering optimization,
+remain open. These are hidden AppKit timings, with no physical display data.

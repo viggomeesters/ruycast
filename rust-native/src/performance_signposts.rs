@@ -57,7 +57,8 @@ fn name(stage: Stage) -> Option<&'static [u8]> {
         Stage::HotkeyQueue | Stage::ClipboardSearchSlice => return None,
         #[cfg(feature = "test-tools")]
         Stage::TypingRuntimeQueue | Stage::TypingWorker | Stage::TypingMainQueue
-        | Stage::TypingAppKit | Stage::TypingTotal | Stage::TypingBurst => return None,
+        | Stage::TypingAppKit | Stage::TypingTotal | Stage::TypingBurst
+        | Stage::TypingMainDelivery | Stage::TypingCallback | Stage::TypingLayoutTheme | Stage::TypingRows | Stage::TypingViewCopy | Stage::TypingFullReload => return None,
         Stage::ScriptHelperSpawn | Stage::ScriptHelperReady | Stage::ScriptDispatch | Stage::ScriptResponse | Stage::ScriptFinalize | Stage::LauncherOpenFirst | Stage::LauncherOpenLater | Stage::LauncherFieldFocus | Stage::LauncherActiveSpace | Stage::LauncherFocusFallback | Stage::LauncherParkedCheck | Stage::LauncherParkedFallback | Stage::ScriptCapability => return None,
         Stage::OpenPublish => &OPEN_PUBLISH,
         Stage::OpenMainQueue => &OPEN_QUEUE,

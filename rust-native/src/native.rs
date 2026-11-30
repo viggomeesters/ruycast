@@ -454,6 +454,14 @@ pub(crate) struct State {
     launcher_compact: Cell<bool>,
     #[cfg(feature = "test-tools")]
     skip_redundant_snapshots: Cell<bool>,
+    #[cfg(feature = "test-tools")]
+    source_callback_started: Cell<Option<std::time::Instant>>,
+    #[cfg(feature = "test-tools")]
+    typing_layout_time: Cell<std::time::Duration>,
+    #[cfg(feature = "test-tools")]
+    typing_rows_time: Cell<std::time::Duration>,
+    #[cfg(feature = "test-tools")]
+    typing_full_reloads: Cell<u8>,
     launcher_fitted_height: Cell<Option<f64>>,
     hidden_launcher_screen: Cell<Option<NSRect>>,
     input: Retained<NSTextField>,
@@ -1263,6 +1271,14 @@ impl Controller {
             launcher_compact: Cell::new(false),
             #[cfg(feature = "test-tools")]
             skip_redundant_snapshots: Cell::new(true),
+            #[cfg(feature = "test-tools")]
+            source_callback_started: Cell::new(None),
+            #[cfg(feature = "test-tools")]
+            typing_layout_time: Cell::new(std::time::Duration::ZERO),
+            #[cfg(feature = "test-tools")]
+            typing_rows_time: Cell::new(std::time::Duration::ZERO),
+            #[cfg(feature = "test-tools")]
+            typing_full_reloads: Cell::new(0),
             launcher_fitted_height: Cell::new(None),
             hidden_launcher_screen: Cell::new(None),
             input,
@@ -1579,6 +1595,10 @@ impl Controller {
     fn reconcile(&self) {
         let state = self.ivars();
         state.reconciling.set(true);
+        #[cfg(feature = "test-tools")]
+        let layout_started = std::time::Instant::now();
+        #[cfg(feature = "test-tools")]
+        state.typing_full_reloads.set(0);
         let (compact, fitted_height) = self.launcher_layout();
         let needs_resize = state.session.borrow().visible()
             && (compact != state.launcher_compact.get()
@@ -1592,6 +1612,8 @@ impl Controller {
             state.scroll.setHasVerticalScroller(show_scroller);
         }
         if let Some(parent)=state.panel.contentView(){let size=parent.bounds().size;state.surface.layout(size.width,size.height,state.session.borrow().management());state.result_panel.layout(size.width,size.height);state.empty.setFrame(rect(24.,presentation::empty_results_y(size.height),size.width-48.,24.));let graphite=self.management_graphite();if let Some(content)=parent.downcast_ref::<PaletteContent>(){content.ivars().graphite.set(graphite);content.setNeedsDisplay(true);}state.surface.theme(graphite);}
+        #[cfg(feature = "test-tools")]
+        state.typing_layout_time.set(layout_started.elapsed());
         let management = state.session.borrow().management();
         let library_tab = state.session.borrow().library_info().map(|library| library.tab.clone());
         if management {
@@ -1612,13 +1634,19 @@ impl Controller {
             if surface.shown&&state.monitor.borrow().is_none(){*state.monitor.borrow_mut()=Some(crate::native_monitor::Monitor::new(self,self.mtm(),state.session.borrow().os_connection().is_some_and(|c|c.hidden_tests)));}
             if let Some(monitor)=state.monitor.borrow().as_ref(){monitor.apply(self,surface,state.session.borrow().theme());}
         }
+        #[cfg(feature = "test-tools")]
+        let rows_started = std::time::Instant::now();
         let revision = state.session.borrow().results_revision();
         let bindings = state.session.borrow().library_binding_stamp();
         if state.rendered_revision.get() != revision || state.rendered_bindings.get() != bindings {
             state.table.reloadData();
+            #[cfg(feature = "test-tools")]
+            state.typing_full_reloads.set(state.typing_full_reloads.get() + 1);
             state.rendered_revision.set(revision);
             state.rendered_bindings.set(bindings);
         }
+        #[cfg(feature = "test-tools")]
+        state.typing_rows_time.set(rows_started.elapsed());
         let (count, selection, reveal_selection) = {
             let session = state.session.borrow();
             let selection = session.selection();
@@ -2005,6 +2033,8 @@ impl Controller {
         if state.rendered_title_width.replace(title_width) != title_width {
             let selection = state.session.borrow().selection();
             state.table.reloadData();
+            #[cfg(feature = "test-tools")]
+            state.typing_full_reloads.set(state.typing_full_reloads.get() + 1);
             if let Some(index) = selection {
                 state.table.selectRowIndexes_byExtendingSelection(
                     &NSIndexSet::indexSetWithIndex(index), false,
@@ -3155,6 +3185,22 @@ fn run_graph(
         let source = crate::main_loop::Source::new(
             mtm,
             move || {
+                #[cfg(feature = "test-tools")]
+                let _callback_clock = hidden.then(|| {
+                    struct CallbackClock<'a>([&'a Cell<Option<std::time::Instant>>; 2]);
+                    impl Drop for CallbackClock<'_> {
+                        fn drop(&mut self) {
+                            for clock in self.0 { clock.set(None); }
+                        }
+                    }
+                    let clocks = [
+                        &windows[0].0.ivars().source_callback_started,
+                        &windows[1].0.ivars().source_callback_started,
+                    ];
+                    let started = std::time::Instant::now();
+                    for clock in clocks { clock.set(Some(started)); }
+                    CallbackClock(clocks)
+                });
                 #[cfg(feature = "test-tools")]
                 if windows[0].0.ivars().source_failure.replace(false) {
                     panic!("owned source callback failure");
@@ -4345,7 +4391,12 @@ fn apply_view(
             {
                 state.surface.command.text.breakUndoCoalescing();
             }
-            state.session.borrow_mut().apply(next.clone());
+            #[cfg(feature = "test-tools")]
+            let copy_started = std::time::Instant::now();
+            let copied_view = next.clone();
+            #[cfg(feature = "test-tools")]
+            let view_copy = copy_started.elapsed();
+            state.session.borrow_mut().apply(copied_view);
             if next.visible && (mode_changed || !visible || repeated_show) {
                 controller.layout_for_mode(next.clipboard.is_some(),None);
             }
@@ -4485,7 +4536,15 @@ fn apply_view(
             }
             connection.applied(next.revision);
             #[cfg(feature = "test-tools")]
-            connection.finish_typing_probe(&next, typing_appkit_started);
+            connection.finish_typing_probe(
+                &next,
+                state.source_callback_started.get(),
+                typing_appkit_started,
+                state.typing_layout_time.get(),
+                state.typing_rows_time.get(),
+                view_copy,
+                state.typing_full_reloads.get(),
+            );
             if opening { connection.finish_open_trace(next.show_serial, open_ready); }
         })
         .is_some()
