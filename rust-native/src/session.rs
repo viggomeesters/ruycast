@@ -39,6 +39,7 @@ pub struct Session {
     library_groups: std::sync::OnceLock<std::collections::BTreeMap<&'static str, usize>>,
     external: Option<Vec<Command>>,
     results_revision: u64,
+    local_rank_revision: u64,
     pub query: String,
     pub selection: Option<usize>,
     selection_explicit: bool,
@@ -60,6 +61,7 @@ impl Session {
             library_groups: Default::default(),
             external: None,
             results_revision: 0,
+            local_rank_revision: 0,
             query: String::new(),
             selection: None,
             selection_explicit: false,
@@ -176,6 +178,7 @@ impl Session {
         self.query.clear();
         self.query.push_str(query);
         self.results = self.search();
+        self.local_rank_revision = self.local_rank_revision.wrapping_add(1);
         self.results_revision = self.results_revision.wrapping_add(1);
         self.selection = (!self.results.is_empty()).then_some(0);
         self.selection_explicit = false;
@@ -207,8 +210,19 @@ impl Session {
     }
     pub fn replace_commands(&mut self, commands: Vec<Command>) {
         let selected = self.selected().map(|c| c.id.clone());
+        let was_local = self.external.is_some() && selected.as_ref().is_some_and(|id| {
+            (0..self.catalog.len()).any(|index| self.catalog.command(index).id == *id)
+        });
         if self.catalog.replace(commands) {
-            self.refresh_with_selection(selected);
+            self.refresh_with_selection(selected.clone());
+            // An open Actions menu must not pin an obsolete provider projection.
+            if (was_local || self.actions_open) && selected.is_some_and(|id| {
+                self.results.iter().all(|&index| self.catalog.command(index).id != id)
+            }) {
+                self.selection = None;
+                self.selection_explicit = false;
+                self.actions_open = false;
+            }
         }
     }
     pub fn refresh_preserving_selection(&mut self) {
@@ -217,11 +231,10 @@ impl Session {
     }
     fn refresh_with_selection(&mut self, selected: Option<String>) {
         self.results = self.search();
+        self.local_rank_revision = self.local_rank_revision.wrapping_add(1);
         self.results_revision = self.results_revision.wrapping_add(1);
         self.selection = selected.and_then(|id| {
-            self.results
-                .iter()
-                .position(|&i| self.catalog.command(i).id == id)
+            self.rows().position(|command| command.id == id)
         });
         if self.selection.is_none() {
             self.selection_explicit = false;
@@ -229,6 +242,14 @@ impl Session {
         }
         self.activated_id = None;
     }
+    pub(crate) fn local_ranks(&self) -> &[usize] {
+        &self.results
+    }
+
+    pub(crate) fn local_rank_revision(&self) -> u64 {
+        self.local_rank_revision
+    }
+
     pub fn set_external_results(&mut self, rows: Vec<Command>, preserve: bool) {
         let selected = preserve.then(|| self.selected().map(|c|c.id.clone())).flatten();
         self.external = Some(rows);
@@ -337,6 +358,104 @@ pub fn fixture(size: usize) -> Vec<Command> {
 mod tests {
     use super::*;
     use rustcast_core::SearchIndex;
+    #[test]
+    #[ignore = "manual benchmark for Settings and scoped empty ranks"]
+    fn settings_and_scoped_rank_timing() {
+        use std::collections::HashMap;
+        use std::time::Instant;
+
+        let mut settings_commands = fixture(362);
+        for (index, command) in settings_commands.iter_mut().enumerate() {
+            command.kind = ["app", "snippet", "url", "window"][index % 4].into();
+        }
+        settings_commands[40].title = "Microsoft Outlook".into();
+        settings_commands[361].enabled = Some(false);
+        let mut settings = Session::management(settings_commands.clone());
+        let view = |session: &Session| crate::connected::View::from_session(session, 1, 1, None, String::new());
+
+        let mut snippet_commands = fixture(362);
+        for command in &mut snippet_commands {
+            command.kind = "snippet".into();
+        }
+        let mut scoped = Session::new(snippet_commands.clone());
+        scoped.launcher_scope = Some(LauncherScope::Snippets);
+        let usage = |first: usize| {
+            let mut counts: HashMap<_, _> = (0..362)
+                .map(|index| (format!("fixture.{index}"), (index % 11) as i64))
+                .collect();
+            counts.insert(format!("fixture.{first}"), 100);
+            counts
+        };
+        scoped.catalog.set_usage(usage(0));
+        scoped.set_query("");
+
+        let mut samples = Vec::new();
+        for sample in 0..88 {
+            let start = Instant::now();
+            settings.set_query("Outlook");
+            let outlook = view(&settings);
+            let outlook_elapsed = start.elapsed();
+            assert_eq!(outlook.rows.len(), 2);
+            assert!(outlook.rows[0].is_group);
+            assert_eq!(outlook.rows[1].id, "fixture.40");
+            assert_eq!(outlook.library.unwrap().groups[0].count, 1);
+
+            let start = Instant::now();
+            settings.set_query("");
+            let empty = view(&settings);
+            let settings_empty_elapsed = start.elapsed();
+            assert_eq!(empty.rows.iter().filter(|row| !row.is_group).count(), 362);
+            assert_eq!(empty.library.unwrap().groups.iter().map(|group| group.count).sum::<usize>(), 362);
+            assert!(empty.rows.iter().any(|row| row.id == "fixture.361" && !row.enabled));
+
+            settings_commands[40].title = format!("Microsoft Outlook {sample}");
+            let replacement = settings_commands.clone();
+            let start = Instant::now();
+            settings.replace_commands(replacement);
+            let rebuilt = view(&settings);
+            let settings_rebuild_elapsed = start.elapsed();
+            assert!(rebuilt.rows.iter().any(|row| row.id == "fixture.40" && row.title == settings_commands[40].title));
+
+            let start = Instant::now();
+            scoped.set_query("");
+            let scoped_warm_elapsed = start.elapsed();
+            assert_eq!(scoped.row_count(), 100);
+            assert_eq!(scoped.rows().next().unwrap().id, format!("fixture.{}", sample % 2));
+
+            let next = (sample + 1) % 2;
+            let counts = usage(next);
+            let start = Instant::now();
+            scoped.catalog.set_usage(counts);
+            scoped.refresh_preserving_selection();
+            let scoped_usage_elapsed = start.elapsed();
+            assert_eq!(scoped.rows().next().unwrap().id, format!("fixture.{next}"));
+
+            snippet_commands[next].title = format!("Updated Snippet {sample}");
+            let replacement = snippet_commands.clone();
+            let start = Instant::now();
+            scoped.replace_commands(replacement);
+            let scoped_rebuild_elapsed = start.elapsed();
+            assert_eq!(scoped.row_count(), 100);
+            assert_eq!(scoped.rows().next().unwrap().title, snippet_commands[next].title);
+
+            if sample >= 8 {
+                samples.push([
+                    outlook_elapsed.as_nanos(), settings_empty_elapsed.as_nanos(),
+                    settings_rebuild_elapsed.as_nanos(), scoped_warm_elapsed.as_nanos(),
+                    scoped_usage_elapsed.as_nanos(), scoped_rebuild_elapsed.as_nanos(),
+                ]);
+            }
+        }
+        for (column, stage) in [
+            "settingsOutlook", "settingsEmpty", "settingsCatalogRebuild",
+            "scopedWarm", "scopedUsageRebuild", "scopedCatalogRebuild",
+        ].into_iter().enumerate() {
+            let mut values: Vec<_> = samples.iter().map(|sample| sample[column]).collect();
+            values.sort_unstable();
+            println!("{stage} n={} p50_ns={} p95_ns={}", values.len(), values[39], values[75]);
+        }
+    }
+
     #[test]
     fn scoped_launcher_filters_before_limit_preserves_ranking_and_excludes_disabled() {
         let mut commands = fixture(240);

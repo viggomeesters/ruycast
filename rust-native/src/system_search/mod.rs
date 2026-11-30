@@ -253,18 +253,16 @@ pub fn command(id: String, title: String, enabled: Option<bool>) -> Command {
     .expect("fixed command")
 }
 pub fn matches(text: &str, query: &str) -> bool {
-    // Foundation folding preserves the shipped case/diacritic-insensitive Safari
-    // search without normalizing or retaining the user's query in diagnostics.
-    let fold = |s: &str| {
-        use objc2_foundation::NSString;
-        let s = NSString::from_str(s);
-        unsafe {
-            let folded: objc2::rc::Retained<NSString> = objc2::msg_send![&*s, stringByFoldingWithOptions: 385usize, locale: std::ptr::null::<objc2_foundation::NSLocale>()];
-            folded.to_string().to_lowercase()
-        }
+    fold_search_text(text).contains(&fold_search_text(query))
+}
+
+fn fold_search_text(value: &str) -> String {
+    // Preserve the shipped Foundation case, diacritic and width folding.
+    let text = objc2_foundation::NSString::from_str(value);
+    let folded: objc2::rc::Retained<objc2_foundation::NSString> = unsafe {
+        objc2::msg_send![&*text, stringByFoldingWithOptions: 385usize, locale: std::ptr::null::<objc2_foundation::NSLocale>()]
     };
-    let text = fold(text);
-    text.contains(&fold(query))
+    folded.to_string().to_lowercase()
 }
 
 pub fn matches_words(text: &str, query: &str) -> bool {
