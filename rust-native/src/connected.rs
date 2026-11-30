@@ -367,20 +367,28 @@ impl OpenTrace {
         trace.finish_run(self.run, if !cancelled && self.phase == Stage::OpenAppKit { RunOutcome::Ready } else { RunOutcome::Cancelled });
     }
 }
-#[cfg(feature = "test-tools")]
 struct TypingProbe {
     epoch: u64,
     dismissal: u64,
     submitted: Instant,
+    #[cfg(feature = "test-tools")]
     burst_started: Option<Instant>,
     worker_started: Option<Instant>,
     publications: VecDeque<(u64, Instant)>,
 }
 
+#[cfg(feature = "test-tools")]
+pub struct TypingAppKitDetail {
+    pub callback_started: Option<Instant>,
+    pub layout: Duration,
+    pub rows: Duration,
+    pub copy: Duration,
+    pub full_reloads: u8,
+}
+
 pub struct Connection {
     open_hide: Mutex<Option<(HideKey, u8)>>,
     performance_open: Mutex<Option<OpenTrace>>,
-    #[cfg(feature = "test-tools")]
     typing_probe: Mutex<Option<TypingProbe>>,
     sender: SyncSender<HostEvent>,
     inputs: Mutex<Inputs>,
@@ -427,7 +435,6 @@ impl Connection {
         Arc::new(Self {
             open_hide: Mutex::new(None),
             performance_open: Mutex::new(None),
-            #[cfg(feature = "test-tools")]
             typing_probe: Mutex::new(None),
             sender,
             probes: Mutex::new(VecDeque::new()),
@@ -720,13 +727,13 @@ impl Connection {
         self.routing_revision.fetch_add(1, Ordering::AcqRel);
         self.intent.fetch_add(1, Ordering::AcqRel);
         let epoch = self.epoch.fetch_add(1, Ordering::AcqRel) + 1;
-        #[cfg(feature = "test-tools")]
-        if self.hidden_tests && !self.is_management {
+        if !self.is_management {
             *self.typing_probe.lock().unwrap_or_else(|p| p.into_inner()) =
                 (token.is_none() && !marked).then(|| TypingProbe {
                     epoch,
                     dismissal: self.latest_dismissal(),
                     submitted: Instant::now(),
+                    #[cfg(feature = "test-tools")]
                     burst_started: None,
                     worker_started: None,
                     publications: VecDeque::new(),
@@ -1043,15 +1050,12 @@ impl Connection {
             actions,
             std::mem::take(&mut input.overflow),
         );
-        #[cfg(feature = "test-tools")]
-        {
-            drop(input);
-            if let Some((epoch, ..)) = &batch.0 {
-                if let Some(probe) = self.typing_probe.lock().unwrap_or_else(|p| p.into_inner()).as_mut()
-                    .filter(|probe| probe.epoch == *epoch)
-                {
-                    probe.worker_started = Some(Instant::now());
-                }
+        drop(input);
+        if let Some((epoch, ..)) = &batch.0 {
+            if let Some(probe) = self.typing_probe.lock().unwrap_or_else(|p| p.into_inner()).as_mut()
+                .filter(|probe| probe.epoch == *epoch)
+            {
+                probe.worker_started = Some(Instant::now());
             }
         }
         batch
@@ -1088,8 +1092,9 @@ impl Connection {
             let _ = self.advance_open_trace(next.show_serial, Stage::OpenPublish, Stage::OpenMainQueue);
         }
         self.palette_visible.store(next.visible, Ordering::Release);
-        #[cfg(feature = "test-tools")]
-        if self.hidden_tests && next.visible && next.clipboard.is_none()
+        if next.show_serial != view.show_serial || !next.visible {
+            self.typing_probe.lock().unwrap_or_else(|p| p.into_inner()).take();
+        } else if !self.is_management && next.clipboard.is_none()
             && next.script_result.is_none() && next.editor.as_ref().is_none_or(|editor| editor.run_inline)
         {
             if let Some(probe) = self.typing_probe.lock().unwrap_or_else(|p| p.into_inner()).as_mut()
@@ -1123,55 +1128,62 @@ impl Connection {
             probe.burst_started = Some(started);
         }
     }
-    #[cfg(feature = "test-tools")]
     pub fn finish_typing_probe(
         &self,
         view: &View,
-        callback_started: Option<Instant>,
         appkit_started: Instant,
-        layout: std::time::Duration,
-        rows: std::time::Duration,
-        copy: std::time::Duration,
-        full_reloads: u8,
+        #[cfg(feature = "test-tools")] detail: TypingAppKitDetail,
     ) {
-        if !self.hidden_tests || !view.visible || view.clipboard.is_some()
+        let finished = Instant::now();
+        if self.is_management || !view.visible || view.clipboard.is_some()
             || view.script_result.is_some() || view.editor.as_ref().is_some_and(|editor| !editor.run_inline)
-            || view.epoch != self.latest_epoch() || view.dismissal != self.latest_dismissal()
         {
             return;
         }
-        let mut slot = self.typing_probe.lock().unwrap_or_else(|p| p.into_inner());
-        if let Some(probe) = slot.as_ref().filter(|probe| {
-            probe.epoch == view.epoch && probe.dismissal == view.dismissal
-        }) {
-            let publication = probe.publications.iter().find(|&&(revision, published)| {
-                revision == view.revision && published <= appkit_started
-            });
-            if let (Some(worker_started), Some(&(_, published))) = (probe.worker_started, publication) {
-                let finished = Instant::now();
-                let trace = crate::performance_trace::shared();
-                trace.record(Stage::TypingRuntimeQueue, worker_started - probe.submitted);
-                trace.record(Stage::TypingWorker, published - worker_started);
-                trace.record(Stage::TypingMainQueue, appkit_started - published);
-                if let Some(callback_started) = callback_started {
-                    let ready_in_callback = callback_started.max(published).min(appkit_started);
-                    trace.record(Stage::TypingMainDelivery, ready_in_callback - published);
-                    trace.record(Stage::TypingCallback, appkit_started - ready_in_callback);
-                }
-                trace.record(Stage::TypingLayoutTheme, layout);
-                trace.record(Stage::TypingRows, rows);
-                trace.record(Stage::TypingViewCopy, copy);
-                for _ in 0..full_reloads {
-                    trace.record(Stage::TypingFullReload, std::time::Duration::ZERO);
-                }
-                trace.record(Stage::TypingAppKit, finished - appkit_started);
-                trace.record(Stage::TypingTotal, finished - probe.submitted);
-                if let Some(started) = probe.burst_started {
-                    trace.record(Stage::TypingBurst, finished - started);
-                }
-                *slot = None;
+        let Some((probe, worker_started, published)) = self.take_typing_sample(view, appkit_started) else {
+            return;
+        };
+        let trace = crate::performance_trace::shared();
+        #[cfg(feature = "test-tools")]
+        {
+            if let Some(callback_started) = detail.callback_started {
+                let ready_in_callback = callback_started.max(published).min(appkit_started);
+                trace.record(Stage::TypingMainDelivery, ready_in_callback - published);
+                trace.record(Stage::TypingCallback, appkit_started - ready_in_callback);
+            }
+            trace.record(Stage::TypingLayoutTheme, detail.layout);
+            trace.record(Stage::TypingRows, detail.rows);
+            trace.record(Stage::TypingViewCopy, detail.copy);
+            for _ in 0..detail.full_reloads {
+                trace.record(Stage::TypingFullReload, Duration::ZERO);
+            }
+            if let Some(started) = probe.burst_started {
+                trace.record(Stage::TypingBurst, finished - started);
             }
         }
+        trace.record_batch(&[
+            (Stage::TypingRuntimeQueue, worker_started - probe.submitted),
+            (Stage::TypingWorker, published - worker_started),
+            (Stage::TypingMainQueue, appkit_started - published),
+            (Stage::TypingAppKit, finished - appkit_started),
+            (Stage::TypingTotal, finished - probe.submitted),
+        ]);
+    }
+
+    fn take_typing_sample(&self, view: &View, appkit_started: Instant) -> Option<(TypingProbe, Instant, Instant)> {
+        let mut slot = self.typing_probe.lock().unwrap_or_else(|p| p.into_inner());
+        let probe = slot.as_ref()?;
+        if probe.epoch != view.epoch || probe.dismissal != view.dismissal
+            || view.epoch != self.latest_epoch() || view.dismissal != self.latest_dismissal()
+        {
+            return None;
+        }
+        let worker = probe.worker_started?;
+        let &(_, published) = probe.publications.iter().find(|&&(revision, _)| revision == view.revision)?;
+        if probe.submitted > worker || worker > published || published > appkit_started {
+            return None;
+        }
+        Some((slot.take()?, worker, published))
     }
     pub fn applied_revision(&self) -> u64 {
         self.applied.load(Ordering::Acquire)
@@ -1248,6 +1260,33 @@ impl Drop for Connection {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn typing_trace_matches_one_applied_revision_and_retires_on_reopen() {
+        let (sender, _events) = std::sync::mpsc::sync_channel(8);
+        let ui = Connection::new(sender, false);
+        let edit = |query: &str| {
+            ui.query(query);
+            let epoch = ui.latest_epoch();
+            ui.drain();
+            let mut view = ui.view();
+            view.epoch = epoch;
+            view.query = query.into();
+            view.visible = true;
+            ui.publish(view);
+            ui.view()
+        };
+        let old = edit("out");
+        let current = edit("outl");
+        assert!(ui.take_typing_sample(&old, Instant::now()).is_none());
+        assert!(ui.take_typing_sample(&current, Instant::now()).is_some());
+        assert!(ui.take_typing_sample(&current, Instant::now()).is_none());
+        let mut reopened = edit("outlook");
+        reopened.show_serial += 1;
+        reopened.query.clear();
+        ui.publish(reopened);
+        assert!(ui.take_typing_sample(&ui.view(), Instant::now()).is_none());
+    }
+
     #[test]
     fn grouped_settings_rows_keep_rank_and_select_commands_instead_of_headers() {
         let mut commands = crate::session::fixture(5);

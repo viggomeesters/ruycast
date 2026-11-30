@@ -387,6 +387,23 @@ latency in milliseconds, in blocks with 96 edits per mode and height.
 The AppKit handoff p95 also increased in three of the four comparisons.
 The deployed snapshot path stays as in build 36.
 
+### Installed launcher typing
+
+The installed launcher reports five aggregate stages for acknowledged edits in
+the search field, including entry into inline input. Use
+`ruycast performance summary`. The stage names are `typing.runtimeQueue`,
+`typing.worker`, `typing.mainQueue`, `typing.appKit` and `typing.total`.
+They follow the same submitted edit through runtime intake, publication and
+the first matching AppKit acknowledgement. The trace discards superseded
+edits and retired openings. It stores counts and bounded duration statistics.
+The endpoint precedes presentation on the display.
+
+During Safari's existing one-second retry interval, ordinary edits use their
+current local results without starting another tab worker. Opening the Actions
+menu binds its controls to the current selection. While the menu is closed,
+typing does not rebind its buttons. Consecutive search updates at the same
+size reuse the form and result-panel geometry.
+
 ### Measuring typing without UI inspection
 
 The older probe measured a native field notification followed by a rich inspection

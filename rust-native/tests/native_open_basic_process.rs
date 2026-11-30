@@ -54,6 +54,39 @@ fn launcher_opens_at_its_final_frame_with_one_result_layout() {
     }
 }
 
+#[test]
+fn typing_keeps_fixed_result_geometry_and_rebuilds_the_reopened_menu() {
+    let h = host(command("url", "ruycast-fixture://example"));
+    show(&h, "nativeopen");
+    key(&h, 40, CMD, "k", false);
+    let menu = view(&h, |v| v["actionsVisible"] == true);
+    key(&h, 53, 0, "\u{1b}", false);
+    view(&h, |v| v["actionsVisible"] == false);
+    let initial = probe(&h, "launcher-layout-read");
+    let layouts = initial["resultLayouts"].as_u64().unwrap();
+    for query in ["nativeope", "nativeopen"] {
+        h.probe("typing-edit", json!({"query":query}));
+        view(&h, |v| v["modelQuery"] == query && v["rows"] == 1);
+        let geometry = probe(&h, "launcher-layout-read");
+        assert_eq!(geometry["resultLayouts"].as_u64(), Some(layouts));
+        assert_eq!(geometry["searchOrigin"], initial["searchOrigin"]);
+    }
+    for query in ["", "nativeopen"] {
+        h.probe("typing-edit", json!({"query":query}));
+        view(&h, |v| v["modelQuery"] == query);
+        let geometry = probe(&h, "launcher-layout-read");
+        assert!(geometry["resultLayouts"].as_u64().unwrap() > layouts);
+        if query.is_empty() {
+            assert_eq!(geometry["height"], 72.);
+        } else {
+            assert_eq!(geometry["height"], initial["height"]);
+        }
+    }
+    key(&h, 40, CMD, "k", false);
+    let reopened = view(&h, |v| v["actionsVisible"] == true);
+    assert_eq!(reopened["actionLabels"], menu["actionLabels"]);
+}
+
 fn host_with_picker(command: Value, picker: bool) -> Bridge {
     host_with_apps(command, picker, false, None)
 }

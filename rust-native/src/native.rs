@@ -523,6 +523,7 @@ pub(crate) struct State {
     rendered_navigation: RefCell<Option<(String, u64, u64)>>,
     rendered_bindings: Cell<Option<(u64, u64, u64)>>,
     rendered_title_width: Cell<Option<f64>>,
+    search_layout: Cell<Option<(NSSize, u64)>>,
     #[cfg(feature = "test-tools")]
     defer_input_child: Cell<bool>,
     #[cfg(feature = "test-tools")]
@@ -1351,6 +1352,7 @@ impl Controller {
             rendered_navigation: RefCell::new(None),
             rendered_bindings: Cell::new(None),
             rendered_title_width: Cell::new(None),
+            search_layout: Cell::new(None),
         });
         let controller: Retained<Self> = unsafe { msg_send![super(this), init] };
         unsafe {
@@ -1636,7 +1638,25 @@ impl Controller {
         if state.scroll.hasVerticalScroller() != show_scroller {
             state.scroll.setHasVerticalScroller(show_scroller);
         }
-        if let Some(parent)=state.panel.contentView(){let size=parent.bounds().size;state.surface.layout(size.width,size.height,state.session.borrow().management());state.result_panel.layout(size.width,size.height);let graphite=self.management_graphite();if let Some(content)=parent.downcast_ref::<PaletteContent>(){content.ivars().graphite.set(graphite);content.setNeedsDisplay(true);}state.surface.theme(graphite);}
+        if let Some(parent) = state.panel.contentView() {
+            let size = parent.bounds().size;
+            let (search_layout, management, graphite) = {
+                let model = state.session.borrow();
+                let layout = (model.visible() && (compact || fitted_height.is_some()))
+                    .then(|| (size, model.show_serial()));
+                (layout, model.management(), model.theme() == Some("graphite"))
+            };
+            let previous = state.search_layout.replace(search_layout);
+            if search_layout.is_none() || previous != search_layout {
+                state.surface.layout(size.width, size.height, management);
+                state.result_panel.layout(size.width, size.height);
+                if let Some(content) = parent.downcast_ref::<PaletteContent>() {
+                    content.ivars().graphite.set(graphite);
+                    content.setNeedsDisplay(true);
+                }
+                state.surface.theme(graphite);
+            }
+        }
         #[cfg(feature = "test-tools")]
         state.typing_layout_time.set(layout_started.elapsed());
         let management = state.session.borrow().management();
@@ -4472,7 +4492,6 @@ fn apply_view(
     hidden: bool,
     app: &NSApplication,
 ) -> bool {
-    #[cfg(feature = "test-tools")]
     let typing_appkit_started = std::time::Instant::now();
     #[cfg(feature = "test-tools")]
     if controller.ivars().defer_input_child.get()
@@ -4604,6 +4623,9 @@ fn apply_view(
             };
             if next.visible && (mode_changed || !visible || repeated_show) {
                 controller.layout_for_mode(next.clipboard.is_some(),None);
+            }
+            if theme_changed || opening {
+                state.search_layout.set(None);
             }
             if theme_changed {
                 let appearance = match next.theme.as_deref() {
@@ -4748,15 +4770,17 @@ fn apply_view(
                 state.panel.enforce_hidden_fixture();
             }
             connection.applied(next.revision);
-            #[cfg(feature = "test-tools")]
             connection.finish_typing_probe(
                 &next,
-                state.source_callback_started.get(),
                 typing_appkit_started,
-                state.typing_layout_time.get(),
-                state.typing_rows_time.get(),
-                view_copy,
-                state.typing_full_reloads.get(),
+                #[cfg(feature = "test-tools")]
+                ruycast_native::connected::TypingAppKitDetail {
+                    callback_started: state.source_callback_started.get(),
+                    layout: state.typing_layout_time.get(),
+                    rows: state.typing_rows_time.get(),
+                    copy: view_copy,
+                    full_reloads: state.typing_full_reloads.get(),
+                },
             );
             if opening { connection.finish_open_trace(next.show_serial, open_ready); }
         })
@@ -7306,6 +7330,7 @@ fn native_probe(
                 return Ok(serde_json::json!({"ok":true,"result":{
                     "retainedOpeningFrame": state.last_opening_geometry.get().map(|(retained, _)| retained),
                     "openingResultLayouts": state.last_opening_geometry.get().map(|(_, count)| count),
+                    "resultLayouts": state.result_panel.layout_calls.get(),
                     "width": frame.size.width,
                     "height": frame.size.height,
                     "searchOrigin": [frame.origin.x + input.origin.x, frame.origin.y + input.origin.y],
