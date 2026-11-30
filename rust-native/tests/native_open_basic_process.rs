@@ -87,6 +87,34 @@ fn typing_keeps_fixed_result_geometry_and_rebuilds_the_reopened_menu() {
     assert_eq!(reopened["actionLabels"], menu["actionLabels"]);
 }
 
+#[test]
+fn typing_only_creates_shortcut_cells_for_bound_results() {
+    let mut h = Bridge::new(Config::current(), false);
+    let mut config = default_config();
+    config["commands"] = json!([
+        {"id":"fixture.cello","kind":"snippet","title":"Cello","target":"sample"},
+        {"id":"fixture.outlook","kind":"app","title":"Microsoft Outlook","target":"com.fixture.outlook",
+         "aliases":["deskmail"],"hotkey":"right-cmd+n"}
+    ]);
+    h.replace(&config, None);
+    h.start();
+    show(&h, "cello");
+    for (query, title, shortcut) in [
+        ("outlook", "Microsoft Outlook", json!(["R⌘ N"])),
+        ("cello", "Cello", Value::Null),
+        ("outlook", "Microsoft Outlook", json!(["R⌘ N"])),
+    ] {
+        h.probe("typing-edit", json!({"query":query}));
+        let v = view(&h, |v| v["modelQuery"] == query && v["rows"] == 1);
+        assert_eq!(v["input"], query);
+        assert_eq!(v["selectedRow"], 0);
+        assert!(v["screenText"].as_array().unwrap().contains(&json!(title)));
+        let labels = v["accessibilityText"].as_array().unwrap();
+        assert_eq!(labels.contains(&json!("Right Command + n")), !shortcut.is_null());
+        assert_eq!(probe(&h, "selected-shortcut-cell"), shortcut);
+    }
+}
+
 fn host_with_picker(command: Value, picker: bool) -> Bridge {
     host_with_apps(command, picker, false, None)
 }
