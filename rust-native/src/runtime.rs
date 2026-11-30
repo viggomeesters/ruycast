@@ -812,7 +812,7 @@ impl WindowRuntime {
         view.monitor=if ui.is_management{None}else{state.system.monitor.surface()};
         view.dashboard_request = self.dashboard_request;
         view.execution_running = executing || self.system.action_running();
-        view.background_tab_consent_only = !executing && self.system.main_tab_consent_pending();
+        view.background_tab_consent_only = !executing && self.system.background_tab_consent_pending();
         view.system_scope = Some(self.system.scope);
         view.process_sort=self.system.process_sort;
         view.system_busy = self.system.busy();
@@ -2163,7 +2163,7 @@ fn handle_hotkey(
         } else if let Err(error) = window.show(Some(""), event.received, ui) {
             window.message = error;
         } else if !ui.is_management {
-            let _ = system::consent(state, window, ui);
+            let _ = system::consent(state, window, ui, system::ConsentOrigin::LauncherOpen);
         }
         return;
     }
@@ -3886,7 +3886,7 @@ fn admit_native(
     }
     if selected.kind=="builtin" && selected.input_prompt.is_none() {
         if let Some(scope)=system::builtin_scope(&selected.target) {
-            window.system.enter(scope);window.session.set_query("");ui.adopt_query("",window.epoch);window.message.clear();if scope==crate::system_search::Scope::Tabs {system::consent(state,window,ui)?;}return Ok(());
+            window.system.enter(scope);window.session.set_query("");ui.adopt_query("",window.epoch);window.message.clear();if scope==crate::system_search::Scope::Tabs {system::consent(state,window,ui,system::ConsentOrigin::Explicit)?;}return Ok(());
         }
     }
     let command = crate::management_commands::catalog(&state.configuration.current().commands).into_iter().chain(state.applications.iter().cloned()).find(|c|execution_identity(selected,c)).ok_or("Selection changed. Try again.")?;
@@ -3919,7 +3919,7 @@ fn admit_native_command(
     }
     if command.kind=="builtin"&&command.input_prompt.is_none()&&system::builtins::known(&command.target){return system::builtins::native(state,window,ui,&command,&json!({}),None);}
     if crate::system_search::apple_shortcuts::recognizes(&command) || system::ephemeral(&command) { return system::start_native(state,window,ui,&command); }
-    if command.kind=="builtin" && command.input_prompt.is_none() { if let Some(scope)=system::builtin_scope(&command.target) { window.show(Some(""),Instant::now(),ui)?;window.system.enter(scope);if scope==crate::system_search::Scope::Tabs {system::consent(state,window,ui)?;}return Ok(()); } }
+    if command.kind=="builtin" && command.input_prompt.is_none() { if let Some(scope)=system::builtin_scope(&command.target) { window.show(Some(""),Instant::now(),ui)?;window.system.enter(scope);if scope==crate::system_search::Scope::Tabs {system::consent(state,window,ui,system::ConsentOrigin::Explicit)?;}return Ok(()); } }
     let workspace = matches!(command.kind.as_str(), "app" | "url" | "path" | "snippet" | "window") || (command.kind=="builtin"&&system::builtins::known(&command.target));
     if !workspace && !crate::management_commands::dashboard(&command) && !utilities::recognizes(&command) {
         crate::execution::eligible(&command)?;
@@ -5100,7 +5100,7 @@ fn process_inputs(
                     } else if let Err(error) = window.show(Some(""), input.received, ui) {
                         window.message = error;
                     } else {
-                        let _ = system::consent(state, window, ui);
+                        let _ = system::consent(state, window, ui, system::ConsentOrigin::LauncherOpen);
                     }
                 } else {
                     if !ui.is_management { window.system.enter(crate::system_search::Scope::MainTabs); }
@@ -6066,7 +6066,7 @@ fn perform_named(
                 .any(|saved| saved.id == c.id)
         }),
     );
-    if name=="safari-access" && window.session.library.is_none(){system::consent(state,window,ui)?;return Ok(None);}
+    if name=="safari-access" && window.session.library.is_none(){system::consent(state,window,ui,system::ConsentOrigin::Explicit)?;return Ok(None);}
     if name=="refresh-system" && window.session.library.is_none() {
         state.system.service.refresh();window.system.refresh();window.message.clear();window.session.actions_open=false;return Ok(None);
     }
@@ -6315,6 +6315,7 @@ mod inline_tests {
         let (temp, state, _, _, _) = setup();
         let ui = Connection::new(state.events.clone(), true);
         let fixture = state.system.fixture.as_ref().unwrap().clone();
+        *fixture.apps.lock().unwrap() = crate::system_search::fixture::Fixture::default().apps.into_inner().unwrap();
         let window = WindowRuntime::new(crate::session::Session::new(state.configuration.current().commands.clone()), Default::default(), &state);
         (temp, state, window, ui, fixture)
     }
@@ -6339,6 +6340,42 @@ mod inline_tests {
         assert!(pending.message.is_empty() && pending.query.is_empty());
         assert!(window.message.is_empty());
     }
+    #[test]
+    fn closed_safari_preserves_local_search_and_reports_explicit_tab_failure() {
+        use crate::system_search::Scope;
+        for (scope, automatic, prior_notice) in [
+            (Scope::MainTabs, true, ""),
+            (Scope::MainTabs, true, "Existing notice"),
+            (Scope::MainTabs, false, ""),
+            (Scope::Tabs, false, ""),
+        ] {
+            let (_temp, mut state, mut window, ui, fixture) = gesture_consent_fixture();
+            fixture.apps.lock().unwrap().clear();
+            if automatic {
+                ui.action(Action::Show);
+                process_inputs(&mut state, &mut window, &ui);
+            } else {
+                window.session.visible = true;
+                window.system.enter(scope);
+                system::consent(&state, &mut window, &ui, system::ConsentOrigin::Explicit).unwrap();
+            }
+            window.message = prior_notice.into();
+            assert!(window.system.action_running());
+            let deadline = Instant::now() + Duration::from_secs(3);
+            while window.system.action_running() {
+                assert!(Instant::now() < deadline, "owned consent did not complete");
+                system::poll_native(&mut state, &mut window, &ui);
+                std::thread::yield_now();
+            }
+            window.publish(&state, &ui);
+            let view = ui.view();
+            assert!(view.visible && !view.execution_running);
+            let expected = if automatic { prior_notice } else { "Open Safari to search its tabs." };
+            assert_eq!(view.message, expected);
+            assert!(view.query.is_empty());
+        }
+    }
+
     #[test]
     fn launcher_non_gesture_and_management_routes_never_request_owned_consent() {
         for route in ["cli-show", "query", "management", "stale-show"] {
@@ -6403,7 +6440,7 @@ mod inline_tests {
     #[test]
     fn launcher_user_gesture_keeps_show_when_owned_consent_is_busy() {
         let (_temp, mut state, mut window, ui, fixture) = gesture_consent_fixture();
-        system::consent(&state, &mut window, &ui).unwrap();
+        system::consent(&state, &mut window, &ui, system::ConsentOrigin::Explicit).unwrap();
         let until = Instant::now() + Duration::from_secs(1);
         while gesture_consent_count(&fixture) == 0 && Instant::now() < until { std::thread::sleep(Duration::from_millis(1)); }
         assert_eq!(gesture_consent_count(&fixture), 1);

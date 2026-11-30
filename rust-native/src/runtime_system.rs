@@ -154,6 +154,12 @@ struct SearchRetry {
     stamp: SearchStamp,
     deadline: Instant,
 }
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum ConsentOrigin {
+    LauncherOpen,
+    Explicit,
+}
+
 struct ActionJob {
     allow_revision:bool,
     keep_palette:bool,
@@ -164,7 +170,7 @@ struct ActionJob {
     intent: u64,
     dismissal: u64,
     revision: u64,
-    consent: bool,
+    consent: Option<ConsentOrigin>,
     consent_selection_revision:u64,
     record: Option<ActionRecord>,
     hide_key: Option<crate::connected::HideKey>,
@@ -325,8 +331,8 @@ impl Owner {
     pub fn action_running(&self) -> bool {
         self.action.is_some()
     }
-    pub fn main_tab_consent_pending(&self) -> bool {
-        self.scope == Scope::MainTabs && self.action.as_ref().is_some_and(|action| action.consent)
+    pub fn background_tab_consent_pending(&self) -> bool {
+        self.scope == Scope::MainTabs && self.action.as_ref().is_some_and(|action| action.consent == Some(ConsentOrigin::LauncherOpen))
     }
     pub fn deadline(&self) -> Option<Instant> {
         self.search
@@ -818,7 +824,7 @@ pub(super) fn start_native_values(
         intent,
         dismissal,
         revision,
-        consent: false,
+        consent: None,
         consent_selection_revision:0,
         record: Some(record),
         hide_key,
@@ -835,6 +841,7 @@ pub(super) fn consent(
     state: &SharedState,
     w: &mut WindowRuntime,
     ui: &Arc<Connection>,
+    origin: ConsentOrigin,
 ) -> Result<(), String> {
     if w.session.launcher_scope.is_some() || ![Scope::MainTabs, Scope::Tabs].contains(&w.system.scope) {
         return Err("Safari access is unavailable in this search.".into());
@@ -878,7 +885,7 @@ pub(super) fn consent(
         intent,
         dismissal,
         revision,
-        consent: true,
+        consent: Some(origin),
         consent_selection_revision,
         record: None,
         hide_key: None,
@@ -893,7 +900,7 @@ pub(super) fn poll_native(state: &mut SharedState, w: &mut WindowRuntime, ui: &A
     let Some(action) = &w.system.action else {
         return;
     };
-    let main_consent=action.consent && w.system.scope==Scope::MainTabs;
+    let main_consent=action.consent.is_some() && w.system.scope==Scope::MainTabs;
     let interaction_clear=!w.session.actions_open && w.editing.token().is_none() && w.results.token().is_none() && w.creation_request.is_none() && w.field_request.is_none();
     // A global layout can run while an earlier palette mode is still cached.
     let background_layout = !w.session.visible
@@ -931,7 +938,7 @@ pub(super) fn poll_native(state: &mut SharedState, w: &mut WindowRuntime, ui: &A
             if let Some(token)=action.input_token {if w.editing.token()==Some(token){w.editing.cancel(token);}}
             match done.unwrap() {
                 Ok(()) => {
-                    if action.consent {
+                    if action.consent.is_some() {
                         state.system.service.refresh();
                         w.system.refresh();
                         w.system.refreshing=w.system.scope==Scope::MainTabs && (action.epoch!=ui.latest_epoch()||action.consent_selection_revision!=ui.consent_selection_revision());
@@ -949,6 +956,9 @@ pub(super) fn poll_native(state: &mut SharedState, w: &mut WindowRuntime, ui: &A
                     }
                     w.message.clear();
                 }
+                // A launcher-open check only enriches local results. Its failure
+                // must leave both the palette and any existing notice alone.
+                Err(_) if main_consent && action.consent == Some(ConsentOrigin::LauncherOpen) => {}
                 Err(e) => {
                     if action.hidden.load(Ordering::Acquire) || !w.session.visible {
                         w.session.visible = false;
@@ -2063,7 +2073,7 @@ mod shortcut_budget_tests {
         completed.recv_timeout(Duration::from_secs(1)).unwrap();
         assert!(window.system.snapshot.commands.is_empty());
         assert_eq!(window.session.rows().map(|c|c.id.as_str()).collect::<Vec<_>>(),["fixture.first","fixture.second"]);
-        consent(&state,&mut window,&ui).unwrap();
+        consent(&state,&mut window,&ui,ConsentOrigin::Explicit).unwrap();
         wait.recv_timeout(Duration::from_secs(1)).unwrap();
         assert_eq!(*fixture.effects.lock().unwrap(),["consent"]);
         match change {

@@ -121,7 +121,7 @@ pub(crate) fn native(
                 w.show(Some(""), Instant::now(), ui)?;
                 w.system.enter(builtin_scope(&command.target).unwrap());
                 if command.target == "search-safari-tabs" {
-                    consent(state, w, ui)?;
+                    consent(state, w, ui, ConsentOrigin::Explicit)?;
                 }
             }
             Ok(())
@@ -168,7 +168,7 @@ pub(crate) fn native(
         intent,
         dismissal,
         revision,
-        consent: false,
+        consent: None,
             consent_selection_revision: 0,
         record: Some(record),
         hide_key: None,
