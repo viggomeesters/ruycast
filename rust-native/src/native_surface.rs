@@ -703,29 +703,7 @@ impl Surface {
     pub fn stop(&self) {
         self.record.stop();
     }
-    pub fn apply(&self, data: &SurfaceData, panel: &NSWindow) {
-        let run_inline = data.editor.as_ref().is_some_and(|e| e.run_inline);
-        if data
-            .editor
-            .as_ref()
-            .is_none_or(|e| e.template_fields.is_none() || e.run_inline)
-        {
-            if self
-                .template
-                .preserves(data.editor.as_ref().and_then(|e| e.suspended_input_token))
-            {
-                self.template.hide();
-            } else {
-                self.template.retire();
-            }
-        }
-        self.actions_button
-            .setHidden(data.editor.is_some() && !run_inline);
-        self.actions_button
-            .setEnabled(!run_inline || (!data.execution_running && self.pending.get().is_none()));
-        self.menu.setHidden(
-            !data.actions_open || !data.visible || (data.editor.is_some() && !run_inline),
-        );
+    fn update_menu_buttons(&self, data: &SurfaceData, run_inline: bool) {
         self.menu_heading
             .setStringValue(&NSString::from_str(&data.title));
         let has_heading=!data.title.is_empty();self.menu_heading.setHidden(!has_heading);
@@ -738,9 +716,7 @@ impl Surface {
         }
         self.menu_heading
             .setFrame(rect(12., height - 36., 256., 24.));
-        if !data.actions_open || !data.visible {
-            self.menu_generation.set(0);
-        } else if self.menu_generation.get() != data.menu_token || self.buttons.borrow().len() != data.items.len() {
+        if self.menu_generation.get() != data.menu_token || self.buttons.borrow().len() != data.items.len() {
             for old in self.buttons.borrow_mut().drain(..) {
                 unsafe {
                     old.setTarget(None);
@@ -787,6 +763,36 @@ impl Surface {
                 });
             }
         }
+    }
+
+    pub fn apply(&self, data: &SurfaceData, panel: &NSWindow) {
+        let run_inline = data.editor.as_ref().is_some_and(|e| e.run_inline);
+        if data
+            .editor
+            .as_ref()
+            .is_none_or(|e| e.template_fields.is_none() || e.run_inline)
+        {
+            if self
+                .template
+                .preserves(data.editor.as_ref().and_then(|e| e.suspended_input_token))
+            {
+                self.template.hide();
+            } else {
+                self.template.retire();
+            }
+        }
+        self.actions_button
+            .setHidden(data.editor.is_some() && !run_inline);
+        self.actions_button
+            .setEnabled(!run_inline || (!data.execution_running && self.pending.get().is_none()));
+        self.menu.setHidden(
+            !data.actions_open || !data.visible || (data.editor.is_some() && !run_inline),
+        );
+        if self.menu.isHidden() {
+            self.menu_generation.set(0);
+        } else {
+            self.update_menu_buttons(data, run_inline);
+        }
         if run_inline && data.actions_open && data.visible {
             if self.input_menu_token.get() != data.menu_token {
                 self.clear_input_buttons();
@@ -795,7 +801,7 @@ impl Surface {
                         let b = button(
                             self.form.mtm(),
                             &item.title,
-                            rect(12., height - 70. - i as f64 * 30., 256., 28.),
+                            rect(12., self.menu.frame().size.height - 70. - i as f64 * 30., 256., 28.),
                         );
                         b.setBordered(false);
                         b.setAlignment(NSTextAlignment::Left);

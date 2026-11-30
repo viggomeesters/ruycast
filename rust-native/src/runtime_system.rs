@@ -587,6 +587,19 @@ pub(super) fn tick(w: &mut WindowRuntime, state: &SharedState, ui: &Arc<Connecti
         return;
     }
     let scope = w.system.scope;
+    // A normal edit has already published its local projection. During the
+    // provider's retry window there are no optional rows to wait for.
+    if scope == Scope::MainTabs
+        && !w.system.refreshing
+        && w.system.local_projection.as_ref().is_some_and(|(current, rank)| {
+            current == &stamp && *rank == w.session.local_rank_revision()
+        })
+        && w.system.snapshot.commands.is_empty()
+        && state.system.service.main_tabs_backing_off()
+    {
+        w.system.completed = Some(stamp);
+        return;
+    }
     let empty = Results::default();
     if scope != Scope::MainTabs && !w.system.refreshing {
         let rows = combine(state, scope, &w.session.query, &empty, 100, 100);
@@ -2045,6 +2058,46 @@ mod shortcut_budget_tests {
             if self.denied {os::native::complete_safari_consent(t,||-1743)}else{Ok(())}
         }
     }
+    #[test]
+    fn ordinary_edits_skip_worker_and_second_publication_during_tab_backoff() {
+        let (_temp, mut state, _, _, _) = super::super::inline_tests::setup();
+        let fixture = Arc::new(os::fixture::Fixture::default());
+        fixture.apps.lock().unwrap().clear();
+        state.system.service = os::service::Service::new(fixture.clone());
+        state.system.fixture = Some(fixture.clone());
+        let (events, completed) = mpsc::sync_channel(8);
+        state.events = events;
+        let (ui_tx, _ui_rx) = mpsc::sync_channel(8);
+        let ui = Connection::new(ui_tx, true);
+        let mut window = WindowRuntime::new(crate::session::Session::new(vec![
+            os::command("fixture.outlook".into(), "Outlook".into(), None),
+        ]), Default::default(), &state);
+        window.session.visible = true;
+        ui.query("out");
+        process_inputs(&mut state, &mut window, &ui);
+        tick(&mut window, &state, &ui);
+        completed.recv_timeout(Duration::from_secs(3)).unwrap();
+        tick(&mut window, &state, &ui);
+        assert!(state.system.service.main_tabs_backing_off());
+
+        for query in ["outl", "outlo", "outlook", "outl"] {
+            ui.query(query);
+            process_inputs(&mut state, &mut window, &ui);
+            tick(&mut window, &state, &ui);
+            assert!(window.system.search.is_none());
+            assert_eq!(window.session.selected().unwrap().id, "fixture.outlook");
+            let revision = window.session.results_revision();
+            tick(&mut window, &state, &ui);
+            assert_eq!(window.session.results_revision(), revision);
+        }
+
+        state.system.service.refresh();
+        assert!(!state.system.service.main_tabs_backing_off());
+        window.system.refresh();
+        tick(&mut window, &state, &ui);
+        assert!(window.system.search.is_some());
+    }
+
     fn held_consent_completion(change:&str)->(bool,Option<String>,Option<String>){
         let (_temp,mut state,_,_,_)=super::super::inline_tests::setup();
         let fixture=Arc::new(os::fixture::Fixture::default());

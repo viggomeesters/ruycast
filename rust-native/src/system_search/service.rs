@@ -312,6 +312,10 @@ impl Service {
             .unwrap_or_else(|p| p.into_inner())
             .spawn(ticket, wake, move |t| provider.platform.safari_consent(&t))
     }
+    pub(crate) fn main_tabs_backing_off(&self) -> bool {
+        self.main_retry.lock().unwrap_or_else(|p| p.into_inner())
+            .is_some_and(|deadline| Instant::now() < deadline)
+    }
     pub fn refresh(&self) {
         self.main.refresh();
         self.dedicated.refresh();

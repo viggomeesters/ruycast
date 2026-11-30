@@ -55,15 +55,10 @@ pub enum Stage {
     LauncherParkedCheck,
     LauncherParkedFallback,
     ScriptCapability,
-    #[cfg(feature = "test-tools")]
     TypingRuntimeQueue,
-    #[cfg(feature = "test-tools")]
     TypingWorker,
-    #[cfg(feature = "test-tools")]
     TypingMainQueue,
-    #[cfg(feature = "test-tools")]
     TypingAppKit,
-    #[cfg(feature = "test-tools")]
     TypingTotal,
     #[cfg(feature = "test-tools")]
     TypingBurst,
@@ -136,15 +131,10 @@ impl Stage {
         Self::LauncherParkedCheck,
         Self::LauncherParkedFallback,
         Self::ScriptCapability,
-        #[cfg(feature = "test-tools")]
         Self::TypingRuntimeQueue,
-        #[cfg(feature = "test-tools")]
         Self::TypingWorker,
-        #[cfg(feature = "test-tools")]
         Self::TypingMainQueue,
-        #[cfg(feature = "test-tools")]
         Self::TypingAppKit,
-        #[cfg(feature = "test-tools")]
         Self::TypingTotal,
         #[cfg(feature = "test-tools")]
         Self::TypingBurst,
@@ -205,15 +195,10 @@ impl Stage {
             Self::LauncherParkedCheck => "launcher.parkedCheck",
             Self::LauncherParkedFallback => "launcher.parkedFallback",
             Self::ScriptCapability => "script.writerCapability",
-            #[cfg(feature = "test-tools")]
             Self::TypingRuntimeQueue => "typing.runtimeQueue",
-            #[cfg(feature = "test-tools")]
             Self::TypingWorker => "typing.worker",
-            #[cfg(feature = "test-tools")]
             Self::TypingMainQueue => "typing.mainQueue",
-            #[cfg(feature = "test-tools")]
             Self::TypingAppKit => "typing.appKit",
-            #[cfg(feature = "test-tools")]
             Self::TypingTotal => "typing.total",
             #[cfg(feature = "test-tools")]
             Self::TypingBurst => "typing.burst",
@@ -558,6 +543,12 @@ impl Trace {
     }
     pub fn record(&self, stage: Stage, elapsed: Duration) {
         self.lock().metrics[stage.index()].finish(elapsed.as_secs_f64() * 1000., false);
+    }
+    pub(crate) fn record_batch(&self, samples: &[(Stage, Duration)]) {
+        let mut state = self.lock();
+        for &(stage, elapsed) in samples {
+            state.metrics[stage.index()].finish(elapsed.as_secs_f64() * 1000., false);
+        }
     }
     pub fn scope(&self, stage: Stage) -> Guard<'_> {
         Guard {
