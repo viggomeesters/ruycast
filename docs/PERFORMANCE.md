@@ -373,3 +373,36 @@ The smaller change skips the foreground target snapshot while the launcher is al
 The direction of the total p95 held when each repeat was pooled separately. Individual pairs were noisy: 5 of 16 improved at fixed height and 10 of 16 at changing height. The fixed-height total median increased from 4.60 to 5.22 ms. The changing-height median was 5.94 ms in both modes. Other phases also moved under the shared host load. The experiment establishes that fewer snapshots are copied and records an observed tail improvement in this fixture. It leaves the much larger stalls previously observed in the installed app unresolved.
 
 The final code was checked with another 96 edits per mode and scenario. Main-queue p95 again decreased, from 1.61 to 1.33 ms at fixed height and from 4.54 to 3.02 ms at changing height. Total p95 was essentially flat at fixed height (10.29 to 10.37 ms) and increased from 15.15 to 15.60 ms at changing height. This repeat strengthens the observation for the targeted queue phase and leaves the end-to-end effect inconclusive.
+
+### Measuring typing without UI inspection
+
+The older probe measured a native field notification followed by a rich inspection
+in the same main-thread callback. `ui_completion --typing-injection-only`
+alternates this probe with an acknowledgement carrying only the submission count
+and epoch. Both inject the same native field notification. Both inspect query,
+selection, rows and hidden window state after the phase timers have completed.
+This uses 362 synthetic commands and 96 acknowledged edits per mode and
+height in each repeat. `--typing-phases-only` and `--typing-paired-only` also
+use the minimal acknowledgement now. Their historical timings above used the
+older probe and 502 commands.
+
+| Repeat and height | Main queue p95, rich / minimal | Total p95, rich / minimal |
+| --- | ---: | ---: |
+| 1, fixed | 0.85 / 1.52 ms | 4.58 / 9.39 ms |
+| 1, changing | 1.84 / 2.66 ms | 7.18 / 11.81 ms |
+| 2, fixed | 0.86 / 0.92 ms | 3.98 / 3.85 ms |
+| 2, changing | 1.95 / 2.50 ms | 7.46 / 7.11 ms |
+
+Removing inspection eliminates this extra main-thread work from the measured
+callback. The paired timings vary and do not isolate a latency contribution
+from that inspection or attribute the installed-app stall to it.
+
+Each run also submits 40 groups of three different edits. The edits in each
+group overlap because the field notifications arrive within one native callback.
+The final edit supplies the first and final correctly acknowledged view in each
+group. Both repeats recorded 120 submissions, 40 acknowledged views and
+80 edits superseded before native application. This does not count runtime
+mailbox replacements. From the first field injection to the acknowledgement,
+p95 was 7.22 and 5.94 ms, with maxima of 7.94 and 6.50 ms. From the final
+query submission to that same acknowledgement, p95 was 6.27 and 5.37 ms,
+with maxima of 6.81 and 5.91 ms. The fixture measures software timings only.

@@ -4826,6 +4826,18 @@ fn schedule_keyboard_fixture(
     Ok(())
 }
 #[cfg(feature = "test-tools")]
+fn fixture_typing_edit(controller: &Controller, query: &str) {
+    let input = &controller.ivars().input;
+    input.setStringValue(&NSString::from_str(query));
+    unsafe {
+        let note = NSNotification::notificationWithName_object(
+            ns_string!("NSControlTextDidChangeNotification"), Some(&**input),
+        );
+        let _: () = msg_send![controller, controlTextDidChange: &*note];
+    }
+}
+
+#[cfg(feature = "test-tools")]
 fn native_probe(
     controller: &Controller,
     connection: &std::sync::Arc<ruycast_native::connected::Connection>,
@@ -5057,6 +5069,39 @@ fn native_probe(
                     release();
                 }
             }
+            Some("typing-edit") | Some("typing-burst") => {
+                let model = state.session.borrow();
+                if connection.is_management || !model.visible() || model.clipboard().is_some()
+                    || model.script_result().is_some() || model.surface().editor.is_some()
+                {
+                    return Err("Expected the owned launcher search field".into());
+                }
+                drop(model);
+                let edits = if request["action"] == "typing-burst" {
+                    request["queries"].as_array().filter(|edits| (2..=16).contains(&edits.len()))
+                        .ok_or("Expected 2 to 16 typing edits")?
+                        .iter().map(|value| value.as_str().ok_or("Invalid typing edit"))
+                        .collect::<Result<Vec<_>, _>>()?
+                } else {
+                    vec![request["query"].as_str().ok_or("Missing query")?]
+                };
+                if edits.iter().any(|query| query.len() > 256) {
+                    return Err("Typing edit is too long".into());
+                }
+                let initial_epoch = connection.latest_epoch();
+                let start = std::time::Instant::now();
+                for query in &edits {
+                    fixture_typing_edit(controller, query);
+                }
+                let last_epoch = connection.latest_epoch();
+                if edits.len() > 1 {
+                    connection.mark_typing_burst(last_epoch, start);
+                }
+                return Ok(serde_json::json!({"ok":true,"result":{
+                    "submitCount":last_epoch - initial_epoch,
+                    "epoch":last_epoch
+                }}));
+            }
             Some("query") | Some("burst") | Some("inline-focus-and-query") => {
                 if state.session.borrow().script_result().is_some() {
                     let value = request["query"].as_str().ok_or("Missing query")?;
@@ -5067,16 +5112,7 @@ fn native_probe(
                     state.panel.makeFirstResponder(Some(&state.input));
                 }
                 let query = request["query"].as_str().ok_or("Missing query")?;
-                state.input.setStringValue(&NSString::from_str(query));
-                let note = unsafe {
-                    NSNotification::notificationWithName_object(
-                        ns_string!("NSControlTextDidChangeNotification"),
-                        Some(&state.input),
-                    )
-                };
-                unsafe {
-                    let _: () = msg_send![controller,controlTextDidChange:&*note];
-                }
+                fixture_typing_edit(controller, query);
                 if request["action"] == "burst" {
                     let editor = state
                         .input

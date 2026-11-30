@@ -65,6 +65,8 @@ pub enum Stage {
     TypingAppKit,
     #[cfg(feature = "test-tools")]
     TypingTotal,
+    #[cfg(feature = "test-tools")]
+    TypingBurst,
 }
 #[derive(Clone, Copy)]
 pub enum MenuHealthTrigger { State, Activation, Launch, Terminate }
@@ -132,6 +134,8 @@ impl Stage {
         Self::TypingAppKit,
         #[cfg(feature = "test-tools")]
         Self::TypingTotal,
+        #[cfg(feature = "test-tools")]
+        Self::TypingBurst,
     ];
     fn name(self) -> &'static str {
         match self {
@@ -187,6 +191,8 @@ impl Stage {
             Self::TypingAppKit => "typing.appKit",
             #[cfg(feature = "test-tools")]
             Self::TypingTotal => "typing.total",
+            #[cfg(feature = "test-tools")]
+            Self::TypingBurst => "typing.burst",
         }
     }
     fn index(self) -> usize {
@@ -516,7 +522,7 @@ impl Trace {
             let summary = json!({"count":metric.total,"retainedSamples":samples.len(),"cancelled":metric.cancelled,"p50MS":percentile(0.5),"p95MS":percentile(0.95),"maxMS":samples.last()});
             #[cfg(feature = "test-tools")]
             let summary = if matches!(stage, Stage::TypingRuntimeQueue | Stage::TypingWorker
-                | Stage::TypingMainQueue | Stage::TypingAppKit | Stage::TypingTotal) {
+                | Stage::TypingMainQueue | Stage::TypingAppKit | Stage::TypingTotal | Stage::TypingBurst) {
                 let mut summary = summary;
                 summary["samplesMS"] = json!(samples);
                 summary

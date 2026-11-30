@@ -374,6 +374,7 @@ struct TypingProbe {
     epoch: u64,
     dismissal: u64,
     submitted: Instant,
+    burst_started: Option<Instant>,
     worker_started: Option<Instant>,
     published: Option<(u64, Instant)>,
 }
@@ -722,6 +723,7 @@ impl Connection {
                     epoch,
                     dismissal: self.latest_dismissal(),
                     submitted: Instant::now(),
+                    burst_started: None,
                     worker_started: None,
                     published: None,
                 });
@@ -1112,6 +1114,13 @@ impl Connection {
         self.applied.store(revision, Ordering::Release);
     }
     #[cfg(feature = "test-tools")]
+    pub fn mark_typing_burst(&self, epoch: u64, started: Instant) {
+        let mut slot = self.typing_probe.lock().unwrap_or_else(|p| p.into_inner());
+        if let Some(probe) = slot.as_mut().filter(|probe| probe.epoch == epoch) {
+            probe.burst_started = Some(started);
+        }
+    }
+    #[cfg(feature = "test-tools")]
     pub fn finish_typing_probe(&self, view: &View, appkit_started: Instant) {
         if !self.hidden_tests || !view.visible || view.clipboard.is_some()
             || view.script_result.is_some() || view.editor.is_some()
@@ -1134,6 +1143,9 @@ impl Connection {
                 trace.record(Stage::TypingMainQueue, appkit_started - published);
                 trace.record(Stage::TypingAppKit, finished - appkit_started);
                 trace.record(Stage::TypingTotal, finished - probe.submitted);
+                if let Some(started) = probe.burst_started {
+                    trace.record(Stage::TypingBurst, finished - started);
+                }
             }
             *slot = None;
         }
