@@ -177,7 +177,7 @@
     "rust-native/src/bin/ruycast-build/compat.rs": "1cb422ffc007d7c756c124d1c8a1397a759c6e21311d12d6a7068f175d0137ea",
     "rust-native/src/bin/ruycast-build/disk_budget.rs": "2d409e587bf0006efa0f7de815f05ba9097b5f514c2bbfb541960c309560f11c",
     "rust-native/src/bin/ruycast-build/macho.rs": "a30b9e17d2d86720573de34c0c9a8a4c51b1ee5d457fc0a4cf321c999029328c",
-    "rust-native/src/bin/ruycast-build/oracles.rs": "97a03efd365d7853d97dc79128bd78a4a7e4f1e1c9e2efb80d17598ac7fc59bf",
+    "rust-native/src/bin/ruycast-build/oracles.rs": "97e61f1d56b95036379bc2c78a7a50be034deb72daeb0e3ae203afbb6712babb",
     "rust-native/src/bin/ruycast-build/parity_bootstrap.rs": "9f2620b3efb6560c4d62816cb14151d95572946605dbf08db7eddbc7963c9399",
     "rust-native/src/bin/ruycast-build/parity_compile.rs": "fc3ef495192266151b08ef4a64a040e0455a23f6d6d5cd4219dbbbbee5e0d4ac",
     "rust-native/src/bin/ruycast-build/parity_families.rs": "9a63f05caa17c2bc9f1f4f3c22fd17df48a9042bbe58a374ea77f72277e5cec9",

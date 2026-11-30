@@ -8105,7 +8105,7 @@ mod tests {
             .find(|(path, _, _)| *path == "rust-native/src/catalog.rs")
             .unwrap();
         assert_eq!(format!("{:x}", Sha256::digest(bytes)), *expected);
-        assert_eq!(*expected, "db5d870f3b07ae27a678002adc9d444c07632a4f95a515175f9cfb6b9e01aa5c");
+        assert_eq!(*expected, "3865b89750d1be6b30f137e1f12e6278b34aec02e71142cd053849bec6273b2e");
         assert!(settings_source_bindings("--check-polish").contains(&(*path, *expected)));
     }
     #[test]
