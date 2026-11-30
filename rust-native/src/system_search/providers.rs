@@ -35,6 +35,18 @@ struct Store {
     targets: HashMap<String, Target>,
     order: VecDeque<String>,
 }
+struct CachedTabs {
+    browser: Identity,
+    captured: Instant,
+    rows: Arc<[PreparedTab]>,
+}
+
+struct PreparedTab {
+    command: Command,
+    metadata: Metadata,
+    search_text: String,
+}
+
 pub struct Provider {
     process_cache:Mutex<Option<(Instant,Vec<crate::processes::Resource>)>>,
     pub platform: Arc<dyn Platform>,
@@ -42,7 +54,7 @@ pub struct Provider {
     targets: Mutex<Store>,
     serial: AtomicU64,
     shortcut_cache: Mutex<Option<(Instant, Vec<Command>)>>,
-    tab_cache: Mutex<Option<(Identity, Instant, Results)>>,
+    tab_cache: Mutex<Option<CachedTabs>>,
 }
 impl Provider {
     pub fn new(platform: Arc<dyn Platform>, root: bool) -> Self {
@@ -446,14 +458,12 @@ impl Provider {
         // Match the shipped clock: discovery time consumes the cache/target
         // lifetime instead of granting a fresh lease after a slow response.
         let captured = Instant::now();
-        if let Some((_, _, cached)) = self
-            .tab_cache
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .clone()
-            .filter(|(id, time, _)| *id == browser && time.elapsed() < Duration::from_secs(1))
-        {
-            return filter_tabs(cached, q, t);
+        let cached = self.tab_cache.lock().unwrap_or_else(|p| p.into_inner())
+            .as_ref()
+            .filter(|cache| cache.browser == browser && cache.captured.elapsed() < Duration::from_secs(1))
+            .map(|cache| Arc::clone(&cache.rows));
+        if let Some(rows) = cached {
+            return filter_tabs(&rows, q, t);
         }
         let windows = p.safari_windows(browser, t)?;
         if windows.len() > 64 {
@@ -483,7 +493,7 @@ impl Provider {
                 return Err("Too many Safari tabs to load. The limit is 512.".into());
             }
         }
-        let mut out = Results::default();
+        let mut prepared = Vec::with_capacity(rows.len());
         for tab in rows {
             t.check()?;
             let title = if tab.title.is_empty() {
@@ -495,6 +505,7 @@ impl Provider {
             } else {
                 tab.title.clone()
             };
+            let search_text = fold_search_text(&format!("{title} {}", tab.url));
             let metadata = Metadata::Tab {
                 tab: TabInfo {
                     url: tab.url.clone(),
@@ -508,13 +519,14 @@ impl Provider {
                     captured,
                 },
             )?;
-            out.metadata.insert(token.clone(), metadata);
-            out.commands.push(command(token, title, None));
+            prepared.push(PreparedTab { command: command(token, title, None), metadata, search_text });
         }
         self.check_identity(browser, t)?;
+        let rows: Arc<[PreparedTab]> = prepared.into();
+        let result = filter_tabs(&rows, q, t)?;
         *self.tab_cache.lock().unwrap_or_else(|p| p.into_inner()) =
-            Some((browser, captured, out.clone()));
-        filter_tabs(out, q, t)
+            Some(CachedTabs { browser, captured, rows });
+        Ok(result)
     }
     pub fn execute(
         &self,
@@ -825,19 +837,23 @@ pub fn shortcut(node: &MenuNode) -> Option<Shortcut> {
     Some(Shortcut { keys, label })
 }
 
-fn filter_tabs(mut result: Results, query: &str, t: &Ticket) -> Result<Results, String> {
-    let mut commands = vec![];
-    for c in result.commands {
+fn filter_tabs(rows: &[PreparedTab], query: &str, t: &Ticket) -> Result<Results, String> {
+    t.check()?;
+    if rows.is_empty() {
+        return Ok(Results::default());
+    }
+    let terms: Vec<_> = query.split_whitespace().map(|word| {
         t.check()?;
-        let url = match result.metadata.get(&c.id) {
-            Some(Metadata::Tab { tab }) => tab.url.as_str(),
-            _ => "",
-        };
-        if matches_words(&format!("{} {}", c.title, url), query) {
-            commands.push(c);
+        Ok(fold_search_text(word))
+    }).collect::<Result<_, String>>()?;
+    let mut result = Results::default();
+    for row in rows {
+        t.check()?;
+        if terms.iter().all(|term| row.search_text.contains(term)) {
+            result.metadata.insert(row.command.id.clone(), row.metadata.clone());
+            result.commands.push(row.command.clone());
         }
     }
-    result.commands = commands;
     t.check()?;
     Ok(result)
 }
@@ -851,6 +867,45 @@ mod gate_tests {
             live: Arc::new(|| true),
         }
     }
+    #[test]
+    fn prepared_tab_cache_preserves_folding_lifetime_and_payload() {
+        let fixture = Arc::new(crate::system_search::fixture::Fixture::default());
+        *fixture.tabs.lock().unwrap() = vec![
+            Tab { window: 51, index: 1, title: "Café Ａ".into(), url: "https://example.invalid/report".into() },
+            Tab { window: 51, index: 2, title: "Another".into(), url: "https://example.invalid/other".into() },
+        ];
+        let provider = Provider::new(fixture.clone(), false);
+
+        let started_cold = Instant::now();
+        let cold = provider.tabs("CAFE a REPORT", &ticket()).unwrap();
+        let cold_elapsed = started_cold.elapsed();
+        assert_eq!(cold.commands.len(), 1);
+        assert_eq!(cold.metadata.len(), 1);
+        assert_eq!(cold.commands[0].title, "Café Ａ");
+        let reads = fixture.reads.load(Ordering::Acquire);
+        let started_warm = Instant::now();
+        let warm = provider.tabs("cafe report", &ticket()).unwrap();
+        let warm_elapsed = started_warm.elapsed();
+        assert_eq!(warm.json(), cold.json());
+        assert_eq!(fixture.reads.load(Ordering::Acquire) - reads, 1, "identity read only");
+        assert!(provider.tabs("unknown", &ticket()).unwrap().metadata.is_empty());
+
+        let search_bytes = {
+            let mut guard = provider.tab_cache.lock().unwrap();
+            let cache = guard.as_mut().unwrap();
+            cache.captured = Instant::now() - Duration::from_secs(1);
+            cache.rows.iter().map(|row|row.search_text.capacity()).sum::<usize>()
+        };
+        let started_expired = Instant::now();
+        let expired = provider.tabs("cafe report", &ticket()).unwrap();
+        assert_ne!(expired.commands[0].id, cold.commands[0].id);
+        assert_eq!(expired.commands[0].title, cold.commands[0].title);
+        eprintln!("owned fixture cold={cold_elapsed:?} warm={warm_elapsed:?} expired={:?} normalized text capacity={search_bytes} bytes", started_expired.elapsed());
+
+        let stopped = Ticket { live: Arc::new(|| false), ..ticket() };
+        assert!(provider.tabs("cafe", &stopped).is_err());
+    }
+
     #[test]
     fn safari_thirty_second_target_expiry_refuses_before_any_native_read_or_effect() {
         for scope in [Scope::Tabs, Scope::MainTabs] {
