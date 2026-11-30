@@ -5128,6 +5128,14 @@ fn native_probe(
                     release();
                 }
             }
+            Some("typing-visible-ids") => {
+                let rows = state.table.rowsInRect(state.table.visibleRect());
+                let model = state.session.borrow();
+                let start = rows.location.min(model.row_count());
+                let end = start.saturating_add(rows.length).min(model.row_count());
+                let ids: Vec<_> = (start..end).filter_map(|index| model.row(index).map(|row| row.id)).collect();
+                return Ok(serde_json::json!({"ok":true,"result":ids}));
+            }
             Some("typing-edit") | Some("typing-burst") => {
                 let model = state.session.borrow();
                 if connection.is_management || !model.visible() || model.clipboard().is_some()

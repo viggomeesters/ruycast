@@ -2913,6 +2913,7 @@ fn typing_phases(root: &Path, paired: bool, compare_injection: bool) {
         scenarios.extend([
             ("fixed-one-result", ["Office Mai", "Office Mail"]),
             ("fixed-many-results", ["Exampl", "Example"]),
+            ("overlapping-visible-lists", ["Example 1", "Example 12"]),
         ]);
     }
     for (name, terms) in scenarios {
@@ -2922,8 +2923,21 @@ fn typing_phases(root: &Path, paired: bool, compare_injection: bool) {
         }
         let block = |samples: u64, inspect_during_injection| {
             h.rpc(json!({"op":"performance.reset"}));
+            let read_ids = || h.probe(false, "typing-visible-ids", json!({}));
+            let count_visible = !paired && !compare_injection;
+            let mut previous = count_visible.then(read_ids);
+            let mut differences = 0;
             for index in 0..samples {
                 update(terms[index as usize % terms.len()], index + 1, inspect_during_injection);
+                if let Some(old) = previous.as_mut() {
+                    let current = read_ids();
+                    let old_ids = old.as_array().unwrap();
+                    let current_ids = current.as_array().unwrap();
+                    assert!(!current_ids.is_empty(), "expected a non-empty visible viewport");
+                    differences += (0..old_ids.len().max(current_ids.len()))
+                        .filter(|&index| old_ids.get(index) != current_ids.get(index)).count();
+                    *old = current;
+                }
             }
             let summary = h.rpc(json!({"op":"performance"}));
             let mut phases = serde_json::Map::new();
@@ -2935,6 +2949,9 @@ fn typing_phases(root: &Path, paired: bool, compare_injection: bool) {
                 phases.insert(stage.into(), value.clone());
             }
             phases.insert("fullReloadCount".into(), summary["stages"]["typing.fullReload"]["count"].clone());
+            if count_visible {
+                phases.insert("changedVisiblePositions".into(), json!(differences));
+            }
             Value::Object(phases)
         };
         if compare_injection {

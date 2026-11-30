@@ -430,8 +430,14 @@ result-table reload branch. The reload count also includes the title-width branc
 
 Copying the adopted view cost at most 0.002 ms at p95 for both the one-row and
 long-list scenarios. Rows are already shared through an Arc. Keep the current
-copy for now. Resizing and table update are stronger candidates when rows
-change. The adjacent-prefix one-row case kept the same selected ID without
-a full reload. A separate measurement of changed visible rows across mixed
-lists, and a paired latency measurement for an actual rendering optimization,
-remain open. These are hidden AppKit timings, with no physical display data.
+copy. Resizing and table update are stronger candidates when rows change.
+
+A follow-up uses an untimed read of the row IDs in the viewport and compares
+ordered positions. Alternating adjacent prefixes with identical ranked rows
+changed zero visible positions and triggered zero reloads. Swapping different
+one-row matches changed 100 positions and triggered 100 reloads in 100 edits.
+Alternating overlapping `Example 1` and `Example 12` result lists changed 1,000
+visible positions and triggered 100 reloads. This workload offers little scope
+for reloading only individually changed rows. The next candidate to evaluate is
+unchanged layout and theme work on fixed-height updates. These are hidden AppKit
+timings, with no physical display data.
