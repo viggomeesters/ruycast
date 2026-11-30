@@ -520,3 +520,47 @@ CARGO_INCREMENTAL=0 CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_DEV_OPT_LEVEL=1 \
   cargo test --locked --offline --manifest-path rust-native/Cargo.toml --lib \
   main_launcher_optional_publication_timing -- --ignored --nocapture --test-threads=1
 ```
+
+### Safari tab cache
+
+On 30 November 2026, `Provider::tabs` was measured against main at
+`cb89fe9` for [#1966](https://github.com/viggomeesters/ruycast/issues/1966).
+An owned fixture supplies four windows with 128 or 512 tabs. A two-term
+Unicode query matches one tab in sixteen. A separate empty query returns all
+tabs. The measurements include reading the in-memory fixture on discovery,
+with no Safari IPC, external browser, or AppKit work.
+
+Each process uses eight warm-ups and 80 measured samples for each workload.
+The run order is baseline, candidate, candidate, baseline. Every sample starts
+with a fresh provider, repeats the lookup on the same cache, and then forces
+the cache age to one second before measuring expiry. The fixture verifies
+ordered titles and URLs, one identity read and the same result IDs on a hit,
+and renewed IDs after expiry. Values are in microseconds, before → after.
+
+| Tabs | Query | Cache state | Run A p50 / p95 | Run B p50 / p95 |
+| ---: | --- | --- | ---: | ---: |
+| 128 | Nonempty, narrow | cold | 588.4 / 636.5 → 338.0 / 364.6 | 597.6 / 625.2 → 336.7 / 351.1 |
+| 128 | Nonempty, narrow | hit | 484.8 / 521.9 → 9.6 / 11.6 | 490.8 / 506.9 → 9.6 / 10.1 |
+| 128 | Nonempty, narrow | expired | 619.7 / 686.8 → 345.5 / 380.9 | 627.2 / 668.8 → 345.7 / 350.6 |
+| 128 | Empty, all tabs | cold | 134.6 / 135.5 → 106.4 / 109.2 | 133.8 / 137.1 → 105.6 / 108.4 |
+| 128 | Empty, all tabs | hit | 34.8 / 35.2 → 15.8 / 16.7 | 34.2 / 35.0 → 15.9 / 16.3 |
+| 128 | Empty, all tabs | expired | 163.8 / 166.5 → 113.6 / 115.0 | 163.8 / 169.9 → 112.4 / 114.9 |
+| 512 | Nonempty, narrow | cold | 2347.2 / 2406.6 → 1320.0 / 1383.9 | 2382.1 / 2759.4 → 1320.9 / 1366.2 |
+| 512 | Nonempty, narrow | hit | 1948.2 / 2005.1 → 27.1 / 29.0 | 1968.2 / 2231.0 → 27.6 / 29.1 |
+| 512 | Nonempty, narrow | expired | 2497.1 / 2605.3 → 1352.2 / 1393.3 | 2514.7 / 3194.6 → 1359.8 / 1433.0 |
+| 512 | Empty, all tabs | cold | 523.4 / 538.9 → 418.8 / 432.8 | 524.3 / 572.1 → 415.9 / 437.5 |
+| 512 | Empty, all tabs | hit | 135.5 / 138.5 → 62.2 / 64.8 | 133.4 / 143.0 → 61.2 / 66.5 |
+| 512 | Empty, all tabs | expired | 639.7 / 657.9 → 446.2 / 454.4 | 641.5 / 742.0 → 444.0 / 458.1 |
+
+Lazy search text adds 4,096 B of cache slots at 128 tabs and 16,384 B at 512
+tabs. Empty-query runs allocated no folded text. The nonempty runs also
+retained 7,640 B and 30,560 B of folded string capacity respectively. These are
+search-text costs. The optimized cache also drops duplicated metadata keys and
+the retained metadata hash table, so these measurements do not represent a
+net heap or RSS change.
+
+```sh
+CARGO_INCREMENTAL=0 CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_DEV_OPT_LEVEL=1 \
+  cargo test --locked --offline --manifest-path rust-native/Cargo.toml --lib \
+  safari_provider_cache_timing -- --ignored --nocapture --test-threads=1
+```
