@@ -101,7 +101,73 @@ impl View {
         theme: Option<String>,
         message: String,
     ) -> Self {
-        let mut view = Self {
+        let library = session.library_info();
+        let command_row = |command: &rustcast_core::Command| Row {
+            id: command.id.clone(),
+            icon: presentation::icon(command),
+            detail: None,
+            keyword: command.keyword.clone(),
+            title: command.title.clone(),
+            kind: command.kind.clone(),
+            hotkey: command.hotkey.clone(),
+            imported_hotkey: command.imported_hotkey.clone(),
+            action: if library.is_some() {
+                "Edit"
+            } else {
+                presentation::action_title(command)
+            },
+            is_group: false,
+            aliases: command.aliases.clone(),
+            enabled: command.enabled != Some(false),
+        };
+        let (rows, selection) = if let Some(info) = &library {
+            // Keep the session's rank within a group and use the library's
+            // group list for header order and collapsed counts.
+            let mut commands_by_group: std::collections::BTreeMap<_, Vec<_>> =
+                std::collections::BTreeMap::new();
+            for command in session.rows() {
+                commands_by_group
+                    .entry(crate::library::group(command))
+                    .or_default()
+                    .push(command);
+            }
+            let mut rows = Vec::with_capacity(session.row_count() + info.groups.len());
+            for group in &info.groups {
+                rows.push(Row {
+                    icon: presentation::Icon::Symbol(""),
+                    detail: None,
+                    keyword: None,
+                    id: group.title.clone(),
+                    title: format!(
+                        "{} {} ({})",
+                        if group.collapsed && session.query.is_empty() {
+                            "▸"
+                        } else {
+                            "▾"
+                        },
+                        group.title,
+                        group.count
+                    ),
+                    kind: String::new(),
+                    hotkey: None,
+                    imported_hotkey: None,
+                    action: "",
+                    is_group: true,
+                    aliases: vec![],
+                    enabled: true,
+                });
+                if let Some(commands) = commands_by_group.remove(group.title.as_str()) {
+                    rows.extend(commands.into_iter().map(command_row));
+                }
+            }
+            let selection = session.selected().and_then(|selected| {
+                rows.iter().position(|row| !row.is_group && row.id == selected.id)
+            });
+            (rows, selection)
+        } else {
+            (session.rows().map(command_row).collect(), session.selection)
+        };
+        Self {
             launcher_scope: session.launcher_scope,
             clipboard: None,
             monitor:None,
@@ -129,32 +195,10 @@ impl View {
             dismissal: 0,
             epoch,
             query: session.query.clone(),
-            rows: Arc::new(
-                session
-                    .rows()
-                    .map(|c| Row {
-                        id: c.id.clone(),
-                        icon: presentation::icon(c),
-                        detail: None,
-                        keyword: c.keyword.clone(),
-                        title: c.title.clone(),
-                        kind: c.kind.clone(),
-                        hotkey: c.hotkey.clone(),
-                        imported_hotkey: c.imported_hotkey.clone(),
-                        action: if session.library.is_some() {
-                            "Edit"
-                        } else {
-                            presentation::action_title(c)
-                        },
-                        is_group: false,
-                        aliases: c.aliases.clone(),
-                        enabled: c.enabled != Some(false),
-                    })
-                    .collect(),
-            ),
-            library: session.library_info(),
+            rows: Arc::new(rows),
+            library,
             show_serial: 0,
-            selection: session.selection,
+            selection,
             visible: session.visible,
             config_revision,
             theme,
@@ -166,55 +210,7 @@ impl View {
             action_target: None,
             editor: None,
             separate_command_keys: true,
-        };
-        if let Some(info) = &view.library {
-            let commands = view.rows.clone();
-            let group_by_id: std::collections::HashMap<_, _> = session
-                .rows()
-                .map(|c| (c.id.as_str(), crate::library::group(c)))
-                .collect();
-            let selected = session.selected().map(|c| &c.id);
-            let mut rows = vec![];
-            for group in &info.groups {
-                rows.push(Row {
-                    icon: presentation::Icon::Symbol(""),
-                    detail: None,
-                    keyword: None,
-                    id: group.title.clone(),
-                    title: format!(
-                        "{} {} ({})",
-                        if group.collapsed && session.query.is_empty() {
-                            "▸"
-                        } else {
-                            "▾"
-                        },
-                        group.title,
-                        group.count
-                    ),
-                    kind: String::new(),
-                    hotkey: None,
-                    imported_hotkey: None,
-                    action: "",
-                    is_group: true,
-                    aliases: vec![],
-                    enabled: true,
-                });
-                rows.extend(
-                    commands
-                        .iter()
-                        .filter(|row| {
-                            group_by_id
-                                .get(row.id.as_str())
-                                .is_some_and(|name| *name == group.title)
-                        })
-                        .cloned(),
-                );
-            }
-            view.selection =
-                selected.and_then(|id| rows.iter().position(|row| !row.is_group && &row.id == id));
-            view.rows = Arc::new(rows);
         }
-        view
     }
 }
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -1250,6 +1246,55 @@ impl Drop for Connection {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn grouped_settings_rows_keep_rank_and_select_commands_instead_of_headers() {
+        let mut commands = crate::session::fixture(5);
+        commands[0].id = "quicklink".into();
+        commands[1].id = "Applications".into();
+        commands[1].kind = "app".into();
+        commands[1].title = "Mercury Test".into();
+        commands[2].id = "app.disabled".into();
+        commands[2].kind = "app".into();
+        commands[2].enabled = Some(false);
+        commands[3].id = "builtin.settings".into();
+        commands[3].kind = "builtin".into();
+        commands[3].title = "Ruycast Settings".into();
+        commands[4].id = "Builtin.Settings".into();
+
+        let mut session = Session::management(commands);
+        session.select_row(Some(0));
+        let view = |session: &Session| View::from_session(session, 0, 0, None, String::new());
+        let initial = view(&session);
+        let ids: Vec<_> = initial.rows.iter().map(|row| (row.is_group, row.id.as_str())).collect();
+        assert_eq!(
+            ids,
+            [
+                (true, "Applications"),
+                (false, "Applications"),
+                (false, "app.disabled"),
+                (true, "Quicklinks"),
+                (false, "quicklink"),
+                (false, "Builtin.Settings"),
+                (true, "Ruycast"),
+                (false, "builtin.settings"),
+            ]
+        );
+        assert_eq!(initial.selection, Some(1));
+        assert!(!initial.rows[2].enabled);
+
+        session.navigate("group", "Applications").unwrap();
+        let collapsed = view(&session);
+        assert_eq!(collapsed.rows[0].title, "▸ Applications (2)");
+        assert_eq!(collapsed.rows[1].id, "Quicklinks");
+        assert_eq!(collapsed.selection, None);
+
+        session.set_query("Mercury Test");
+        let searched = view(&session);
+        assert_eq!(searched.rows[0].title, "▾ Applications (1)");
+        assert_eq!(searched.selection, Some(1));
+        assert_eq!(searched.rows[1].id, "Applications");
+        assert!(!searched.rows[1].is_group);
+    }
     #[test]
     fn writer_grant_is_serialized_with_dismissal_and_stop() {
         use std::{io::Read, os::unix::net::UnixStream};

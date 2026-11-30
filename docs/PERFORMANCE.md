@@ -655,3 +655,22 @@ the desktop focus and first-character evidence.
 ```sh
 ruycast performance summary | jq '.result.completedRuns[] | select(.opening)'
 ```
+
+### Direct Settings row projection
+
+Settings groups command references before constructing display rows. Each
+command row is constructed once, and the group list still determines heading
+order and collapsed counts. This change builds on the ranking reuse in #1967.
+[#1980](https://github.com/viggomeesters/ruycast/issues/1980)
+
+The optimized profile compared `View::from_session` with the frozen
+`069b548` implementation in the same test process. Three runs each alternated
+call order and kept 120 samples per variant per catalog after warm-up.
+Each pair produced equal complete views. Separate checks include selection,
+filters, collapsed groups with and without a query, and the regular launcher.
+These are model projection times before AppKit.
+
+| Commands | Run 1 p95 (ms) | Run 2 p95 (ms) | Run 3 p95 (ms) |
+| ---: | ---: | ---: | ---: |
+| 362 | 0.510 → 0.340 | 0.349 → 0.238 | 0.338 → 0.226 |
+| 5,000 | 5.614 → 3.756 | 5.183 → 3.318 | 5.320 → 3.362 |
