@@ -1109,10 +1109,6 @@ impl Connection {
     pub fn view(&self) -> View {
         self.view.lock().unwrap_or_else(|p| p.into_inner()).clone()
     }
-    pub fn pending_view(&self) -> Option<View> {
-        let view = self.view.lock().unwrap_or_else(|p| p.into_inner());
-        (view.revision > self.applied_revision()).then(|| view.clone())
-    }
     pub fn applied(&self, revision: u64) {
         self.applied.store(revision, Ordering::Release);
     }

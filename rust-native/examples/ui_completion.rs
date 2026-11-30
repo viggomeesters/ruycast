@@ -403,15 +403,11 @@ fn main() {
         return;
     }
     if std::env::args().nth(1).as_deref() == Some("--typing-injection-only") {
-        typing_phases(&root, false, true);
+        typing_phases(&root, true);
         return;
     }
     if std::env::args().nth(1).as_deref() == Some("--typing-phases-only") {
-        typing_phases(&root, false, false);
-        return;
-    }
-    if std::env::args().nth(1).as_deref() == Some("--typing-paired-only") {
-        typing_phases(&root, true, false);
+        typing_phases(&root, false);
         return;
     }
     if std::env::args().nth(1).as_deref() == Some("--polish-original-only") {
@@ -2858,7 +2854,7 @@ fn closed_creation(h: &Host, theme: &str) {
     }
 }
 
-fn typing_phases(root: &Path, paired: bool, compare_injection: bool) {
+fn typing_phases(root: &Path, compare_injection: bool) {
     let h = Host::new(root, "dark");
     let config_path = h.profile.join("config.json");
     let mut config: Value = serde_json::from_slice(&fs::read(&config_path).unwrap()).unwrap();
@@ -2909,7 +2905,7 @@ fn typing_phases(root: &Path, paired: bool, compare_injection: bool) {
     let mut results = serde_json::Map::new();
     let mut scenarios = vec![("fixed-height", ["Office Mail", "Office Calendar"]),
         ("changing-height", ["Example", "Office Mail"])];
-    if !paired && !compare_injection {
+    if !compare_injection {
         scenarios.extend([
             ("fixed-one-result", ["Office Mai", "Office Mail"]),
             ("fixed-many-results", ["Exampl", "Example"]),
@@ -2924,7 +2920,7 @@ fn typing_phases(root: &Path, paired: bool, compare_injection: bool) {
         let block = |samples: u64, inspect_during_injection| {
             h.rpc(json!({"op":"performance.reset"}));
             let read_ids = || h.probe(false, "typing-visible-ids", json!({}));
-            let count_visible = !paired && !compare_injection;
+            let count_visible = !compare_injection;
             let mut previous = count_visible.then(read_ids);
             let mut differences = 0;
             for index in 0..samples {
@@ -2959,16 +2955,6 @@ fn typing_phases(root: &Path, paired: bool, compare_injection: bool) {
             for round in 0..8 {
                 for inspect in [round % 2 != 0, round % 2 == 0] {
                     blocks.push(json!({"inspectDuringInjection":inspect, "phases":block(12, inspect)}));
-                }
-            }
-            results.insert(name.into(), json!(blocks));
-        } else if paired {
-            let mut blocks = Vec::new();
-            for round in 0..8 {
-                for enabled in [round % 2 != 0, round % 2 == 0] {
-                    h.probe(false, "skip-redundant-snapshots", json!({"enabled":enabled}));
-                    let phases = block(12, false);
-                    blocks.push(json!({"skipRedundantSnapshots":enabled, "phases":phases}));
                 }
             }
             results.insert(name.into(), json!(blocks));

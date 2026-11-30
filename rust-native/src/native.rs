@@ -453,8 +453,6 @@ pub(crate) struct State {
     panel: Retained<PalettePanel>,
     launcher_compact: Cell<bool>,
     #[cfg(feature = "test-tools")]
-    skip_redundant_snapshots: Cell<bool>,
-    #[cfg(feature = "test-tools")]
     source_callback_started: Cell<Option<std::time::Instant>>,
     #[cfg(feature = "test-tools")]
     typing_layout_time: Cell<std::time::Duration>,
@@ -1269,8 +1267,6 @@ impl Controller {
             session: RefCell::new(session),
             panel,
             launcher_compact: Cell::new(false),
-            #[cfg(feature = "test-tools")]
-            skip_redundant_snapshots: Cell::new(true),
             #[cfg(feature = "test-tools")]
             source_callback_started: Cell::new(None),
             #[cfg(feature = "test-tools")]
@@ -3259,10 +3255,6 @@ fn run_graph(
                     }
                     return;
                 }
-                #[cfg(feature = "test-tools")]
-                let skip_redundant_snapshots = windows[0].0.ivars().skip_redundant_snapshots.get();
-                #[cfg(not(feature = "test-tools"))]
-                let skip_redundant_snapshots = true;
                 if let Err(error)=source_clipboard_monitor.borrow_mut().pump(){windows[0].1.request_stop();panic!("{error}");}
                 if let Some(monitor)=source_auto_quit.borrow_mut().as_mut(){if let Err(error)=monitor.pump(){windows[0].1.request_stop();panic!("{error}");}}
                 let icons_changed=crate::native_rows::poll();
@@ -3292,14 +3284,13 @@ fn run_graph(
                             }
                         }
                     }
-                    // An already visible launcher keeps its remembered foreground target.
-                    let already_visible = current.ivars().session.borrow().visible();
-                    if !skip_redundant_snapshots || !already_visible {
-                        let view = connected.view();
-                        if view.visible && !already_visible && !connected.open_hide_masks(view.epoch) {
-                            paste.remember_target();
-                            services.system.remember();
-                        }
+                    let view = connected.view();
+                    if view.visible
+                        && !current.ivars().session.borrow().visible()
+                        && !connected.open_hide_masks(view.epoch)
+                    {
+                        paste.remember_target();
+                        services.system.remember();
                     }
                 }
                 services.drain_with_prefill(|| clipboard.read(), |token| {
@@ -3374,17 +3365,15 @@ fn run_graph(
                         current.ivars().session.borrow_mut().set_visible(false);
                         current.ivars().panel.orderOut(None);
                     }
-                    let next = if skip_redundant_snapshots {
-                        connected.pending_view()
-                    } else {
-                        let view = connected.view();
-                        (view.revision > connected.applied_revision()).then_some(view)
-                    };
-                    let _applied = next.is_some_and(|view| {
-                        apply_connected_view(current, connected, view, hidden, &application)
-                    });
+                    let next = connected.view();
                     #[cfg(feature = "test-tools")]
-                    let gap = match alias_gap_pause(current, connected, hidden, _applied) {
+                    let mut gap_applied = false;
+                    if next.revision > connected.applied_revision() && apply_connected_view(current, connected, next, hidden, &application) {
+                        #[cfg(feature = "test-tools")]
+                        { gap_applied = true; }
+                    }
+                    #[cfg(feature = "test-tools")]
+                    let gap = match alias_gap_pause(current, connected, hidden, gap_applied) {
                         Ok(gap) => gap,
                         Err(_) => { connected.request_stop(); return; }
                     };
@@ -4391,12 +4380,17 @@ fn apply_view(
             {
                 state.surface.command.text.breakUndoCoalescing();
             }
+            #[cfg(not(feature = "test-tools"))]
+            state.session.borrow_mut().apply(next.clone());
             #[cfg(feature = "test-tools")]
-            let copy_started = std::time::Instant::now();
-            let copied_view = next.clone();
-            #[cfg(feature = "test-tools")]
-            let view_copy = copy_started.elapsed();
-            state.session.borrow_mut().apply(copied_view);
+            let view_copy = {
+                let mut session = state.session.borrow_mut();
+                let copy_started = std::time::Instant::now();
+                let copied_view = next.clone();
+                let elapsed = copy_started.elapsed();
+                session.apply(copied_view);
+                elapsed
+            };
             if next.visible && (mode_changed || !visible || repeated_show) {
                 controller.layout_for_mode(next.clipboard.is_some(),None);
             }
@@ -7063,10 +7057,6 @@ fn native_probe(
             Some("clipboard-preferences")=>{controller.library_navigate("tab","clipboard");},
             Some("clipboard-control")=>{let model=state.session.borrow();let s=model.clipboard().ok_or("Clipboard unavailable.")?;model.clipboard_action(request["operation"].as_str().unwrap_or(""),s.selected_id.clone(),s.revision,model.epoch(),model.dismissal());},
             Some("clipboard-retained-control")=>{state.clipboard_panel.probe(request["operation"].as_str().unwrap_or("read"))?;},
-            Some("skip-redundant-snapshots") => {
-                let enabled = request["enabled"].as_bool().ok_or("Missing snapshot mode")?;
-                state.skip_redundant_snapshots.set(enabled);
-            }
             Some("palette-geometry") => {
                 let bounds = request["visible"].as_array().filter(|a| a.len() == 4).ok_or("Invalid fixture geometry")?;
                 let mut f = [0.; 4];

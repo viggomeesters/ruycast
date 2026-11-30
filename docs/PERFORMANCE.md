@@ -348,7 +348,6 @@ Prepared ordinary source-build host bytes are3414696→3414712(+16); CLI bytes s
 The test-tools native completion example has two focused modes. Use the same qualified host and fixture environment as the other native completion checks.
 
 - `ui_completion --typing-phases-only` measures 100 acknowledged edits per scenario after 12 warm-up edits. The fixture alternates two queries with one result each at fixed height, then alternates a many-result query with a one-result query to exercise a height change. The 502 commands are synthetic. The probe delivers native text field notifications to a hidden AppKit host with its own profile.
-- `ui_completion --typing-paired-only` alternates the original and reduced snapshot paths in the same process. Each scenario uses eight pairs of 12 edits per mode, reversing the mode order every pair. The ordinary app uses reduced snapshots. Only the owned test host can select the original path.
 
 `typing.runtimeQueue` runs from query submission to runtime intake. `typing.worker` runs from intake to publication and includes search and other runtime publication work. `typing.mainQueue` runs from publication to the start of native application. It includes run-loop delivery and main-thread work ahead of adoption. `typing.appKit` ends after reconciliation and acknowledgement. `typing.total` is the elapsed time for the same completed edit. Compare its own percentiles directly. Each phase is matched to the acknowledged revision in this serialized workload. Physical keystrokes, compositor frames, overlapping edits, and an active user's catalog are outside the fixture.
 
@@ -374,6 +373,20 @@ The direction of the total p95 held when each repeat was pooled separately. Indi
 
 The final code was checked with another 96 edits per mode and scenario. Main-queue p95 again decreased, from 1.61 to 1.33 ms at fixed height and from 4.54 to 3.02 ms at changing height. Total p95 was essentially flat at fixed height (10.29 to 10.37 ms) and increased from 15.15 to 15.60 ms at changing height. This repeat strengthens the observation for the targeted queue phase and leaves the end-to-end effect inconclusive.
 
+The two follow-up repeats with the minimal injection acknowledgement do not
+support shipping the snapshot-copy optimization. This table gives total p95
+latency in milliseconds, in blocks with 96 edits per mode and height.
+
+| Repeat and height | Original snapshots | Fewer copies |
+| --- | ---: | ---: |
+| 1, fixed | 16.27 | 21.28 |
+| 1, changing | 15.98 | 18.44 |
+| 2, fixed | 11.73 | 10.55 |
+| 2, changing | 19.89 | 20.75 |
+
+The AppKit handoff p95 also increased in three of the four comparisons.
+The deployed snapshot path stays as in build 36.
+
 ### Measuring typing without UI inspection
 
 The older probe measured a native field notification followed by a rich inspection
@@ -382,9 +395,8 @@ alternates this probe with an acknowledgement carrying only the submission count
 and epoch. Both inject the same native field notification. Both inspect query,
 selection, rows and hidden window state after the phase timers have completed.
 This uses 362 synthetic commands and 96 acknowledged edits per mode and
-height in each repeat. `--typing-phases-only` and `--typing-paired-only` also
-use the minimal acknowledgement now. Their historical timings above used the
-older probe and 502 commands.
+height in each repeat. `--typing-phases-only` also uses the minimal acknowledgement.
+The first comparison above used the older probe and 502 commands.
 
 | Repeat and height | Main queue p95, rich / minimal | Total p95, rich / minimal |
 | --- | ---: | ---: |

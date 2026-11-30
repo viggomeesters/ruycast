@@ -2,8 +2,6 @@
 
 ## 0.9.0 — current development
 
-- Skip redundant launcher snapshots while applying search results.
-
 - Outline the selected launcher result so the item that Enter will open is easy to spot.
 
 - Place launcher matches closer to the search field and remove the redundant Results heading.
