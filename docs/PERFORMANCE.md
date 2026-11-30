@@ -734,3 +734,31 @@ These are model projection times before AppKit.
 | ---: | ---: | ---: | ---: |
 | 362 | 0.510 → 0.340 | 0.349 → 0.238 | 0.338 → 0.226 |
 | 5,000 | 5.614 → 3.756 | 5.183 → 3.318 | 5.320 → 3.362 |
+
+### Launcher result cells while typing
+
+A five-second main-thread sample of the build 46 host found 122 samples in
+table reloads within reconciliation, 48 in panel resizing and 37 in the
+snippet hotkey control. Reloading purges visible AppKit rows. Rows without a
+shortcut now omit the shortcut cell, which used to allocate an empty text
+field even for ordinary search results. The [Outlook result](screenshots/launcher-outlook-result.png)
+shows an unbound result from the synthetic profile.
+
+On one arm64 Mac, four fresh offscreen AppKit processes per version each
+typed and erased `outlook` three times, with 120 ms between edits and a
+362-command fixture. The runs alternated between build 46 source and the
+candidate. Each edit checked native input, model query and the final Outlook
+selection. Timings end at native acknowledgement.
+
+| Paced typing, 168 edits per version | Build 46 p95 (ms) | Candidate p95 (ms) |
+| --- | ---: | ---: |
+| Main thread waiting to apply results | 6.737 | 6.180 |
+| Applying results in AppKit | 6.233 | 5.943 |
+| Table reload inside AppKit | 3.148 | 2.782 |
+| Total | 11.525 | 10.380 |
+
+Median total time was 4.776 and 4.816 ms. In a separate immediate replay
+(448 edits per version), table reload p95 fell from 0.806 to 0.684 ms and
+total p95 was 4.763 and 4.750 ms. Main-thread scheduling varied between
+runs. Installed desktop observations are recorded in
+[#1960](https://github.com/viggomeesters/ruycast/issues/1960).

@@ -709,29 +709,36 @@ define_class!(
         fn row_view(&self, table: &NSTableView, column: Option<&NSTableColumn>, row: isize) -> Option<Retained<NSView>> {
             self.guard_callback(|| {
                 let column = column?;
+                let identifier = column.identifier();
+                let name = identifier.to_string();
                 let session = self.ivars().session.borrow();
                 let command = session.row(usize::try_from(row).ok()?)?;
-                if command.is_group && column.identifier().to_string()!="title"{return None;}
-                if column.identifier().to_string()=="title" && !command.is_group {
+                if command.is_group && name!="title"{return None;}
+                if name=="title" && !command.is_group {
                     #[cfg(feature = "test-tools")]
                     crate::native_rows::record_website_work(|work| work.binds.push(row as usize));
                     return Some(crate::native_rows::title(self.mtm(),&command,column.width(),!self.ivars().panel.ivars().ordering_allowed,session.management()));
                 }
-                if !session.management() && column.identifier().to_string()=="shortcut" {
+                if !session.management() && name=="shortcut" {
                     if let Some(value) = command.hotkey.or(command.imported_hotkey) {
                         return Some(crate::native_rows::shortcut(self.mtm(), value, column.width(), command.hotkey.is_none()));
                     }
+                    // NSTableView accepts a missing cell. An empty field would be
+                    // built and purged on every result-list reload.
+                    if command.app_shortcut.is_none() {
+                        return None;
+                    }
                 }
-                if column.identifier().to_string()=="enabled" {
+                if name=="enabled" {
                     if let Model::Live{view,..}=&*session {
                         let target=ruycast_native::actions::Target{id:command.id.to_string(),epoch:view.epoch,catalog_revision:view.catalog_revision};
                         let button=crate::native_library::EnabledButton::new(self,target,view.dismissal,command.enabled,command.title,column.width());
                         return Some(button.into_super().into_super().into_super());
                     }
                 }
-                if session.management() && ["aliases","shortcut"].contains(&column.identifier().to_string().as_str()) {
+                if session.management() && ["aliases","shortcut"].contains(&name.as_str()) {
                     if let Model::Live{view,..}=&*session {
-                        let mode=if column.identifier().to_string()=="aliases"{ruycast_native::actions::Mode::Alias}else{ruycast_native::actions::Mode::Hotkey};
+                        let mode=if name=="aliases"{ruycast_native::actions::Mode::Alias}else{ruycast_native::actions::Mode::Hotkey};
                         let text=if mode==ruycast_native::actions::Mode::Alias {if command.aliases.is_empty(){"Add alias".into()}else{command.aliases.join(", ")}}else{command.hotkey.map(|k|presentation::shortcut(k).0).unwrap_or_else(||"Record Shortcut".into())};
                         let target=ruycast_native::actions::Target{id:command.id.to_string(),epoch:view.epoch,catalog_revision:view.catalog_revision};
                         let button=crate::native_library::BindingButton::new(self,target,view.dismissal,mode,&text,command.title,column.width());
@@ -739,7 +746,7 @@ define_class!(
                         return Some(button.into_super().into_super().into_super());
                     }
                 }
-                if command.system && column.identifier().to_string()=="title" {
+                if command.system && name=="title" {
                     let width=column.width();let view=NSView::initWithFrame(NSView::alloc(self.mtm()),rect(0.,0.,width,39.));
                     let title=label(self.mtm(),command.title,rect(0.,18.,width,19.),13.);
                     let subtitle=label(self.mtm(),command.subtitle.unwrap_or(""),rect(0.,1.,width,16.),11.);
@@ -749,15 +756,14 @@ define_class!(
                     title.setAccessibilityLabel(Some(&NSString::from_str(command.title)));subtitle.setAccessibilityLabel(Some(&NSString::from_str(command.subtitle.unwrap_or(""))));
                     view.addSubview(&title);view.addSubview(&subtitle);return Some(view);
                 }
-                let text = match column.identifier().to_string().as_str() {
+                let text = match name.as_str() {
                     "aliases"=>command.aliases.join(", "),
                     "enabled"=>if command.enabled{"Enabled".into()}else{"Disabled".into()},
                     "shortcut" => command.app_shortcut.map(|s|s.keys.join(" ")).or_else(||command.hotkey.map(presentation::shortcut).map(|v|v.0)).unwrap_or_default(),
                     "kind" => if command.system {if command.id.starts_with("system.tab:"){"Safari Tab"}else if command.id.starts_with("system.window:"){"Window"}else if command.id.starts_with("system.menu:"){"Menu Action"}else if command.id.starts_with("system.kill:"){"Process"}else{"Shortcut"}}else{command.subtitle.unwrap_or_else(||presentation::kind_label(command.kind))}.into(),
                     _ => command.title.to_string(),
                 };
-                let identifier = column.identifier();
-                if identifier.to_string() == "kind" {
+                if name == "kind" {
                     let library = session.management();
                     let height = crate::native_rows::height(&command, library);
                     let view = NSView::initWithFrame(NSView::alloc(self.mtm()), rect(0., 0., column.width(), height));
@@ -786,16 +792,16 @@ define_class!(
                     let field = label(self.mtm(), "", rect(0., 0., column.width(), 24.), 13.);
                     field.setIdentifier(Some(&identifier));
                     field.setLineBreakMode(NSLineBreakMode::ByTruncatingTail);
-                    if identifier.to_string() != "title" {
+                    if name != "title" {
                         field.setTextColor(Some(&NSColor::secondaryLabelColor()));
                         field.setFont(Some(&NSFont::systemFontOfSize(11.)));
                     }
                     field
                 };
-                if identifier.to_string()=="title"{let font=if command.is_group{NSFont::boldSystemFontOfSize(11.)}else{NSFont::systemFontOfSize(13.)};let color=if command.is_group{NSColor::secondaryLabelColor()}else{NSColor::labelColor()};field.setFont(Some(&font));field.setTextColor(Some(&color));}
+                if name=="title"{let font=if command.is_group{NSFont::boldSystemFontOfSize(11.)}else{NSFont::systemFontOfSize(13.)};let color=if command.is_group{NSColor::secondaryLabelColor()}else{NSColor::labelColor()};field.setFont(Some(&font));field.setTextColor(Some(&color));}
                 field.setStringValue(&NSString::from_str(&text));
                 field.setFrame(rect(0.,9.,column.width(),22.));
-                let accessible = if identifier.to_string()=="shortcut" {
+                let accessible = if name=="shortcut" {
                     command.app_shortcut.map(|s|format!("App shortcut: {}",s.label)).or_else(||command.hotkey.map(presentation::shortcut).map(|v|v.1)).unwrap_or_default()
                 } else { text };
                 field.setAccessibilityLabel(Some(&NSString::from_str(&accessible)));
@@ -7313,6 +7319,14 @@ fn native_probe(
                 }
                 let f = state.panel.frame();
                 return Ok(serde_json::json!({"ok":true,"result":{"frame":[f.origin.x,f.origin.y,f.size.width,f.size.height]}}));
+            }
+            Some("selected-shortcut-cell") => {
+                let row = state.table.selectedRow();
+                let column = state.table.columnWithIdentifier(ns_string!("shortcut"));
+                let field = (row >= 0 && column >= 0).then(|| {
+                    state.table.viewAtColumn_row_makeIfNecessary(column, row, true)
+                }).flatten();
+                return Ok(serde_json::json!({"ok":true,"result":field.as_deref().map(crate::native_rows::texts)}));
             }
             Some("launcher-layout-read") => {
                 let frame = state.panel.frame();
