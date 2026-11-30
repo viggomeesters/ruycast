@@ -662,7 +662,9 @@ The opening path positions the panel at its final compact or fitted height befor
 ordering it. Reconciliation lays out the result panel once using those bounds.
 Ordinary launcher openings can start an optional Safari tab permission check.
 This background work keeps its execution guards and allows the compact search
-bar to remain visible. Explicit notices and foreground actions still use the
+bar to remain visible. If Safari is closed, the background check leaves local
+search and any existing notice alone. An explicit Safari access request or
+Search Safari Tabs command still reports that Safari must be open. Explicit notices and foreground actions still use the
 larger surface.
 
 On the desktop, `opening.fieldFocusAttempts` records the responder identity

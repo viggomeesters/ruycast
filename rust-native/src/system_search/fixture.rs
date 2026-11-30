@@ -115,6 +115,11 @@ impl Fixture {
     pub fn previous(&self) -> Option<Application> {
         self.apps.lock().unwrap().first().cloned()
     }
+    fn safari_identity(&self) -> Result<Identity, String> {
+        self.previous()
+            .map(|app| app.identity)
+            .ok_or_else(|| "Open Safari to search its tabs.".into())
+    }
     pub fn activate(self: &Arc<Self>) -> Activate {
         let f = self.clone();
         Arc::new(move |id, t| {
@@ -313,9 +318,7 @@ impl Platform for Fixture {
         if self.safari_denied.load(Ordering::Acquire) {
             return Err(SAFARI_PERMISSION.into());
         }
-        self.previous()
-            .map(|a| a.identity)
-            .ok_or("Open Safari to search its tabs.".into())
+        self.safari_identity()
     }
     fn safari_windows(&self, _: Identity, t: &Ticket) -> Result<Vec<i32>, String> {
         self.read(t)?;
@@ -382,6 +385,7 @@ impl Platform for Fixture {
     }
     fn safari_consent(&self, t: &Ticket) -> Result<(), String> {
         self.read(t)?;
+        self.safari_identity()?;
         self.effects.lock().unwrap().push("consent".into());
         Ok(())
     }
