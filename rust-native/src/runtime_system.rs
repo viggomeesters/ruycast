@@ -325,6 +325,9 @@ impl Owner {
     pub fn action_running(&self) -> bool {
         self.action.is_some()
     }
+    pub fn main_tab_consent_pending(&self) -> bool {
+        self.scope == Scope::MainTabs && self.action.as_ref().is_some_and(|action| action.consent)
+    }
     pub fn deadline(&self) -> Option<Instant> {
         self.search
             .as_ref()

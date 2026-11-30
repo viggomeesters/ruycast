@@ -276,9 +276,20 @@ impl OpeningPhase {
     }
 }
 
+#[derive(Clone, Copy, serde::Serialize)]
+struct FieldFocusAttempt {
+    #[serde(rename = "checkMS")]
+    check_ms: f64,
+    #[serde(rename = "makeFirstResponderMS", skip_serializing_if = "Option::is_none")]
+    request_ms: Option<f64>,
+    #[serde(rename = "verifyMS", skip_serializing_if = "Option::is_none")]
+    verify_ms: Option<f64>,
+}
+
 #[derive(Clone)]
 struct OpeningDetails {
     later: bool,
+    field_focus: [Option<FieldFocusAttempt>; 2],
     intervals: [Option<[f64; 2]>; OpeningPhase::ALL.len()],
 }
 impl OpeningDetails {
@@ -287,7 +298,11 @@ impl OpeningDetails {
             .zip(self.intervals)
             .filter_map(|(phase, times)| Some((phase.name().into(), json!(times?))))
             .collect();
-        json!({"position": if self.later {"later"} else {"first"}, "intervalsMS": intervals})
+        let mut opening = json!({"position": if self.later {"later"} else {"first"}, "intervalsMS": intervals});
+        if self.field_focus[0].is_some() {
+            opening["fieldFocusAttempts"] = Value::Array(self.field_focus.iter().flatten().map(|attempt| json!(attempt)).collect());
+        }
+        opening
     }
 }
 
@@ -471,7 +486,7 @@ impl Trace {
         let mut state = self.lock();
         if let Some(run) = opening.and_then(|OpeningRun(run)| run.id).and_then(|id| state.runs.get_mut(&id)) {
             if run.kind == RunKind::Launcher {
-                run.opening.get_or_insert(OpeningDetails { later, intervals: [None; OpeningPhase::ALL.len()] });
+                run.opening.get_or_insert(OpeningDetails { later, field_focus: [None; 2], intervals: [None; OpeningPhase::ALL.len()] });
             }
         }
         Guard { trace: self, span: state.begin(stage) }
@@ -482,6 +497,38 @@ impl Trace {
     pub fn measure_opening<T>(&self, opening: Option<OpeningRun>, phase: OpeningPhase, work: impl FnOnce() -> T) -> T {
         let _scope = self.opening_scope(opening, phase);
         work()
+    }
+    /// AppKit may retry once after ordering a parked window. Preserve each attempt
+    /// in call order, and distinguish skipped operations from zero-duration work.
+    pub fn field_focus(&self, opening: Option<OpeningRun>, mut has_focus: impl FnMut() -> bool, request: impl FnOnce() -> bool) -> bool {
+        let Some(OpeningRun(run)) = opening else {
+            return has_focus() || (request() && has_focus());
+        };
+        let start = Instant::now();
+        let mut focused = has_focus();
+        let checked = Instant::now();
+        let mut attempt = FieldFocusAttempt {
+            check_ms: (checked - start).as_secs_f64() * 1000.,
+            request_ms: None,
+            verify_ms: None,
+        };
+        if !focused {
+            let started = Instant::now();
+            let accepted = request();
+            let requested = Instant::now();
+            attempt.request_ms = Some((requested - started).as_secs_f64() * 1000.);
+            if accepted {
+                focused = has_focus();
+                attempt.verify_ms = Some(requested.elapsed().as_secs_f64() * 1000.);
+            }
+        }
+        let mut state = self.lock();
+        if let Some(detail) = run.id.and_then(|id| state.runs.get_mut(&id)).and_then(|entry| entry.opening.as_mut()) {
+            if let Some(slot) = detail.field_focus.iter_mut().find(|slot| slot.is_none()) {
+                *slot = Some(attempt);
+            }
+        }
+        focused
     }
     fn lock(&self) -> std::sync::MutexGuard<'_, State> {
         self.state.lock().unwrap_or_else(|p| p.into_inner())
@@ -869,6 +916,38 @@ mod tests {
         assert_eq!(after["stages"]["launcher.openFirst"]["count"], 0);
         assert_eq!(after["stages"]["launcher.openLater"]["count"], 1);
     }
+    #[test]
+    fn focus_attempts_preserve_short_circuits_and_separate_fallback() {
+        let trace = Trace::default();
+        for initially_focused in [false, true] {
+            let run = trace.begin_run(RunKind::Launcher, Instant::now());
+            let opening = Some(OpeningRun(run));
+            let guard = trace.launcher_open_for(opening);
+            if initially_focused {
+                assert!(trace.field_focus(opening, || true, || panic!("unnecessary responder request")));
+            } else {
+                let mut checks = [false].into_iter();
+                assert!(!trace.field_focus(opening, || checks.next().unwrap(), || false));
+                let mut checks = [false, true].into_iter();
+                assert!(trace.field_focus(opening, || checks.next().unwrap(), || true));
+                assert!(checks.next().is_none());
+            }
+            drop(guard);
+            trace.finish_run(run, RunOutcome::Ready);
+        }
+        let snapshot = trace.snapshot();
+        let runs = snapshot["completedRuns"].as_array().unwrap();
+        let first = runs[0]["opening"]["fieldFocusAttempts"].as_array().unwrap();
+        assert_eq!(first.len(), 2);
+        assert!(first[0]["checkMS"].is_number() && first[0]["makeFirstResponderMS"].is_number());
+        assert!(first[0].get("verifyMS").is_none());
+        assert!(first[1]["verifyMS"].is_number());
+        let later = runs[1]["opening"]["fieldFocusAttempts"].as_array().unwrap();
+        assert_eq!(later.len(), 1);
+        assert_eq!(later[0].as_object().unwrap().len(), 1);
+        assert!(later[0]["checkMS"].is_number());
+    }
+
     #[test]
     fn launcher_intervals_belong_to_one_opening_and_keep_nested_ordering() {
         let trace = Trace::default();

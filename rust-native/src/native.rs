@@ -475,6 +475,8 @@ pub(crate) struct State {
     typing_rows_time: Cell<std::time::Duration>,
     #[cfg(feature = "test-tools")]
     typing_full_reloads: Cell<u8>,
+    #[cfg(feature = "test-tools")]
+    last_opening_geometry: Cell<Option<(bool, u64)>>,
     launcher_fitted_height: Cell<Option<f64>>,
     hidden_launcher_screen: Cell<Option<NSRect>>,
     input: Retained<NSTextField>,
@@ -947,7 +949,7 @@ impl Controller {
         }
     }
 
-    fn focus_launcher_search(&self) -> bool {
+    fn focus_launcher_search(&self, run: Option<ruycast_native::performance_trace::OpeningRun>) -> bool {
         let state = self.ivars();
         let has_focus = || {
             state
@@ -958,7 +960,9 @@ impl Controller {
                     std::ptr::eq(&*responder, &*editor as &NSResponder)
                 })
         };
-        has_focus() || (state.panel.makeFirstResponder(Some(&state.input)) && has_focus())
+        ruycast_native::performance_trace::shared().field_focus(run, has_focus, || {
+            state.panel.makeFirstResponder(Some(&state.input))
+        })
     }
 
     fn cancel_performance_input(&self) {
@@ -1292,6 +1296,8 @@ impl Controller {
             typing_rows_time: Cell::new(std::time::Duration::ZERO),
             #[cfg(feature = "test-tools")]
             typing_full_reloads: Cell::new(0),
+            #[cfg(feature = "test-tools")]
+            last_opening_geometry: Cell::new(None),
             launcher_fitted_height: Cell::new(None),
             hidden_launcher_screen: Cell::new(None),
             input,
@@ -1479,7 +1485,7 @@ impl Controller {
     /// inventory and cursor reads; injected geometry is never window ordering.
     pub(crate) fn layout_for_mode(&self,clipboard:bool,injected:Option<NSRect>) {
         let state=self.ivars();let hidden=!state.panel.ivars().ordering_allowed;
-        let compact = !hidden && self.launcher_layout().0;
+        let (compact, fitted_height) = self.launcher_layout();
         let visible=if let Some(frame)=injected{Some(frame)}else if hidden{
             let width=std::env::var("RUYCAST_NATIVE_TEST_WIDTH").ok().and_then(|s|s.parse::<f64>().ok()).filter(|w|(480.0..=1200.0).contains(w));
             Some(rect(-20000.,-20000.,width.map_or(1440.,|w|w+48.),900.))
@@ -1490,17 +1496,21 @@ impl Controller {
             if state.session.borrow().management(){
                 if !hidden{let size=state.panel.frame().size;state.panel.setFrameOrigin(NSPoint::new(frame.origin.x+(frame.size.width-size.width)/2.,frame.origin.y+(frame.size.height-size.height)/2.));}
             }else{
-                let [x,y,w,h]=presentation::palette_frame([frame.origin.x,frame.origin.y,frame.size.width,frame.size.height],clipboard,compact);
-                let frame = rect(x, y, w, h);
-                if state.panel.frame() != frame {
-                    state.panel.setFrame_display(frame, false);
+                let screen = [frame.origin.x, frame.origin.y, frame.size.width, frame.size.height];
+                let [x, y, width, height] = presentation::palette_frame(screen, clipboard, compact);
+                // Fit the results before ordering the panel. Keep the top/search anchor
+                // of the chosen display, including when reopening with a prefilled query.
+                let height_wanted = fitted_height.unwrap_or(height).min(height);
+                let target = rect(x, y + height - height_wanted, width, height_wanted);
+                if state.panel.frame() != target {
+                    state.panel.setFrame_display(target, false);
                 }
                 state.launcher_compact.set(compact);
-                state.launcher_fitted_height.set(None);
+                state.launcher_fitted_height.set(fitted_height);
                 if hidden {
                     state.hidden_launcher_screen.set(visible);
                 }
-                if let Some(content)=state.panel.contentView(){let size=content.bounds().size;state.input.setFrame(rect(24.,size.height-70.,size.width-48.,44.));state.heading.setFrame(rect(24.,size.height-110.,size.width-48.,20.));state.scroll.setFrame(rect(16.,50.,size.width-32.,(size.height-168.).max(1.)));state.footer.setFrame(rect(24.,14.,size.width-48.,22.));state.notice.setFrame(rect(24.,42.,size.width-48.,24.));state.empty.setFrame(rect(24.,presentation::empty_results_y(size.height),size.width-48.,24.));state.result_panel.layout(size.width,size.height);}
+                self.layout_launcher_chrome();
             }
         }
     }
@@ -1518,7 +1528,7 @@ impl Controller {
             && model.dashboard().is_none()
             && model.script_result().is_none()
             && model.utility_scope().is_none()
-            && !model.execution_running();
+            && !model.foreground_execution_running();
         if !ordinary {
             return (false, None);
         }
@@ -1593,17 +1603,19 @@ impl Controller {
         }
         state.launcher_compact.set(compact);
         state.launcher_fitted_height.set(fitted_height);
-        if let Some(content)=state.panel.contentView(){
-            let size=content.bounds().size;
-            state.input.setFrame(rect(24.,size.height-70.,size.width-48.,44.));
-            state.heading.setFrame(rect(24.,size.height-110.,size.width-48.,20.));
-            state.scroll.setFrame(rect(16., 50., size.width - 32., (size.height - LAUNCHER_RESULTS_INSET).max(1.)));
-            state.footer.setFrame(rect(24.,14.,size.width-48.,22.));
-            state.notice.setFrame(rect(24.,42.,size.width-48.,24.));
-            state.empty.setFrame(rect(24.,presentation::empty_results_y(size.height),size.width-48.,24.));
-            state.result_panel.layout(size.width,size.height);
-        }
+        self.layout_launcher_chrome();
         next.size != frame.size
+    }
+
+    fn layout_launcher_chrome(&self) {
+        let state = self.ivars();
+        if let Some(content) = state.panel.contentView() {
+            let size = content.bounds().size;
+            state.input.setFrame(rect(24., size.height - 70., size.width - 48., 44.));
+            state.heading.setFrame(rect(24., size.height - 110., size.width - 48., 20.));
+            state.footer.setFrame(rect(24., 14., size.width - 48., 22.));
+            state.notice.setFrame(rect(24., 42., size.width - 48., 24.));
+        }
     }
     fn reconcile(&self) {
         let state = self.ivars();
@@ -1624,7 +1636,7 @@ impl Controller {
         if state.scroll.hasVerticalScroller() != show_scroller {
             state.scroll.setHasVerticalScroller(show_scroller);
         }
-        if let Some(parent)=state.panel.contentView(){let size=parent.bounds().size;state.surface.layout(size.width,size.height,state.session.borrow().management());state.result_panel.layout(size.width,size.height);state.empty.setFrame(rect(24.,presentation::empty_results_y(size.height),size.width-48.,24.));let graphite=self.management_graphite();if let Some(content)=parent.downcast_ref::<PaletteContent>(){content.ivars().graphite.set(graphite);content.setNeedsDisplay(true);}state.surface.theme(graphite);}
+        if let Some(parent)=state.panel.contentView(){let size=parent.bounds().size;state.surface.layout(size.width,size.height,state.session.borrow().management());state.result_panel.layout(size.width,size.height);let graphite=self.management_graphite();if let Some(content)=parent.downcast_ref::<PaletteContent>(){content.ivars().graphite.set(graphite);content.setNeedsDisplay(true);}state.surface.theme(graphite);}
         #[cfg(feature = "test-tools")]
         state.typing_layout_time.set(layout_started.elapsed());
         let management = state.session.borrow().management();
@@ -1636,7 +1648,6 @@ impl Controller {
                 state.input.setFrame(commands_search_frame(size.width, size.height, has_filter));
                 state.footer.setFrame(rect(24.,14.,size.width-48.,22.));
                 state.notice.setFrame(rect(24.,42.,size.width-48.,24.));
-                state.empty.setFrame(rect(24., size.height - COMMANDS_TABLE_TOP_INSET, size.width - 48., 24.));
                 state.scroll.setFrameSize(NSSize::new(
                     size.width - 32.,
                     (size.height - COMMANDS_TABLE_TOP_INSET).max(80.),
@@ -1716,7 +1727,8 @@ impl Controller {
         state.notice.setTextColor(Some(&notice_color));
         state.notice.setStringValue(&NSString::from_str(&message));
         state.notice.setHidden(message.is_empty());
-        let width = state.scroll.frame().size.width;
+        let content_size = state.panel.contentView().map(|content| content.bounds().size);
+        let width = content_size.map_or_else(|| state.scroll.frame().size.width, |size| size.width - 32.);
         let table_top_inset = if management {
             COMMANDS_TABLE_TOP_INSET
         } else if plain_results {
@@ -1727,20 +1739,23 @@ impl Controller {
             LAUNCHER_RESULTS_INSET
         };
         let min_table_height = if fitted_height.is_some() { 1. } else { 80. };
-        let table_height = state.panel.contentView()
-            .map(|view| (view.bounds().size.height - table_top_inset).max(min_table_height))
+        let table_height = content_size
+            .map(|size| (size.height - table_top_inset).max(min_table_height))
             .unwrap_or(state.table_height);
         state.scroll.setFrame(if message.is_empty() {
             rect(16., 50., width, table_height)
         } else {
             rect(16., 76., width, table_height - 26.)
         });
-        if plain_results {
-            if let Some(content) = state.panel.contentView() {
-                let size = content.bounds().size;
-                let y = (size.height - PLAIN_LAUNCHER_RESULTS_INSET + 8.).max(0.);
-                state.empty.setFrame(rect(24., y, width - 16., 24.));
-            }
+        if let Some(size) = content_size {
+            let y = if management {
+                size.height - COMMANDS_TABLE_TOP_INSET
+            } else if plain_results {
+                (size.height - PLAIN_LAUNCHER_RESULTS_INSET + 8.).max(0.)
+            } else {
+                presentation::empty_results_y(size.height)
+            };
+            state.empty.setFrame(rect(24., y, size.width - 48., 24.));
         }
         state.empty.setHidden(count != 0 || hide_suggestions);
         if let Some(index) = selection {
@@ -2493,7 +2508,7 @@ pub fn check(
         {
             return Err("launcher search is not the initial responder".into());
         }
-        if !controller.focus_launcher_search() {
+        if !controller.focus_launcher_search(None) {
             return Err("native first responder failed".into());
         }
         state.session.borrow_mut().set_visible(true);
@@ -4565,6 +4580,8 @@ fn apply_view(
             let run = run.filter(|_| search_opening);
             let _opening_sample = search_opening.then(|| shared().launcher_open_for(run));
             let measure = |phase| opening.then(|| shared().opening_scope(run, phase));
+            #[cfg(feature = "test-tools")]
+            let layouts_before = state.result_panel.layout_calls.get();
             let layout_timing = measure(OpeningPhase::Layout);
             let mut open_ready = false;
             if next
@@ -4631,6 +4648,8 @@ fn apply_view(
                 state.input.setStringValue(&NSString::from_str(&next.query));
             }
             drop(layout_timing);
+            #[cfg(feature = "test-tools")]
+            let frame_before_reconcile = opening.then(|| state.panel.frame());
             let reconcile_timing = measure(OpeningPhase::Reconcile);
             controller.reconcile();
             if leaving_detail
@@ -4655,6 +4674,12 @@ fn apply_view(
                 }
             }
             drop(reconcile_timing);
+            #[cfg(feature = "test-tools")]
+            if let Some(frame) = frame_before_reconcile {
+                state.last_opening_geometry.set(Some((
+                    frame == state.panel.frame(), state.result_panel.layout_calls.get() - layouts_before,
+                )));
+            }
             if opening {
                 controller.cancel_resident_preparation();
                 state.inline_autosave_allowed.set(true);
@@ -4692,7 +4717,7 @@ fn apply_view(
                 } else if next.editor.is_none() {
                     open_ready = if !connection.is_management && next.clipboard.is_none() {
                         let focus_search = || {
-                            shared().measure(Stage::LauncherFieldFocus, || controller.focus_launcher_search())
+                            shared().measure(Stage::LauncherFieldFocus, || controller.focus_launcher_search(run))
                                 && (hidden || shared().measure(Stage::LauncherActiveSpace, || state.panel.isKeyWindow() && state.panel.isOnActiveSpace()))
                                 && still_open()
                         };
@@ -7279,6 +7304,8 @@ fn native_probe(
                         && row.origin.y + row.size.height <= viewport.origin.y + viewport.size.height
                 };
                 return Ok(serde_json::json!({"ok":true,"result":{
+                    "retainedOpeningFrame": state.last_opening_geometry.get().map(|(retained, _)| retained),
+                    "openingResultLayouts": state.last_opening_geometry.get().map(|(_, count)| count),
                     "width": frame.size.width,
                     "height": frame.size.height,
                     "searchOrigin": [frame.origin.x + input.origin.x, frame.origin.y + input.origin.y],

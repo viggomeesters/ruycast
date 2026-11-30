@@ -656,6 +656,47 @@ the desktop focus and first-character evidence.
 ruycast performance summary | jq '.result.completedRuns[] | select(.opening)'
 ```
 
+### Launcher opening geometry and field focus
+
+The opening path positions the panel at its final compact or fitted height before
+ordering it. Reconciliation lays out the result panel once using those bounds.
+Ordinary launcher openings can start an optional Safari tab permission check.
+This background work keeps its execution guards and allows the compact search
+bar to remain visible. Explicit notices and foreground actions still use the
+larger surface.
+
+On the desktop, `opening.fieldFocusAttempts` records the responder identity
+check (`checkMS`), the conditional `makeFirstResponderMS` and the conditional
+post-request check (`verifyMS`). Missing fields mean the operation was
+skipped. A parked-window fallback can produce a second attempt. These times
+are nested inside the existing focus interval.
+
+In an owned AppKit process, a launcher gesture with a delayed synthetic Safari
+check opened at 490 pt on build 43 source and shrank to 72 pt upon completion.
+The candidate stayed at 72 pt with the same search-field origin throughout.
+The [compact launcher](screenshots/launcher-empty.png) shows the empty state.
+
+Two optimized test-tools hosts ran in alternating order on the same Mac in
+24 fresh processes. Each opened once, then five more times after Escape. The
+fixture verified a locally delivered first character on each opening. Median
+opening request to software ready (ms):
+
+| Offscreen opening | Samples per variant | Build 43 source | Candidate |
+| --- | ---: | ---: | ---: |
+| First in process | 12 | 35.03 | 38.87 |
+| Later in process | 60 | 4.10 | 3.57 |
+
+First-opening timings varied across blocks. The offscreen field-focus median
+was 0.001 ms in all four groups. This fixture excludes desktop ordering,
+activation and active-Space checks; its geometry and field editor have a
+different first-use cost. The candidate made one result-panel layout during
+each opening before the ordering step.
+
+The installed baseline had one first opening at 186.30 ms and 22 later
+openings with median 11.79 ms and maximum 124.15 ms. The user observed all ten
+first characters in a manual series. See [#1970](https://github.com/viggomeesters/ruycast/issues/1970)
+for the installed comparison and the separately timed offscreen series.
+
 ### Direct Settings row projection
 
 Settings groups command references before constructing display rows. Each
