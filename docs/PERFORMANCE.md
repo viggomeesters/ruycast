@@ -564,3 +564,39 @@ CARGO_INCREMENTAL=0 CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_DEV_OPT_LEVEL=1 \
   cargo test --locked --offline --manifest-path rust-native/Cargo.toml --lib \
   safari_provider_cache_timing -- --ignored --nocapture --test-threads=1
 ```
+
+### Settings grouping and scoped Snippets ordering
+
+On 30 November 2026, the model benchmark for
+[#1967](https://github.com/viggomeesters/ruycast/issues/1967) compared main at
+`dc972e1` with the rank and group reuse changes. It uses 362 fixture commands.
+Settings measures through native `View::from_session`, including grouped rows.
+The scoped Snippets case uses synthetic usage counts and measures through
+`Session`, with the 100-row result limit. The Settings workload uses no usage
+history, matching its runtime path. The timings end before AppKit draws.
+
+Three baseline/candidate/candidate/baseline sequences supply six runs per
+variant. Each process performs eight warm-ups and 80 measured samples per
+workload. The table retains all runs, including the candidate run with higher
+Settings tail times. Values are in microseconds, before → after.
+
+| Boundary | Median of run p50s | Range of run p95s | Lower p95 pairs |
+| --- | ---: | ---: | ---: |
+| Settings Outlook search | 54.1 → 27.4 | 58.6–83.5 → 30.0–65.5 | 5/6 |
+| Settings clear query | 456.4 → 445.4 | 472.7–579.0 → 463.5–1017.5 | 5/6 |
+| Settings catalog change | 698.6 → 689.8 | 725.3–826.5 → 738.5–1537.0 | 4/6 |
+| Snippets empty, prepared order | 82.7 → 1.3 | 88.8–111.8 → 2.2–11.5 | 6/6 |
+| Snippets after usage change | 84.0 → 23.2 | 88.0–114.2 → 26.3–59.5 | 6/6 |
+| Snippets after catalog change | 322.2 → 258.3 | 333.9–398.9 → 276.1–540.4 | 5/6 |
+
+The empty and rebuilt Settings views show mixed p95 results. The Outlook
+search uses one rank for both rows and groups. Scoped empty queries reuse the
+prepared usage order until usage or the catalog changes. Separate functional
+checks cover stable ties, disabled entries, group collapse, and limiting only
+after scope filtering.
+
+```sh
+CARGO_INCREMENTAL=0 CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_DEV_OPT_LEVEL=1 \
+  cargo test --locked --offline --manifest-path rust-native/Cargo.toml --lib \
+  settings_and_scoped_rank_timing -- --ignored --nocapture --test-threads=1
+```

@@ -34,6 +34,7 @@ pub struct Catalog {
     weights: Vec<f64>,
     recency: HashMap<String, f64>,
     usage: HashMap<String, i64>,
+    empty_order: std::sync::OnceLock<Vec<usize>>,
 }
 
 impl Catalog {
@@ -54,6 +55,7 @@ impl Catalog {
             weights: vec![],
             recency: HashMap::new(),
             usage: HashMap::new(),
+            empty_order: Default::default(),
         }
     }
     pub fn command(&self, index: usize) -> &Command {
@@ -66,7 +68,10 @@ impl Catalog {
         self.commands.is_empty()
     }
     pub fn set_usage(&mut self, usage: HashMap<String, i64>) {
-        self.usage = usage;
+        if self.usage != usage {
+            self.usage = usage;
+            self.empty_order.take();
+        }
     }
     pub fn prepare_recency(&mut self, entries: &HashMap<String, f64>) {
         #[cfg(test)]
@@ -107,24 +112,23 @@ impl Catalog {
         #[cfg(test)]
         WORK.with(|work| { let (index, recency, search) = work.get(); work.set((index, recency, search + 1)); });
         let _timing = crate::performance_trace::shared().scope(crate::performance_trace::Stage::SearchModel);
-        let mut results = if query.is_empty() {
-            let mut order: Vec<_> = (0..self.commands.len()).collect();
-            if !self.usage.is_empty() {
-                // Stable sort retains catalog order within equal usage counts.
-                order.sort_by_key(|&i| {
-                    std::cmp::Reverse(*self.usage.get(&self.commands[i].id).unwrap_or(&0))
-                });
+        if query.is_empty() {
+            let count = if limit == 0 { self.commands.len() } else { limit.min(self.commands.len()) };
+            if self.usage.is_empty() {
+                return (0..count).collect();
             }
-            order
-        } else {
-            self.index
-                .search_with_recency_limit(query, &self.weights, limit)
-                .expect("weights are prepared for this immutable catalog")
-        };
-        if limit > 0 {
-            results.truncate(limit);
+            let order = self.empty_order.get_or_init(|| {
+                let mut rows: Vec<_> = (0..self.commands.len()).collect();
+                // Stable sorting retains catalog order within equal usage counts.
+                rows.sort_by_cached_key(|&index| {
+                    std::cmp::Reverse(*self.usage.get(&self.commands[index].id).unwrap_or(&0))
+                });
+                rows
+            });
+            return order[..count].to_vec();
         }
-        results
+        self.index.search_with_recency_limit(query, &self.weights, limit)
+            .expect("weights are prepared for this immutable catalog")
     }
 }
 
@@ -201,6 +205,21 @@ mod tests {
         empty.set_usage(HashMap::from([("unknown".into(), 100)]));
         assert!(empty.search("", 100).is_empty());
     }
+    #[test]
+    fn empty_order_is_lazy_and_invalidates_when_catalog_or_usage_changes() {
+        let mut catalog = Catalog::new(fixture(4));
+        catalog.set_usage(HashMap::from([("fixture.1".into(), 2)]));
+        assert!(catalog.empty_order.get().is_none());
+        assert_eq!(catalog.search("", 1), vec![1]);
+        assert!(catalog.empty_order.get().is_some());
+        assert!(catalog.replace(fixture(6)));
+        assert!(catalog.empty_order.get().is_none());
+        assert_eq!(catalog.search("", 1), vec![1]);
+        catalog.set_usage(HashMap::from([("fixture.5".into(), 2)]));
+        assert!(catalog.empty_order.get().is_none());
+        assert_eq!(catalog.search("", 2), vec![5, 0]);
+    }
+
     #[test]
     fn recency_bounds_and_ties_match_previous_policy() {
         let mut entries: HashMap<_, _> = (0..600).map(|n| (format!("{n:04}"), 1000.)).collect();

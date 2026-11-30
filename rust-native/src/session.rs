@@ -36,6 +36,7 @@ pub struct Session {
     pub catalog: Catalog,
     pub library: Option<crate::library::Navigation>,
     results: Vec<usize>,
+    library_groups: std::sync::OnceLock<std::collections::BTreeMap<&'static str, usize>>,
     external: Option<Vec<Command>>,
     results_revision: u64,
     local_rank_revision: u64,
@@ -57,6 +58,7 @@ impl Session {
             catalog: Catalog::new(commands),
             library: None,
             results: Vec::new(),
+            library_groups: Default::default(),
             external: None,
             results_revision: 0,
             local_rank_revision: 0,
@@ -80,29 +82,31 @@ impl Session {
     }
     pub fn library_info(&self) -> Option<crate::library::Info> {
         let nav = self.library.as_ref()?;
-        let mut groups = std::collections::BTreeMap::<String, usize>::new();
-        for index in self.catalog.search(&self.query, 0) {
-            let c = self.catalog.command(index);
-            if nav.matches(c) {
-                *groups.entry(crate::library::group(c).into()).or_default() += 1;
+        let groups = self.library_groups.get_or_init(|| {
+            let mut groups = std::collections::BTreeMap::new();
+            for index in self.catalog.search(&self.query, 0) {
+                let command = self.catalog.command(index);
+                if nav.matches(command) {
+                    *groups.entry(crate::library::group(command)).or_default() += 1;
+                }
             }
-        }
+            groups
+        });
         Some(crate::library::Info {
             tab: nav.tab.clone(),
             filter: nav.filter.clone(),
             groups: groups
-                .into_iter()
-                .map(|(title, count)| crate::library::Group {
-                    collapsed: nav.collapsed.contains(&title),
-                    title,
+                .iter()
+                .map(|(&title, &count)| crate::library::Group {
+                    collapsed: nav.collapsed.contains(title),
+                    title: title.into(),
                     count,
                 })
                 .collect(),
         })
     }
     pub fn navigate(&mut self, kind: &str, value: &str) -> Result<(), String> {
-        let known_group = self
-            .library_info()
+        let known_group = kind == "group" && self.library_info()
             .is_some_and(|info| info.groups.iter().any(|g| g.title == value));
         let nav = self.library.as_mut().ok_or("Library is unavailable")?;
         match kind {
@@ -137,7 +141,8 @@ impl Session {
         self.refresh_preserving_selection();
         Ok(())
     }
-    fn search(&self) -> Vec<usize> {
+    fn search(&mut self) -> Vec<usize> {
+        self.library_groups.take();
         if self.clipboard_mode {
             let matcher = (!self.query.is_empty()).then(|| crate::clipboard_history::Matcher::new(&self.query));
             return (0..self.catalog.len()).filter(|&i|matcher.as_ref().is_none_or(|matcher| matcher.matches(&self.catalog.command(i).target))).collect();
@@ -154,11 +159,17 @@ impl Session {
             rows.truncate(100);
         }
         if let Some(nav) = &self.library {
+            let mut groups = std::collections::BTreeMap::new();
             rows.retain(|&i| {
-                let c = self.catalog.command(i);
-                nav.matches(c) && nav.visible(c, &self.query)
+                let command = self.catalog.command(i);
+                if !nav.matches(command) {
+                    return false;
+                }
+                *groups.entry(crate::library::group(command)).or_default() += 1;
+                nav.visible(command, &self.query)
             });
             rows.sort_by_key(|&i| crate::library::group(self.catalog.command(i)));
+            let _ = self.library_groups.set(groups);
         }
         rows
     }
@@ -348,6 +359,104 @@ mod tests {
     use super::*;
     use rustcast_core::SearchIndex;
     #[test]
+    #[ignore = "manual benchmark for Settings and scoped empty ranks"]
+    fn settings_and_scoped_rank_timing() {
+        use std::collections::HashMap;
+        use std::time::Instant;
+
+        let mut settings_commands = fixture(362);
+        for (index, command) in settings_commands.iter_mut().enumerate() {
+            command.kind = ["app", "snippet", "url", "window"][index % 4].into();
+        }
+        settings_commands[40].title = "Microsoft Outlook".into();
+        settings_commands[361].enabled = Some(false);
+        let mut settings = Session::management(settings_commands.clone());
+        let view = |session: &Session| crate::connected::View::from_session(session, 1, 1, None, String::new());
+
+        let mut snippet_commands = fixture(362);
+        for command in &mut snippet_commands {
+            command.kind = "snippet".into();
+        }
+        let mut scoped = Session::new(snippet_commands.clone());
+        scoped.launcher_scope = Some(LauncherScope::Snippets);
+        let usage = |first: usize| {
+            let mut counts: HashMap<_, _> = (0..362)
+                .map(|index| (format!("fixture.{index}"), (index % 11) as i64))
+                .collect();
+            counts.insert(format!("fixture.{first}"), 100);
+            counts
+        };
+        scoped.catalog.set_usage(usage(0));
+        scoped.set_query("");
+
+        let mut samples = Vec::new();
+        for sample in 0..88 {
+            let start = Instant::now();
+            settings.set_query("Outlook");
+            let outlook = view(&settings);
+            let outlook_elapsed = start.elapsed();
+            assert_eq!(outlook.rows.len(), 2);
+            assert!(outlook.rows[0].is_group);
+            assert_eq!(outlook.rows[1].id, "fixture.40");
+            assert_eq!(outlook.library.unwrap().groups[0].count, 1);
+
+            let start = Instant::now();
+            settings.set_query("");
+            let empty = view(&settings);
+            let settings_empty_elapsed = start.elapsed();
+            assert_eq!(empty.rows.iter().filter(|row| !row.is_group).count(), 362);
+            assert_eq!(empty.library.unwrap().groups.iter().map(|group| group.count).sum::<usize>(), 362);
+            assert!(empty.rows.iter().any(|row| row.id == "fixture.361" && !row.enabled));
+
+            settings_commands[40].title = format!("Microsoft Outlook {sample}");
+            let replacement = settings_commands.clone();
+            let start = Instant::now();
+            settings.replace_commands(replacement);
+            let rebuilt = view(&settings);
+            let settings_rebuild_elapsed = start.elapsed();
+            assert!(rebuilt.rows.iter().any(|row| row.id == "fixture.40" && row.title == settings_commands[40].title));
+
+            let start = Instant::now();
+            scoped.set_query("");
+            let scoped_warm_elapsed = start.elapsed();
+            assert_eq!(scoped.row_count(), 100);
+            assert_eq!(scoped.rows().next().unwrap().id, format!("fixture.{}", sample % 2));
+
+            let next = (sample + 1) % 2;
+            let counts = usage(next);
+            let start = Instant::now();
+            scoped.catalog.set_usage(counts);
+            scoped.refresh_preserving_selection();
+            let scoped_usage_elapsed = start.elapsed();
+            assert_eq!(scoped.rows().next().unwrap().id, format!("fixture.{next}"));
+
+            snippet_commands[next].title = format!("Updated Snippet {sample}");
+            let replacement = snippet_commands.clone();
+            let start = Instant::now();
+            scoped.replace_commands(replacement);
+            let scoped_rebuild_elapsed = start.elapsed();
+            assert_eq!(scoped.row_count(), 100);
+            assert_eq!(scoped.rows().next().unwrap().title, snippet_commands[next].title);
+
+            if sample >= 8 {
+                samples.push([
+                    outlook_elapsed.as_nanos(), settings_empty_elapsed.as_nanos(),
+                    settings_rebuild_elapsed.as_nanos(), scoped_warm_elapsed.as_nanos(),
+                    scoped_usage_elapsed.as_nanos(), scoped_rebuild_elapsed.as_nanos(),
+                ]);
+            }
+        }
+        for (column, stage) in [
+            "settingsOutlook", "settingsEmpty", "settingsCatalogRebuild",
+            "scopedWarm", "scopedUsageRebuild", "scopedCatalogRebuild",
+        ].into_iter().enumerate() {
+            let mut values: Vec<_> = samples.iter().map(|sample| sample[column]).collect();
+            values.sort_unstable();
+            println!("{stage} n={} p50_ns={} p95_ns={}", values.len(), values[39], values[75]);
+        }
+    }
+
+    #[test]
     fn scoped_launcher_filters_before_limit_preserves_ranking_and_excludes_disabled() {
         let mut commands = fixture(240);
         for (i, command) in commands.iter_mut().enumerate() {
@@ -459,6 +568,31 @@ mod tests {
         session.move_selection(1);
         assert_eq!(session.selection, Some(0));
     }
+    #[test]
+    fn settings_reuses_rank_for_rows_and_group_counts() {
+        let mut commands = fixture(30);
+        commands[0].enabled = Some(false);
+        let mut session = Session::management(commands);
+        let before = crate::catalog::preparation_work().2;
+        session.set_query("notes");
+        let info = session.library_info().unwrap();
+        assert_eq!(crate::catalog::preparation_work().2 - before, 1);
+        assert_eq!(info.groups.iter().map(|group|group.count).sum::<usize>(), session.row_count());
+
+        session.set_query("");
+        let initial = session.library_info().unwrap();
+        let title = initial.groups[0].title.clone();
+        let count = initial.groups[0].count;
+        let rows = session.row_count();
+        session.navigate("group", &title).unwrap();
+        assert_eq!(session.row_count(), rows - count);
+        let collapsed = session.library_info().unwrap();
+        assert_eq!(collapsed.groups[0].count, count);
+        assert!(collapsed.groups[0].collapsed);
+        session.navigate("filter", "disabled").unwrap();
+        assert_eq!(session.library_info().unwrap().groups.iter().map(|group|group.count).sum::<usize>(), 1);
+    }
+
     #[test]
     fn repeated_result_reads_preserve_prepared_rows_and_session_state() {
         let mut session = Session::new(fixture(256));
