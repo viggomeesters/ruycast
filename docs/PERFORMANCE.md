@@ -342,3 +342,19 @@ The fnider weak-path cost is about0.0052ms at343commands/~0.129ms at10k, rather 
 Six whole-app ordinary release model runs pass with equal checksums, but observed p95 ranges are wide: at10000commands,0.8.9ranges1.165708–4.454166ms and0.8.10ranges1.152667–5.871500ms. Median p95 values are2.098708→3.332709ms. The512-recent-choice medians are0.494834→0.503791ms, with ranges0.493792–0.498833 and0.493500–1.563417ms. Other catalog sizes also vary substantially, including the unchanged frozen baseline. These runs establish no causal speed improvement or universal relative regression bound; raw variation is retained. Existing absolute model gates remain mandatory.
 
 Prepared ordinary source-build host bytes are3414696→3414712(+16); CLI bytes stay729080. This is file size, not resident memory. No physical latency, general memory, energy or battery benefit is inferred.
+
+## Inline command lookup after whitespace
+
+The launcher prepares canonical saved command keys when it observes a new
+configuration revision. A multiword edit folds only the first word for the
+lookup. The first matching saved entry, Unicode normalization, and subsequent
+execution and template checks follow the existing behavior.
+
+An optimized standalone Rust benchmark used the same Foundation
+normalization and lookup implementations with 362 synthetic commands, one
+alias each. Over 300 measured repetitions per mode, p95 was 2.08 ms
+versus 3.42 µs for a series of ordinary multiword misses and 1.30 ms
+versus 2.17 µs for composed and decomposed alias hits. The initial index
+build took 1.44 ms in this run. These times cover the lookup and include
+normalization of the first word. They exclude ranking, template preparation,
+authority revalidation and rendering.
