@@ -3557,10 +3557,17 @@ fn capture_inline_query(state: &SharedState, window: &mut WindowRuntime, ui: &Co
     let alias = command_key(&query[..index]);
     let value = &query[index + ch.len_utf8()..];
     let commands = &state.configuration.current().commands;
-    window.inline_command_keys.prepare(state.configuration.revision, commands);
-    let Some(command) = window.inline_command_keys.find(&alias).and_then(|index| commands.get(index)) else {
-        return;
+    #[cfg(feature = "test-tools")]
+    let linear_lookup = state.fixture && std::env::var_os("RUYCAST_INLINE_TIMING_LINEAR").is_some();
+    #[cfg(not(feature = "test-tools"))]
+    let linear_lookup = false;
+    let command = if linear_lookup {
+        commands.iter().find(|command| name_matches(command, &alias))
+    } else {
+        window.inline_command_keys.prepare(state.configuration.revision, commands);
+        window.inline_command_keys.find(&alias).and_then(|index| commands.get(index))
     };
+    let Some(command) = command else { return };
     if matches!(command.kind.as_str(), "url" | "snippet") {
         let command = command.clone();
         let _ = request_fields(state, window, ui, &command, true);

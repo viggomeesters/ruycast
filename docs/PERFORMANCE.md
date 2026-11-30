@@ -343,6 +343,117 @@ Six whole-app ordinary release model runs pass with equal checksums, but observe
 
 Prepared ordinary source-build host bytes are3414696→3414712(+16); CLI bytes stay729080. This is file size, not resident memory. No physical latency, general memory, energy or battery benefit is inferred.
 
+## Launcher typing by phase (build 36 baseline)
+
+The test-tools native completion example has two focused modes. Use the same qualified host and fixture environment as the other native completion checks.
+
+- `ui_completion --typing-phases-only` measures 100 acknowledged edits per scenario after 12 warm-up edits. The fixture alternates two queries with one result each at fixed height, then alternates a many-result query with a one-result query to exercise a height change. The 502 commands are synthetic. The probe delivers native text field notifications to a hidden AppKit host with its own profile.
+
+`typing.runtimeQueue` runs from query submission to runtime intake. `typing.worker` runs from intake to publication and includes search and other runtime publication work. `typing.mainQueue` runs from publication to the start of native application. It includes run-loop delivery and main-thread work ahead of adoption. `typing.appKit` ends after reconciliation and acknowledgement. `typing.total` is the elapsed time for the same completed edit. Compare its own percentiles directly. Each phase is matched to the acknowledged revision in this serialized workload. Physical keystrokes, compositor frames, overlapping edits, and an active user's catalog are outside the fixture.
+
+Two runs of build 36 source at `10fcba7` with the measurement probes, 200 edits per scenario, produced the following p95 values in milliseconds. Concurrent work on the host contributed timing variation.
+
+| Scenario | Runtime queue | Search worker and publication | Main queue | AppKit update | Total |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Fixed height | 1.32 | 12.89 | 19.71 | 6.34 | 40.09 |
+| Changing height | 1.11 | 9.49 | 32.49 | 18.49 | 47.63 |
+
+Moving result adoption ahead of ancillary main-thread work was rejected. In the alternating separate-process comparison it lowered the fixed-height total p95 from 40.09 to 37.82 ms and raised the changing-height total p95 from 47.63 to 74.91 ms. Alternating both modes inside the same process also showed a changing-height regression in both repeats.
+
+The smaller change skips the foreground target snapshot while the launcher is already visible and clones an adoption snapshot only if there is a pending revision. It preserves callback order and the existing adoption checks. Two in-process repeats with 192 measurements per mode and scenario produced these pooled p95 values in milliseconds.
+
+| Scenario and path | Runtime queue | Search worker and publication | Main queue | AppKit update | Total |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Fixed, original | 0.077 | 6.32 | 2.48 | 3.50 | 11.63 |
+| Fixed, fewer copies | 0.024 | 5.63 | 1.80 | 3.29 | 8.93 |
+| Changing, original | 0.026 | 6.11 | 3.86 | 7.92 | 14.36 |
+| Changing, fewer copies | 0.025 | 4.73 | 3.11 | 4.85 | 10.88 |
+
+The direction of the total p95 held when each repeat was pooled separately. Individual pairs were noisy: 5 of 16 improved at fixed height and 10 of 16 at changing height. The fixed-height total median increased from 4.60 to 5.22 ms. The changing-height median was 5.94 ms in both modes. Other phases also moved under the shared host load. The experiment establishes that fewer snapshots are copied and records an observed tail improvement in this fixture. It leaves the much larger stalls previously observed in the installed app unresolved.
+
+The final code was checked with another 96 edits per mode and scenario. Main-queue p95 again decreased, from 1.61 to 1.33 ms at fixed height and from 4.54 to 3.02 ms at changing height. Total p95 was essentially flat at fixed height (10.29 to 10.37 ms) and increased from 15.15 to 15.60 ms at changing height. This repeat strengthens the observation for the targeted queue phase and leaves the end-to-end effect inconclusive.
+
+The two follow-up repeats with the minimal injection acknowledgement do not
+support shipping the snapshot-copy optimization. This table gives total p95
+latency in milliseconds, in blocks with 96 edits per mode and height.
+
+| Repeat and height | Original snapshots | Fewer copies |
+| --- | ---: | ---: |
+| 1, fixed | 16.27 | 21.28 |
+| 1, changing | 15.98 | 18.44 |
+| 2, fixed | 11.73 | 10.55 |
+| 2, changing | 19.89 | 20.75 |
+
+The AppKit handoff p95 also increased in three of the four comparisons.
+The deployed snapshot path stays as in build 36.
+
+### Measuring typing without UI inspection
+
+The older probe measured a native field notification followed by a rich inspection
+in the same main-thread callback. `ui_completion --typing-injection-only`
+alternates this probe with an acknowledgement carrying only the submission count
+and epoch. Both inject the same native field notification. Both inspect query,
+selection, rows and hidden window state after the phase timers have completed.
+This uses 362 synthetic commands and 96 acknowledged edits per mode and
+height in each repeat. `--typing-phases-only` also uses the minimal acknowledgement.
+The first comparison above used the older probe and 502 commands.
+
+| Repeat and height | Main queue p95, rich / minimal | Total p95, rich / minimal |
+| --- | ---: | ---: |
+| 1, fixed | 0.85 / 1.52 ms | 4.58 / 9.39 ms |
+| 1, changing | 1.84 / 2.66 ms | 7.18 / 11.81 ms |
+| 2, fixed | 0.86 / 0.92 ms | 3.98 / 3.85 ms |
+| 2, changing | 1.95 / 2.50 ms | 7.46 / 7.11 ms |
+
+Removing inspection eliminates this extra main-thread work from the measured
+callback. The paired timings vary and do not isolate a latency contribution
+from that inspection or attribute the installed-app stall to it.
+
+Each run also submits 40 groups of three different edits. The edits in each
+group overlap because the field notifications arrive within one native callback.
+The final edit supplies the first and final correctly acknowledged view in each
+group. Both repeats recorded 120 submissions, 40 acknowledged views and
+80 edits superseded before native application. This does not count runtime
+mailbox replacements. From the first field injection to the acknowledgement,
+p95 was 7.22 and 5.94 ms, with maxima of 7.94 and 6.50 ms. From the final
+query submission to that same acknowledgement, p95 was 6.27 and 5.37 ms,
+with maxima of 6.81 and 5.91 ms. The fixture measures software timings only.
+
+### AppKit delivery and result work
+
+`typing.mainDelivery` runs from publication to the start of the main source
+callback. When publication happens during that callback this interval is zero.
+`typing.callbackBeforeApply` covers the remainder of the published-to-apply
+interval. Publications are tracked by revision so an optional later view cannot
+overwrite the timing of the actual acknowledged view.
+
+Two repetitions of 100 edits per scenario used the minimal field probe. Figures
+below are the two-run ranges of p95 values in milliseconds. The layout interval
+includes launcher sizing, any window resize, and theme and redraw requests.
+It excludes the later compositor frame. The row interval covers the primary
+result-table reload branch. The reload count also includes the title-width branch.
+
+| Scenario | Main delivery | Callback before apply | Layout and theme | Row update | Full reloads per 100 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Different one-row matches | 0.04–0.60 | 0.47–0.55 | 0.17–0.19 | 0.44–0.47 | 100 |
+| Alternating window height | 1.35–1.89 | 0.43–0.44 | 1.33–1.51 | 1.22–1.34 | 100 |
+| Same one-row match | 0.05–0.57 | 0.47–0.50 | 0.20–0.21 | under 0.01 | 0 |
+| Fixed long result list | 1.42–1.86 | 0.43–0.50 | 0.15–0.18 | under 0.01 | 0 |
+
+Copying the adopted view cost at most 0.002 ms at p95 for both the one-row and
+long-list scenarios. Rows are already shared through an Arc. Keep the current
+copy. Resizing and table update are stronger candidates when rows change.
+
+A follow-up uses an untimed read of the row IDs in the viewport and compares
+ordered positions. Alternating adjacent prefixes with identical ranked rows
+changed zero visible positions and triggered zero reloads. Swapping different
+one-row matches changed 100 positions and triggered 100 reloads in 100 edits.
+Alternating overlapping `Example 1` and `Example 12` result lists changed 1,000
+visible positions and triggered 100 reloads. This workload offers little scope
+for reloading only individually changed rows. The next candidate to evaluate is
+unchanged layout and theme work on fixed-height updates. These are hidden AppKit
+timings, with no physical display data.
+
 ## Inline command lookup after whitespace
 
 The launcher prepares canonical saved command keys when it observes a new
@@ -358,3 +469,24 @@ versus 2.17 µs for composed and decomposed alias hits. The initial index
 build took 1.44 ms in this run. These times cover the lookup and include
 normalization of the first word. They exclude ranking, template preparation,
 authority revalidation and rendering.
+
+The native fixture `ui_completion --inline-timing-only linear|indexed` measures
+the same lookup modes with a single test-tools binary and separate owned hosts.
+A 362-command catalog puts the Unicode alias of an input script last. The miss
+scenario types successive Office Mail prefixes. The hit scenario checks the
+expected editor, command identity and input value, then cancels with Escape
+outside the measured interval. It does not execute the script. Each scenario
+has eight warm-up and 80 measured edits per host. The host order is linear,
+indexed, indexed, linear. Times below are p95 in milliseconds.
+
+| Scenario and round | Worker, linear / indexed | Software total, linear / indexed |
+| --- | ---: | ---: |
+| Miss 1 | 21.59 / 1.35 | 58.41 / 56.31 |
+| Miss 2 | 8.94 / 2.19 | 42.13 / 10.70 |
+| Unicode hit 1 | 8.43 / 0.27 | 41.56 / 70.93 |
+| Unicode hit 2 | 8.41 / 0.30 | 68.06 / 46.35 |
+
+The worker interval improved for both workloads in both repeats. The Unicode
+hit's total interval varied by run. Its timing ends after applying the
+expected inline editor to the hidden AppKit window. Physical display and key
+latencies are outside the fixture.
