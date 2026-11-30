@@ -248,6 +248,50 @@ pub(crate) enum RunOutcome { Ready, OwnerProcessed, SpawnFailed, Cancelled, Hand
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Run { id: Option<u64> }
 #[derive(Clone, Copy, Debug)]
+pub struct OpeningRun(pub(crate) Run);
+#[derive(Clone, Copy, Debug)]
+pub enum OpeningPhase { Layout, Reconcile, InitialOrder, Activate, Focus, FallbackOrder }
+impl OpeningPhase {
+    const ALL: [Self; 6] = [Self::Layout, Self::Reconcile, Self::InitialOrder, Self::Activate, Self::Focus, Self::FallbackOrder];
+
+    fn stage(self) -> Stage {
+        match self {
+            Self::Layout => Stage::OpenLayout,
+            Self::Reconcile => Stage::OpenReconcile,
+            Self::InitialOrder | Self::FallbackOrder => Stage::OpenKeyWindow,
+            Self::Activate => Stage::OpenActivate,
+            Self::Focus => Stage::OpenFocus,
+        }
+    }
+
+    fn name(self) -> &'static str {
+        match self {
+            Self::Layout => "layout",
+            Self::Reconcile => "reconcile",
+            Self::InitialOrder => "initialOrder",
+            Self::Activate => "activate",
+            Self::Focus => "focus",
+            Self::FallbackOrder => "fallbackOrder",
+        }
+    }
+}
+
+#[derive(Clone)]
+struct OpeningDetails {
+    later: bool,
+    intervals: [Option<[f64; 2]>; OpeningPhase::ALL.len()],
+}
+impl OpeningDetails {
+    fn json(&self) -> Value {
+        let intervals: serde_json::Map<String, Value> = OpeningPhase::ALL.into_iter()
+            .zip(self.intervals)
+            .filter_map(|(phase, times)| Some((phase.name().into(), json!(times?))))
+            .collect();
+        json!({"position": if self.later {"later"} else {"first"}, "intervalsMS": intervals})
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
 pub(crate) enum RunPoint { WorkerStart, WorkerResult, OwnerHarvest, OpenPublish, OpenMainQueue, OpenAppKit, CapabilityChecked, HelperSpawned, HelperReady, Dispatched, ResponseReceived, HelperExited, FinalizeStart }
 impl RunPoint {
     fn index(self) -> usize { self as usize }
@@ -257,16 +301,20 @@ impl RunPoint {
         Self::CapabilityChecked => "capabilityPhaseEnd", Self::HelperSpawned => "helperSpawned", Self::HelperReady => "helperReady", Self::Dispatched => "dispatched", Self::ResponseReceived => "responseReceived", Self::HelperExited => "helperExited", Self::FinalizeStart => "ownerFinalizeStart",
     } }
 }
-struct RunEntry { kind: RunKind, started: Instant, points: [Option<f64>; 13] }
+struct RunEntry { kind: RunKind, started: Instant, points: [Option<f64>; 13], opening: Option<OpeningDetails> }
 #[derive(Clone)]
-struct CompletedRun { kind: RunKind, outcome: RunOutcome, elapsed_ms: f64, points: [Option<f64>; 13] }
+struct CompletedRun { kind: RunKind, outcome: RunOutcome, elapsed_ms: f64, points: [Option<f64>; 13], opening: Option<OpeningDetails> }
 impl CompletedRun {
     fn json(&self) -> Value {
         let mut points = serde_json::Map::new();
         for point in [RunPoint::WorkerStart, RunPoint::WorkerResult, RunPoint::OwnerHarvest, RunPoint::OpenPublish, RunPoint::OpenMainQueue, RunPoint::OpenAppKit, RunPoint::CapabilityChecked, RunPoint::HelperSpawned, RunPoint::HelperReady, RunPoint::Dispatched, RunPoint::ResponseReceived, RunPoint::HelperExited, RunPoint::FinalizeStart] {
             if let Some(value) = self.points[point.index()] { points.insert(point.name().into(), json!(value)); }
         }
-        json!({"kind": match self.kind { RunKind::Launcher => "paletteOpen", RunKind::Script => "script" }, "outcome": match self.outcome { RunOutcome::Ready => "ready", RunOutcome::OwnerProcessed => "ownerProcessed", RunOutcome::SpawnFailed => "spawnFailed", RunOutcome::Cancelled => "cancelled", RunOutcome::Handoff => "handoff" }, "elapsedMS": self.elapsed_ms, "pointsMS": points})
+        let mut value = json!({"kind": match self.kind { RunKind::Launcher => "paletteOpen", RunKind::Script => "script" }, "outcome": match self.outcome { RunOutcome::Ready => "ready", RunOutcome::OwnerProcessed => "ownerProcessed", RunOutcome::SpawnFailed => "spawnFailed", RunOutcome::Cancelled => "cancelled", RunOutcome::Handoff => "handoff" }, "elapsedMS": self.elapsed_ms, "pointsMS": points});
+        if let Some(opening) = &self.opening {
+            value["opening"] = opening.json();
+        }
+        value
     }
 }
 struct Entry {
@@ -336,12 +384,22 @@ impl State {
         Span { id: Some(id) }
     }
     fn finish(&mut self, span: Span, cancelled: bool) {
+        self.finish_with_opening(span, cancelled, None);
+    }
+    fn finish_with_opening(&mut self, span: Span, cancelled: bool, opening: Option<(OpeningRun, OpeningPhase)>) {
         if let Some(entry) = span.id.and_then(|id| self.active.remove(&id)) {
             if let Some(interval) = entry.signpost {
                 crate::performance_signposts::end(interval);
             }
-            let ms = entry.started.elapsed().as_secs_f64() * 1000.;
+            let ended = Instant::now();
+            let ms = ended.duration_since(entry.started).as_secs_f64() * 1000.;
             self.metrics[entry.stage.index()].finish(ms, cancelled);
+            let Some((OpeningRun(run), phase)) = opening.filter(|_| !cancelled) else { return; };
+            let Some(run) = run.id.and_then(|id| self.runs.get_mut(&id)) else { return; };
+            if let Some(detail) = &mut run.opening {
+                let offset = |time: Instant| time.saturating_duration_since(run.started).as_secs_f64() * 1000.;
+                detail.intervals[phase as usize] = Some([offset(entry.started), offset(ended)]);
+            }
         }
     }
 }
@@ -366,13 +424,25 @@ impl Drop for Guard<'_> {
         }
     }
 }
+pub struct OpeningGuard<'a> {
+    trace: &'a Trace,
+    span: Span,
+    opening: Option<(OpeningRun, OpeningPhase)>,
+}
+impl Drop for OpeningGuard<'_> {
+    fn drop(&mut self) {
+        if self.span.id.is_some() {
+            self.trace.lock().finish_with_opening(self.span, false, self.opening);
+        }
+    }
+}
 impl Trace {
     pub(crate) fn begin_run(&self, kind: RunKind, started: Instant) -> Run {
         let mut state = self.lock();
         let Some(id) = state.sequence.checked_add(1) else { return Run { id: None }; };
         state.sequence = id;
         if state.runs.len() >= ACTIVE_LIMIT { state.runs.pop_first(); }
-        state.runs.insert(id, RunEntry { kind, started, points: [None; 13] });
+        state.runs.insert(id, RunEntry { kind, started, points: [None; 13], opening: None });
         Run { id: Some(id) }
     }
     pub(crate) fn mark_run(&self, run: Run, point: RunPoint) {
@@ -386,18 +456,32 @@ impl Trace {
     pub(crate) fn finish_run(&self, run: Run, outcome: RunOutcome) {
         let mut state = self.lock();
         if let Some(entry) = run.id.and_then(|id| state.runs.remove(&id)) {
-            let value = CompletedRun { kind: entry.kind, outcome, elapsed_ms: entry.started.elapsed().as_secs_f64() * 1000., points: entry.points };
+            let value = CompletedRun { kind: entry.kind, outcome, elapsed_ms: entry.started.elapsed().as_secs_f64() * 1000., points: entry.points, opening: entry.opening };
             if state.completed_runs.len() == RUN_LIMIT { state.completed_runs.pop_front(); }
             state.completed_runs.push_back(value);
         }
     }
     pub fn launcher_open(&self) -> Guard<'_> {
-        let stage = if self.launcher_open_seen.swap(true, Ordering::Relaxed) {
-            Stage::LauncherOpenLater
-        } else {
-            Stage::LauncherOpenFirst
-        };
-        self.scope(stage)
+        self.launcher_open_for(None)
+    }
+    pub fn launcher_open_for(&self, opening: Option<OpeningRun>) -> Guard<'_> {
+        let later = self.launcher_open_seen.swap(true, Ordering::Relaxed);
+        let stage = if later { Stage::LauncherOpenLater } else { Stage::LauncherOpenFirst };
+        crate::performance_signposts::prepare();
+        let mut state = self.lock();
+        if let Some(run) = opening.and_then(|OpeningRun(run)| run.id).and_then(|id| state.runs.get_mut(&id)) {
+            if run.kind == RunKind::Launcher {
+                run.opening.get_or_insert(OpeningDetails { later, intervals: [None; OpeningPhase::ALL.len()] });
+            }
+        }
+        Guard { trace: self, span: state.begin(stage) }
+    }
+    pub fn opening_scope(&self, opening: Option<OpeningRun>, phase: OpeningPhase) -> OpeningGuard<'_> {
+        OpeningGuard { trace: self, span: self.begin(phase.stage()), opening: opening.map(|run| (run, phase)) }
+    }
+    pub fn measure_opening<T>(&self, opening: Option<OpeningRun>, phase: OpeningPhase, work: impl FnOnce() -> T) -> T {
+        let _scope = self.opening_scope(opening, phase);
+        work()
     }
     fn lock(&self) -> std::sync::MutexGuard<'_, State> {
         self.state.lock().unwrap_or_else(|p| p.into_inner())
@@ -784,5 +868,64 @@ mod tests {
         let after = trace.snapshot();
         assert_eq!(after["stages"]["launcher.openFirst"]["count"], 0);
         assert_eq!(after["stages"]["launcher.openLater"]["count"], 1);
+    }
+    #[test]
+    fn launcher_intervals_belong_to_one_opening_and_keep_nested_ordering() {
+        let trace = Trace::default();
+        let first = trace.begin_run(RunKind::Launcher, Instant::now());
+        let opening = Some(OpeningRun(first));
+        {
+            let _sample = trace.launcher_open_for(opening);
+            drop(trace.opening_scope(opening, OpeningPhase::Layout));
+            drop(trace.opening_scope(opening, OpeningPhase::Reconcile));
+            drop(trace.opening_scope(opening, OpeningPhase::InitialOrder));
+            drop(trace.opening_scope(opening, OpeningPhase::Activate));
+            let _focus = trace.opening_scope(opening, OpeningPhase::Focus);
+            drop(trace.opening_scope(opening, OpeningPhase::FallbackOrder));
+        }
+        trace.finish_run(first, RunOutcome::Ready);
+
+        let script = trace.begin_run(RunKind::Script, Instant::now());
+        drop(trace.opening_scope(Some(OpeningRun(script)), OpeningPhase::Layout));
+        trace.finish_run(script, RunOutcome::OwnerProcessed);
+        let later = trace.begin_run(RunKind::Launcher, Instant::now());
+        let opening = Some(OpeningRun(later));
+        drop(trace.launcher_open_for(opening));
+        let cancelled = trace.opening_scope(opening, OpeningPhase::Activate);
+        trace.finish_run(later, RunOutcome::Cancelled);
+        let replacement = trace.begin_run(RunKind::Launcher, Instant::now());
+        let opening = Some(OpeningRun(replacement));
+        drop(trace.launcher_open_for(opening));
+        drop(cancelled);
+        drop(trace.opening_scope(opening, OpeningPhase::Focus));
+        trace.finish_run(replacement, RunOutcome::Ready);
+
+        let report = trace.snapshot();
+        let runs = report["completedRuns"].as_array().unwrap();
+        assert_eq!(runs[0]["opening"]["position"], "first");
+        let phases = runs[0]["opening"]["intervalsMS"].as_object().unwrap();
+        assert_eq!(phases.len(), OpeningPhase::ALL.len());
+        let elapsed = runs[0]["elapsedMS"].as_f64().unwrap();
+        for times in phases.values() {
+            let (start, end) = (times[0].as_f64().unwrap(), times[1].as_f64().unwrap());
+            assert!(0. <= start && start <= end && end <= elapsed);
+        }
+        let start = |phase: &str| phases[phase][0].as_f64().unwrap();
+        let end = |phase: &str| phases[phase][1].as_f64().unwrap();
+        assert!(end("initialOrder") <= start("activate"));
+        assert!(start("focus") <= start("fallbackOrder") && end("fallbackOrder") <= end("focus"));
+        assert_eq!(report["stages"]["open.keyWindow"]["count"], 2);
+        assert!(runs[1].get("opening").is_none());
+        assert_eq!(runs[2]["opening"], json!({"position":"later","intervalsMS":{}}));
+        assert_eq!(runs[3]["opening"]["position"], "later");
+        assert!(runs[3]["opening"]["intervalsMS"].get("activate").is_none());
+
+        let stale = trace.begin_run(RunKind::Launcher, Instant::now());
+        drop(trace.launcher_open_for(Some(OpeningRun(stale))));
+        let previous = trace.opening_scope(Some(OpeningRun(stale)), OpeningPhase::Layout);
+        trace.reset();
+        drop(previous);
+        trace.finish_run(stale, RunOutcome::Ready);
+        assert_eq!(trace.snapshot()["completedRuns"], json!([]));
     }
 }

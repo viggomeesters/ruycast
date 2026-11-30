@@ -2,7 +2,7 @@
 //! view. No AppKit handles or second search/session model cross this boundary.
 use crate::{
     control::HostEvent,
-    performance_trace::{self, Run, RunKind, RunOutcome, RunPoint, Span, Stage},
+    performance_trace::{self, OpeningRun, Run, RunKind, RunOutcome, RunPoint, Span, Stage},
     presentation,
     session::Session,
 };
@@ -479,22 +479,28 @@ impl Connection {
             span,
         });
     }
-    fn advance_open_trace(&self, serial: u64, phase: Stage, next: Stage) {
+    fn advance_open_trace(&self, serial: u64, phase: Stage, next: Stage) -> Option<Run> {
         let mut pending = self.performance_open.lock().unwrap_or_else(|p| p.into_inner());
-        if let Some(open) = pending.as_mut().filter(|open| open.serial == serial && open.phase == phase) {
-            let trace = performance_trace::shared();
-            let next_span = trace.advance(open.ready, open.span, next);
-                match next {
-                    Stage::OpenMainQueue => trace.mark_run(open.run, RunPoint::OpenMainQueue),
-                    Stage::OpenAppKit => trace.mark_run(open.run, RunPoint::OpenAppKit),
-                    _ => {}
-                }
-            open.phase = next;
-            if let Some(span) = next_span { open.span = span; } else { trace.finish(open.span, true); }
+        let open = pending.as_mut().filter(|open| open.serial == serial && open.phase == phase)?;
+        let trace = performance_trace::shared();
+        let next_span = trace.advance(open.ready, open.span, next);
+        match next {
+            Stage::OpenMainQueue => trace.mark_run(open.run, RunPoint::OpenMainQueue),
+            Stage::OpenAppKit => trace.mark_run(open.run, RunPoint::OpenAppKit),
+            _ => {}
         }
+        open.phase = next;
+        if let Some(span) = next_span {
+            open.span = span;
+        } else {
+            trace.finish(open.span, true);
+        }
+        // The per-opening record has its own capacity and may outlive an
+        // evicted aggregate span. Trace still checks that the run is active.
+        Some(open.run)
     }
-    pub fn apply_open_trace(&self, serial: u64) {
-        self.advance_open_trace(serial, Stage::OpenMainQueue, Stage::OpenAppKit);
+    pub fn apply_open_trace(&self, serial: u64) -> Option<OpeningRun> {
+        self.advance_open_trace(serial, Stage::OpenMainQueue, Stage::OpenAppKit).map(OpeningRun)
     }
     pub fn finish_open_trace(&self, serial: u64, ready: bool) {
         let mut pending = self.performance_open.lock().unwrap_or_else(|p| p.into_inner());
@@ -1081,7 +1087,7 @@ impl Connection {
         }
         next.revision = next.revision.wrapping_add(1);
         if next.visible && next.show_serial != view.show_serial {
-            self.advance_open_trace(next.show_serial, Stage::OpenPublish, Stage::OpenMainQueue);
+            let _ = self.advance_open_trace(next.show_serial, Stage::OpenPublish, Stage::OpenMainQueue);
         }
         self.palette_visible.store(next.visible, Ordering::Release);
         #[cfg(feature = "test-tools")]
@@ -1294,13 +1300,18 @@ mod tests {
         ui.begin_open_trace(2, Instant::now());
         ui.finish_open_trace(1, true);
         ui.publish(View { visible: true, show_serial: 2, ..View::default() });
-        ui.apply_open_trace(1);
+        assert!(ui.apply_open_trace(1).is_none());
         assert_eq!(ui.performance_open.lock().unwrap().as_ref().map(|open| (open.serial, open.phase)), Some((2, Stage::OpenMainQueue)));
-        ui.apply_open_trace(2);
+        assert!(ui.apply_open_trace(2).is_some());
+        assert!(ui.apply_open_trace(2).is_none());
         assert_eq!(ui.performance_open.lock().unwrap().as_ref().map(|open| open.phase), Some(Stage::OpenAppKit));
         ui.finish_open_trace(2, false);
         assert!(ui.performance_open.lock().unwrap().is_none());
         ui.begin_open_trace(3, Instant::now());
+        ui.publish(View { visible: true, show_serial: 3, ..View::default() });
+        let aggregate = ui.performance_open.lock().unwrap().as_ref().unwrap().span;
+        performance_trace::shared().finish(aggregate, true);
+        assert!(ui.apply_open_trace(3).is_some());
         ui.request_stop();
         assert!(ui.performance_open.lock().unwrap().is_none());
         ui.begin_open_trace(4, Instant::now());

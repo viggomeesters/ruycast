@@ -4554,19 +4554,18 @@ fn apply_view(
     let opening = next.visible && (!visible || repeated_show);
     let mode_changed = next.clipboard.is_some() != state.session.borrow().clipboard().is_some();
     let theme_changed = state.session.borrow().theme() != next.theme.as_deref();
-    if opening {
-        connection.apply_open_trace(next.show_serial);
-    }
+    let run = opening.then(|| connection.apply_open_trace(next.show_serial)).flatten();
     controller
         .guard_callback(|| {
-            use ruycast_native::performance_trace::{shared, Stage};
+            use ruycast_native::performance_trace::{shared, OpeningPhase, Stage};
             let search_opening = opening && !hidden && !connection.is_management
                 && next.clipboard.is_none() && next.dashboard.is_none() && next.settings.is_none()
                 && next.monitor.is_none() && next.utility_scope.is_none()
                 && next.script_result.is_none() && next.editor.is_none();
-            let _opening_sample = search_opening.then(|| shared().launcher_open());
-            let measure = |stage| opening.then(|| shared().scope(stage));
-            let layout_timing = measure(Stage::OpenLayout);
+            let run = run.filter(|_| search_opening);
+            let _opening_sample = search_opening.then(|| shared().launcher_open_for(run));
+            let measure = |phase| opening.then(|| shared().opening_scope(run, phase));
+            let layout_timing = measure(OpeningPhase::Layout);
             let mut open_ready = false;
             if next
                 .script_result
@@ -4632,7 +4631,7 @@ fn apply_view(
                 state.input.setStringValue(&NSString::from_str(&next.query));
             }
             drop(layout_timing);
-            let reconcile_timing = measure(Stage::OpenReconcile);
+            let reconcile_timing = measure(OpeningPhase::Reconcile);
             controller.reconcile();
             if leaving_detail
                 && next.visible
@@ -4672,12 +4671,12 @@ fn apply_view(
                         && next.utility_scope.is_none()
                         && next.script_result.is_none()
                         && next.editor.is_none();
-                    presentation = shared().measure(Stage::OpenKeyWindow, || state.panel.show_launcher(search));
+                    presentation = shared().measure_opening(run, OpeningPhase::InitialOrder, || state.panel.show_launcher(search));
                     if presentation != LauncherOpening::Dismissed && still_open() {
-                        shared().measure(Stage::OpenActivate, || app.activate());
+                        shared().measure_opening(run, OpeningPhase::Activate, || app.activate());
                     }
                 }
-                let _focus_timing = measure(Stage::OpenFocus);
+                let _focus_timing = measure(OpeningPhase::Focus);
                 if presentation == LauncherOpening::Dismissed || !still_open() {
                     // A synchronous AppKit callback already dismissed this opening.
                 } else if next
@@ -4700,7 +4699,7 @@ fn apply_view(
                         let focused = focus_search();
                         if presentation == LauncherOpening::Reused && !focused && still_open() {
                             shared().measure(Stage::LauncherFocusFallback, || {
-                                shared().measure(Stage::OpenKeyWindow, || state.panel.reorder_launcher());
+                                shared().measure_opening(run, OpeningPhase::FallbackOrder, || state.panel.reorder_launcher());
                                 still_open() && focus_search()
                             })
                         } else {
