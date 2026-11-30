@@ -375,6 +375,21 @@ define_class!(
     #[ivars = Cell<bool>]
     struct ResultTable;
     impl ResultTable {
+        #[cfg(feature = "test-tools")]
+        #[unsafe(method(reloadData))]
+        fn count_full_reload(&self) {
+            crate::native_rows::record_website_work(|work| work.full_reloads += 1);
+            unsafe { let _: () = msg_send![super(self), reloadData]; }
+        }
+        #[cfg(feature = "test-tools")]
+        #[unsafe(method(reloadDataForRowIndexes:columnIndexes:))]
+        fn count_partial_reload(&self, rows: &NSIndexSet, columns: &NSIndexSet) {
+            crate::native_rows::record_website_work(|work| {
+                work.partial_reloads += 1;
+                work.requested_rows += rows.count();
+            });
+            unsafe { let _: () = msg_send![super(self), reloadDataForRowIndexes: rows, columnIndexes: columns]; }
+        }
         #[unsafe(method(acceptsFirstResponder))]
         fn accepts_first_responder(&self) -> bool { false }
         #[unsafe(method(mouseDown:))]
@@ -695,6 +710,8 @@ define_class!(
                 let command = session.row(usize::try_from(row).ok()?)?;
                 if command.is_group && column.identifier().to_string()!="title"{return None;}
                 if column.identifier().to_string()=="title" && !command.is_group {
+                    #[cfg(feature = "test-tools")]
+                    crate::native_rows::record_website_work(|work| work.binds.push(row as usize));
                     return Some(crate::native_rows::title(self.mtm(),&command,column.width(),!self.ivars().panel.ivars().ordering_allowed,session.management()));
                 }
                 if !session.management() && column.identifier().to_string()=="shortcut" {
@@ -2257,6 +2274,173 @@ fn label(mtm: MainThreadMarker, text: &str, frame: NSRect, size: f64) -> Retaine
     label
 }
 
+#[cfg(feature = "test-tools")]
+fn check_website_refresh(
+    mtm: MainThreadMarker,
+    width: f64,
+    dark: bool,
+) -> Result<serde_json::Value, String> {
+    use crate::native_rows::{self, WebsiteWork};
+    const SHARED: &str = "https://icon-shared.example.invalid/";
+    const MISSING: &str = "https://icon-missing.example.invalid/";
+    const OTHER: &str = "https://icon-other.example.invalid/";
+    const FIRST: &[u8] = &[137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 2, 0, 0, 0, 2, 8, 6, 0, 0, 0, 114, 182, 13, 36, 0, 0, 0, 17, 73, 68, 65, 84, 120, 156, 99, 144, 95, 240, 250, 63, 8, 51, 192, 24, 0, 90, 0, 10, 165, 171, 104, 240, 85, 0, 0, 0, 0, 73, 69, 78, 68, 174, 66, 96, 130];
+    const SECOND: &[u8] = &[137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 2, 0, 0, 0, 2, 8, 6, 0, 0, 0, 114, 182, 13, 36, 0, 0, 0, 17, 73, 68, 65, 84, 120, 156, 99, 184, 228, 160, 242, 31, 132, 25, 96, 12, 0, 78, 176, 8, 213, 147, 71, 106, 249, 0, 0, 0, 0, 73, 69, 78, 68, 174, 66, 96, 130];
+    let verify = |ok, message: &str| if ok { Ok(()) } else { Err(message.to_string()) };
+    let mut reports = Vec::new();
+    for legacy in [true, false] {
+        let (service, publish) = ruycast_native::website_icons::Service::owned_fixture();
+        let _probe = native_rows::website_probe(service, legacy);
+        let mut commands = fixture(120);
+        for (index, command) in commands.iter_mut().enumerate() {
+            command.title = format!("Website Fixture {index:03}");
+            let origin = [SHARED, SHARED, MISSING, OTHER][index % 4];
+            command.target = format!("{origin}{index}");
+            command.aliases.clear();
+            if index % 4 == 2 {
+                command.application_id = Some("owned.website-fallback".into());
+            }
+        }
+        let controller = Controller::new(mtm, width, dark, Session::new(commands));
+        let _cleanup = Cleanup(&controller);
+        let state = controller.ivars();
+        state.session.borrow_mut().set_visible(true);
+        state.session.borrow_mut().set_query("Website Fixture");
+        controller.reconcile();
+        let title_column = state.table.tableColumns().iter()
+            .position(|column| column.identifier().to_string() == "title")
+            .ok_or("missing website title column")? as isize;
+        let visible = || {
+            let range = state.table.rowsInRect(state.table.visibleRect());
+            range.location..(range.location + range.length).min(state.table.numberOfRows() as usize)
+        };
+        let rows_for = |origin: &str| -> Vec<usize> {
+            let model = state.session.borrow();
+            visible().filter(|&row| model.row(row).is_some_and(|entry| {
+                matches!(&entry.icon, presentation::Icon::Website { origin: found, .. } if found == origin)
+            })).collect()
+        };
+        let render_visible = || {
+            state.table.layoutSubtreeIfNeeded();
+            for row in visible() {
+                state.table.viewAtColumn_row_makeIfNecessary(title_column, row as isize, true);
+            }
+        };
+        let read = |row: usize| -> Result<Retained<NSImage>, String> {
+            let view = state.table.viewAtColumn_row_makeIfNecessary(title_column, row as isize, false)
+                .ok_or("website title view was not bound")?;
+            let title = state.session.borrow().row(row).ok_or("missing website model row")?.title.to_string();
+            verify(view.accessibilityLabel().is_some_and(|label| label.to_string() == title),
+                "website title accessibility changed")?;
+            let icon = view.subviews().iter().find_map(|child| {
+                child.downcast_ref::<NSImageView>().map(|icon| (icon.isAccessibilityHidden(), icon.image()))
+            }).ok_or("missing website image view")?;
+            verify(icon.0, "decorative website image was exposed to accessibility")?;
+            icon.1.ok_or("website row lost its icon and fallback".into())
+        };
+        let refresh = |origin, bytes: Option<&[u8]>, expected_changed|
+            -> Result<WebsiteWork, String> {
+            native_rows::take_website_work();
+            publish(origin, bytes.map(<[u8]>::to_vec))?;
+            let changes = native_rows::poll();
+            verify(changes.websites.progressed && changes.websites.contains(origin) == expected_changed,
+                "website completion classified incorrectly")?;
+            if legacy {
+                state.table.reloadData();
+                controller.reconcile();
+            } else {
+                refresh_icon_rows(&controller, &changes);
+            }
+            render_visible();
+            let work = native_rows::take_website_work();
+            if legacy {
+                verify(work.full_reloads > 0 && work.partial_reloads == 0 && !work.binds.is_empty(),
+                    "legacy website completion did not reload the AppKit table")?;
+            } else if expected_changed {
+                verify(work.full_reloads == 0 && work.partial_reloads == 1 && work.requested_rows >= 2
+                    && !work.binds.is_empty() && work.images == 1,
+                    &format!("changed website completion work was unexpected: {work:?}"))?;
+                let model = state.session.borrow();
+                verify(work.binds.iter().all(|&row| model.row(row).is_some_and(|entry| {
+                    matches!(&entry.icon, presentation::Icon::Website { origin: actual, .. } if actual == origin)
+                })), "website refresh rebound an unrelated title")?;
+            } else {
+                verify(work.full_reloads == 0 && work.partial_reloads == 0 && work.binds.is_empty() && work.images == 0,
+                    &format!("unchanged website completion touched AppKit: {work:?}"))?;
+            }
+            Ok(work)
+        };
+
+        render_visible();
+        let shared = rows_for(SHARED);
+        verify(shared.len() >= 2, "initial website viewport has no repeated origin")?;
+        let fallback_before = read(shared[0])?;
+        let initial = refresh(SHARED, Some(FIRST), true)?;
+        let first = read(shared[0])?;
+        verify(!std::ptr::eq(&*fallback_before, &*first), "website update left the fallback in place")?;
+        verify(std::ptr::eq(&*first, &*read(shared[1])?) != legacy, "website image reuse differed from the selected comparison")?;
+        let unchanged = refresh(SHARED, Some(FIRST), false)?;
+
+        let clip = state.scroll.contentView();
+        let before_scroll = clip.bounds().origin.y;
+        state.table.scrollRowToVisible(60);
+        render_visible();
+        let shared = rows_for(SHARED);
+        verify(clip.bounds().origin.y > before_scroll && shared.len() >= 2, "website scrolling did not reach another pair of rows")?;
+        for &row in &shared {
+            verify(std::ptr::eq(&*read(row)?, &*first) != legacy,
+                "scrolled repeated origin did not show the expected shared image")?;
+        }
+        let missing = *rows_for(MISSING).first().ok_or("missing fallback row not visible")?;
+        let unrelated = *rows_for(OTHER).first().ok_or("unrelated fallback row not visible")?;
+        let old_fallback = read(missing)?;
+        let generic_fallback = read(unrelated)?;
+        let select = |row: usize| -> Result<String, String> {
+            state.table.selectRowIndexes_byExtendingSelection(&NSIndexSet::indexSetWithIndex(row), false);
+            state.session.borrow().selected().map(|row| row.id.to_string())
+                .ok_or("website selection not applied".into())
+        };
+        let selection_preserved = |row: usize, id: &str, scroll: f64| {
+            state.table.selectedRow() == row as isize
+                && state.table.selectedRowIndexes().count() == 1
+                && state.session.borrow().selected().is_some_and(|row| row.id == id)
+                && clip.bounds().origin.y == scroll
+                && !state.panel.isVisible()
+        };
+        let selected = select(shared[0])?;
+        let scroll = clip.bounds().origin.y;
+        let replaced = refresh(SHARED, Some(SECOND), true)?;
+        verify(selection_preserved(shared[0], &selected, scroll),
+            "changed website completion lost the affected selection or scroll position")?;
+        let replacement = read(shared[0])?;
+        verify(!std::ptr::eq(&*first, &*replacement), "changed PNG kept the old native image")?;
+        verify(std::ptr::eq(&*replacement, &*read(shared[1])?) != legacy,
+            "changed PNG did not share one image within its origin")?;
+        let selected = select(missing)?;
+        let scroll = clip.bounds().origin.y;
+        let failed = refresh(MISSING, None, false)?;
+        let fallback = read(missing)?;
+        if !legacy {
+            verify(std::ptr::eq(&*fallback, &*old_fallback), "failed website completion rebound its fallback")?;
+            verify(std::ptr::eq(&*generic_fallback, &*read(unrelated)?),
+                "website refresh rebound the unrelated generic fallback")?;
+        }
+        verify(selection_preserved(missing, &selected, scroll),
+            &format!("website completion changed selection, scroll, or hidden ordering in legacy={legacy} mode"))?;
+        if !legacy {
+            if let Some(path) = std::env::var_os("RUYCAST_TEST_WEBSITE_ICON_FRAME").map(std::path::PathBuf::from) {
+                verify(path.is_absolute(), "website icon frame path must be absolute")?;
+                snapshot(&controller, Some(&path))?;
+            }
+        }
+        reports.push(serde_json::json!({"legacy":legacy,"initial":initial,"unchanged":unchanged,
+            "changedAfterScroll":replaced,"failedAfterScroll":failed,"selectionPreserved":true,
+            "accessibilityPreserved":true,"panelWidth":state.panel.frame().size.width,
+            "applicationFallbackPixels":[fallback.size().width,fallback.size().height]}));
+    }
+    Ok(serde_json::Value::Array(reports))
+}
+
 pub fn check(
     output: Option<&std::path::Path>,
     width: f64,
@@ -2268,6 +2452,8 @@ pub fn check(
         app.setActivationPolicy(NSApplicationActivationPolicy::Prohibited);
         #[cfg(feature = "test-tools")]
         crate::native_rows::check_cache(mtm)?;
+        #[cfg(feature = "test-tools")]
+        let website_icon_work = check_website_refresh(mtm, width, dark)?;
         let controller = Controller::new(mtm, width, dark, Session::new(fixture(500)));
         let _cleanup = Cleanup(&controller);
         let state = controller.ivars();
@@ -2634,15 +2820,21 @@ pub fn check(
         if ran_again {
             return Err("failed callback owner was reused".into());
         }
-        Ok(
+        let report =
             serde_json::json!({"ok":true,"rustNativeAppKit":true,"nativeTextDelegate":true,
             "returnIntent":"fixture.42","externalExecution":false,"windowShown":false,"nativeIMEGuard":true,
             "width":width,"dark":dark,"searchAccessibilityLabel":"Search apps, tabs or commands…",
             "nativeMouseIntentAndEmptyClick":true,"nativeEditingAndUndoRedo":true,"nativeScrollableRows":true,"nativeSelectionNotifications":true,"reloadKeepsIdentity":true,"emptyActionHidden":true,
             "callbackFailureQuarantined":true,"cleanupOnEveryReturn":true,
             "screenText":screen_text,
-            "scope":"isolated first native slice; complete product parity not implemented"}),
-        )
+            "scope":"isolated first native slice; complete product parity not implemented"});
+        #[cfg(feature = "test-tools")]
+        let report = {
+            let mut report = report;
+            report["websiteIconWork"] = website_icon_work;
+            report
+        };
+        Ok(report)
     })
 }
 
@@ -3016,6 +3208,30 @@ struct OwnedMode {
 #[cfg(not(feature = "test-tools"))]
 type OwnedMode = ();
 
+fn refresh_icon_rows(current: &Controller, changes: &crate::native_rows::Changes) {
+    let state = current.ivars();
+    let session = state.session.borrow();
+    if !session.visible() || !(changes.websites.progressed || changes.progress) {
+        return;
+    }
+    let indices = crate::native_rows::affected_indices(&state.table, &session, changes);
+    if let Some(clipboard) = session.clipboard() {
+        if crate::native_rows::clipboard_changed(&clipboard.source, changes) {
+            state.clipboard_panel.refresh_source(clipboard, !state.panel.ivars().ordering_allowed);
+        }
+    }
+    drop(session);
+    if indices.is_empty() {
+        return;
+    }
+    if let Some(column) = state.table.tableColumns().iter().position(|column| column.identifier().to_string() == "title") {
+        let rows = objc2_foundation::NSMutableIndexSet::new();
+        for index in indices { rows.addIndex(index); }
+        let columns = NSIndexSet::indexSetWithIndex(column);
+        state.table.reloadDataForRowIndexes_columnIndexes(&rows, &columns);
+    }
+}
+
 fn run_graph(
     paths: ruycast_native::profile::ProfilePaths,
     hidden: bool,
@@ -3262,28 +3478,7 @@ fn run_graph(
                 #[cfg(feature = "test-tools")]
                 source_f1_owner.borrow_mut().pump(&windows[0].0, &windows[0].1, false,services.owned_pending());
                 for (current, connected) in &windows {
-                    let session = current.ivars().session.borrow();
-                    if session.visible() && (icons_changed.websites || icons_changed.progress) {
-                        if icons_changed.websites {
-                            drop(session); current.ivars().table.reloadData(); current.reconcile();
-                        } else {
-                            let indices = crate::native_rows::visible_indices(&session, current.ivars().table.rowsInRect(current.ivars().table.visibleRect()), &icons_changed);
-                            if let Some(clipboard) = session.clipboard() {
-                                if crate::native_rows::clipboard_changed(&clipboard.source, &icons_changed) {
-                                    current.ivars().clipboard_panel.refresh_source(clipboard, !current.ivars().panel.ivars().ordering_allowed);
-                                }
-                            }
-                            drop(session);
-                            if !indices.is_empty() {
-                                let rows = objc2_foundation::NSMutableIndexSet::new();
-                                for index in indices { rows.addIndex(index); }
-                                if let Some(column) = current.ivars().table.tableColumns().iter().position(|column| column.identifier().to_string() == "title") {
-                                    let columns = objc2_foundation::NSIndexSet::indexSetWithIndex(column);
-                                    current.ivars().table.reloadDataForRowIndexes_columnIndexes(&rows, &columns);
-                                }
-                            }
-                        }
-                    }
+                    refresh_icon_rows(current, &icons_changed);
                     let view = connected.view();
                     if view.visible
                         && !current.ivars().session.borrow().visible()

@@ -600,3 +600,34 @@ CARGO_INCREMENTAL=0 CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_DEV_OPT_LEVEL=1 \
   cargo test --locked --offline --manifest-path rust-native/Cargo.toml --lib \
   settings_and_scoped_rank_timing -- --ignored --nocapture --test-threads=1
 ```
+
+### Website icon updates in the native result table
+
+On 30 November 2026, an owned hidden AppKit table with 100 search results
+compared the former full-reload and per-cell image construction behavior with
+targeted title-column refresh for [#1968](https://github.com/viggomeesters/ruycast/issues/1968).
+The comparison uses both behaviors in one test-tools binary and shares its
+owned completion channel. It makes no network requests. The table and delegate
+count actual reload calls and title-cell binds. The image path counts
+`NSImage` constructions. Both light and dark runs produced these counts.
+
+| Completion | Full reloads | Title-cell binds | Website image constructions |
+| --- | ---: | ---: | ---: |
+| First PNG for a shared origin | 1 → 0 | 10 → 6 | 6 → 1 |
+| Identical PNG bytes | 1 → 0 | 10 → 0 | 6 → 0 |
+| Changed PNG after scrolling | 1 → 0 | 10 → 5 | 5 → 1 |
+| Failed completion after scrolling | 1 → 0 | 10 → 0 | 5 → 0 |
+
+The first and changed PNG each issue one partial title-column reload. The
+check verifies a single shared native image per publication, the original
+selected ID and scroll position, the selected fallback, readable title labels,
+and decorative images hidden from accessibility. The owned render verifies the
+application fallback and the generic link symbol. The stock hidden check also
+runs without external icon fixtures.
+
+The main-thread cache retains up to 32 entries. Normalized PNGs are bounded
+to 128 KiB each before reaching it, so at most 4 MiB of encoded payload is held
+by the entries. AppKit's image objects and images retained by active cells
+have separate memory costs. Available prepared rows can retry a missed worker
+admission when progress frees capacity, with no title rebind for unchanged
+origins.

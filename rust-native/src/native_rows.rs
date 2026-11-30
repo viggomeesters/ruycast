@@ -23,6 +23,105 @@ struct Cached {
 thread_local! {static CACHE:RefCell<Vec<Rc<Cached>>>=const {RefCell::new(Vec::new())};}
 thread_local! {static WEBSITES:RefCell<Option<ruycast_native::website_icons::Service>>=const {RefCell::new(None)};}
 thread_local! {static LOCAL_ICONS:RefCell<Option<ruycast_native::local_icons::Service>>=const {RefCell::new(None)};}
+// A small main-thread cache of decoded icons. Retaining the encoded Arc
+// identifies a specific publication, including after a worker replaces it.
+const DECODED_WEBSITE_LIMIT: usize = 32;
+type WebsiteBytes = std::sync::Arc<Vec<u8>>;
+struct DecodedWebsite {
+    bytes: WebsiteBytes,
+    image: Option<Retained<NSImage>>,
+}
+thread_local! {
+    static DECODED_WEBSITES: RefCell<std::collections::VecDeque<Rc<DecodedWebsite>>> = const {
+        RefCell::new(std::collections::VecDeque::new())
+    };
+}
+
+fn website_image(bytes: &[u8]) -> Option<Retained<NSImage>> {
+    #[cfg(feature = "test-tools")]
+    record_website_work(|work| work.images += 1);
+    NSImage::initWithData(NSImage::alloc(), &objc2_foundation::NSData::with_bytes(bytes))
+}
+
+fn decoded_website(bytes: WebsiteBytes) -> Option<Retained<NSImage>> {
+    #[cfg(feature = "test-tools")]
+    if WEBSITE_PROBE.with(|probe| probe.borrow().as_ref().is_some_and(|(legacy, _)| *legacy)) {
+        return website_image(&bytes);
+    }
+    let hit = DECODED_WEBSITES.with(|cache| {
+        let mut cache = cache.borrow_mut();
+        let index = cache.iter().position(|entry| std::sync::Arc::ptr_eq(&entry.bytes, &bytes))?;
+        let entry = cache.remove(index).expect("cached website icon");
+        cache.push_front(entry.clone());
+        Some(entry)
+    });
+    if let Some(entry) = hit {
+        return entry.image.clone();
+    }
+    // Keep AppKit construction, retain and release outside the RefCell borrow.
+    let image = website_image(&bytes);
+    let entry = Rc::new(DecodedWebsite { bytes, image: image.clone() });
+    let retired = DECODED_WEBSITES.with(|cache| {
+        let mut cache = cache.borrow_mut();
+        cache.push_front(entry);
+        if cache.len() > DECODED_WEBSITE_LIMIT { cache.pop_back() } else { None }
+    });
+    drop(retired);
+    image
+}
+
+fn clear_decoded_websites() {
+    drop(DECODED_WEBSITES.with(|cache| std::mem::take(&mut *cache.borrow_mut())));
+}
+
+#[cfg(feature = "test-tools")]
+#[derive(Default, Debug, serde::Serialize)]
+pub struct WebsiteWork {
+    pub full_reloads: usize,
+    pub partial_reloads: usize,
+    pub requested_rows: usize,
+    pub binds: Vec<usize>,
+    pub images: usize,
+}
+#[cfg(feature = "test-tools")]
+thread_local! {
+    static WEBSITE_PROBE: RefCell<Option<(bool, WebsiteWork)>> = const { RefCell::new(None) };
+}
+#[cfg(feature = "test-tools")]
+pub fn record_website_work(record: impl FnOnce(&mut WebsiteWork)) {
+    WEBSITE_PROBE.with(|probe| {
+        if let Some((_, work)) = probe.borrow_mut().as_mut() {
+            record(work);
+        }
+    });
+}
+#[cfg(feature = "test-tools")]
+pub fn take_website_work() -> WebsiteWork {
+    let mut measured = WebsiteWork::default();
+    record_website_work(|work| measured = std::mem::take(work));
+    measured
+}
+#[cfg(feature = "test-tools")]
+pub struct WebsiteProbe;
+#[cfg(feature = "test-tools")]
+impl Drop for WebsiteProbe {
+    fn drop(&mut self) {
+        WEBSITE_PROBE.with(|probe| { probe.borrow_mut().take(); });
+        drop(WEBSITES.with(|service| service.borrow_mut().take()));
+        clear_decoded_websites();
+    }
+}
+#[cfg(feature = "test-tools")]
+pub fn website_probe(service: ruycast_native::website_icons::Service, legacy: bool) -> WebsiteProbe {
+    WEBSITES.with(|slot| {
+        assert!(slot.borrow().is_none(), "website fixture must own its worker");
+        *slot.borrow_mut() = Some(service);
+    });
+    clear_decoded_websites();
+    WEBSITE_PROBE.with(|probe| *probe.borrow_mut() = Some((legacy, WebsiteWork::default())));
+    WebsiteProbe
+}
+
 pub struct Cleanup;
 impl Drop for Cleanup {
     fn drop(&mut self) {
@@ -52,9 +151,9 @@ pub fn start(wake: std::sync::Arc<dyn Fn() + Send + Sync>, hidden: bool) {
         });
     }
 }
-pub struct Changes { pub websites: bool, pub keys: Vec<ruycast_native::local_icons::Key>, pub progress: bool }
+pub struct Changes { pub websites: ruycast_native::website_icons::Changes, pub keys: Vec<ruycast_native::local_icons::Key>, pub progress: bool }
 pub fn poll() -> Changes {
-    let websites = WEBSITES.with(|s| s.borrow_mut().as_mut().is_some_and(|s| s.poll()));
+    let websites = WEBSITES.with(|s| s.borrow_mut().as_mut().map(|s| s.poll_changes()).unwrap_or_default());
     let mut keys = Vec::new();
     let completed = LOCAL_ICONS.with(|s| s.borrow_mut().as_mut().map(|s| s.poll()).unwrap_or_default());
     let progress = !completed.is_empty();
@@ -83,6 +182,11 @@ pub fn visible_indices(model: &crate::native_model::Model, range: objc2_foundati
     let start = range.location.min(model.row_count());
     let end = start.saturating_add(range.length).min(model.row_count());
     (start..end).filter(|&i| model.row(i).is_some_and(|row| {
+        if let Icon::Website { origin, .. } = &row.icon {
+            if website_changed(origin, &changes.websites) {
+                return true;
+            }
+        }
         let key = match row.icon {
             Icon::Application(id) | Icon::Website { application: Some(id), .. } => Some(Key::App(id)),
             Icon::Path(path) => Some(Key::Path(path)), _ => None,
@@ -90,12 +194,55 @@ pub fn visible_indices(model: &crate::native_model::Model, range: objc2_foundati
         key.is_some_and(|key| changes.keys.contains(&key) || (changes.progress && needs_retry(&key)))
     })).collect()
 }
+fn website_changed(origin: &str, changes: &ruycast_native::website_icons::Changes) -> bool {
+    if changes.contains(origin) {
+        return true;
+    }
+    if changes.progressed {
+        // Worker progress may free queue capacity for an earlier fallback.
+        WEBSITES.with(|service| {
+            if let Some(service) = service.borrow_mut().as_mut() {
+                service.image(origin);
+            }
+        });
+    }
+    false
+}
+
+pub fn affected_indices(table: &NSTableView, model: &crate::native_model::Model, changes: &Changes) -> Vec<usize> {
+    let range = table.rowsInRect(table.visibleRect());
+    let mut indices = visible_indices(model, range, changes);
+    if changes.websites.progressed {
+        // An already rendered row can be outside the visible rectangle while
+        // AppKit is preparing content for scrolling. It also needs admission
+        // retries when an earlier request could not enter the worker queue.
+        let visible = range.location..range.location.saturating_add(range.length);
+        let prepared = RefCell::new(Vec::new());
+        let collect = block2::RcBlock::new(|_: std::ptr::NonNull<NSTableRowView>, row: isize| {
+            if let Ok(index) = usize::try_from(row) {
+                if !visible.contains(&index) && model.row(index).is_some_and(|row| {
+                    matches!(&row.icon, Icon::Website { origin, .. } if website_changed(origin, &changes.websites))
+                }) {
+                    prepared.borrow_mut().push(index);
+                }
+            }
+        });
+        table.enumerateAvailableRowViewsUsingBlock(&collect);
+        drop(collect);
+        indices.extend(prepared.into_inner());
+        indices.sort_unstable();
+        indices.dedup();
+    }
+    indices
+}
+
 pub fn clipboard_changed(source: &str, changes: &Changes) -> bool {
     let key = ruycast_native::local_icons::Key::App(source.into());
     changes.keys.contains(&key) || (changes.progress && needs_retry(&key))
 }
 pub fn stop() {
     let websites = WEBSITES.with(|s| s.borrow_mut().take());
+    clear_decoded_websites();
     let local = LOCAL_ICONS.with(|s| s.borrow_mut().take());
     let cache = CACHE.with(|s| std::mem::take(&mut *s.borrow_mut()));
     drop(websites);
@@ -339,6 +486,16 @@ pub fn check_cache(main: MainThreadMarker) -> Result<(), String> {
         15, 194, 12, 48, 6, 0, 64, 180, 7, 125, 193, 185, 247, 76, 0, 0, 0, 0, 73, 69, 78, 68, 174,
         66, 96, 130,
     ];
+    let original_png = std::sync::Arc::new(png.to_vec());
+    let first_image = decoded_website(original_png.clone()).ok_or("Decode website test icon")?;
+    let reused = decoded_website(original_png).ok_or("Reuse website test icon")?;
+    require(std::ptr::eq(&*first_image, &*reused), "Published website image was rebuilt")?;
+    for _ in 0..DECODED_WEBSITE_LIMIT {
+        decoded_website(std::sync::Arc::new(png.to_vec())).ok_or("Decode fresh website test icon")?;
+    }
+    require(DECODED_WEBSITES.with(|cache| cache.borrow().len()) == DECODED_WEBSITE_LIMIT,
+        "Decoded website images exceeded their bound")?;
+    clear_decoded_websites();
     let image = NSImage::initWithData(
         NSImage::alloc(),
         &objc2_foundation::NSData::with_bytes(&png),
@@ -424,7 +581,7 @@ pub fn check_cache(main: MainThreadMarker) -> Result<(), String> {
     let mut commands = ruycast_native::session::fixture(2);
     commands[0].title = "Alpha Owned".into(); commands[0].kind = "app".into(); commands[0].target = "owned.alpha".into();
     commands[1].title = "Beta Owned".into(); commands[1].kind = "app".into(); commands[1].target = "owned.beta".into();
-    let changes = Changes { websites: false, keys: vec![ruycast_native::local_icons::Key::App("owned.beta".into())], progress: true };
+    let changes = Changes { websites: Default::default(), keys: vec![ruycast_native::local_icons::Key::App("owned.beta".into())], progress: true };
     let mut alpha = ruycast_native::session::Session::new(commands.clone()); alpha.set_query("Alpha");
     let mut beta = ruycast_native::session::Session::new(commands); beta.set_query("Beta");
     let alpha = crate::native_model::Model::from(alpha);
@@ -676,18 +833,14 @@ pub fn title(
             origin,
             application: app,
         } => {
-            let png = if hidden {
-                None
-            } else {
-                WEBSITES.with(|s| s.borrow_mut().as_mut().and_then(|s| s.image(origin)))
-            };
-            let image = png
-                .and_then(|b| {
-                    NSImage::initWithData(
-                        NSImage::alloc(),
-                        &objc2_foundation::NSData::with_bytes(&b),
-                    )
-                })
+            let use_service = !hidden;
+            // The owned hidden probe only installs a channel, with no worker.
+            #[cfg(feature = "test-tools")]
+            let use_service = use_service || WEBSITE_PROBE.with(|probe| probe.borrow().is_some());
+            let png = use_service
+                .then(|| WEBSITES.with(|s| s.borrow_mut().as_mut().and_then(|s| s.image(origin))))
+                .flatten();
+                let image = png.and_then(decoded_website)
                 .or_else(|| app.as_ref().and_then(|id| application(id, hidden).0));
             #[cfg(feature = "test-tools")]
             let image = if hidden {
