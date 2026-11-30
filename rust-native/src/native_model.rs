@@ -135,6 +135,9 @@ impl Model {
     pub fn execution_running(&self) -> bool {
         matches!(self,Self::Live{view,..} if view.execution_running)
     }
+    pub fn foreground_execution_running(&self) -> bool {
+        matches!(self, Self::Live { view, .. } if view.execution_running && !view.background_tab_consent_only)
+    }
     pub fn live(connection: Arc<Connection>) -> Self {
         Self::Live {
             view: connection.view(),

@@ -812,6 +812,7 @@ impl WindowRuntime {
         view.monitor=if ui.is_management{None}else{state.system.monitor.surface()};
         view.dashboard_request = self.dashboard_request;
         view.execution_running = executing || self.system.action_running();
+        view.background_tab_consent_only = !executing && self.system.main_tab_consent_pending();
         view.system_scope = Some(self.system.scope);
         view.process_sort=self.system.process_sort;
         view.system_busy = self.system.busy();
@@ -6330,6 +6331,12 @@ mod inline_tests {
         let until = Instant::now() + Duration::from_millis(250);
         while gesture_consent_count(&fixture) == 0 && Instant::now() < until { std::thread::sleep(Duration::from_millis(1)); }
         assert_eq!(gesture_consent_count(&fixture), 1);
+        // The owner has not polled the completion yet. This is the first view
+        // a physical shortcut can publish while optional tab consent is pending.
+        window.publish(&state, &ui);
+        let pending = ui.view();
+        assert!(pending.execution_running && pending.background_tab_consent_only);
+        assert!(pending.message.is_empty() && pending.query.is_empty());
         assert!(window.message.is_empty());
     }
     #[test]

@@ -90,6 +90,7 @@ pub struct View {
     pub editor: Option<crate::actions::EditorView>,
     pub separate_command_keys: bool,
     pub execution_running: bool,
+    pub background_tab_consent_only: bool,
     pub completion_intent: Option<u64>,
     pub script_result: Option<crate::script_session::Surface>,
 }
@@ -187,6 +188,7 @@ impl View {
             app_choices_pending: false,
             script_result: None,
             execution_running: false,
+            background_tab_consent_only: false,
             completion_intent: None,
             revision: 0,
             rows_revision: 0,

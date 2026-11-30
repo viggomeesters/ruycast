@@ -159,6 +159,8 @@ pub struct ResultPanel {
     stamp: Cell<(u64, bool, bool)>,
     width: Cell<f64>,
     #[cfg(feature = "test-tools")]
+    pub(crate) layout_calls: Cell<u64>,
+    #[cfg(feature = "test-tools")]
     undo_role_before: Cell<isize>,
     #[cfg(feature = "test-tools")]
     undo_role_after: Cell<isize>,
@@ -203,6 +205,8 @@ impl ResultPanel {
             buttons: RefCell::new(vec![]),
             stamp: Cell::new((0, false, false)),
             width: Cell::new(width),
+            #[cfg(feature = "test-tools")]
+            layout_calls: Cell::new(0),
             #[cfg(feature = "test-tools")]
             undo_role_before: Cell::new(0),
             #[cfg(feature = "test-tools")]
@@ -355,6 +359,8 @@ impl ResultPanel {
         }
     }
     pub fn layout(&self, width: f64, height: f64) {
+        #[cfg(feature = "test-tools")]
+        self.layout_calls.set(self.layout_calls.get() + 1);
         let width = width.max(1.);
         let height = height.max(1.);
         self.width.set(width);

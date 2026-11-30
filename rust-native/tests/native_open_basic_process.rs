@@ -30,6 +30,30 @@ fn offscreen_search_measures_field_focus_without_counting_visible_opening() {
         assert_eq!(stages[stage]["count"], 0, "{performance}");
     }
 }
+#[test]
+fn launcher_opens_at_its_final_frame_with_one_result_layout() {
+    let h = host(command("url", "ruycast-fixture://example"));
+    let mut empty_origin = Value::Null;
+    for query in ["", "nativeopen", ""] {
+        show(&h, query);
+        let geometry = probe(&h, "launcher-layout-read");
+        assert_eq!(geometry["retainedOpeningFrame"], true, "{geometry}");
+        assert_eq!(geometry["openingResultLayouts"], 1, "{geometry}");
+        if query.is_empty() {
+            assert_eq!(geometry["height"], 72.);
+            if !empty_origin.is_null() {
+                assert_eq!(geometry["searchOrigin"], empty_origin);
+            }
+            empty_origin = geometry["searchOrigin"].clone();
+        } else {
+            let height = geometry["height"].as_f64().unwrap();
+            assert!(height > 72. && height < 490., "{geometry}");
+        }
+        key(&h, 53, 0, "\u{1b}", false);
+        h.settled(|s| s["nativeUI"]["visible"] == false);
+    }
+}
+
 fn host_with_picker(command: Value, picker: bool) -> Bridge {
     host_with_apps(command, picker, false, None)
 }
