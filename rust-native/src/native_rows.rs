@@ -23,6 +23,35 @@ struct Cached {
 thread_local! {static CACHE:RefCell<Vec<Rc<Cached>>>=const {RefCell::new(Vec::new())};}
 thread_local! {static WEBSITES:RefCell<Option<ruycast_native::website_icons::Service>>=const {RefCell::new(None)};}
 thread_local! {static LOCAL_ICONS:RefCell<Option<ruycast_native::local_icons::Service>>=const {RefCell::new(None)};}
+// A small main-thread cache of decoded icons. Retaining the encoded Arc
+// identifies a specific publication, including after a worker replaces it.
+const DECODED_WEBSITE_LIMIT: usize = 32;
+type WebsiteBytes = std::sync::Arc<Vec<u8>>;
+type DecodedWebsite = (WebsiteBytes, Option<Retained<NSImage>>);
+thread_local! {
+    static DECODED_WEBSITES: RefCell<std::collections::VecDeque<DecodedWebsite>> = const {
+        RefCell::new(std::collections::VecDeque::new())
+    };
+}
+
+fn decoded_website(bytes: WebsiteBytes) -> Option<Retained<NSImage>> {
+    DECODED_WEBSITES.with(|cache| {
+        let mut cache = cache.borrow_mut();
+        if let Some(index) = cache.iter().position(|(other, _)| std::sync::Arc::ptr_eq(other, &bytes)) {
+            let entry = cache.remove(index).expect("cached website icon");
+            let image = entry.1.clone();
+            cache.push_front(entry);
+            return image;
+        }
+        let image = NSImage::initWithData(NSImage::alloc(), &objc2_foundation::NSData::with_bytes(&bytes));
+        if cache.len() == DECODED_WEBSITE_LIMIT {
+            cache.pop_back();
+        }
+        cache.push_front((bytes, image.clone()));
+        image
+    })
+}
+
 pub struct Cleanup;
 impl Drop for Cleanup {
     fn drop(&mut self) {
@@ -52,9 +81,9 @@ pub fn start(wake: std::sync::Arc<dyn Fn() + Send + Sync>, hidden: bool) {
         });
     }
 }
-pub struct Changes { pub websites: bool, pub keys: Vec<ruycast_native::local_icons::Key>, pub progress: bool }
+pub struct Changes { pub websites: ruycast_native::website_icons::Changes, pub keys: Vec<ruycast_native::local_icons::Key>, pub progress: bool }
 pub fn poll() -> Changes {
-    let websites = WEBSITES.with(|s| s.borrow_mut().as_mut().is_some_and(|s| s.poll()));
+    let websites = WEBSITES.with(|s| s.borrow_mut().as_mut().map(|s| s.poll_changes()).unwrap_or_default());
     let mut keys = Vec::new();
     let completed = LOCAL_ICONS.with(|s| s.borrow_mut().as_mut().map(|s| s.poll()).unwrap_or_default());
     let progress = !completed.is_empty();
@@ -83,6 +112,20 @@ pub fn visible_indices(model: &crate::native_model::Model, range: objc2_foundati
     let start = range.location.min(model.row_count());
     let end = start.saturating_add(range.length).min(model.row_count());
     (start..end).filter(|&i| model.row(i).is_some_and(|row| {
+        if let Icon::Website { origin, .. } = &row.icon {
+            if changes.websites.contains(origin) {
+                return true;
+            }
+            if changes.websites.progressed {
+                // Free worker slots may let an earlier saturated visible origin
+                // queue without forcing an unchanged row through the renderer.
+                WEBSITES.with(|s| {
+                    if let Some(service) = s.borrow_mut().as_mut() {
+                        service.image(origin);
+                    }
+                });
+            }
+        }
         let key = match row.icon {
             Icon::Application(id) | Icon::Website { application: Some(id), .. } => Some(Key::App(id)),
             Icon::Path(path) => Some(Key::Path(path)), _ => None,
@@ -90,12 +133,37 @@ pub fn visible_indices(model: &crate::native_model::Model, range: objc2_foundati
         key.is_some_and(|key| changes.keys.contains(&key) || (changes.progress && needs_retry(&key)))
     })).collect()
 }
+pub fn affected_indices(table: &NSTableView, model: &crate::native_model::Model, changes: &Changes) -> Vec<usize> {
+    let mut indices = visible_indices(model, table.rowsInRect(table.visibleRect()), changes);
+    if !changes.websites.keys.is_empty() {
+        // An already rendered row can be outside the visible rectangle while
+        // AppKit is preparing content for scrolling.
+        let prepared = RefCell::new(Vec::new());
+        let collect = block2::RcBlock::new(|_: std::ptr::NonNull<NSTableRowView>, row: isize| {
+            if let Ok(index) = usize::try_from(row) {
+                if model.row(index).is_some_and(|row| {
+                    matches!(&row.icon, Icon::Website { origin, .. } if changes.websites.contains(origin))
+                }) {
+                    prepared.borrow_mut().push(index);
+                }
+            }
+        });
+        table.enumerateAvailableRowViewsUsingBlock(&collect);
+        drop(collect);
+        indices.extend(prepared.into_inner());
+        indices.sort_unstable();
+        indices.dedup();
+    }
+    indices
+}
+
 pub fn clipboard_changed(source: &str, changes: &Changes) -> bool {
     let key = ruycast_native::local_icons::Key::App(source.into());
     changes.keys.contains(&key) || (changes.progress && needs_retry(&key))
 }
 pub fn stop() {
     let websites = WEBSITES.with(|s| s.borrow_mut().take());
+    DECODED_WEBSITES.with(|cache| cache.borrow_mut().clear());
     let local = LOCAL_ICONS.with(|s| s.borrow_mut().take());
     let cache = CACHE.with(|s| std::mem::take(&mut *s.borrow_mut()));
     drop(websites);
@@ -339,6 +407,16 @@ pub fn check_cache(main: MainThreadMarker) -> Result<(), String> {
         15, 194, 12, 48, 6, 0, 64, 180, 7, 125, 193, 185, 247, 76, 0, 0, 0, 0, 73, 69, 78, 68, 174,
         66, 96, 130,
     ];
+    let original_png = std::sync::Arc::new(png.to_vec());
+    let first_image = decoded_website(original_png.clone()).ok_or("Decode website test icon")?;
+    let reused = decoded_website(original_png).ok_or("Reuse website test icon")?;
+    require(std::ptr::eq(&*first_image, &*reused), "Published website image was rebuilt")?;
+    for _ in 0..DECODED_WEBSITE_LIMIT {
+        decoded_website(std::sync::Arc::new(png.to_vec())).ok_or("Decode fresh website test icon")?;
+    }
+    require(DECODED_WEBSITES.with(|cache| cache.borrow().len()) == DECODED_WEBSITE_LIMIT,
+        "Decoded website images exceeded their bound")?;
+    DECODED_WEBSITES.with(|cache| cache.borrow_mut().clear());
     let image = NSImage::initWithData(
         NSImage::alloc(),
         &objc2_foundation::NSData::with_bytes(&png),
@@ -424,7 +502,7 @@ pub fn check_cache(main: MainThreadMarker) -> Result<(), String> {
     let mut commands = ruycast_native::session::fixture(2);
     commands[0].title = "Alpha Owned".into(); commands[0].kind = "app".into(); commands[0].target = "owned.alpha".into();
     commands[1].title = "Beta Owned".into(); commands[1].kind = "app".into(); commands[1].target = "owned.beta".into();
-    let changes = Changes { websites: false, keys: vec![ruycast_native::local_icons::Key::App("owned.beta".into())], progress: true };
+    let changes = Changes { websites: Default::default(), keys: vec![ruycast_native::local_icons::Key::App("owned.beta".into())], progress: true };
     let mut alpha = ruycast_native::session::Session::new(commands.clone()); alpha.set_query("Alpha");
     let mut beta = ruycast_native::session::Session::new(commands); beta.set_query("Beta");
     let alpha = crate::native_model::Model::from(alpha);
@@ -681,13 +759,7 @@ pub fn title(
             } else {
                 WEBSITES.with(|s| s.borrow_mut().as_mut().and_then(|s| s.image(origin)))
             };
-            let image = png
-                .and_then(|b| {
-                    NSImage::initWithData(
-                        NSImage::alloc(),
-                        &objc2_foundation::NSData::with_bytes(&b),
-                    )
-                })
+                let image = png.and_then(decoded_website)
                 .or_else(|| app.as_ref().and_then(|id| application(id, hidden).0));
             #[cfg(feature = "test-tools")]
             let image = if hidden {

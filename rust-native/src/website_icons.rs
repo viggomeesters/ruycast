@@ -246,6 +246,18 @@ struct ResultImage {
     png: Option<Arc<Vec<u8>>>,
     finished: bool,
 }
+#[derive(Default)]
+pub struct Changes {
+    pub keys: HashSet<String>,
+    pub progressed: bool,
+}
+
+impl Changes {
+    pub fn contains(&self, origin: &str) -> bool {
+        !self.keys.is_empty() && self.keys.contains(&key(origin))
+    }
+}
+
 pub struct Service {
     sender: Option<mpsc::SyncSender<String>>,
     receiver: mpsc::Receiver<ResultImage>,
@@ -371,9 +383,13 @@ impl Service {
         None
     }
     pub fn poll(&mut self) -> bool {
-        let mut changed = false;
+        self.poll_changes().progressed
+    }
+
+    pub fn poll_changes(&mut self) -> Changes {
+        let mut changed = Changes::default();
         while let Ok(result) = self.receiver.try_recv() {
-            changed = true;
+            changed.progressed = true;
             if result.finished {
                 self.pending.remove(&result.key);
                 self.retry.insert(result.key.clone(), Instant::now());
@@ -389,11 +405,17 @@ impl Service {
                 }
             }
             if let Some(png) = result.png {
-                if self.images.len() >= 512 {
+                let previous = self.images.get(&result.key);
+                if previous.is_some_and(|bytes| **bytes == *png) {
+                    continue;
+                }
+                if previous.is_none() && self.images.len() >= 512 {
                     if let Some(key) = self.images.keys().next().cloned() {
                         self.images.remove(&key);
+                        changed.keys.insert(key);
                     }
                 }
+                changed.keys.insert(result.key.clone());
                 self.images.insert(result.key, png);
             }
         }
@@ -488,6 +510,42 @@ mod tests {
         os::unix::fs::PermissionsExt,
         sync::atomic::AtomicUsize,
     };
+    #[test]
+    fn image_updates_only_invalidate_changed_or_evicted_keys() {
+        let (tx, receiver) = mpsc::sync_channel(8);
+        let first = "https://first.example/";
+        let missing = "https://missing.example/";
+        let png = Arc::new(vec![1, 2, 3]);
+        let mut service = Service {
+            sender: None, receiver, pending: HashSet::from([key(missing)]),
+            retry: HashMap::new(), images: HashMap::from([(key(first), png.clone())]),
+            stop: Arc::new(AtomicBool::new(false)), threads: Vec::new(),
+        };
+        tx.send(ResultImage { key: key(first), png: Some(Arc::new(vec![1, 2, 3])), finished: true }).unwrap();
+        tx.send(ResultImage { key: key(missing), png: None, finished: true }).unwrap();
+        let unchanged = service.poll_changes();
+        assert!(unchanged.progressed);
+        assert!(unchanged.keys.is_empty());
+        assert!(!service.pending.contains(&key(missing)));
+        assert!(Arc::ptr_eq(&service.image(first).unwrap(), &png));
+
+        for index in 1..512 {
+            service.images.insert(format!("fixture-{index}"), png.clone());
+        }
+        tx.send(ResultImage { key: key(first), png: Some(Arc::new(vec![1, 2, 4])), finished: false }).unwrap();
+        let changed = service.poll_changes();
+        assert!(changed.contains(first));
+        assert_eq!(changed.keys.len(), 1);
+        assert_eq!(service.images.len(), 512);
+
+        tx.send(ResultImage { key: key(missing), png: Some(png), finished: true }).unwrap();
+        let inserted = service.poll_changes();
+        assert!(inserted.contains(missing));
+        assert_eq!(inserted.keys.len(), 2);
+        let evicted = inserted.keys.iter().find(|name| **name != key(missing)).unwrap();
+        assert!(!service.images.contains_key(evicted));
+    }
+
     #[test]
     fn cache_special_files_and_close_are_bounded() {
         const CHILD: &str = "RUYCAST_ICON_CACHE_REPAIR_CHILD";
