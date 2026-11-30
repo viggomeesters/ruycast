@@ -490,3 +490,33 @@ The worker interval improved for both workloads in both repeats. The Unicode
 hit's total interval varied by run. Its timing ends after applying the
 expected inline editor to the hidden AppKit window. Physical display and key
 latencies are outside the fixture.
+
+### First local results and optional Safari publication
+
+On 30 November 2026, an isolated Rust runtime fixture compared main at
+`d86d12e` with local rank reuse for [#1965](https://github.com/viggomeesters/ruycast/issues/1965).
+A held Safari worker returns two tabs after the connection publishes two local
+results from a catalog with 342 owned fixture commands plus built-in commands.
+The test checks the query epoch, exact row order and selection at both
+publications. It times the native owner up to the connection view and uses no
+real Safari, global input, or AppKit drawing.
+
+Both variants use the same optimized test configuration, warm up for eight
+samples and then record 80 samples per process. The runs alternate baseline,
+candidate, candidate, baseline. Values are in microseconds.
+
+| Stage | Run A p50 / p95 before → after | Run B p50 / p95 before → after |
+| --- | ---: | ---: |
+| Submit query to first local publication | 88.42 / 102.00 → 41.04 / 50.29 | 87.75 / 99.12 → 50.08 / 62.12 |
+| Provider wake to final publication | 45.58 / 50.67 → 7.71 / 10.25 | 44.08 / 51.46 → 7.96 / 11.46 |
+| Release provider to final publication | 71.75 / 85.42 → 31.25 / 42.62 | 71.29 / 87.21 → 34.62 / 49.58 |
+
+The release-to-final stage includes fixture worker scheduling. Separate regression
+checks verify one local rank per edit across repeated admission attempts and
+late tab adoption.
+
+```sh
+CARGO_INCREMENTAL=0 CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_DEV_OPT_LEVEL=1 \
+  cargo test --locked --offline --manifest-path rust-native/Cargo.toml --lib \
+  main_launcher_optional_publication_timing -- --ignored --nocapture --test-threads=1
+```
