@@ -3,7 +3,7 @@ use std::{
     collections::{HashMap, HashSet, VecDeque},
     sync::{
         atomic::{AtomicU64, Ordering},
-        Mutex,
+        Mutex, OnceLock,
     },
     time::{Duration, Instant},
 };
@@ -43,8 +43,8 @@ struct CachedTabs {
 
 struct PreparedTab {
     command: Command,
-    metadata: Metadata,
-    search_text: String,
+    tab: TabInfo,
+    search_text: OnceLock<String>,
 }
 
 pub struct Provider {
@@ -505,12 +505,7 @@ impl Provider {
             } else {
                 tab.title.clone()
             };
-            let search_text = fold_search_text(&format!("{title} {}", tab.url));
-            let metadata = Metadata::Tab {
-                tab: TabInfo {
-                    url: tab.url.clone(),
-                },
-            };
+            let info = TabInfo { url: tab.url.clone() };
             let token = self.remember(
                 "tab",
                 Target::Tab {
@@ -519,14 +514,18 @@ impl Provider {
                     captured,
                 },
             )?;
-            prepared.push(PreparedTab { command: command(token, title, None), metadata, search_text });
+            prepared.push(PreparedTab {
+                command: command(token, title, None),
+                tab: info,
+                search_text: OnceLock::new(),
+            });
         }
         self.check_identity(browser, t)?;
         let rows: Arc<[PreparedTab]> = prepared.into();
-        let result = filter_tabs(&rows, q, t)?;
+        // A superseded query can still leave an identity-checked discovery.
         *self.tab_cache.lock().unwrap_or_else(|p| p.into_inner()) =
-            Some(CachedTabs { browser, captured, rows });
-        Ok(result)
+            Some(CachedTabs { browser, captured, rows: Arc::clone(&rows) });
+        filter_tabs(&rows, q, t)
     }
     pub fn execute(
         &self,
@@ -838,24 +837,38 @@ pub fn shortcut(node: &MenuNode) -> Option<Shortcut> {
 }
 
 fn filter_tabs(rows: &[PreparedTab], query: &str, t: &Ticket) -> Result<Results, String> {
-    t.check()?;
-    if rows.is_empty() {
-        return Ok(Results::default());
-    }
-    let terms: Vec<_> = query.split_whitespace().map(|word| {
+    objc2::rc::autoreleasepool(|_| {
         t.check()?;
-        Ok(fold_search_text(word))
-    }).collect::<Result<_, String>>()?;
-    let mut result = Results::default();
-    for row in rows {
-        t.check()?;
-        if terms.iter().all(|term| row.search_text.contains(term)) {
-            result.metadata.insert(row.command.id.clone(), row.metadata.clone());
+        if rows.is_empty() {
+            return Ok(Results::default());
+        }
+        let terms: Vec<_> = query.split_whitespace().map(|word| {
+            t.check()?;
+            Ok(fold_search_text(word))
+        }).collect::<Result<_, String>>()?;
+        let capacity = if terms.is_empty() { rows.len() } else { 0 };
+        let mut result = Results {
+            commands: Vec::with_capacity(capacity),
+            metadata: HashMap::with_capacity(capacity),
+            ..Results::default()
+        };
+        for row in rows {
+            t.check()?;
+            // Opening the unfiltered Safari list does not need to fold any tab.
+            if !terms.is_empty() {
+                let searchable = row.search_text.get_or_init(|| {
+                    fold_search_text(&format!("{} {}", row.command.title, row.tab.url))
+                });
+                if !terms.iter().all(|term| searchable.contains(term)) {
+                    continue;
+                }
+            }
+            result.metadata.insert(row.command.id.clone(), Metadata::Tab { tab: row.tab.clone() });
             result.commands.push(row.command.clone());
         }
-    }
-    t.check()?;
-    Ok(result)
+        t.check()?;
+        Ok(result)
+    })
 }
 
 #[cfg(test)]
@@ -868,6 +881,29 @@ mod gate_tests {
         }
     }
     #[test]
+    fn tab_filter_cancellation_keeps_an_identity_checked_cache() {
+        use std::sync::atomic::AtomicBool;
+
+        let fixture = Arc::new(crate::system_search::fixture::Fixture::default());
+        assert_eq!(fixture.tabs.lock().unwrap().len(), 1);
+        let provider = Provider::new(fixture.clone(), false);
+        let live = Arc::new(AtomicBool::new(true));
+        let while_filtering = live.clone();
+        *fixture.before_identity.lock().unwrap() = Some(Box::new(move |fixture| {
+            // The first check precedes the owned window read. The final check
+            // succeeds, then the request is superseded before filtering.
+            *fixture.before_identity.lock().unwrap() = Some(Box::new(move |_| {
+                while_filtering.store(false, Ordering::Release);
+            }));
+        }));
+        let request = Ticket { live: Arc::new(move || live.load(Ordering::Acquire)), ..ticket() };
+        assert_eq!(provider.tabs("owned", &request).unwrap_err(), CANCELLED);
+        let before = fixture.reads.load(Ordering::Acquire);
+        assert_eq!(provider.tabs("", &ticket()).unwrap().commands.len(), 1);
+        assert_eq!(fixture.reads.load(Ordering::Acquire) - before, 1);
+    }
+
+    #[test]
     fn prepared_tab_cache_preserves_folding_lifetime_and_payload() {
         let fixture = Arc::new(crate::system_search::fixture::Fixture::default());
         *fixture.tabs.lock().unwrap() = vec![
@@ -876,34 +912,125 @@ mod gate_tests {
         ];
         let provider = Provider::new(fixture.clone(), false);
 
-        let started_cold = Instant::now();
-        let cold = provider.tabs("CAFE a REPORT", &ticket()).unwrap();
-        let cold_elapsed = started_cold.elapsed();
-        assert_eq!(cold.commands.len(), 1);
-        assert_eq!(cold.metadata.len(), 1);
-        assert_eq!(cold.commands[0].title, "Café Ａ");
+        let unfiltered = provider.tabs("", &ticket()).unwrap();
+        assert_eq!(unfiltered.commands.len(), 2);
+        assert!(provider.tab_cache.lock().unwrap().as_ref().unwrap().rows.iter()
+            .all(|row| row.search_text.get().is_none()));
+        let first_filter = provider.tabs("CAFE a REPORT", &ticket()).unwrap();
+        assert_eq!(first_filter.commands.len(), 1);
+        assert_eq!(first_filter.metadata.len(), 1);
+        assert_eq!(first_filter.commands[0].title, "Café Ａ");
         let reads = fixture.reads.load(Ordering::Acquire);
-        let started_warm = Instant::now();
         let warm = provider.tabs("cafe report", &ticket()).unwrap();
-        let warm_elapsed = started_warm.elapsed();
-        assert_eq!(warm.json(), cold.json());
+        assert_eq!(warm.json(), first_filter.json());
         assert_eq!(fixture.reads.load(Ordering::Acquire) - reads, 1, "identity read only");
+        let different = provider.tabs("other", &ticket()).unwrap();
+        assert_eq!(different.commands[0].id, unfiltered.commands[1].id);
+        assert!(matches!(different.metadata.get(&different.commands[0].id),
+            Some(Metadata::Tab { tab }) if tab.url == "https://example.invalid/other"));
         assert!(provider.tabs("unknown", &ticket()).unwrap().metadata.is_empty());
 
-        let search_bytes = {
+        {
             let mut guard = provider.tab_cache.lock().unwrap();
             let cache = guard.as_mut().unwrap();
             cache.captured = Instant::now() - Duration::from_secs(1);
-            cache.rows.iter().map(|row|row.search_text.capacity()).sum::<usize>()
-        };
-        let started_expired = Instant::now();
+            assert!(cache.rows.iter().all(|row| row.search_text.get().is_some()));
+        }
         let expired = provider.tabs("cafe report", &ticket()).unwrap();
-        assert_ne!(expired.commands[0].id, cold.commands[0].id);
-        assert_eq!(expired.commands[0].title, cold.commands[0].title);
-        eprintln!("owned fixture cold={cold_elapsed:?} warm={warm_elapsed:?} expired={:?} normalized text capacity={search_bytes} bytes", started_expired.elapsed());
+        assert_ne!(expired.commands[0].id, first_filter.commands[0].id);
+        assert_eq!(expired.commands[0].title, first_filter.commands[0].title);
 
         let stopped = Ticket { live: Arc::new(|| false), ..ticket() };
         assert!(provider.tabs("cafe", &stopped).is_err());
+    }
+
+    #[test]
+    #[ignore = "manual benchmark for the owned Safari cache boundary"]
+    fn safari_provider_cache_timing() {
+        for count in [128, 512] {
+            let fixture = Arc::new(crate::system_search::fixture::Fixture::default());
+            let tabs: Vec<_> = (0..count)
+                .map(|index| Tab {
+                    window: 51 + index / (count / 4),
+                    index: 1 + index % (count / 4),
+                    title: if index % 16 == 0 {
+                        format!("Café Match {index:03}")
+                    } else {
+                        format!("Project Sidecar {index:03}")
+                    },
+                    url: format!("https://example.invalid/projects/tab-{index:03}"),
+                })
+                .collect();
+            *fixture.tabs.lock().unwrap() = tabs.clone();
+            for (scenario, query) in [("narrow", "cafe Ｍatch"), ("all", "")] {
+                let expected: Vec<_> = tabs.iter()
+                    .filter(|tab| query.is_empty() || tab.title.starts_with("Café"))
+                    .collect();
+                let check = |result: &Results| {
+                    assert_eq!(result.commands.len(), expected.len());
+                    for (command, tab) in result.commands.iter().zip(&expected) {
+                        assert_eq!(command.title, tab.title);
+                        assert!(matches!(
+                            result.metadata.get(&command.id),
+                            Some(Metadata::Tab { tab: info }) if info.url == tab.url
+                        ));
+                    }
+                };
+                let mut samples = Vec::new();
+                for sample in 0..88 {
+                    let provider = Provider::new(fixture.clone(), false);
+                    let request = ticket();
+                    let reads = fixture.reads.load(Ordering::Acquire);
+                    let start = Instant::now();
+                    let cold = provider.tabs(query, &request).unwrap();
+                    let cold_elapsed = start.elapsed();
+                    let cold_reads = fixture.reads.load(Ordering::Acquire) - reads;
+                    assert!(cold_reads > 1, "cold search must read owned windows and tabs");
+                    check(&cold);
+
+                    let request = ticket();
+                    let reads = fixture.reads.load(Ordering::Acquire);
+                    let start = Instant::now();
+                    let hit = provider.tabs(query, &request).unwrap();
+                    let hit_elapsed = start.elapsed();
+                    assert_eq!(fixture.reads.load(Ordering::Acquire) - reads, 1);
+                    check(&hit);
+                    assert!(cold.commands.iter().zip(&hit.commands).all(|(old, new)| old.id == new.id));
+
+                    {
+                        let mut guard = provider.tab_cache.lock().unwrap();
+                        let cache = guard.as_mut().unwrap();
+                        cache.captured = Instant::now() - Duration::from_secs(1);
+                    }
+                    let request = ticket();
+                    let reads = fixture.reads.load(Ordering::Acquire);
+                    let start = Instant::now();
+                    let expired = provider.tabs(query, &request).unwrap();
+                    let expired_elapsed = start.elapsed();
+                    assert_eq!(fixture.reads.load(Ordering::Acquire) - reads, cold_reads);
+                    check(&expired);
+                    assert!(expired.commands.iter().zip(&hit.commands).all(|(old, new)| old.id != new.id));
+                    if sample == 87 {
+                        let guard = provider.tab_cache.lock().unwrap();
+                        let cache = guard.as_ref().unwrap();
+                        let fold_heap: usize = cache.rows.iter()
+                            .filter_map(|row| row.search_text.get())
+                            .map(String::capacity).sum();
+                        let fold_slots = cache.rows.len() * std::mem::size_of::<OnceLock<String>>();
+                        println!("{count} {scenario} fold_slot_bytes={fold_slots} fold_heap_bytes={fold_heap}");
+                    }
+                    if sample >= 8 {
+                        samples.push([cold_elapsed.as_nanos(), hit_elapsed.as_nanos(), expired_elapsed.as_nanos()]);
+                    }
+                }
+                for (column, stage) in ["cold", "hit", "expired"].into_iter().enumerate() {
+                    let mut sorted: Vec<_> = samples.iter().map(|row| row[column]).collect();
+                    sorted.sort_unstable();
+                    println!("{count} {scenario} {stage} n={} p50_ns={} p95_ns={}", sorted.len(), sorted[39], sorted[75]);
+                }
+            }
+            assert!(fixture.effects.lock().unwrap().is_empty());
+        }
     }
 
     #[test]

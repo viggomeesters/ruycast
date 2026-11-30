@@ -216,6 +216,11 @@ impl Host {
             .env("RUYCAST_NATIVE_TEST_ICON_FIXTURES", "owned")
             .stdout(Stdio::null())
             .stderr(Stdio::inherit());
+        if std::env::args().nth(1).as_deref() == Some("--inline-timing-only")
+            && std::env::args().nth(2).as_deref() == Some("linear")
+        {
+            command.env("RUYCAST_INLINE_TIMING_LINEAR", "1");
+        }
         if let Some(text) = clipboard { command.env("RUYCAST_NATIVE_TEST_CLIPBOARD_TEXT", text); }
         if shared_board {
             command.env("RUYCAST_NATIVE_TEST_CREATION_BOARD", "shared");
@@ -400,6 +405,18 @@ fn main() {
     }
     if std::env::args().nth(1).as_deref() == Some("--interaction-trace-only") {
         interaction_trace(&root);
+        return;
+    }
+    if std::env::args().nth(1).as_deref() == Some("--inline-timing-only") {
+        inline_timing(&root);
+        return;
+    }
+    if std::env::args().nth(1).as_deref() == Some("--typing-injection-only") {
+        typing_phases(&root, true);
+        return;
+    }
+    if std::env::args().nth(1).as_deref() == Some("--typing-phases-only") {
+        typing_phases(&root, false);
         return;
     }
     if std::env::args().nth(1).as_deref() == Some("--polish-original-only") {
@@ -2844,6 +2861,205 @@ fn closed_creation(h: &Host, theme: &str) {
         h.probe(false,"cancel-editor",json!({}));h.settled();
         assert_eq!(fs::read(h.profile.join("config.json")).unwrap(),baseline);
     }
+}
+
+fn inline_timing(root: &Path) {
+    let h = Host::new(root, "dark");
+    let config_path = h.profile.join("config.json");
+    let mut config: Value = serde_json::from_slice(&fs::read(&config_path).unwrap()).unwrap();
+    let mut commands: Vec<_> = (0..361).map(|index| json!({
+        "id":format!("item.{index}"), "aliases":[format!("item{index}")],
+        "title":format!("Office Mail example {index}"), "kind":"snippet", "target":"Fixture"
+    })).collect();
+    commands.push(json!({"id":"fixture.input","aliases":["Café"],"title":"Owned input",
+        "kind":"script","target":"/usr/bin/true","inputPrompt":"Message"}));
+    config["commands"] = json!(commands);
+    config["clipboard"]["enabled"] = json!(false);
+    fs::write(config_path, serde_json::to_vec(&config).unwrap()).unwrap();
+    h.rpc(json!({"op":"reload"}));
+    h.wait(|status| status["commands"] == 362);
+    h.rpc(json!({"op":"show","mode":"commands","query":""}));
+    h.settled();
+
+    let mut report = serde_json::Map::new();
+    for (name, queries) in [
+        ("miss", ["Office M", "Office Ma", "Office Mai", "Office Mail"]),
+        ("unicode-hit", ["CAFÉ a", "Cafe\u{0301} b", "Café c", "CAFÉ d"]),
+    ] {
+        let hit = name == "unicode-hit";
+        let exercise = |count| {
+            for index in 0..count {
+                let query = queries[index as usize % queries.len()];
+                let accepted = h.probe(false, "typing-edit", json!({"query":query}));
+                assert_eq!(accepted["submitCount"], 1);
+                h.wait(|_| h.rpc(json!({"op":"performance"}))["stages"]["typing.total"]["count"] == index + 1);
+                let view = h.probe(false, "read", json!({}));
+                assert_eq!(view["windowShown"], false);
+                assert_eq!(view["runInputInline"], hit);
+                if hit {
+                    assert_eq!(view["editorId"], "fixture.input");
+                    assert_eq!(view["input"], query.split_once(' ').unwrap().1);
+                    h.probe(false, "key-event", json!({"code":53,"flags":0,"chars":""}));
+                    h.wait(|status| status["nativeUI"]["editorOpen"] == false);
+                    h.settled();
+                } else {
+                    assert_eq!(view["modelQuery"], query);
+                    assert!(view["rows"].as_u64().unwrap() > 0);
+                }
+            }
+        };
+        h.rpc(json!({"op":"performance.reset"}));
+        exercise(8u64);
+        h.rpc(json!({"op":"performance.reset"}));
+        exercise(80u64);
+        let metrics = h.rpc(json!({"op":"performance"}));
+        report.insert(name.into(), json!({
+            "worker":metrics["stages"]["typing.worker"],
+            "total":metrics["stages"]["typing.total"]
+        }));
+    }
+    println!("{}", Value::Object(report));
+}
+
+fn typing_phases(root: &Path, compare_injection: bool) {
+    let h = Host::new(root, "dark");
+    let config_path = h.profile.join("config.json");
+    let mut config: Value = serde_json::from_slice(&fs::read(&config_path).unwrap()).unwrap();
+    config["clipboard"]["enabled"] = json!(false);
+    let examples = if compare_injection { 360 } else { 500 };
+    let mut commands = (0..examples).map(|index| json!({
+        "id":format!("example.{index}"), "title":format!("Example {index}"),
+        "kind":"snippet", "target":"Fixture text", "aliases":[]
+    })).collect::<Vec<_>>();
+    for (id, title) in [("mail", "Office Mail"), ("calendar", "Office Calendar")] {
+        commands.push(json!({"id":id,"title":title,"kind":"snippet","target":"Fixture text","aliases":[]}));
+    }
+    config["commands"] = json!(commands);
+    fs::write(config_path, serde_json::to_vec(&config).unwrap()).unwrap();
+    h.rpc(json!({"op":"reload"}));
+    h.wait(|status| status["configurationUpdating"] != true && status["commands"] == examples + 2);
+    h.rpc(json!({"op":"show","mode":"commands","query":""}));
+    h.wait(|status| status["nativeUI"]["visible"] == true);
+    h.settled();
+
+    let wait_for_update = |count| {
+        h.wait(|_| h.rpc(json!({"op":"performance"}))["stages"]["typing.total"]["count"] == count);
+    };
+    let assert_view = |query: &str| {
+        let view = h.probe(false, "read", json!({}));
+        assert_eq!(view["input"], query);
+        assert_eq!(view["modelQuery"], query);
+        if query.starts_with("Exam") {
+            assert!(view["rows"].as_u64().unwrap() >= 10);
+            assert!(view["selectedId"].as_str().unwrap().starts_with("example."));
+        } else {
+            assert_eq!(view["rows"], 1);
+            assert_eq!(view["selectedId"], if query.starts_with("Office Mai") { "mail" } else { "calendar" });
+        }
+        for flag in ["windowShown", "windowKey", "windowMain"] {
+            assert_eq!(view[flag], false);
+        }
+    };
+    let update = |query: &str, count: u64, inspect_during_injection: bool| {
+        let action = if inspect_during_injection { "query" } else { "typing-edit" };
+        let ack = h.probe(false, action, json!({"query":query}));
+        if !inspect_during_injection {
+            assert_eq!(ack["submitCount"], 1);
+        }
+        wait_for_update(count);
+        assert_view(query);
+    };
+    let mut results = serde_json::Map::new();
+    let mut scenarios = vec![("fixed-height", ["Office Mail", "Office Calendar"]),
+        ("changing-height", ["Example", "Office Mail"])];
+    if !compare_injection {
+        scenarios.extend([
+            ("fixed-one-result", ["Office Mai", "Office Mail"]),
+            ("fixed-many-results", ["Exampl", "Example"]),
+            ("overlapping-visible-lists", ["Example 1", "Example 12"]),
+        ]);
+    }
+    for (name, terms) in scenarios {
+        h.rpc(json!({"op":"performance.reset"}));
+        for index in 0..12u64 {
+            update(terms[index as usize % terms.len()], index + 1, false);
+        }
+        let block = |samples: u64, inspect_during_injection| {
+            h.rpc(json!({"op":"performance.reset"}));
+            let read_ids = || h.probe(false, "typing-visible-ids", json!({}));
+            let count_visible = !compare_injection;
+            let mut previous = count_visible.then(read_ids);
+            let mut differences = 0;
+            for index in 0..samples {
+                update(terms[index as usize % terms.len()], index + 1, inspect_during_injection);
+                if let Some(old) = previous.as_mut() {
+                    let current = read_ids();
+                    let old_ids = old.as_array().unwrap();
+                    let current_ids = current.as_array().unwrap();
+                    assert!(!current_ids.is_empty(), "expected a non-empty visible viewport");
+                    differences += (0..old_ids.len().max(current_ids.len()))
+                        .filter(|&index| old_ids.get(index) != current_ids.get(index)).count();
+                    *old = current;
+                }
+            }
+            let summary = h.rpc(json!({"op":"performance"}));
+            let mut phases = serde_json::Map::new();
+            for stage in ["typing.runtimeQueue", "typing.worker", "typing.mainQueue", "typing.appKit",
+                "typing.total", "input.reconcile", "typing.mainDelivery", "typing.callbackBeforeApply",
+                "typing.layoutTheme", "typing.rows", "typing.viewCopy"] {
+                let value = &summary["stages"][stage];
+                assert_eq!(value["count"], samples, "{stage}: {summary}");
+                phases.insert(stage.into(), value.clone());
+            }
+            phases.insert("fullReloadCount".into(), summary["stages"]["typing.fullReload"]["count"].clone());
+            if count_visible {
+                phases.insert("changedVisiblePositions".into(), json!(differences));
+            }
+            Value::Object(phases)
+        };
+        if compare_injection {
+            let mut blocks = Vec::new();
+            for round in 0..8 {
+                for inspect in [round % 2 != 0, round % 2 == 0] {
+                    blocks.push(json!({"inspectDuringInjection":inspect, "phases":block(12, inspect)}));
+                }
+            }
+            results.insert(name.into(), json!(blocks));
+        } else {
+            results.insert(name.into(), block(100, false));
+        }
+    }
+    if compare_injection {
+        h.rpc(json!({"op":"performance.reset"}));
+        let mut submitted = 0;
+        let bursts = 40;
+        for cycle in 0..bursts {
+            let edits = if cycle % 2 == 0 {
+                ["Ex", "Exam", "Example"]
+            } else {
+                ["Off", "Office", "Office Mail"]
+            };
+            let ack = h.probe(false, "typing-burst", json!({"queries":edits}));
+            let count = ack["submitCount"].as_u64().unwrap();
+            assert_eq!(count, edits.len() as u64);
+            submitted += count;
+            wait_for_update(cycle + 1);
+            assert_view(edits[2]);
+        }
+        let summary = h.rpc(json!({"op":"performance"}));
+        let stages = &summary["stages"];
+        assert_eq!(stages["typing.burst"]["count"], bursts);
+        assert_eq!(stages["input.reconcile"]["cancelled"], submitted - bursts);
+        assert_eq!(stages["input.model"]["count"], submitted);
+        assert_eq!(stages["input.reconcile"]["count"], bursts);
+        assert_eq!(summary["activeIntervals"], 0);
+        results.insert("overlapping-edits".into(), json!({
+            "submitted":submitted, "acknowledged":bursts, "superseded":submitted - bursts,
+            "firstAndFinalResultFromBurstStart":stages["typing.burst"],
+            "finalUpdateFromSubmission":stages["typing.total"]
+        }));
+    }
+    println!("{}", json!({"ok":true, "scope":"hidden native field notifications with a synthetic catalog", "scenarios":results}));
 }
 
 fn interaction_trace(root: &Path) {

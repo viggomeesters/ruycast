@@ -363,7 +363,34 @@ struct ClipboardScan {
     revision: u64,
     preserve: Option<Option<String>>,
 }
+#[derive(Default)]
+struct InlineCommandKeys {
+    revision: Option<u64>,
+    by_key: std::collections::HashMap<String, usize>,
+}
+
+impl InlineCommandKeys {
+    fn prepare(&mut self, revision: u64, commands: &[rustcast_core::Command]) {
+        if self.revision == Some(revision) {
+            return;
+        }
+        self.by_key.clear();
+        for (index, command) in commands.iter().enumerate() {
+            for name in std::iter::once(&command.id).chain(&command.aliases) {
+                // The original scan always returned the first saved match.
+                self.by_key.entry(command_key(name)).or_insert(index);
+            }
+        }
+        self.revision = Some(revision);
+    }
+
+    fn find(&self, key: &str) -> Option<usize> {
+        self.by_key.get(key).copied()
+    }
+}
+
 struct WindowRuntime {
+    inline_command_keys: InlineCommandKeys,
     clipboard_scan: Option<ClipboardScan>,
     clipboard_unpublished: bool,
     clipboard_hidden_cleared: bool,
@@ -427,6 +454,7 @@ impl WindowRuntime {
             field_preparation
         };
         Self {
+            inline_command_keys: InlineCommandKeys::default(),
             clipboard_preview:None,
             clipboard_preview_key:None,
             system: Default::default(),
@@ -600,7 +628,9 @@ impl WindowRuntime {
                 self.session
                     .catalog
                     .set_usage(state.activity.counts.clone());
-                self.session.refresh_preserving_selection();
+                if self.session.query.is_empty() {
+                    self.session.refresh_preserving_selection();
+                }
             }
             self.usage_revision = state.activity.usage_revision;
         }
@@ -642,6 +672,12 @@ impl WindowRuntime {
         });
     }
     fn publish(&mut self, state: &SharedState, ui: &Arc<Connection>) {
+        if !ui.is_management {
+            self.inline_command_keys.prepare(
+                state.configuration.revision,
+                &state.configuration.current().commands,
+            );
+        }
         self.sync(state);
         self.advance_clipboard_scan(ui);
         let clipboard=if self.session.clipboard_mode && self.session.visible {
@@ -890,7 +926,7 @@ impl WindowRuntime {
         }
         ui.begin_open_trace(self.show_serial.wrapping_add(1), received);
         if self.session.clipboard_mode {if !self.clipboard_hidden_cleared {self.capture_clipboard_results();}self.clipboard_scan=None;self.clipboard_unpublished=false;self.clipboard_hidden_cleared=false;self.clipboard_hidden_selected=None;self.clipboard_deferred.clear();self.session.clipboard_mode=false;self.config_revision=u64::MAX;}
-        self.session.launcher_scope = None;
+        let leaving_launcher_scope = self.session.launcher_scope.take().is_some();
         self.native_source = "launcher";
         if !ui.is_management { self.system.enter(crate::system_search::Scope::MainTabs); }
         self.utility=Default::default();
@@ -898,12 +934,13 @@ impl WindowRuntime {
         self.field_request = None;
         ui.cancel_open_hide();
         self.visibility_intent = Some(received);
-        if self.query_intent.is_none_or(|last| received >= last) {
-            if let Some(query) = query {
-                self.session.set_query(query);
-                self.query_intent = Some(received);
-                ui.adopt_query(query, self.epoch);
-            }
+        let accepted_query = query.filter(|_| self.query_intent.is_none_or(|last| received >= last));
+        if let Some(query) = accepted_query {
+            self.session.set_query(query);
+            self.query_intent = Some(received);
+            ui.adopt_query(query, self.epoch);
+        } else if leaving_launcher_scope {
+            self.session.refresh_preserving_selection();
         }
         if let Some(t) = self.results.token() {
             ui.cancel_result(t);
@@ -3522,9 +3559,18 @@ fn capture_inline_query(state: &SharedState, window: &mut WindowRuntime, ui: &Co
     };
     let alias = command_key(&query[..index]);
     let value = &query[index + ch.len_utf8()..];
-    let Some(command) = state.configuration.current().commands.iter().find(|c|name_matches(c,&alias)) else {
-        return;
+    let commands = &state.configuration.current().commands;
+    #[cfg(feature = "test-tools")]
+    let linear_lookup = state.fixture && std::env::var_os("RUYCAST_INLINE_TIMING_LINEAR").is_some();
+    #[cfg(not(feature = "test-tools"))]
+    let linear_lookup = false;
+    let command = if linear_lookup {
+        commands.iter().find(|command| name_matches(command, &alias))
+    } else {
+        window.inline_command_keys.prepare(state.configuration.revision, commands);
+        window.inline_command_keys.find(&alias).and_then(|index| commands.get(index))
     };
+    let Some(command) = command else { return };
     if matches!(command.kind.as_str(), "url" | "snippet") {
         let command = command.clone();
         let _ = request_fields(state, window, ui, &command, true);
@@ -7075,6 +7121,38 @@ mod inline_tests {
             }
         }
     }
+    #[test]
+    fn inline_command_keys_match_config_order_unicode_and_reload() {
+        let (_temp, mut state, _window, _ui, _target) = setup();
+        let mut config = serde_json::to_value(state.configuration.current()).unwrap();
+        config["commands"] = json!([
+            {"id":"first","aliases":["Café"],"title":"First","kind":"snippet","target":"First","enabled":false},
+            {"id":"Cafe\u{0301}","aliases":["work"],"title":"Second","kind":"snippet","target":"Second"},
+            {"id":"third","title":"Third","kind":"snippet","target":"Third"}
+        ]);
+        state.configuration.save(&config).unwrap();
+
+        let mut keys = InlineCommandKeys::default();
+        for iteration in 0..2 {
+            let commands = &state.configuration.current().commands;
+            keys.prepare(state.configuration.revision, commands);
+            for name in ["CAFÉ", "Cafe\u{0301}", "first", "work", "missing"] {
+                let key = command_key(name);
+                assert_eq!(keys.find(&key), commands.iter().position(|command| name_matches(command, &key)));
+            }
+            let composed = command_key("CAFÉ");
+            assert_eq!(commands[keys.find(&composed).unwrap()].id,
+                if iteration == 0 { "first" } else { "Cafe\u{0301}" });
+            if iteration == 0 {
+                config["commands"].as_array_mut().unwrap().remove(0);
+                let prior_revision = state.configuration.revision;
+                state.configuration.actor_copy().save(&config).unwrap();
+                assert!(state.configuration.reload().unwrap());
+                assert_ne!(state.configuration.revision, prior_revision);
+            }
+        }
+    }
+
     #[test]
     fn inline_transition_saves_previous_then_opens_distinct_followup_token() {
         let (_temp, mut state, mut window, ui, target) = setup();

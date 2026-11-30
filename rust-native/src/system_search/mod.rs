@@ -258,13 +258,11 @@ pub fn matches(text: &str, query: &str) -> bool {
 
 fn fold_search_text(value: &str) -> String {
     // Preserve the shipped Foundation case, diacritic and width folding.
-    objc2::rc::autoreleasepool(|_| {
-        let text = objc2_foundation::NSString::from_str(value);
-        let folded: objc2::rc::Retained<objc2_foundation::NSString> = unsafe {
-            objc2::msg_send![&*text, stringByFoldingWithOptions: 385usize, locale: std::ptr::null::<objc2_foundation::NSLocale>()]
-        };
-        folded.to_string().to_lowercase()
-    })
+    let text = objc2_foundation::NSString::from_str(value);
+    let folded: objc2::rc::Retained<objc2_foundation::NSString> = unsafe {
+        objc2::msg_send![&*text, stringByFoldingWithOptions: 385usize, locale: std::ptr::null::<objc2_foundation::NSLocale>()]
+    };
+    folded.to_string().to_lowercase()
 }
 
 pub fn matches_words(text: &str, query: &str) -> bool {
