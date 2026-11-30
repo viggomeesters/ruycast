@@ -1086,7 +1086,7 @@ impl Connection {
         self.palette_visible.store(next.visible, Ordering::Release);
         #[cfg(feature = "test-tools")]
         if self.hidden_tests && next.visible && next.clipboard.is_none()
-            && next.script_result.is_none() && next.editor.is_none()
+            && next.script_result.is_none() && next.editor.as_ref().is_none_or(|editor| editor.run_inline)
         {
             if let Some(probe) = self.typing_probe.lock().unwrap_or_else(|p| p.into_inner()).as_mut()
                 .filter(|probe| probe.epoch == next.epoch && probe.dismissal == next.dismissal)
@@ -1131,7 +1131,7 @@ impl Connection {
         full_reloads: u8,
     ) {
         if !self.hidden_tests || !view.visible || view.clipboard.is_some()
-            || view.script_result.is_some() || view.editor.is_some()
+            || view.script_result.is_some() || view.editor.as_ref().is_some_and(|editor| !editor.run_inline)
             || view.epoch != self.latest_epoch() || view.dismissal != self.latest_dismissal()
         {
             return;

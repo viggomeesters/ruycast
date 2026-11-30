@@ -453,3 +453,40 @@ visible positions and triggered 100 reloads. This workload offers little scope
 for reloading only individually changed rows. The next candidate to evaluate is
 unchanged layout and theme work on fixed-height updates. These are hidden AppKit
 timings, with no physical display data.
+
+## Inline command lookup after whitespace
+
+The launcher prepares canonical saved command keys when it observes a new
+configuration revision. A multiword edit folds only the first word for the
+lookup. The first matching saved entry, Unicode normalization, and subsequent
+execution and template checks follow the existing behavior.
+
+An optimized standalone Rust benchmark used the same Foundation
+normalization and lookup implementations with 362 synthetic commands, one
+alias each. Over 300 measured repetitions per mode, p95 was 2.08 ms
+versus 3.42 µs for a series of ordinary multiword misses and 1.30 ms
+versus 2.17 µs for composed and decomposed alias hits. The initial index
+build took 1.44 ms in this run. These times cover the lookup and include
+normalization of the first word. They exclude ranking, template preparation,
+authority revalidation and rendering.
+
+The native fixture `ui_completion --inline-timing-only linear|indexed` measures
+the same lookup modes with a single test-tools binary and separate owned hosts.
+A 362-command catalog puts the Unicode alias of an input script last. The miss
+scenario types successive Office Mail prefixes. The hit scenario checks the
+expected editor, command identity and input value, then cancels with Escape
+outside the measured interval. It does not execute the script. Each scenario
+has eight warm-up and 80 measured edits per host. The host order is linear,
+indexed, indexed, linear. Times below are p95 in milliseconds.
+
+| Scenario and round | Worker, linear / indexed | Software total, linear / indexed |
+| --- | ---: | ---: |
+| Miss 1 | 21.59 / 1.35 | 58.41 / 56.31 |
+| Miss 2 | 8.94 / 2.19 | 42.13 / 10.70 |
+| Unicode hit 1 | 8.43 / 0.27 | 41.56 / 70.93 |
+| Unicode hit 2 | 8.41 / 0.30 | 68.06 / 46.35 |
+
+The worker interval improved for both workloads in both repeats. The Unicode
+hit's total interval varied by run. Its timing ends after applying the
+expected inline editor to the hidden AppKit window. Physical display and key
+latencies are outside the fixture.

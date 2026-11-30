@@ -216,6 +216,11 @@ impl Host {
             .env("RUYCAST_NATIVE_TEST_ICON_FIXTURES", "owned")
             .stdout(Stdio::null())
             .stderr(Stdio::inherit());
+        if std::env::args().nth(1).as_deref() == Some("--inline-timing-only")
+            && std::env::args().nth(2).as_deref() == Some("linear")
+        {
+            command.env("RUYCAST_INLINE_TIMING_LINEAR", "1");
+        }
         if let Some(text) = clipboard { command.env("RUYCAST_NATIVE_TEST_CLIPBOARD_TEXT", text); }
         if shared_board {
             command.env("RUYCAST_NATIVE_TEST_CREATION_BOARD", "shared");
@@ -400,6 +405,10 @@ fn main() {
     }
     if std::env::args().nth(1).as_deref() == Some("--interaction-trace-only") {
         interaction_trace(&root);
+        return;
+    }
+    if std::env::args().nth(1).as_deref() == Some("--inline-timing-only") {
+        inline_timing(&root);
         return;
     }
     if std::env::args().nth(1).as_deref() == Some("--typing-injection-only") {
@@ -2852,6 +2861,64 @@ fn closed_creation(h: &Host, theme: &str) {
         h.probe(false,"cancel-editor",json!({}));h.settled();
         assert_eq!(fs::read(h.profile.join("config.json")).unwrap(),baseline);
     }
+}
+
+fn inline_timing(root: &Path) {
+    let h = Host::new(root, "dark");
+    let config_path = h.profile.join("config.json");
+    let mut config: Value = serde_json::from_slice(&fs::read(&config_path).unwrap()).unwrap();
+    let mut commands: Vec<_> = (0..361).map(|index| json!({
+        "id":format!("item.{index}"), "aliases":[format!("item{index}")],
+        "title":format!("Office Mail example {index}"), "kind":"snippet", "target":"Fixture"
+    })).collect();
+    commands.push(json!({"id":"fixture.input","aliases":["Café"],"title":"Owned input",
+        "kind":"script","target":"/usr/bin/true","inputPrompt":"Message"}));
+    config["commands"] = json!(commands);
+    config["clipboard"]["enabled"] = json!(false);
+    fs::write(config_path, serde_json::to_vec(&config).unwrap()).unwrap();
+    h.rpc(json!({"op":"reload"}));
+    h.wait(|status| status["commands"] == 362);
+    h.rpc(json!({"op":"show","mode":"commands","query":""}));
+    h.settled();
+
+    let mut report = serde_json::Map::new();
+    for (name, queries) in [
+        ("miss", ["Office M", "Office Ma", "Office Mai", "Office Mail"]),
+        ("unicode-hit", ["CAFÉ a", "Cafe\u{0301} b", "Café c", "CAFÉ d"]),
+    ] {
+        let hit = name == "unicode-hit";
+        let exercise = |count| {
+            for index in 0..count {
+                let query = queries[index as usize % queries.len()];
+                let accepted = h.probe(false, "typing-edit", json!({"query":query}));
+                assert_eq!(accepted["submitCount"], 1);
+                h.wait(|_| h.rpc(json!({"op":"performance"}))["stages"]["typing.total"]["count"] == index + 1);
+                let view = h.probe(false, "read", json!({}));
+                assert_eq!(view["windowShown"], false);
+                assert_eq!(view["runInputInline"], hit);
+                if hit {
+                    assert_eq!(view["editorId"], "fixture.input");
+                    assert_eq!(view["input"], query.split_once(' ').unwrap().1);
+                    h.probe(false, "key-event", json!({"code":53,"flags":0,"chars":""}));
+                    h.wait(|status| status["nativeUI"]["editorOpen"] == false);
+                    h.settled();
+                } else {
+                    assert_eq!(view["modelQuery"], query);
+                    assert!(view["rows"].as_u64().unwrap() > 0);
+                }
+            }
+        };
+        h.rpc(json!({"op":"performance.reset"}));
+        exercise(8u64);
+        h.rpc(json!({"op":"performance.reset"}));
+        exercise(80u64);
+        let metrics = h.rpc(json!({"op":"performance"}));
+        report.insert(name.into(), json!({
+            "worker":metrics["stages"]["typing.worker"],
+            "total":metrics["stages"]["typing.total"]
+        }));
+    }
+    println!("{}", Value::Object(report));
 }
 
 fn typing_phases(root: &Path, compare_injection: bool) {
