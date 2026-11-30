@@ -268,6 +268,28 @@ pub struct Service {
     threads: Vec<JoinHandle<()>>,
 }
 impl Service {
+    #[cfg(feature = "test-tools")]
+    pub fn owned_fixture() -> (Self, impl Fn(&str, Option<Vec<u8>>) -> Result<(), String>) {
+        let (publisher, receiver) = mpsc::sync_channel(8);
+        let service = Self {
+            sender: None,
+            receiver,
+            pending: HashSet::new(),
+            retry: HashMap::new(),
+            images: HashMap::new(),
+            stop: Arc::new(AtomicBool::new(false)),
+            threads: Vec::new(),
+        };
+        let publish = move |origin: &str, png: Option<Vec<u8>>| {
+            publisher.try_send(ResultImage {
+                key: key(origin),
+                png: png.map(Arc::new),
+                finished: true,
+            }).map_err(|error| error.to_string())
+        };
+        (service, publish)
+    }
+
     pub fn new(cache: PathBuf, wake: Wake) -> Result<Self, String> {
         let (tx, rx) = mpsc::sync_channel::<String>(64);
         let receiver = Arc::new(Mutex::new(rx));

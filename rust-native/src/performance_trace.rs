@@ -55,6 +55,30 @@ pub enum Stage {
     LauncherParkedCheck,
     LauncherParkedFallback,
     ScriptCapability,
+    #[cfg(feature = "test-tools")]
+    TypingRuntimeQueue,
+    #[cfg(feature = "test-tools")]
+    TypingWorker,
+    #[cfg(feature = "test-tools")]
+    TypingMainQueue,
+    #[cfg(feature = "test-tools")]
+    TypingAppKit,
+    #[cfg(feature = "test-tools")]
+    TypingTotal,
+    #[cfg(feature = "test-tools")]
+    TypingBurst,
+    #[cfg(feature = "test-tools")]
+    TypingMainDelivery,
+    #[cfg(feature = "test-tools")]
+    TypingCallback,
+    #[cfg(feature = "test-tools")]
+    TypingLayoutTheme,
+    #[cfg(feature = "test-tools")]
+    TypingRows,
+    #[cfg(feature = "test-tools")]
+    TypingViewCopy,
+    #[cfg(feature = "test-tools")]
+    TypingFullReload,
 }
 #[derive(Clone, Copy)]
 pub enum MenuHealthTrigger { State, Activation, Launch, Terminate }
@@ -69,7 +93,7 @@ impl MenuHealthTrigger {
     }
 }
 impl Stage {
-    const ALL: [Self; 42] = [
+    const ALL: &'static [Self] = &[
         Self::SearchModel,
         Self::ClipboardSearchSlice,
         Self::InputModel,
@@ -112,6 +136,30 @@ impl Stage {
         Self::LauncherParkedCheck,
         Self::LauncherParkedFallback,
         Self::ScriptCapability,
+        #[cfg(feature = "test-tools")]
+        Self::TypingRuntimeQueue,
+        #[cfg(feature = "test-tools")]
+        Self::TypingWorker,
+        #[cfg(feature = "test-tools")]
+        Self::TypingMainQueue,
+        #[cfg(feature = "test-tools")]
+        Self::TypingAppKit,
+        #[cfg(feature = "test-tools")]
+        Self::TypingTotal,
+        #[cfg(feature = "test-tools")]
+        Self::TypingBurst,
+        #[cfg(feature = "test-tools")]
+        Self::TypingMainDelivery,
+        #[cfg(feature = "test-tools")]
+        Self::TypingCallback,
+        #[cfg(feature = "test-tools")]
+        Self::TypingLayoutTheme,
+        #[cfg(feature = "test-tools")]
+        Self::TypingRows,
+        #[cfg(feature = "test-tools")]
+        Self::TypingViewCopy,
+        #[cfg(feature = "test-tools")]
+        Self::TypingFullReload,
     ];
     fn name(self) -> &'static str {
         match self {
@@ -157,6 +205,30 @@ impl Stage {
             Self::LauncherParkedCheck => "launcher.parkedCheck",
             Self::LauncherParkedFallback => "launcher.parkedFallback",
             Self::ScriptCapability => "script.writerCapability",
+            #[cfg(feature = "test-tools")]
+            Self::TypingRuntimeQueue => "typing.runtimeQueue",
+            #[cfg(feature = "test-tools")]
+            Self::TypingWorker => "typing.worker",
+            #[cfg(feature = "test-tools")]
+            Self::TypingMainQueue => "typing.mainQueue",
+            #[cfg(feature = "test-tools")]
+            Self::TypingAppKit => "typing.appKit",
+            #[cfg(feature = "test-tools")]
+            Self::TypingTotal => "typing.total",
+            #[cfg(feature = "test-tools")]
+            Self::TypingBurst => "typing.burst",
+            #[cfg(feature = "test-tools")]
+            Self::TypingMainDelivery => "typing.mainDelivery",
+            #[cfg(feature = "test-tools")]
+            Self::TypingCallback => "typing.callbackBeforeApply",
+            #[cfg(feature = "test-tools")]
+            Self::TypingLayoutTheme => "typing.layoutTheme",
+            #[cfg(feature = "test-tools")]
+            Self::TypingRows => "typing.rows",
+            #[cfg(feature = "test-tools")]
+            Self::TypingViewCopy => "typing.viewCopy",
+            #[cfg(feature = "test-tools")]
+            Self::TypingFullReload => "typing.fullReload",
         }
     }
     fn index(self) -> usize {
@@ -474,7 +546,7 @@ impl Trace {
             (state.active.len(), state.metrics.clone(), state.runs.len(), state.completed_runs.clone())
         };
         let mut stages = serde_json::Map::new();
-        for stage in Stage::ALL {
+        for &stage in Stage::ALL {
             let metric = &metrics[stage.index()];
             let mut samples: Vec<_> = metric.samples.iter().copied().collect();
             samples.sort_by(f64::total_cmp);
@@ -483,7 +555,18 @@ impl Trace {
                     .get(((samples.len() as f64 * fraction).ceil() as usize).saturating_sub(1))
                     .copied()
             };
-            stages.insert(stage.name().into(), json!({"count":metric.total,"retainedSamples":samples.len(),"cancelled":metric.cancelled,"p50MS":percentile(0.5),"p95MS":percentile(0.95),"maxMS":samples.last()}));
+            let summary = json!({"count":metric.total,"retainedSamples":samples.len(),"cancelled":metric.cancelled,"p50MS":percentile(0.5),"p95MS":percentile(0.95),"maxMS":samples.last()});
+            #[cfg(feature = "test-tools")]
+            let summary = if matches!(stage, Stage::TypingRuntimeQueue | Stage::TypingWorker
+                | Stage::TypingMainQueue | Stage::TypingAppKit | Stage::TypingTotal | Stage::TypingBurst
+                | Stage::TypingMainDelivery | Stage::TypingCallback | Stage::TypingLayoutTheme | Stage::TypingRows | Stage::TypingViewCopy) {
+                let mut summary = summary;
+                summary["samplesMS"] = json!(samples);
+                summary
+            } else {
+                summary
+            };
+            stages.insert(stage.name().into(), summary);
         }
         let completed_runs: Vec<_> = completed_runs.iter().map(CompletedRun::json).collect();
         json!({"schema":2,"scope":SCOPE,"sampleLimitPerStage":SAMPLE_LIMIT,"activeIntervals":active,"activeRuns":active_runs,"completedRunLimit":RUN_LIMIT,"completedRuns":completed_runs,"stages":stages})

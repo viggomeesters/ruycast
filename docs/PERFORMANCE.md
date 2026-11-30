@@ -342,3 +342,292 @@ The fnider weak-path cost is about0.0052ms at343commands/~0.129ms at10k, rather 
 Six whole-app ordinary release model runs pass with equal checksums, but observed p95 ranges are wide: at10000commands,0.8.9ranges1.165708–4.454166ms and0.8.10ranges1.152667–5.871500ms. Median p95 values are2.098708→3.332709ms. The512-recent-choice medians are0.494834→0.503791ms, with ranges0.493792–0.498833 and0.493500–1.563417ms. Other catalog sizes also vary substantially, including the unchanged frozen baseline. These runs establish no causal speed improvement or universal relative regression bound; raw variation is retained. Existing absolute model gates remain mandatory.
 
 Prepared ordinary source-build host bytes are3414696→3414712(+16); CLI bytes stay729080. This is file size, not resident memory. No physical latency, general memory, energy or battery benefit is inferred.
+
+## Launcher typing by phase (build 36 baseline)
+
+The test-tools native completion example has two focused modes. Use the same qualified host and fixture environment as the other native completion checks.
+
+- `ui_completion --typing-phases-only` measures 100 acknowledged edits per scenario after 12 warm-up edits. The fixture alternates two queries with one result each at fixed height, then alternates a many-result query with a one-result query to exercise a height change. The 502 commands are synthetic. The probe delivers native text field notifications to a hidden AppKit host with its own profile.
+
+`typing.runtimeQueue` runs from query submission to runtime intake. `typing.worker` runs from intake to publication and includes search and other runtime publication work. `typing.mainQueue` runs from publication to the start of native application. It includes run-loop delivery and main-thread work ahead of adoption. `typing.appKit` ends after reconciliation and acknowledgement. `typing.total` is the elapsed time for the same completed edit. Compare its own percentiles directly. Each phase is matched to the acknowledged revision in this serialized workload. Physical keystrokes, compositor frames, overlapping edits, and an active user's catalog are outside the fixture.
+
+Two runs of build 36 source at `10fcba7` with the measurement probes, 200 edits per scenario, produced the following p95 values in milliseconds. Concurrent work on the host contributed timing variation.
+
+| Scenario | Runtime queue | Search worker and publication | Main queue | AppKit update | Total |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Fixed height | 1.32 | 12.89 | 19.71 | 6.34 | 40.09 |
+| Changing height | 1.11 | 9.49 | 32.49 | 18.49 | 47.63 |
+
+Moving result adoption ahead of ancillary main-thread work was rejected. In the alternating separate-process comparison it lowered the fixed-height total p95 from 40.09 to 37.82 ms and raised the changing-height total p95 from 47.63 to 74.91 ms. Alternating both modes inside the same process also showed a changing-height regression in both repeats.
+
+The smaller change skips the foreground target snapshot while the launcher is already visible and clones an adoption snapshot only if there is a pending revision. It preserves callback order and the existing adoption checks. Two in-process repeats with 192 measurements per mode and scenario produced these pooled p95 values in milliseconds.
+
+| Scenario and path | Runtime queue | Search worker and publication | Main queue | AppKit update | Total |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Fixed, original | 0.077 | 6.32 | 2.48 | 3.50 | 11.63 |
+| Fixed, fewer copies | 0.024 | 5.63 | 1.80 | 3.29 | 8.93 |
+| Changing, original | 0.026 | 6.11 | 3.86 | 7.92 | 14.36 |
+| Changing, fewer copies | 0.025 | 4.73 | 3.11 | 4.85 | 10.88 |
+
+The direction of the total p95 held when each repeat was pooled separately. Individual pairs were noisy: 5 of 16 improved at fixed height and 10 of 16 at changing height. The fixed-height total median increased from 4.60 to 5.22 ms. The changing-height median was 5.94 ms in both modes. Other phases also moved under the shared host load. The experiment establishes that fewer snapshots are copied and records an observed tail improvement in this fixture. It leaves the much larger stalls previously observed in the installed app unresolved.
+
+The final code was checked with another 96 edits per mode and scenario. Main-queue p95 again decreased, from 1.61 to 1.33 ms at fixed height and from 4.54 to 3.02 ms at changing height. Total p95 was essentially flat at fixed height (10.29 to 10.37 ms) and increased from 15.15 to 15.60 ms at changing height. This repeat strengthens the observation for the targeted queue phase and leaves the end-to-end effect inconclusive.
+
+The two follow-up repeats with the minimal injection acknowledgement do not
+support shipping the snapshot-copy optimization. This table gives total p95
+latency in milliseconds, in blocks with 96 edits per mode and height.
+
+| Repeat and height | Original snapshots | Fewer copies |
+| --- | ---: | ---: |
+| 1, fixed | 16.27 | 21.28 |
+| 1, changing | 15.98 | 18.44 |
+| 2, fixed | 11.73 | 10.55 |
+| 2, changing | 19.89 | 20.75 |
+
+The AppKit handoff p95 also increased in three of the four comparisons.
+The deployed snapshot path stays as in build 36.
+
+### Measuring typing without UI inspection
+
+The older probe measured a native field notification followed by a rich inspection
+in the same main-thread callback. `ui_completion --typing-injection-only`
+alternates this probe with an acknowledgement carrying only the submission count
+and epoch. Both inject the same native field notification. Both inspect query,
+selection, rows and hidden window state after the phase timers have completed.
+This uses 362 synthetic commands and 96 acknowledged edits per mode and
+height in each repeat. `--typing-phases-only` also uses the minimal acknowledgement.
+The first comparison above used the older probe and 502 commands.
+
+| Repeat and height | Main queue p95, rich / minimal | Total p95, rich / minimal |
+| --- | ---: | ---: |
+| 1, fixed | 0.85 / 1.52 ms | 4.58 / 9.39 ms |
+| 1, changing | 1.84 / 2.66 ms | 7.18 / 11.81 ms |
+| 2, fixed | 0.86 / 0.92 ms | 3.98 / 3.85 ms |
+| 2, changing | 1.95 / 2.50 ms | 7.46 / 7.11 ms |
+
+Removing inspection eliminates this extra main-thread work from the measured
+callback. The paired timings vary and do not isolate a latency contribution
+from that inspection or attribute the installed-app stall to it.
+
+Each run also submits 40 groups of three different edits. The edits in each
+group overlap because the field notifications arrive within one native callback.
+The final edit supplies the first and final correctly acknowledged view in each
+group. Both repeats recorded 120 submissions, 40 acknowledged views and
+80 edits superseded before native application. This does not count runtime
+mailbox replacements. From the first field injection to the acknowledgement,
+p95 was 7.22 and 5.94 ms, with maxima of 7.94 and 6.50 ms. From the final
+query submission to that same acknowledgement, p95 was 6.27 and 5.37 ms,
+with maxima of 6.81 and 5.91 ms. The fixture measures software timings only.
+
+### AppKit delivery and result work
+
+`typing.mainDelivery` runs from publication to the start of the main source
+callback. When publication happens during that callback this interval is zero.
+`typing.callbackBeforeApply` covers the remainder of the published-to-apply
+interval. Publications are tracked by revision so an optional later view cannot
+overwrite the timing of the actual acknowledged view.
+
+Two repetitions of 100 edits per scenario used the minimal field probe. Figures
+below are the two-run ranges of p95 values in milliseconds. The layout interval
+includes launcher sizing, any window resize, and theme and redraw requests.
+It excludes the later compositor frame. The row interval covers the primary
+result-table reload branch. The reload count also includes the title-width branch.
+
+| Scenario | Main delivery | Callback before apply | Layout and theme | Row update | Full reloads per 100 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Different one-row matches | 0.04–0.60 | 0.47–0.55 | 0.17–0.19 | 0.44–0.47 | 100 |
+| Alternating window height | 1.35–1.89 | 0.43–0.44 | 1.33–1.51 | 1.22–1.34 | 100 |
+| Same one-row match | 0.05–0.57 | 0.47–0.50 | 0.20–0.21 | under 0.01 | 0 |
+| Fixed long result list | 1.42–1.86 | 0.43–0.50 | 0.15–0.18 | under 0.01 | 0 |
+
+Copying the adopted view cost at most 0.002 ms at p95 for both the one-row and
+long-list scenarios. Rows are already shared through an Arc. Keep the current
+copy. Resizing and table update are stronger candidates when rows change.
+
+A follow-up uses an untimed read of the row IDs in the viewport and compares
+ordered positions. Alternating adjacent prefixes with identical ranked rows
+changed zero visible positions and triggered zero reloads. Swapping different
+one-row matches changed 100 positions and triggered 100 reloads in 100 edits.
+Alternating overlapping `Example 1` and `Example 12` result lists changed 1,000
+visible positions and triggered 100 reloads. This workload offers little scope
+for reloading only individually changed rows. The next candidate to evaluate is
+unchanged layout and theme work on fixed-height updates. These are hidden AppKit
+timings, with no physical display data.
+
+## Inline command lookup after whitespace
+
+The launcher prepares canonical saved command keys when it observes a new
+configuration revision. A multiword edit folds only the first word for the
+lookup. The first matching saved entry, Unicode normalization, and subsequent
+execution and template checks follow the existing behavior.
+
+An optimized standalone Rust benchmark used the same Foundation
+normalization and lookup implementations with 362 synthetic commands, one
+alias each. Over 300 measured repetitions per mode, p95 was 2.08 ms
+versus 3.42 µs for a series of ordinary multiword misses and 1.30 ms
+versus 2.17 µs for composed and decomposed alias hits. The initial index
+build took 1.44 ms in this run. These times cover the lookup and include
+normalization of the first word. They exclude ranking, template preparation,
+authority revalidation and rendering.
+
+The native fixture `ui_completion --inline-timing-only linear|indexed` measures
+the same lookup modes with a single test-tools binary and separate owned hosts.
+A 362-command catalog puts the Unicode alias of an input script last. The miss
+scenario types successive Office Mail prefixes. The hit scenario checks the
+expected editor, command identity and input value, then cancels with Escape
+outside the measured interval. It does not execute the script. Each scenario
+has eight warm-up and 80 measured edits per host. The host order is linear,
+indexed, indexed, linear. Times below are p95 in milliseconds.
+
+| Scenario and round | Worker, linear / indexed | Software total, linear / indexed |
+| --- | ---: | ---: |
+| Miss 1 | 21.59 / 1.35 | 58.41 / 56.31 |
+| Miss 2 | 8.94 / 2.19 | 42.13 / 10.70 |
+| Unicode hit 1 | 8.43 / 0.27 | 41.56 / 70.93 |
+| Unicode hit 2 | 8.41 / 0.30 | 68.06 / 46.35 |
+
+The worker interval improved for both workloads in both repeats. The Unicode
+hit's total interval varied by run. Its timing ends after applying the
+expected inline editor to the hidden AppKit window. Physical display and key
+latencies are outside the fixture.
+
+### First local results and optional Safari publication
+
+On 30 November 2026, an isolated Rust runtime fixture compared main at
+`d86d12e` with local rank reuse for [#1965](https://github.com/viggomeesters/ruycast/issues/1965).
+A held Safari worker returns two tabs after the connection publishes two local
+results from a catalog with 342 owned fixture commands plus built-in commands.
+The test checks the query epoch, exact row order and selection at both
+publications. It times the native owner up to the connection view and uses no
+real Safari, global input, or AppKit drawing.
+
+Both variants use the same optimized test configuration, warm up for eight
+samples and then record 80 samples per process. The runs alternate baseline,
+candidate, candidate, baseline. Values are in microseconds.
+
+| Stage | Run A p50 / p95 before → after | Run B p50 / p95 before → after |
+| --- | ---: | ---: |
+| Submit query to first local publication | 88.42 / 102.00 → 41.04 / 50.29 | 87.75 / 99.12 → 50.08 / 62.12 |
+| Provider wake to final publication | 45.58 / 50.67 → 7.71 / 10.25 | 44.08 / 51.46 → 7.96 / 11.46 |
+| Release provider to final publication | 71.75 / 85.42 → 31.25 / 42.62 | 71.29 / 87.21 → 34.62 / 49.58 |
+
+The release-to-final stage includes fixture worker scheduling. Separate regression
+checks verify one local rank per edit across repeated admission attempts and
+late tab adoption.
+
+```sh
+CARGO_INCREMENTAL=0 CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_DEV_OPT_LEVEL=1 \
+  cargo test --locked --offline --manifest-path rust-native/Cargo.toml --lib \
+  main_launcher_optional_publication_timing -- --ignored --nocapture --test-threads=1
+```
+
+### Safari tab cache
+
+On 30 November 2026, `Provider::tabs` was measured against main at
+`cb89fe9` for [#1966](https://github.com/viggomeesters/ruycast/issues/1966).
+An owned fixture supplies four windows with 128 or 512 tabs. A two-term
+Unicode query matches one tab in sixteen. A separate empty query returns all
+tabs. The measurements include reading the in-memory fixture on discovery,
+with no Safari IPC, external browser, or AppKit work.
+
+Each process uses eight warm-ups and 80 measured samples for each workload.
+The run order is baseline, candidate, candidate, baseline. Every sample starts
+with a fresh provider, repeats the lookup on the same cache, and then forces
+the cache age to one second before measuring expiry. The fixture verifies
+ordered titles and URLs, one identity read and the same result IDs on a hit,
+and renewed IDs after expiry. Values are in microseconds, before → after.
+
+| Tabs | Query | Cache state | Run A p50 / p95 | Run B p50 / p95 |
+| ---: | --- | --- | ---: | ---: |
+| 128 | Nonempty, narrow | cold | 588.4 / 636.5 → 338.0 / 364.6 | 597.6 / 625.2 → 336.7 / 351.1 |
+| 128 | Nonempty, narrow | hit | 484.8 / 521.9 → 9.6 / 11.6 | 490.8 / 506.9 → 9.6 / 10.1 |
+| 128 | Nonempty, narrow | expired | 619.7 / 686.8 → 345.5 / 380.9 | 627.2 / 668.8 → 345.7 / 350.6 |
+| 128 | Empty, all tabs | cold | 134.6 / 135.5 → 106.4 / 109.2 | 133.8 / 137.1 → 105.6 / 108.4 |
+| 128 | Empty, all tabs | hit | 34.8 / 35.2 → 15.8 / 16.7 | 34.2 / 35.0 → 15.9 / 16.3 |
+| 128 | Empty, all tabs | expired | 163.8 / 166.5 → 113.6 / 115.0 | 163.8 / 169.9 → 112.4 / 114.9 |
+| 512 | Nonempty, narrow | cold | 2347.2 / 2406.6 → 1320.0 / 1383.9 | 2382.1 / 2759.4 → 1320.9 / 1366.2 |
+| 512 | Nonempty, narrow | hit | 1948.2 / 2005.1 → 27.1 / 29.0 | 1968.2 / 2231.0 → 27.6 / 29.1 |
+| 512 | Nonempty, narrow | expired | 2497.1 / 2605.3 → 1352.2 / 1393.3 | 2514.7 / 3194.6 → 1359.8 / 1433.0 |
+| 512 | Empty, all tabs | cold | 523.4 / 538.9 → 418.8 / 432.8 | 524.3 / 572.1 → 415.9 / 437.5 |
+| 512 | Empty, all tabs | hit | 135.5 / 138.5 → 62.2 / 64.8 | 133.4 / 143.0 → 61.2 / 66.5 |
+| 512 | Empty, all tabs | expired | 639.7 / 657.9 → 446.2 / 454.4 | 641.5 / 742.0 → 444.0 / 458.1 |
+
+Lazy search text adds 4,096 B of cache slots at 128 tabs and 16,384 B at 512
+tabs. Empty-query runs allocated no folded text. The nonempty runs also
+retained 7,640 B and 30,560 B of folded string capacity respectively. These are
+search-text costs. The optimized cache also drops duplicated metadata keys and
+the retained metadata hash table, so these measurements do not represent a
+net heap or RSS change.
+
+```sh
+CARGO_INCREMENTAL=0 CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_DEV_OPT_LEVEL=1 \
+  cargo test --locked --offline --manifest-path rust-native/Cargo.toml --lib \
+  safari_provider_cache_timing -- --ignored --nocapture --test-threads=1
+```
+
+### Settings grouping and scoped Snippets ordering
+
+On 30 November 2026, the model benchmark for
+[#1967](https://github.com/viggomeesters/ruycast/issues/1967) compared main at
+`dc972e1` with the rank and group reuse changes. It uses 362 fixture commands.
+Settings measures through native `View::from_session`, including grouped rows.
+The scoped Snippets case uses synthetic usage counts and measures through
+`Session`, with the 100-row result limit. The Settings workload uses no usage
+history, matching its runtime path. The timings end before AppKit draws.
+
+Three baseline/candidate/candidate/baseline sequences supply six runs per
+variant. Each process performs eight warm-ups and 80 measured samples per
+workload. The table retains all runs, including the candidate run with higher
+Settings tail times. Values are in microseconds, before → after.
+
+| Boundary | Median of run p50s | Range of run p95s | Lower p95 pairs |
+| --- | ---: | ---: | ---: |
+| Settings Outlook search | 54.1 → 27.4 | 58.6–83.5 → 30.0–65.5 | 5/6 |
+| Settings clear query | 456.4 → 445.4 | 472.7–579.0 → 463.5–1017.5 | 5/6 |
+| Settings catalog change | 698.6 → 689.8 | 725.3–826.5 → 738.5–1537.0 | 4/6 |
+| Snippets empty, prepared order | 82.7 → 1.3 | 88.8–111.8 → 2.2–11.5 | 6/6 |
+| Snippets after usage change | 84.0 → 23.2 | 88.0–114.2 → 26.3–59.5 | 6/6 |
+| Snippets after catalog change | 322.2 → 258.3 | 333.9–398.9 → 276.1–540.4 | 5/6 |
+
+The empty and rebuilt Settings views show mixed p95 results. The Outlook
+search uses one rank for both rows and groups. Scoped empty queries reuse the
+prepared usage order until usage or the catalog changes. Separate functional
+checks cover stable ties, disabled entries, group collapse, and limiting only
+after scope filtering.
+
+```sh
+CARGO_INCREMENTAL=0 CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_DEV_OPT_LEVEL=1 \
+  cargo test --locked --offline --manifest-path rust-native/Cargo.toml --lib \
+  settings_and_scoped_rank_timing -- --ignored --nocapture --test-threads=1
+```
+
+### Website icon updates in the native result table
+
+On 30 November 2026, an owned hidden AppKit table with 100 search results
+compared the former full-reload and per-cell image construction behavior with
+targeted title-column refresh for [#1968](https://github.com/viggomeesters/ruycast/issues/1968).
+The comparison uses both behaviors in one test-tools binary and shares its
+owned completion channel. It makes no network requests. The table and delegate
+count actual reload calls and title-cell binds. The image path counts
+`NSImage` constructions. Both light and dark runs produced these counts.
+
+| Completion | Full reloads | Title-cell binds | Website image constructions |
+| --- | ---: | ---: | ---: |
+| First PNG for a shared origin | 1 → 0 | 10 → 6 | 6 → 1 |
+| Identical PNG bytes | 1 → 0 | 10 → 0 | 6 → 0 |
+| Changed PNG after scrolling | 1 → 0 | 10 → 5 | 5 → 1 |
+| Failed completion after scrolling | 1 → 0 | 10 → 0 | 5 → 0 |
+
+The first and changed PNG each issue one partial title-column reload. The
+check verifies a single shared native image per publication, the original
+selected ID and scroll position, the selected fallback, readable title labels,
+and decorative images hidden from accessibility. The owned render verifies the
+application fallback and the generic link symbol. The stock hidden check also
+runs without external icon fixtures.
+
+The main-thread cache retains up to 32 entries. Normalized PNGs are bounded
+to 128 KiB each before reaching it, so at most 4 MiB of encoded payload is held
+by the entries. AppKit's image objects and images retained by active cells
+have separate memory costs. Available prepared rows can retry a missed worker
+admission when progress frees capacity, with no title rebind for unchanged
+origins.
