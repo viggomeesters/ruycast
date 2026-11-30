@@ -631,3 +631,27 @@ by the entries. AppKit's image objects and images retained by active cells
 have separate memory costs. Available prepared rows can retry a missed worker
 admission when progress frees capacity, with no title rebind for unchanged
 origins.
+
+### Per-opening launcher phases
+
+For [#1970](https://github.com/viggomeesters/ruycast/issues/1970), completed
+native search openings include `opening.position` and
+`opening.intervalsMS` in `ruycast performance summary`. Position marks
+the first search opening attempted by this process or a later one. The
+trace separately reports whether the opening became ready or was cancelled.
+
+Each interval is a pair of start and end offsets in milliseconds from the
+opening request. Layout and reconciliation precede key-window ordering,
+activation and the focus phase. Focus covers the responder and window checks,
+including an optional fallback ordering attempt. Compare
+`initialOrder` and `fallbackOrder` separately. Fallback ordering overlaps
+focus. A reused window or cancelled request can omit phases it did not reach.
+
+These are bounded software measurements with fixed labels and durations.
+Hidden fixtures keep their existing aggregate timings and establish local
+input handling. Physical-shortcut observations on the installed app supply
+the desktop focus and first-character evidence.
+
+```sh
+ruycast performance summary | jq '.result.completedRuns[] | select(.opening)'
+```
