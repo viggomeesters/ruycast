@@ -2301,6 +2301,79 @@ mod shortcut_budget_tests {
         }
     }
     #[test]
+    #[ignore = "manual benchmark for the owner publication boundary"]
+    fn main_launcher_optional_publication_timing() {
+        let mut samples = Vec::new();
+        for sample in 0..88 {
+            let mut case = BrowserCase::new();
+            case.state.applications.extend((0..340).map(|index| {
+                os::command(
+                    format!("fixture.editor.{index}"),
+                    format!("Fictional Editor {index}"),
+                    None,
+                )
+            }));
+            case.state.applications_revision += 1;
+            let (events, wake) = mpsc::sync_channel(8);
+            case.state.events = events;
+            case.window.sync(&case.state);
+            case.window.publish(&case.state, &case.ui);
+            let query = "Owned";
+            // The old path has a second local catalog. Exclude its one-time preparation
+            // from this comparison of recurring edits and optional publication.
+            std::hint::black_box(local(&case.state, query, 100));
+            let (entered, release) = case.hold();
+
+            let start = Instant::now();
+            case.ui.query(query);
+            case.window.sync(&case.state);
+            assert!(!process_inputs(&mut case.state, &mut case.window, &case.ui));
+            case.window.publish(&case.state, &case.ui);
+            let first = Instant::now();
+            let local_view = case.ui.view();
+            assert_eq!(local_view.query, query);
+            assert_eq!(local_view.epoch, case.window.epoch);
+            assert_eq!(
+                local_view.rows.iter().map(|row| row.id.as_str()).collect::<Vec<_>>(),
+                ["fixture.local", "fixture.second"]
+            );
+            assert_eq!(local_view.selection, Some(0));
+
+            entered.recv_timeout(Duration::from_secs(1)).unwrap();
+            let released = Instant::now();
+            release.send(()).unwrap();
+            assert!(matches!(wake.recv_timeout(Duration::from_secs(1)).unwrap(), HostEvent::UiWake));
+            let adoption = Instant::now();
+            case.window.publish(&case.state, &case.ui);
+            let final_at = Instant::now();
+            let final_view = case.ui.view();
+            assert_eq!(final_view.query, query);
+            assert_eq!(final_view.epoch, local_view.epoch);
+            assert!(final_view.rows_revision > local_view.rows_revision);
+            let tab_ids: Vec<_> = case.window.system.snapshot.commands.iter().map(|command| command.id.as_str()).collect();
+            assert_eq!(case.window.system.snapshot.commands.iter().map(|command| command.title.as_str()).collect::<Vec<_>>(), ["Owned Tab", "Owned Other Tab"]);
+            assert_eq!(
+                final_view.rows.iter().map(|row| row.id.as_str()).collect::<Vec<_>>(),
+                [tab_ids[0], tab_ids[1], "fixture.local", "fixture.second"]
+            );
+            assert_eq!(final_view.selection, Some(0));
+            assert!(case.fixture.effects.lock().unwrap().is_empty());
+            if sample >= 8 {
+                samples.push([
+                    (first - start).as_nanos(),
+                    (final_at - adoption).as_nanos(),
+                    (final_at - released).as_nanos(),
+                ]);
+            }
+        }
+        for (column, label) in ["queryToFirst", "wakeToFinal", "releaseToFinal"].into_iter().enumerate() {
+            let mut sorted: Vec<_> = samples.iter().map(|row| row[column]).collect();
+            sorted.sort_unstable();
+            println!("{label} n={} p50_ns={} p95_ns={}", sorted.len(), sorted[39], sorted[75]);
+        }
+    }
+
+    #[test]
     fn system_search_worker_completion_requires_current_owner_adoption_before_publication() {
         for superseded in [false, true] {
             let owner = std::thread::current().id();
@@ -2410,6 +2483,32 @@ mod shortcut_budget_tests {
         assert!(elapsed<Duration::from_millis(900),"optional busy worker delayed CLI locals: {elapsed:?}");
         assert_eq!(extra,0,"late provider must not produce a second wire response");
         assert!(case.state.system.cli.is_empty());assert!(case.fixture.effects.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn browser_catalog_change_clears_stale_rows_with_tab_actions_open() {
+        let mut case = BrowserCase::new();
+        case.query("Owned");
+        case.settle();
+        case.ui.action(Action::ToggleActions);
+        assert!(!process_inputs(&mut case.state, &mut case.window, &case.ui));
+        case.window.publish(&case.state, &case.ui);
+        let before = case.ui.view();
+        assert!(before.actions_open);
+        assert!(before.rows[before.selection.unwrap()].id.starts_with("system.tab:"));
+        assert!(before.rows.iter().any(|row| row.id == "fixture.local"));
+
+        let (_entered, _release) = case.hold();
+        case.state.applications.retain(|command| command.id != "fixture.local");
+        case.state.applications_revision += 1;
+        case.window.publish(&case.state, &case.ui);
+        let after = case.ui.view();
+        assert!(!after.actions_open);
+        assert_eq!(
+            after.rows.iter().map(|row| row.id.as_str()).collect::<Vec<_>>(),
+            ["fixture.second"]
+        );
+        assert!(case.fixture.effects.lock().unwrap().is_empty());
     }
 
     #[test]

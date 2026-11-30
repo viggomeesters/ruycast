@@ -204,7 +204,8 @@ impl Session {
         });
         if self.catalog.replace(commands) {
             self.refresh_with_selection(selected.clone());
-            if was_local && selected.is_some_and(|id| {
+            // An open Actions menu must not pin an obsolete provider projection.
+            if (was_local || self.actions_open) && selected.is_some_and(|id| {
                 self.results.iter().all(|&index| self.catalog.command(index).id != id)
             }) {
                 self.selection = None;

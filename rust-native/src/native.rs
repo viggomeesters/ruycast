@@ -452,6 +452,14 @@ pub(crate) struct State {
     session: RefCell<Model>,
     panel: Retained<PalettePanel>,
     launcher_compact: Cell<bool>,
+    #[cfg(feature = "test-tools")]
+    source_callback_started: Cell<Option<std::time::Instant>>,
+    #[cfg(feature = "test-tools")]
+    typing_layout_time: Cell<std::time::Duration>,
+    #[cfg(feature = "test-tools")]
+    typing_rows_time: Cell<std::time::Duration>,
+    #[cfg(feature = "test-tools")]
+    typing_full_reloads: Cell<u8>,
     launcher_fitted_height: Cell<Option<f64>>,
     hidden_launcher_screen: Cell<Option<NSRect>>,
     input: Retained<NSTextField>,
@@ -1259,6 +1267,14 @@ impl Controller {
             session: RefCell::new(session),
             panel,
             launcher_compact: Cell::new(false),
+            #[cfg(feature = "test-tools")]
+            source_callback_started: Cell::new(None),
+            #[cfg(feature = "test-tools")]
+            typing_layout_time: Cell::new(std::time::Duration::ZERO),
+            #[cfg(feature = "test-tools")]
+            typing_rows_time: Cell::new(std::time::Duration::ZERO),
+            #[cfg(feature = "test-tools")]
+            typing_full_reloads: Cell::new(0),
             launcher_fitted_height: Cell::new(None),
             hidden_launcher_screen: Cell::new(None),
             input,
@@ -1575,6 +1591,10 @@ impl Controller {
     fn reconcile(&self) {
         let state = self.ivars();
         state.reconciling.set(true);
+        #[cfg(feature = "test-tools")]
+        let layout_started = std::time::Instant::now();
+        #[cfg(feature = "test-tools")]
+        state.typing_full_reloads.set(0);
         let (compact, fitted_height) = self.launcher_layout();
         let needs_resize = state.session.borrow().visible()
             && (compact != state.launcher_compact.get()
@@ -1588,6 +1608,8 @@ impl Controller {
             state.scroll.setHasVerticalScroller(show_scroller);
         }
         if let Some(parent)=state.panel.contentView(){let size=parent.bounds().size;state.surface.layout(size.width,size.height,state.session.borrow().management());state.result_panel.layout(size.width,size.height);state.empty.setFrame(rect(24.,presentation::empty_results_y(size.height),size.width-48.,24.));let graphite=self.management_graphite();if let Some(content)=parent.downcast_ref::<PaletteContent>(){content.ivars().graphite.set(graphite);content.setNeedsDisplay(true);}state.surface.theme(graphite);}
+        #[cfg(feature = "test-tools")]
+        state.typing_layout_time.set(layout_started.elapsed());
         let management = state.session.borrow().management();
         let library_tab = state.session.borrow().library_info().map(|library| library.tab.clone());
         if management {
@@ -1608,13 +1630,19 @@ impl Controller {
             if surface.shown&&state.monitor.borrow().is_none(){*state.monitor.borrow_mut()=Some(crate::native_monitor::Monitor::new(self,self.mtm(),state.session.borrow().os_connection().is_some_and(|c|c.hidden_tests)));}
             if let Some(monitor)=state.monitor.borrow().as_ref(){monitor.apply(self,surface,state.session.borrow().theme());}
         }
+        #[cfg(feature = "test-tools")]
+        let rows_started = std::time::Instant::now();
         let revision = state.session.borrow().results_revision();
         let bindings = state.session.borrow().library_binding_stamp();
         if state.rendered_revision.get() != revision || state.rendered_bindings.get() != bindings {
             state.table.reloadData();
+            #[cfg(feature = "test-tools")]
+            state.typing_full_reloads.set(state.typing_full_reloads.get() + 1);
             state.rendered_revision.set(revision);
             state.rendered_bindings.set(bindings);
         }
+        #[cfg(feature = "test-tools")]
+        state.typing_rows_time.set(rows_started.elapsed());
         let (count, selection, reveal_selection) = {
             let session = state.session.borrow();
             let selection = session.selection();
@@ -2001,6 +2029,8 @@ impl Controller {
         if state.rendered_title_width.replace(title_width) != title_width {
             let selection = state.session.borrow().selection();
             state.table.reloadData();
+            #[cfg(feature = "test-tools")]
+            state.typing_full_reloads.set(state.typing_full_reloads.get() + 1);
             if let Some(index) = selection {
                 state.table.selectRowIndexes_byExtendingSelection(
                     &NSIndexSet::indexSetWithIndex(index), false,
@@ -3152,6 +3182,22 @@ fn run_graph(
             mtm,
             move || {
                 #[cfg(feature = "test-tools")]
+                let _callback_clock = hidden.then(|| {
+                    struct CallbackClock<'a>([&'a Cell<Option<std::time::Instant>>; 2]);
+                    impl Drop for CallbackClock<'_> {
+                        fn drop(&mut self) {
+                            for clock in self.0 { clock.set(None); }
+                        }
+                    }
+                    let clocks = [
+                        &windows[0].0.ivars().source_callback_started,
+                        &windows[1].0.ivars().source_callback_started,
+                    ];
+                    let started = std::time::Instant::now();
+                    for clock in clocks { clock.set(Some(started)); }
+                    CallbackClock(clocks)
+                });
+                #[cfg(feature = "test-tools")]
                 if windows[0].0.ivars().source_failure.replace(false) {
                     panic!("owned source callback failure");
                 }
@@ -4217,6 +4263,8 @@ fn apply_view(
     app: &NSApplication,
 ) -> bool {
     #[cfg(feature = "test-tools")]
+    let typing_appkit_started = std::time::Instant::now();
+    #[cfg(feature = "test-tools")]
     if controller.ivars().defer_input_child.get()
         && next
             .editor
@@ -4332,7 +4380,17 @@ fn apply_view(
             {
                 state.surface.command.text.breakUndoCoalescing();
             }
+            #[cfg(not(feature = "test-tools"))]
             state.session.borrow_mut().apply(next.clone());
+            #[cfg(feature = "test-tools")]
+            let view_copy = {
+                let mut session = state.session.borrow_mut();
+                let copy_started = std::time::Instant::now();
+                let copied_view = next.clone();
+                let elapsed = copy_started.elapsed();
+                session.apply(copied_view);
+                elapsed
+            };
             if next.visible && (mode_changed || !visible || repeated_show) {
                 controller.layout_for_mode(next.clipboard.is_some(),None);
             }
@@ -4471,6 +4529,16 @@ fn apply_view(
                 state.panel.enforce_hidden_fixture();
             }
             connection.applied(next.revision);
+            #[cfg(feature = "test-tools")]
+            connection.finish_typing_probe(
+                &next,
+                state.source_callback_started.get(),
+                typing_appkit_started,
+                state.typing_layout_time.get(),
+                state.typing_rows_time.get(),
+                view_copy,
+                state.typing_full_reloads.get(),
+            );
             if opening { connection.finish_open_trace(next.show_serial, open_ready); }
         })
         .is_some()
@@ -4811,6 +4879,18 @@ fn schedule_keyboard_fixture(
     Ok(())
 }
 #[cfg(feature = "test-tools")]
+fn fixture_typing_edit(controller: &Controller, query: &str) {
+    let input = &controller.ivars().input;
+    input.setStringValue(&NSString::from_str(query));
+    unsafe {
+        let note = NSNotification::notificationWithName_object(
+            ns_string!("NSControlTextDidChangeNotification"), Some(&**input),
+        );
+        let _: () = msg_send![controller, controlTextDidChange: &*note];
+    }
+}
+
+#[cfg(feature = "test-tools")]
 fn native_probe(
     controller: &Controller,
     connection: &std::sync::Arc<ruycast_native::connected::Connection>,
@@ -5042,6 +5122,47 @@ fn native_probe(
                     release();
                 }
             }
+            Some("typing-visible-ids") => {
+                let rows = state.table.rowsInRect(state.table.visibleRect());
+                let model = state.session.borrow();
+                let start = rows.location.min(model.row_count());
+                let end = start.saturating_add(rows.length).min(model.row_count());
+                let ids: Vec<_> = (start..end).filter_map(|index| model.row(index).map(|row| row.id)).collect();
+                return Ok(serde_json::json!({"ok":true,"result":ids}));
+            }
+            Some("typing-edit") | Some("typing-burst") => {
+                let model = state.session.borrow();
+                if connection.is_management || !model.visible() || model.clipboard().is_some()
+                    || model.script_result().is_some() || model.surface().editor.is_some()
+                {
+                    return Err("Expected the owned launcher search field".into());
+                }
+                drop(model);
+                let edits = if request["action"] == "typing-burst" {
+                    request["queries"].as_array().filter(|edits| (2..=16).contains(&edits.len()))
+                        .ok_or("Expected 2 to 16 typing edits")?
+                        .iter().map(|value| value.as_str().ok_or("Invalid typing edit"))
+                        .collect::<Result<Vec<_>, _>>()?
+                } else {
+                    vec![request["query"].as_str().ok_or("Missing query")?]
+                };
+                if edits.iter().any(|query| query.len() > 256) {
+                    return Err("Typing edit is too long".into());
+                }
+                let initial_epoch = connection.latest_epoch();
+                let start = std::time::Instant::now();
+                for query in &edits {
+                    fixture_typing_edit(controller, query);
+                }
+                let last_epoch = connection.latest_epoch();
+                if edits.len() > 1 {
+                    connection.mark_typing_burst(last_epoch, start);
+                }
+                return Ok(serde_json::json!({"ok":true,"result":{
+                    "submitCount":last_epoch - initial_epoch,
+                    "epoch":last_epoch
+                }}));
+            }
             Some("query") | Some("burst") | Some("inline-focus-and-query") => {
                 if state.session.borrow().script_result().is_some() {
                     let value = request["query"].as_str().ok_or("Missing query")?;
@@ -5052,16 +5173,7 @@ fn native_probe(
                     state.panel.makeFirstResponder(Some(&state.input));
                 }
                 let query = request["query"].as_str().ok_or("Missing query")?;
-                state.input.setStringValue(&NSString::from_str(query));
-                let note = unsafe {
-                    NSNotification::notificationWithName_object(
-                        ns_string!("NSControlTextDidChangeNotification"),
-                        Some(&state.input),
-                    )
-                };
-                unsafe {
-                    let _: () = msg_send![controller,controlTextDidChange:&*note];
-                }
+                fixture_typing_edit(controller, query);
                 if request["action"] == "burst" {
                     let editor = state
                         .input
