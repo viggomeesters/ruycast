@@ -38,6 +38,7 @@ pub struct Session {
     results: Vec<usize>,
     external: Option<Vec<Command>>,
     results_revision: u64,
+    local_rank_revision: u64,
     pub query: String,
     pub selection: Option<usize>,
     selection_explicit: bool,
@@ -58,6 +59,7 @@ impl Session {
             results: Vec::new(),
             external: None,
             results_revision: 0,
+            local_rank_revision: 0,
             query: String::new(),
             selection: None,
             selection_explicit: false,
@@ -165,6 +167,7 @@ impl Session {
         self.query.clear();
         self.query.push_str(query);
         self.results = self.search();
+        self.local_rank_revision = self.local_rank_revision.wrapping_add(1);
         self.results_revision = self.results_revision.wrapping_add(1);
         self.selection = (!self.results.is_empty()).then_some(0);
         self.selection_explicit = false;
@@ -196,8 +199,18 @@ impl Session {
     }
     pub fn replace_commands(&mut self, commands: Vec<Command>) {
         let selected = self.selected().map(|c| c.id.clone());
+        let was_local = self.external.is_some() && selected.as_ref().is_some_and(|id| {
+            (0..self.catalog.len()).any(|index| self.catalog.command(index).id == *id)
+        });
         if self.catalog.replace(commands) {
-            self.refresh_with_selection(selected);
+            self.refresh_with_selection(selected.clone());
+            if was_local && selected.is_some_and(|id| {
+                self.results.iter().all(|&index| self.catalog.command(index).id != id)
+            }) {
+                self.selection = None;
+                self.selection_explicit = false;
+                self.actions_open = false;
+            }
         }
     }
     pub fn refresh_preserving_selection(&mut self) {
@@ -206,11 +219,10 @@ impl Session {
     }
     fn refresh_with_selection(&mut self, selected: Option<String>) {
         self.results = self.search();
+        self.local_rank_revision = self.local_rank_revision.wrapping_add(1);
         self.results_revision = self.results_revision.wrapping_add(1);
         self.selection = selected.and_then(|id| {
-            self.results
-                .iter()
-                .position(|&i| self.catalog.command(i).id == id)
+            self.rows().position(|command| command.id == id)
         });
         if self.selection.is_none() {
             self.selection_explicit = false;
@@ -218,6 +230,14 @@ impl Session {
         }
         self.activated_id = None;
     }
+    pub(crate) fn local_ranks(&self) -> &[usize] {
+        &self.results
+    }
+
+    pub(crate) fn local_rank_revision(&self) -> u64 {
+        self.local_rank_revision
+    }
+
     pub fn set_external_results(&mut self, rows: Vec<Command>, preserve: bool) {
         let selected = preserve.then(|| self.selected().map(|c|c.id.clone())).flatten();
         self.external = Some(rows);

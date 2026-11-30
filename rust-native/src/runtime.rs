@@ -600,7 +600,9 @@ impl WindowRuntime {
                 self.session
                     .catalog
                     .set_usage(state.activity.counts.clone());
-                self.session.refresh_preserving_selection();
+                if self.session.query.is_empty() {
+                    self.session.refresh_preserving_selection();
+                }
             }
             self.usage_revision = state.activity.usage_revision;
         }
@@ -890,7 +892,7 @@ impl WindowRuntime {
         }
         ui.begin_open_trace(self.show_serial.wrapping_add(1), received);
         if self.session.clipboard_mode {if !self.clipboard_hidden_cleared {self.capture_clipboard_results();}self.clipboard_scan=None;self.clipboard_unpublished=false;self.clipboard_hidden_cleared=false;self.clipboard_hidden_selected=None;self.clipboard_deferred.clear();self.session.clipboard_mode=false;self.config_revision=u64::MAX;}
-        self.session.launcher_scope = None;
+        let leaving_launcher_scope = self.session.launcher_scope.take().is_some();
         self.native_source = "launcher";
         if !ui.is_management { self.system.enter(crate::system_search::Scope::MainTabs); }
         self.utility=Default::default();
@@ -898,12 +900,13 @@ impl WindowRuntime {
         self.field_request = None;
         ui.cancel_open_hide();
         self.visibility_intent = Some(received);
-        if self.query_intent.is_none_or(|last| received >= last) {
-            if let Some(query) = query {
-                self.session.set_query(query);
-                self.query_intent = Some(received);
-                ui.adopt_query(query, self.epoch);
-            }
+        let accepted_query = query.filter(|_| self.query_intent.is_none_or(|last| received >= last));
+        if let Some(query) = accepted_query {
+            self.session.set_query(query);
+            self.query_intent = Some(received);
+            ui.adopt_query(query, self.epoch);
+        } else if leaving_launcher_scope {
+            self.session.refresh_preserving_selection();
         }
         if let Some(t) = self.results.token() {
             ui.cancel_result(t);

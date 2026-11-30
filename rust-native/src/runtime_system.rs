@@ -300,6 +300,7 @@ pub(super) struct Owner {
     pub snapshot: Results,
     action: Option<ActionJob>,
     retry: Option<SearchRetry>,
+    local_projection: Option<(SearchStamp, u64)>,
     scope_live: Arc<AtomicBool>,
 }
 impl Default for Owner {
@@ -312,6 +313,7 @@ impl Default for Owner {
             snapshot: Default::default(),
             action: None,
             retry: None,
+            local_projection: None,
             scope_live: Arc::new(AtomicBool::new(true)),
         }
     }
@@ -337,6 +339,7 @@ impl Owner {
         self.search = None;
         self.completed = None;
         self.retry = None;
+        self.local_projection = None;
         self.next_refresh=None;
         self.refreshing=false;
     }
@@ -419,7 +422,7 @@ fn combine(
     limit: usize,
 ) -> Vec<rustcast_core::Command> {
     if scope == Scope::MainTabs {
-        with_local(state, query, local_limit, |catalog, rows| combine_local_rows(catalog, rows, query, &results.commands, limit))
+        with_local(state, query, local_limit, |catalog, rows| combine_local_rows(catalog, &rows, query, &results.commands, limit))
     } else if scope == Scope::Shortcuts {
         os::apple_shortcuts::merged(
             &results.commands,
@@ -430,10 +433,10 @@ fn combine(
         results.commands.clone()
     }
 }
-fn combine_local_rows(catalog: &crate::catalog::Catalog, rows: Vec<usize>, query: &str, tabs: &[rustcast_core::Command], limit: usize) -> Vec<rustcast_core::Command> {
+fn combine_local_rows(catalog: &crate::catalog::Catalog, rows: &[usize], query: &str, tabs: &[rustcast_core::Command], limit: usize) -> Vec<rustcast_core::Command> {
     let ids: std::collections::HashSet<_> = tabs.iter().map(|c| &c.id).collect();
     let exact_query = query.trim().to_lowercase();
-    let (aliases, other): (Vec<_>, Vec<_>) = rows.into_iter().map(|i| catalog.command(i))
+    let (aliases, other): (Vec<_>, Vec<_>) = rows.iter().map(|&i| catalog.command(i))
         .filter(|command| !ids.contains(&command.id))
         .partition(|command| !exact_query.is_empty() && command.aliases.iter().any(|alias| alias.to_lowercase() == exact_query));
     aliases.into_iter().chain(tabs.iter()).chain(other).take(if limit == 0 { usize::MAX } else { limit }).cloned().collect()
@@ -511,7 +514,13 @@ pub(super) fn tick(w: &mut WindowRuntime, state: &SharedState, ui: &Arc<Connecti
                         && w.system.action.is_none()
                     {
                         state.system.remember(&results);
-                        let mut rows = combine(state, w.system.scope, &w.session.query, &results, 100, 100);
+                        let mut rows = if w.system.scope == Scope::MainTabs {
+                            let session = &w.session;
+                            w.system.local_projection = Some((stamp.clone(), session.local_rank_revision()));
+                            combine_local_rows(&session.catalog, session.local_ranks(), &session.query, &results.commands, 100)
+                        } else {
+                            combine(state, w.system.scope, &w.session.query, &results, 100, 100)
+                        };
                         if w.system.scope==Scope::Processes {sort_process_rows(&mut rows,&results,w.system.process_sort);}
                         // The admission watermark may already include queued arrows.
                         // Preserve a selection the owner has applied for this query.
@@ -534,6 +543,29 @@ pub(super) fn tick(w: &mut WindowRuntime, state: &SharedState, ui: &Arc<Connecti
             if w.system.scope==Scope::MainTabs {w.system.refreshing=false;}
         }
     }
+    if w.system.scope == Scope::MainTabs
+        && !w.system.refreshing
+        && !w.session.actions_open
+        && w.editing.token().is_none()
+        && w.system.action.is_none()
+        && !ui.stop_requested()
+        && ui.latest_epoch() == w.epoch
+        && ui.latest_dismissal() == w.dismissal
+    {
+        let revision = w.session.local_rank_revision();
+        let already_projected = w.system.local_projection.as_ref()
+            .filter(|(previous, _)| previous == &stamp);
+        if already_projected.is_none_or(|(_, previous)| *previous != revision) {
+            if already_projected.is_none() {
+                w.system.snapshot = Results::default();
+            }
+            let rows = combine_local_rows(&w.session.catalog, w.session.local_ranks(),
+                &w.session.query, &w.system.snapshot.commands, 100);
+            w.session.set_external_results(rows, w.session.selection_is_explicit());
+            w.system.local_projection = Some((stamp.clone(), revision));
+            w.stamp = None;
+        }
+    }
     if w.system.search.is_some()
         || w.system.completed.as_ref() == Some(&stamp)
         || w.system.action.is_some()
@@ -547,10 +579,9 @@ pub(super) fn tick(w: &mut WindowRuntime, state: &SharedState, ui: &Arc<Connecti
     }
     let scope = w.system.scope;
     let empty = Results::default();
-    if !w.system.refreshing {
+    if scope != Scope::MainTabs && !w.system.refreshing {
         let rows = combine(state, scope, &w.session.query, &empty, 100, 100);
-        let preserve = scope == Scope::MainTabs && w.session.selection_is_explicit();
-        w.session.set_external_results(rows, preserve);
+        w.session.set_external_results(rows, false);
         w.system.snapshot = empty;
     }
     let config = state.system.pin(revision);
@@ -1546,7 +1577,7 @@ mod shortcut_budget_tests {
                 old.truncate(100);
                 before.push(start.elapsed().as_micros());
                 let start = Instant::now();
-                let new = combine_local_rows(&catalog, rows.clone(), "sample", &tabs, 100);
+                let new = combine_local_rows(&catalog, &rows, "sample", &tabs, 100);
                 after.push(start.elapsed().as_micros());
                 assert_eq!(serde_json::to_value(black_box(old)).unwrap(), serde_json::to_value(black_box(new)).unwrap());
             }
@@ -1573,7 +1604,7 @@ mod shortcut_budget_tests {
                 let reference: Vec<_> = alias.into_iter().chain(tabs.iter().cloned()).chain(other).collect();
                 for limit in [0, 1, 2, 20, 100, 1000] {
                     let expected: Vec<_> = reference.iter().take(if limit == 0 { usize::MAX } else { limit }).collect();
-                    let actual = combine_local_rows(&catalog, rows.clone(), query, &tabs, limit);
+                    let actual = combine_local_rows(&catalog, &rows, query, &tabs, limit);
                     assert_eq!(serde_json::to_value(&actual).unwrap(), serde_json::to_value(expected).unwrap(), "query={query:?}, local_limit={local_limit}, limit={limit}");
                 }
             }
@@ -2255,6 +2286,7 @@ mod shortcut_budget_tests {
             (wait,release)
         }
         fn query(&mut self,query:&str) {
+            self.window.sync(&self.state);
             self.ui.query(query);assert!(!process_inputs(&mut self.state,&mut self.window,&self.ui));
             tick(&mut self.window,&self.state,&self.ui);
         }
@@ -2483,6 +2515,90 @@ mod shortcut_budget_tests {
         assert_eq!(case.window.session.rows().map(|c|c.id.clone()).collect::<Vec<_>>(),ids);
         assert!(case.window.system.search.is_none());assert!(case.fixture.effects.lock().unwrap().is_empty());
     }
+    #[test]
+    fn launcher_ranks_each_edit_once_during_retry_and_tab_adoption() {
+        let mut case = BrowserCase::new();
+        case.window.sync(&case.state);
+        let (entered, release) = case.hold();
+        let before = crate::catalog::preparation_work().2;
+
+        case.query("Owned");
+        entered.recv_timeout(Duration::from_secs(1)).unwrap();
+        assert_eq!(crate::catalog::preparation_work().2 - before, 1);
+        assert_eq!(case.window.session.rows().next().unwrap().id, "fixture.local");
+
+        case.query("Other");
+        assert!(case.window.system.retry.is_some());
+        let first_revision = case.window.session.results_revision();
+        for _ in 0..3 {
+            case.window.system.retry.as_mut().unwrap().deadline = Instant::now();
+            tick(&mut case.window, &case.state, &case.ui);
+        }
+        assert_eq!(crate::catalog::preparation_work().2 - before, 2);
+        assert_eq!(case.window.session.results_revision(), first_revision);
+
+        release.send(()).unwrap();
+        case.settle();
+        assert_eq!(crate::catalog::preparation_work().2 - before, 2);
+        assert_eq!(case.window.session.rows().next().unwrap().title, "Owned Other Tab");
+    }
+
+    #[test]
+    fn ordinary_show_without_query_restores_unfiltered_ranks_and_keeps_selection() {
+        let mut case = BrowserCase::new();
+        case.state.applications[0].kind = "snippet".into();
+        case.state.applications[1].kind = "snippet".into();
+        case.state.applications.push(os::command("fixture.third".into(), "Owned Third Command".into(), None));
+        case.window.sync(&case.state);
+        show_launcher_scope(&mut case.window, &case.ui, "snippets", Some("Owned"), Instant::now()).unwrap();
+        assert_eq!(case.window.session.row_count(), 2);
+        case.window.session.select_row(Some(1));
+        let selected = case.window.session.selected().unwrap().id.clone();
+        case.window.show(None, Instant::now(), &case.ui).unwrap();
+        tick(&mut case.window, &case.state, &case.ui);
+        assert_eq!(case.window.session.selected().unwrap().id, selected);
+        assert!(case.window.session.rows().any(|c|c.id == "fixture.third"));
+    }
+
+    #[test]
+    fn recency_refresh_keeps_selected_id_in_the_adopted_provider_projection() {
+        let mut case = BrowserCase::new();
+        case.query("Owned");
+        case.settle();
+        let selected = case.window.session.rows().position(|c| c.id == "fixture.local").unwrap();
+        case.window.session.select_row(Some(selected));
+        let before = crate::catalog::preparation_work().2;
+        case.state.ranking.record_success("fixture.second", crate::activity::now()).unwrap();
+        case.state.activity.usage_revision = case.state.activity.usage_revision.wrapping_add(1);
+        case.window.publish(&case.state, &case.ui);
+
+        let ids = case.window.session.rows().map(|c|c.id.as_str()).collect::<Vec<_>>();
+        assert!(ids[0].starts_with("system.tab:"));
+        let second_index = ids.iter().position(|id| *id == "fixture.second").unwrap();
+        let local_index = ids.iter().position(|id| *id == "fixture.local").unwrap();
+        assert!(second_index < local_index);
+        assert_eq!(case.window.session.selected().unwrap().id, "fixture.local");
+        assert_eq!(crate::catalog::preparation_work().2 - before, 1);
+        assert!(!case.window.system.busy());
+    }
+
+    #[test]
+    fn removing_selected_local_command_retires_actions_and_publishes_current_rows() {
+        let mut case = BrowserCase::new();
+        case.query("Owned");
+        case.settle();
+        let selected = case.window.session.rows().position(|c| c.id == "fixture.local").unwrap();
+        case.window.session.select_row(Some(selected));
+        case.window.session.actions_open = true;
+        case.state.applications.retain(|c| c.id != "fixture.local");
+        case.state.applications_revision += 1;
+        case.window.publish(&case.state, &case.ui);
+        assert!(!case.window.session.actions_open);
+        let view = case.ui.view();
+        assert!(view.rows.iter().any(|row| row.id == "fixture.second"));
+        assert!(view.rows.iter().all(|row| row.id != "fixture.local"));
+    }
+
     #[test]
     fn configuration_reload_publishes_current_local_rows_during_optional_search_retry() {
         let mut case = BrowserCase::new();
