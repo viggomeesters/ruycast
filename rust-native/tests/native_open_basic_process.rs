@@ -88,6 +88,65 @@ fn typing_keeps_fixed_result_geometry_and_rebuilds_the_reopened_menu() {
 }
 
 #[test]
+fn opening_trace_pairs_early_edits_with_the_displayed_opening() {
+    let h = host(command("url", "ruycast-fixture://example"));
+    show(&h, "");
+    let openings = || {
+        let v = h.rpc(&json!({"op":"performance"}));
+        v["result"]["completedRuns"].as_array().unwrap().iter()
+            .filter(|run| run["opening"]["id"].is_u64())
+            .cloned().collect::<Vec<_>>()
+    };
+    let before = openings();
+    assert_eq!(before.len(), 1);
+    let first = &before[0];
+    assert_eq!(first["opening"]["position"], "first");
+    assert!(first["opening"]["edits"].as_array().unwrap().is_empty());
+    assert!(first["opening"]["processAgeMS"].as_f64().unwrap() >= 0.);
+    let bounds = |interval: &Value| (
+        interval[0].as_f64().unwrap(),
+        interval[1].as_f64().unwrap(),
+    );
+    let (begin, end) = bounds(&first["opening"]["intervalsMS"]["layout"]);
+    for name in ["applyModel", "resultGeometry", "displayLookup", "chrome", "fieldSync"] {
+        let (start, finish) = bounds(&first["opening"]["layoutIntervalsMS"][name]);
+        assert!(begin <= start && start <= finish && finish <= end, "{first}");
+    }
+
+    h.probe("typing-burst", json!({"queries":["n","na","nat"]}));
+    view(&h, |v| v["modelQuery"] == "nat");
+    let after = openings();
+    assert_eq!(after[0]["elapsedMS"], first["elapsedMS"]);
+    let edits = after[0]["opening"]["edits"].as_array().unwrap();
+    assert_eq!(edits.len(), 3);
+    for (index, edit) in edits.iter().enumerate() {
+        assert_eq!(edit["ordinal"], index + 1);
+        assert!(edit.get("query").is_none());
+    }
+    assert_eq!(edits[0]["outcome"], "superseded");
+    assert_eq!(edits[1]["outcome"], "superseded");
+    let accepted = &edits[2];
+    assert_eq!(accepted["outcome"], "acknowledged");
+    let timeline = ["fieldChangedMS", "submittedMS", "workerMS", "publishedMS", "appKitStartMS", "finishedMS"]
+        .map(|point| accepted[point].as_f64().unwrap());
+    assert!(timeline.windows(2).all(|pair| pair[0] <= pair[1]), "{accepted}");
+    assert!(accepted["sourceCallbackMS"].as_f64().unwrap() <= timeline[4], "{accepted}");
+
+    key(&h, 53, 0, "\u{1b}", false);
+    h.settled(|s| s["nativeUI"]["visible"] == false);
+    show(&h, "nativeopen");
+    h.probe("typing-edit", json!({"query":"nativeope"}));
+    view(&h, |v| v["modelQuery"] == "nativeope");
+    let after = openings();
+    assert_eq!(after.len(), 2);
+    assert_eq!(after[0]["opening"]["edits"].as_array().unwrap().len(), 3);
+    assert_ne!(after[1]["opening"]["id"], first["opening"]["id"]);
+    assert_eq!(after[1]["opening"]["position"], "later");
+    assert_eq!(after[1]["opening"]["edits"][0]["ordinal"], 1);
+    assert_eq!(after[1]["opening"]["edits"][0]["outcome"], "acknowledged");
+}
+
+#[test]
 fn typing_only_creates_shortcut_cells_for_bound_results() {
     let mut h = Bridge::new(Config::current(), false);
     let mut config = default_config();

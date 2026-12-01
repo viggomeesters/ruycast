@@ -2,7 +2,7 @@
 //! view. No AppKit handles or second search/session model cross this boundary.
 use crate::{
     control::HostEvent,
-    performance_trace::{self, OpeningRun, Run, RunKind, RunOutcome, RunPoint, Span, Stage},
+    performance_trace::{self, EditFinish, EditOutcome, OpeningEdit, OpeningRun, Run, RunKind, RunOutcome, RunPoint, Span, Stage},
     presentation,
     session::Session,
 };
@@ -375,11 +375,35 @@ struct TypingProbe {
     burst_started: Option<Instant>,
     worker_started: Option<Instant>,
     publications: VecDeque<(u64, Instant)>,
+    opening_edit: Option<(u64, OpeningEdit)>,
+}
+
+impl TypingProbe {
+    fn finish_opening_edit(&mut self, outcome: EditOutcome, applied: Option<(Instant, Option<Instant>, Instant)>, finished: Instant) {
+        if let Some((_, edit)) = self.opening_edit.take() {
+            let published = applied.map(|(published, _, _)| published)
+                .or_else(|| self.publications.front().map(|(_, time)| *time));
+            performance_trace::shared().finish_opening_edit(edit, outcome, EditFinish {
+                worker: self.worker_started,
+                published,
+                callback: applied.and_then(|(_, callback, _)| callback),
+                appkit: applied.map(|(_, _, appkit)| appkit),
+                finished,
+            });
+        }
+    }
+}
+
+impl Drop for TypingProbe {
+    fn drop(&mut self) {
+        if self.opening_edit.is_some() {
+            self.finish_opening_edit(EditOutcome::Cancelled, None, Instant::now());
+        }
+    }
 }
 
 #[cfg(feature = "test-tools")]
 pub struct TypingAppKitDetail {
-    pub callback_started: Option<Instant>,
     pub layout: Duration,
     pub rows: Duration,
     pub copy: Duration,
@@ -694,12 +718,15 @@ impl Connection {
         self.notify();
     }
     pub fn query_result(&self, token: u64, query: &str, marked: bool) {
-        self.query_owned(query, marked, Some(token));
+        self.query_owned(query, marked, Some(token), None);
     }
     pub fn query_composing(&self, query: &str, marked: bool) {
-        self.query_owned(query, marked, None);
+        self.query_owned(query, marked, None, None);
     }
-    fn query_owned(&self, query: &str, marked: bool, token: Option<u64>) {
+    pub fn query_opening_edit(&self, query: &str, opening: OpeningRun, surface: (u64, u64), changed: Instant) {
+        self.query_owned(query, false, None, Some((opening, surface, changed)));
+    }
+    fn query_owned(&self, query: &str, marked: bool, token: Option<u64>, opening: Option<(OpeningRun, (u64, u64), Instant)>) {
         // Same lock order as publication: view -> submitted -> inputs. Retired
         // result traffic must not alter even the ordinary query/intent clocks.
         let result_view = token.map(|_| self.view.lock().unwrap_or_else(|p| p.into_inner()));
@@ -728,16 +755,34 @@ impl Connection {
         self.intent.fetch_add(1, Ordering::AcqRel);
         let epoch = self.epoch.fetch_add(1, Ordering::AcqRel) + 1;
         if !self.is_management {
-            *self.typing_probe.lock().unwrap_or_else(|p| p.into_inner()) =
-                (token.is_none() && !marked).then(|| TypingProbe {
+            let mut slot = self.typing_probe.lock().unwrap_or_else(|p| p.into_inner());
+            if let Some(mut previous) = slot.take() {
+                let outcome = if previous.dismissal == self.latest_dismissal() {
+                    EditOutcome::Superseded
+                } else {
+                    EditOutcome::Cancelled
+                };
+                previous.finish_opening_edit(outcome, None, Instant::now());
+            }
+            if token.is_none() && !marked {
+                let dismissal = self.latest_dismissal();
+                let submitted = Instant::now();
+                let opening_edit = opening.filter(|(_, (_, expected), _)| *expected == dismissal)
+                    .and_then(|(run, (serial, _), changed)| {
+                        performance_trace::shared().begin_opening_edit(run, changed, submitted)
+                            .map(|edit| (serial, edit))
+                    });
+                *slot = Some(TypingProbe {
                     epoch,
-                    dismissal: self.latest_dismissal(),
-                    submitted: Instant::now(),
+                    dismissal,
+                    submitted,
                     #[cfg(feature = "test-tools")]
                     burst_started: None,
                     worker_started: None,
                     publications: VecDeque::new(),
+                    opening_edit,
                 });
+            }
         }
         self.inputs.lock().unwrap_or_else(|p| p.into_inner()).query =
             Some((epoch, query.into(), Instant::now(), marked, token));
@@ -837,6 +882,12 @@ impl Connection {
         drop(inputs);
         drop(result_view);
         self.notify();
+        if closing {
+            let mut probe = self.typing_probe.lock().unwrap_or_else(|p| p.into_inner());
+            if probe.as_ref().is_some_and(|probe| probe.dismissal < dismissal) {
+                probe.take();
+            }
+        }
         if closing || surface_cancel {
             self.signal();
         }
@@ -1100,6 +1151,9 @@ impl Connection {
             if let Some(probe) = self.typing_probe.lock().unwrap_or_else(|p| p.into_inner()).as_mut()
                 .filter(|probe| probe.epoch == next.epoch && probe.dismissal == next.dismissal)
             {
+                if probe.opening_edit.is_some_and(|(serial, _)| serial != next.show_serial) {
+                    probe.finish_opening_edit(EditOutcome::Cancelled, None, Instant::now());
+                }
                 if probe.publications.len() == 16 {
                     probe.publications.pop_front();
                 }
@@ -1132,6 +1186,7 @@ impl Connection {
         &self,
         view: &View,
         appkit_started: Instant,
+        callback_started: Option<Instant>,
         #[cfg(feature = "test-tools")] detail: TypingAppKitDetail,
     ) {
         let finished = Instant::now();
@@ -1140,13 +1195,13 @@ impl Connection {
         {
             return;
         }
-        let Some((probe, worker_started, published)) = self.take_typing_sample(view, appkit_started) else {
+        let Some((mut probe, worker_started, published)) = self.take_typing_sample(view, appkit_started) else {
             return;
         };
         let trace = crate::performance_trace::shared();
         #[cfg(feature = "test-tools")]
         {
-            if let Some(callback_started) = detail.callback_started {
+            if let Some(callback_started) = callback_started {
                 let ready_in_callback = callback_started.max(published).min(appkit_started);
                 trace.record(Stage::TypingMainDelivery, ready_in_callback - published);
                 trace.record(Stage::TypingCallback, appkit_started - ready_in_callback);
@@ -1160,6 +1215,10 @@ impl Connection {
             if let Some(started) = probe.burst_started {
                 trace.record(Stage::TypingBurst, finished - started);
             }
+        }
+        if probe.opening_edit.is_some_and(|(serial, _)| serial == view.show_serial) {
+            probe.finish_opening_edit(EditOutcome::Acknowledged,
+                Some((published, callback_started, appkit_started)), finished);
         }
         trace.record_batch(&[
             (Stage::TypingRuntimeQueue, worker_started - probe.submitted),
@@ -1219,6 +1278,7 @@ impl Connection {
             self.stop.store(true, Ordering::Release);
         }
         self.cancel_open_trace();
+        self.typing_probe.lock().unwrap_or_else(|p| p.into_inner()).take();
         self.notify();
     }
     pub fn stop_requested(&self) -> bool {

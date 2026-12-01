@@ -762,3 +762,29 @@ Median total time was 4.776 and 4.816 ms. In a separate immediate replay
 total p95 was 4.763 and 4.750 ms. Main-thread scheduling varied between
 runs. Installed desktop observations are recorded in
 [#1960](https://github.com/viggomeesters/ruycast/issues/1960).
+
+### First edits after opening the launcher
+
+The first eight accepted search-field edits of an ordinary launcher opening
+appear in `completedRuns[].opening.edits`. Each edit has an ordinal and an
+outcome. Its timestamps share the origin of `intervalsMS` and
+`layoutIntervalsMS`, the software opening request. `elapsedMS` still ends
+when the opening is ready. `processAgeMS` is measured from entry into the
+native host. Opening IDs are local to the process.
+
+The layout breakdown covers model application, result geometry, display
+selection, native panel frame changes, chrome layout, appearance and field
+synchronization. A missing phase means it was skipped or unavailable.
+The edit timeline records the field-change callback, submission, worker
+intake, publication, native source callback (when available), start of AppKit
+application and the terminal point. The source callback can already be
+servicing other events at publication, so its timestamp may precede publication.
+Superseded and cancelled edits retain whichever earlier points were reached.
+An acknowledgement uses the exact applied revision. Timings carry no query
+text, result IDs, screen coordinates or physical key events.
+
+For desktop comparison, pair the first opening after each process restart
+with another opening on the same display and Space. Record the first typed
+character and selected result manually. A hidden test host can verify trace
+correlation and search behavior without exercising desktop window ordering
+or actual keyboard focus. See [#1990](https://github.com/viggomeesters/ruycast/issues/1990).

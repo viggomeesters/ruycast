@@ -9,6 +9,7 @@ use objc2_foundation::{
     NSPoint, NSRect, NSSize, NSString,
 };
 use ruycast_native::{
+    performance_trace::{OpeningLayoutPhase, OpeningRun},
     presentation,
     session::{fixture, Session},
 };
@@ -467,7 +468,6 @@ pub(crate) struct State {
     session: RefCell<Model>,
     panel: Retained<PalettePanel>,
     launcher_compact: Cell<bool>,
-    #[cfg(feature = "test-tools")]
     source_callback_started: Cell<Option<std::time::Instant>>,
     #[cfg(feature = "test-tools")]
     typing_layout_time: Cell<std::time::Duration>,
@@ -524,6 +524,7 @@ pub(crate) struct State {
     rendered_bindings: Cell<Option<(u64, u64, u64)>>,
     rendered_title_width: Cell<Option<f64>>,
     search_layout: Cell<Option<(NSSize, u64)>>,
+    opening_for_input: Cell<Option<OpeningRun>>,
     #[cfg(feature = "test-tools")]
     defer_input_child: Cell<bool>,
     #[cfg(feature = "test-tools")]
@@ -577,6 +578,7 @@ define_class!(
         });}
         #[unsafe(method(controlTextDidChange:))]
         fn changed(&self, note: &NSNotification) {
+            let opening = self.ivars().opening_for_input.get().map(|run| (run, std::time::Instant::now()));
             self.guard_callback(|| {
                 if self.ivars().reconciling.get(){return;}
                 if self.ivars().session.borrow().run_inline(){
@@ -609,7 +611,13 @@ define_class!(
                 if own_field { ruycast_native::performance_trace::shared().input_changed(self.performance_field()); }
                 {
                     let _timing = own_field.then(||ruycast_native::performance_trace::shared().scope(ruycast_native::performance_trace::Stage::InputModel));
-                    self.ivars().session.borrow_mut().set_query_composing(&value.to_string(),marked);
+                    let mut model = self.ivars().session.borrow_mut();
+                    let opening = opening.filter(|_| {
+                        own_field && live_search
+                            && (text.is_some() || (cfg!(feature = "test-tools") && !self.ivars().panel.ivars().ordering_allowed))
+                            && matches!(&*model, Model::Live { view, .. } if ordinary_search_view(view))
+                    });
+                    model.set_query_composing(&value.to_string(), marked, opening);
                 }
                 // AppKit already owns the edited text. Render the next search
                 // snapshot once the runtime publishes it instead of repainting
@@ -1295,7 +1303,6 @@ impl Controller {
             session: RefCell::new(session),
             panel,
             launcher_compact: Cell::new(false),
-            #[cfg(feature = "test-tools")]
             source_callback_started: Cell::new(None),
             #[cfg(feature = "test-tools")]
             typing_layout_time: Cell::new(std::time::Duration::ZERO),
@@ -1359,6 +1366,7 @@ impl Controller {
             rendered_bindings: Cell::new(None),
             rendered_title_width: Cell::new(None),
             search_layout: Cell::new(None),
+            opening_for_input: Cell::new(None),
         });
         let controller: Retained<Self> = unsafe { msg_send![super(this), init] };
         unsafe {
@@ -1491,15 +1499,20 @@ impl Controller {
     }
     /// Shared Show/mode-switch geometry. Hidden fixtures branch before screen
     /// inventory and cursor reads; injected geometry is never window ordering.
-    pub(crate) fn layout_for_mode(&self,clipboard:bool,injected:Option<NSRect>) {
+    fn layout_for_mode(&self, clipboard: bool, injected: Option<NSRect>, run: Option<OpeningRun>) {
         let state=self.ivars();let hidden=!state.panel.ivars().ordering_allowed;
+        let trace = ruycast_native::performance_trace::shared();
+        let geometry = trace.opening_layout(run, OpeningLayoutPhase::ResultGeometry);
         let (compact, fitted_height) = self.launcher_layout();
+        drop(geometry);
+        let display = trace.opening_layout(run, OpeningLayoutPhase::DisplayLookup);
         let visible=if let Some(frame)=injected{Some(frame)}else if hidden{
             let width=std::env::var("RUYCAST_NATIVE_TEST_WIDTH").ok().and_then(|s|s.parse::<f64>().ok()).filter(|w|(480.0..=1200.0).contains(w));
             Some(rect(-20000.,-20000.,width.map_or(1440.,|w|w+48.),900.))
         }else{
             let mouse=NSEvent::mouseLocation();NSScreen::screens(self.mtm()).iter().find(|s|objc2_foundation::NSPointInRect(mouse,s.frame())).or_else(||NSScreen::mainScreen(self.mtm())).map(|s|s.visibleFrame())
         };
+        drop(display);
         if let Some(frame)=visible {
             if state.session.borrow().management(){
                 if !hidden{let size=state.panel.frame().size;state.panel.setFrameOrigin(NSPoint::new(frame.origin.x+(frame.size.width-size.width)/2.,frame.origin.y+(frame.size.height-size.height)/2.));}
@@ -1511,6 +1524,7 @@ impl Controller {
                 let height_wanted = fitted_height.unwrap_or(height).min(height);
                 let target = rect(x, y + height - height_wanted, width, height_wanted);
                 if state.panel.frame() != target {
+                    let _frame = trace.opening_layout(run, OpeningLayoutPhase::PanelFrame);
                     state.panel.setFrame_display(target, false);
                 }
                 state.launcher_compact.set(compact);
@@ -1518,6 +1532,7 @@ impl Controller {
                 if hidden {
                     state.hidden_launcher_screen.set(visible);
                 }
+                let _chrome = trace.opening_layout(run, OpeningLayoutPhase::Chrome);
                 self.layout_launcher_chrome();
             }
         }
@@ -3438,8 +3453,8 @@ fn run_graph(
         let source = crate::main_loop::Source::new(
             mtm,
             move || {
-                #[cfg(feature = "test-tools")]
-                let _callback_clock = hidden.then(|| {
+                let _callback_clock = (cfg!(feature = "test-tools")
+                    || windows[0].0.ivars().opening_for_input.get().is_some()).then(|| {
                     struct CallbackClock<'a>([&'a Cell<Option<std::time::Instant>>; 2]);
                     impl Drop for CallbackClock<'_> {
                         fn drop(&mut self) {
@@ -4491,6 +4506,13 @@ fn acknowledge_probe_view(current: &Controller, connected: &std::sync::Arc<ruyca
     Ok(())
 }
 
+fn ordinary_search_view(view: &ruycast_native::connected::View) -> bool {
+    view.clipboard.is_none() && view.dashboard.is_none() && view.settings.is_none()
+        && view.monitor.is_none() && view.utility_scope.is_none()
+        && view.script_result.is_none() && view.editor.is_none() && view.launcher_scope.is_none()
+        && matches!(view.system_scope, None | Some(ruycast_native::system_search::Scope::MainTabs))
+}
+
 fn apply_view(
     controller: &Controller,
     connection: &ruycast_native::connected::Connection,
@@ -4598,16 +4620,23 @@ fn apply_view(
     controller
         .guard_callback(|| {
             use ruycast_native::performance_trace::{shared, OpeningPhase, Stage};
-            let search_opening = opening && !hidden && !connection.is_management
-                && next.clipboard.is_none() && next.dashboard.is_none() && next.settings.is_none()
-                && next.monitor.is_none() && next.utility_scope.is_none()
-                && next.script_result.is_none() && next.editor.is_none();
-            let run = run.filter(|_| search_opening);
-            let _opening_sample = search_opening.then(|| shared().launcher_open_for(run));
+            let ordinary_search = !connection.is_management && ordinary_search_view(&next);
+            let search_opening = opening && ordinary_search;
+            let run = run.filter(|_| search_opening && (!hidden || cfg!(feature = "test-tools")));
+            let _opening_sample = (search_opening && !hidden).then(|| shared().launcher_open_for(run));
+            #[cfg(feature = "test-tools")]
+            if search_opening && hidden {
+                shared().trace_hidden_opening(run);
+            }
+            if opening || !next.visible {
+                state.opening_for_input.set(run);
+            }
             let measure = |phase| opening.then(|| shared().opening_scope(run, phase));
+            let layout = |phase| shared().opening_layout(run, phase);
             #[cfg(feature = "test-tools")]
             let layouts_before = state.result_panel.layout_calls.get();
             let layout_timing = measure(OpeningPhase::Layout);
+            let model_application = layout(OpeningLayoutPhase::ApplyModel);
             let mut open_ready = false;
             if next
                 .script_result
@@ -4627,13 +4656,15 @@ fn apply_view(
                 session.apply(copied_view);
                 elapsed
             };
+            drop(model_application);
             if next.visible && (mode_changed || !visible || repeated_show) {
-                controller.layout_for_mode(next.clipboard.is_some(),None);
+                controller.layout_for_mode(next.clipboard.is_some(), None, run);
             }
             if theme_changed || opening {
                 state.search_layout.set(None);
             }
             if theme_changed {
+                let _appearance = layout(OpeningLayoutPhase::Appearance);
                 let appearance = match next.theme.as_deref() {
                     Some("dark" | "graphite") => {
                         NSAppearance::appearanceNamed(ns_string!("NSAppearanceNameDarkAqua"))
@@ -4645,6 +4676,7 @@ fn apply_view(
                 };
                 state.panel.setAppearance(appearance.as_deref());
             }
+            let field_sync = layout(OpeningLayoutPhase::FieldSync);
             let marked = state
                 .input
                 .currentEditor()
@@ -4675,6 +4707,7 @@ fn apply_view(
             {
                 state.input.setStringValue(&NSString::from_str(&next.query));
             }
+            drop(field_sync);
             drop(layout_timing);
             #[cfg(feature = "test-tools")]
             let frame_before_reconcile = opening.then(|| state.panel.frame());
@@ -4779,9 +4812,9 @@ fn apply_view(
             connection.finish_typing_probe(
                 &next,
                 typing_appkit_started,
+                state.source_callback_started.get(),
                 #[cfg(feature = "test-tools")]
                 ruycast_native::connected::TypingAppKitDetail {
-                    callback_started: state.source_callback_started.get(),
                     layout: state.typing_layout_time.get(),
                     rows: state.typing_rows_time.get(),
                     copy: view_copy,
@@ -7312,7 +7345,7 @@ fn native_probe(
                 for (i, value) in bounds.iter().enumerate() {
                     f[i] = value.as_f64().filter(|v| v.is_finite()).ok_or("Invalid fixture geometry")?;
                 }
-                controller.layout_for_mode(request["clipboard"] == true, Some(rect(f[0], f[1], f[2], f[3])));
+                controller.layout_for_mode(request["clipboard"] == true, Some(rect(f[0], f[1], f[2], f[3])), None);
                 controller.reconcile();
                 if request["alignToScreenBottom"] == true {
                     state.panel.setFrameOrigin(NSPoint::new(state.panel.frame().origin.x, f[1]));
