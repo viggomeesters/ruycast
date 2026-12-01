@@ -480,7 +480,7 @@ impl Model {
             }
         }
     }
-    pub fn set_query_composing(&mut self, query: &str, marked: bool) {
+    pub fn set_query_composing(&mut self, query: &str, marked: bool, opening: Option<(ruycast_native::performance_trace::OpeningRun, std::time::Instant)>) {
         match self {
             Self::Fixture(s) => s.set_query(query),
             Self::Live { view, connection } => {
@@ -488,6 +488,8 @@ impl Model {
                     if !r.busy && !r.detail_visible {
                         connection.query_result(r.token, query, marked);
                     }
+                } else if let Some((run, changed)) = opening.filter(|_| !marked) {
+                    connection.query_opening_edit(query, run, (view.show_serial, view.dismissal), changed);
                 } else {
                     connection.query_composing(query, marked)
                 }

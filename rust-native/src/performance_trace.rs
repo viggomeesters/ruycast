@@ -271,8 +271,83 @@ struct FieldFocusAttempt {
     verify_ms: Option<f64>,
 }
 
+#[derive(Clone, Copy, Debug)]
+pub enum OpeningLayoutPhase { ApplyModel, ResultGeometry, DisplayLookup, PanelFrame, Chrome, Appearance, FieldSync }
+
+impl OpeningLayoutPhase {
+    const ALL: [Self; 7] = [Self::ApplyModel, Self::ResultGeometry, Self::DisplayLookup,
+        Self::PanelFrame, Self::Chrome, Self::Appearance, Self::FieldSync];
+
+    fn name(self) -> &'static str {
+        match self {
+            Self::ApplyModel => "applyModel",
+            Self::ResultGeometry => "resultGeometry",
+            Self::DisplayLookup => "displayLookup",
+            Self::PanelFrame => "panelFrame",
+            Self::Chrome => "chrome",
+            Self::Appearance => "appearance",
+            Self::FieldSync => "fieldSync",
+        }
+    }
+}
+
+const OPENING_EDIT_LIMIT: usize = 8;
+static PROCESS_STARTED: OnceLock<Instant> = OnceLock::new();
+
+pub fn note_process_start() {
+    PROCESS_STARTED.get_or_init(Instant::now);
+}
+
+fn offset_ms(origin: Instant, point: Instant) -> f64 {
+    point.saturating_duration_since(origin).as_secs_f64() * 1000.
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct OpeningEdit {
+    run: OpeningRun,
+    index: usize,
+}
+
+#[derive(Clone, Copy, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) enum EditOutcome { Pending, Acknowledged, Superseded, Cancelled }
+
+
+pub(crate) struct EditFinish {
+    pub worker: Option<Instant>,
+    pub published: Option<Instant>,
+    pub callback: Option<Instant>,
+    pub appkit: Option<Instant>,
+    pub finished: Instant,
+}
+
+#[derive(Clone, Copy, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct EditTiming {
+    ordinal: usize,
+    outcome: EditOutcome,
+    #[serde(rename = "fieldChangedMS")]
+    field_changed_ms: f64,
+    #[serde(rename = "submittedMS")]
+    submitted_ms: f64,
+    #[serde(rename = "workerMS", skip_serializing_if = "Option::is_none")]
+    worker_ms: Option<f64>,
+    #[serde(rename = "publishedMS", skip_serializing_if = "Option::is_none")]
+    published_ms: Option<f64>,
+    #[serde(rename = "sourceCallbackMS", skip_serializing_if = "Option::is_none")]
+    source_callback_ms: Option<f64>,
+    #[serde(rename = "appKitStartMS", skip_serializing_if = "Option::is_none")]
+    appkit_start_ms: Option<f64>,
+    #[serde(rename = "finishedMS", skip_serializing_if = "Option::is_none")]
+    finished_ms: Option<f64>,
+}
+
 #[derive(Clone)]
 struct OpeningDetails {
+    id: u64,
+    started: Instant,
+    layout: [Option<[f64; 2]>; OpeningLayoutPhase::ALL.len()],
+    edits: [Option<EditTiming>; OPENING_EDIT_LIMIT],
     later: bool,
     field_focus: [Option<FieldFocusAttempt>; 2],
     intervals: [Option<[f64; 2]>; OpeningPhase::ALL.len()],
@@ -283,7 +358,21 @@ impl OpeningDetails {
             .zip(self.intervals)
             .filter_map(|(phase, times)| Some((phase.name().into(), json!(times?))))
             .collect();
-        let mut opening = json!({"position": if self.later {"later"} else {"first"}, "intervalsMS": intervals});
+        let layout: serde_json::Map<String, Value> = OpeningLayoutPhase::ALL.into_iter()
+            .zip(self.layout)
+            .filter_map(|(phase, times)| Some((phase.name().into(), json!(times?))))
+            .collect();
+        let mut opening = json!({
+            "id": self.id,
+            "position": if self.later {"later"} else {"first"},
+            "intervalsMS": intervals,
+            "layoutIntervalsMS": layout,
+            "editLimit": OPENING_EDIT_LIMIT,
+            "edits": self.edits.iter().flatten().collect::<Vec<_>>(),
+        });
+        if let Some(&process_started) = PROCESS_STARTED.get() {
+            opening["processAgeMS"] = json!(offset_ms(process_started, self.started));
+        }
         if self.field_focus[0].is_some() {
             opening["fieldFocusAttempts"] = Value::Array(self.field_focus.iter().flatten().map(|attempt| json!(attempt)).collect());
         }
@@ -355,6 +444,16 @@ impl Default for State {
     }
 }
 impl State {
+    fn opening_mut(&mut self, OpeningRun(run): OpeningRun) -> Option<&mut OpeningDetails> {
+        let id = run.id?;
+        if let Some(active) = self.runs.get_mut(&id) {
+            return active.opening.as_mut();
+        }
+        self.completed_runs.iter_mut().rev()
+            .filter_map(|run| run.opening.as_mut())
+            .find(|opening| opening.id == id)
+    }
+
     fn begin(&mut self, stage: Stage) -> Span {
         // Reset never reuses identities. Exhaustion cannot resurrect a stale span.
         let Some(id) = self.sequence.checked_add(1) else {
@@ -436,7 +535,63 @@ impl Drop for OpeningGuard<'_> {
         }
     }
 }
+pub struct OpeningLayoutGuard<'a> {
+    trace: &'a Trace,
+    run: OpeningRun,
+    phase: OpeningLayoutPhase,
+    started: Instant,
+}
+
+impl Drop for OpeningLayoutGuard<'_> {
+    fn drop(&mut self) {
+        let ended = Instant::now();
+        if let Some(detail) = self.trace.lock().opening_mut(self.run) {
+            detail.layout[self.phase as usize] = Some([
+                offset_ms(detail.started, self.started),
+                offset_ms(detail.started, ended),
+            ]);
+        }
+    }
+}
+
 impl Trace {
+    pub fn opening_layout(&self, run: Option<OpeningRun>, phase: OpeningLayoutPhase) -> Option<OpeningLayoutGuard<'_>> {
+        Some(OpeningLayoutGuard { trace: self, run: run?, phase, started: Instant::now() })
+    }
+
+    pub(crate) fn begin_opening_edit(&self, run: OpeningRun, changed: Instant, submitted: Instant) -> Option<OpeningEdit> {
+        let mut state = self.lock();
+        let opening = state.opening_mut(run)?;
+        let index = opening.edits.iter().position(Option::is_none)?;
+        opening.edits[index] = Some(EditTiming {
+            ordinal: index + 1,
+            outcome: EditOutcome::Pending,
+            field_changed_ms: offset_ms(opening.started, changed),
+            submitted_ms: offset_ms(opening.started, submitted),
+            worker_ms: None,
+            published_ms: None,
+            source_callback_ms: None,
+            appkit_start_ms: None,
+            finished_ms: None,
+        });
+        Some(OpeningEdit { run, index })
+    }
+
+    pub(crate) fn finish_opening_edit(&self, edit: OpeningEdit, outcome: EditOutcome, points: EditFinish) {
+        let mut state = self.lock();
+        if let Some(opening) = state.opening_mut(edit.run) {
+            let since_open = |at| offset_ms(opening.started, at);
+            if let Some(timing) = opening.edits[edit.index].as_mut().filter(|timing| timing.finished_ms.is_none()) {
+                timing.outcome = outcome;
+                timing.worker_ms = points.worker.map(since_open);
+                timing.published_ms = points.published.map(since_open);
+                timing.source_callback_ms = points.callback.map(since_open);
+                timing.appkit_start_ms = points.appkit.map(since_open);
+                timing.finished_ms = Some(since_open(points.finished));
+            }
+        }
+    }
+
     pub(crate) fn begin_run(&self, kind: RunKind, started: Instant) -> Run {
         let mut state = self.lock();
         let Some(id) = state.sequence.checked_add(1) else { return Run { id: None }; };
@@ -469,13 +624,29 @@ impl Trace {
         let stage = if later { Stage::LauncherOpenLater } else { Stage::LauncherOpenFirst };
         crate::performance_signposts::prepare();
         let mut state = self.lock();
-        if let Some(run) = opening.and_then(|OpeningRun(run)| run.id).and_then(|id| state.runs.get_mut(&id)) {
-            if run.kind == RunKind::Launcher {
-                run.opening.get_or_insert(OpeningDetails { later, field_focus: [None; 2], intervals: [None; OpeningPhase::ALL.len()] });
-            }
-        }
+        Self::start_opening_details(&mut state, opening, later);
         Guard { trace: self, span: state.begin(stage) }
     }
+    fn start_opening_details(state: &mut State, opening: Option<OpeningRun>, later: bool) {
+        if let Some(id) = opening.and_then(|OpeningRun(run)| run.id) {
+            if let Some(run) = state.runs.get_mut(&id).filter(|run| run.kind == RunKind::Launcher) {
+                run.opening.get_or_insert(OpeningDetails {
+                    id, started: run.started, later,
+                    layout: [None; OpeningLayoutPhase::ALL.len()],
+                    edits: [None; OPENING_EDIT_LIMIT],
+                    field_focus: [None; 2],
+                    intervals: [None; OpeningPhase::ALL.len()],
+                });
+            }
+        }
+    }
+
+    #[cfg(feature = "test-tools")]
+    pub fn trace_hidden_opening(&self, opening: Option<OpeningRun>) {
+        let later = self.launcher_open_seen.swap(true, Ordering::Relaxed);
+        Self::start_opening_details(&mut self.lock(), opening, later);
+    }
+
     pub fn opening_scope(&self, opening: Option<OpeningRun>, phase: OpeningPhase) -> OpeningGuard<'_> {
         OpeningGuard { trace: self, span: self.begin(phase.stage()), opening: opening.map(|run| (run, phase)) }
     }
@@ -937,6 +1108,31 @@ mod tests {
         assert_eq!(later.len(), 1);
         assert_eq!(later[0].as_object().unwrap().len(), 1);
         assert!(later[0]["checkMS"].is_number());
+    }
+
+    #[test]
+    fn opening_edits_stay_bounded_and_reset_cannot_resurrect_them() {
+        let trace = Trace::default();
+        let now = Instant::now();
+        let run = trace.begin_run(RunKind::Launcher, now);
+        let opening = OpeningRun(run);
+        drop(trace.launcher_open_for(Some(opening)));
+        trace.finish_run(run, RunOutcome::Ready);
+        let edits: Vec<_> = (0..OPENING_EDIT_LIMIT)
+            .map(|_| trace.begin_opening_edit(opening, now, now).unwrap())
+            .collect();
+        assert!(trace.begin_opening_edit(opening, now, now).is_none());
+        let points = || EditFinish {
+            worker: None, published: None, callback: None, appkit: None, finished: Instant::now(),
+        };
+        trace.finish_opening_edit(edits[0], EditOutcome::Cancelled, points());
+        trace.finish_opening_edit(edits[0], EditOutcome::Acknowledged, points());
+        assert_eq!(trace.snapshot()["completedRuns"][0]["opening"]["edits"][0]["outcome"], "cancelled");
+
+        trace.reset();
+        trace.finish_opening_edit(edits[1], EditOutcome::Cancelled, points());
+        assert!(trace.begin_opening_edit(opening, now, now).is_none());
+        assert_eq!(trace.snapshot()["completedRuns"], json!([]));
     }
 
     #[test]

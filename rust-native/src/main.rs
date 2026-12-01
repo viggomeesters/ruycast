@@ -52,6 +52,7 @@ pub static RUYCAST_NATIVE_INPUT_CALLBACKS_V1: ruycast_native::owned_host_entry::
     };
 
 fn main() {
+    ruycast_native::performance_trace::note_process_start();
     let args: Vec<_> = std::env::args().skip(1).collect();
     #[cfg(feature = "test-tools")]
     if args.first().map(String::as_str) == Some("__f1-owned-host") {
