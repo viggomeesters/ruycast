@@ -1182,7 +1182,13 @@ mod tests {
         assert!(start("focus") <= start("fallbackOrder") && end("fallbackOrder") <= end("focus"));
         assert_eq!(report["stages"]["open.keyWindow"]["count"], 2);
         assert!(runs[1].get("opening").is_none());
-        assert_eq!(runs[2]["opening"], json!({"position":"later","intervalsMS":{}}));
+        let unopened = &runs[2]["opening"];
+        assert_eq!(unopened["position"], "later");
+        assert_eq!(unopened["intervalsMS"], json!({}));
+        assert_eq!(unopened["layoutIntervalsMS"], json!({}));
+        assert_eq!(unopened["edits"], json!([]));
+        assert_eq!(unopened["editLimit"], OPENING_EDIT_LIMIT);
+        assert!(unopened["id"].is_u64());
         assert_eq!(runs[3]["opening"]["position"], "later");
         assert!(runs[3]["opening"]["intervalsMS"].get("activate").is_none());
 
