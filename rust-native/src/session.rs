@@ -21,10 +21,13 @@ impl LauncherScope {
             _ => None,
         }
     }
-    fn matches(self, command: &Command) -> bool {
+    pub(crate) fn matches(self, command: &Command) -> bool {
         match self {
             Self::Snippets => command.kind == "snippet",
-            Self::Quicklinks => matches!(command.kind.as_str(), "url" | "path"),
+            Self::Quicklinks => {
+                matches!(command.kind.as_str(), "url" | "path")
+                    && !crate::system_settings::is_pane(command)
+            }
         }
     }
 }

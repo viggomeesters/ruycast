@@ -974,7 +974,8 @@ pub fn items(command: Option<&Command>, saved: bool) -> Vec<Item> {
                 shortcut: None,
             });
         }
-        if !c.id.starts_with("system.") {
+        // System Settings panes are discovered, not configured: nothing to edit or bind.
+        if !c.id.starts_with("system.") && !crate::system_settings::is_pane(c) {
             for (id, title, shortcut) in [
                 ("edit", "Edit", Some("cmd+e")),
                 ("set-alias", "Set Alias…", Some("cmd+alt+,")),

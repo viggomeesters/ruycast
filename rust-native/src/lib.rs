@@ -71,6 +71,7 @@ pub mod script_session;
 
 pub mod app_choice;
 pub mod applications;
+pub mod system_settings;
 
 pub mod utilities;
 pub mod utility_storage;

@@ -768,7 +768,7 @@ define_class!(
                     "aliases"=>command.aliases.join(", "),
                     "enabled"=>if command.enabled{"Enabled".into()}else{"Disabled".into()},
                     "shortcut" => command.app_shortcut.map(|s|s.keys.join(" ")).or_else(||command.hotkey.map(presentation::shortcut).map(|v|v.0)).unwrap_or_default(),
-                    "kind" => if command.system {if command.id.starts_with("system.tab:"){"Safari Tab"}else if command.id.starts_with("system.window:"){"Window"}else if command.id.starts_with("system.menu:"){"Menu Action"}else if command.id.starts_with("system.kill:"){"Process"}else{"Shortcut"}}else{command.subtitle.unwrap_or_else(||presentation::kind_label(command.kind))}.into(),
+                    "kind" => if command.system {if command.id.starts_with("system.tab:"){"Safari Tab"}else if command.id.starts_with("system.window:"){"Window"}else if command.id.starts_with("system.menu:"){"Menu Action"}else if command.id.starts_with("system.kill:"){"Process"}else{"Shortcut"}}else{command.subtitle.unwrap_or_else(||presentation::row_kind_label(command.id,command.kind))}.into(),
                     _ => command.title.to_string(),
                 };
                 if name == "kind" {

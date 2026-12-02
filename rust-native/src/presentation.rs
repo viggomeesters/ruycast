@@ -29,6 +29,9 @@ pub fn icon(command: &Command) -> Icon {
             return Icon::Symbol(symbol);
         }
     }
+    if crate::system_settings::is_pane(command) {
+        return Icon::Application("com.apple.systempreferences".into());
+    }
     match command.kind.as_str() {
         "app" => Icon::Application(command.target.clone()),
         "path" => Icon::Path(command.target.clone()),
@@ -117,6 +120,14 @@ pub fn resized_palette_frame(
     }
     let input_y = height - top_inset - field_height;
     [x, field_y - input_y, width, height]
+}
+/// Row label for a command; System Settings panes are not user quicklinks.
+pub fn row_kind_label(id: &str, kind: &str) -> &'static str {
+    if kind == "url" && id.starts_with(crate::system_settings::ID_PREFIX) {
+        "System Settings"
+    } else {
+        kind_label(kind)
+    }
 }
 pub fn kind_label(kind: &str) -> &'static str {
     match kind {
