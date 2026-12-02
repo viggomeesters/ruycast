@@ -45,17 +45,17 @@ pub fn run(root: &Path, args: &[&str]) -> Result<Value> {
     if let Some(error) = value["error"].as_str() {
         return Err(error.to_string());
     }
-    if !output.status.success() {
-        return Err("bvault weigerde de wijziging".into());
-    }
-    if value["applied"] == false && value["existing"] != true {
+    let unapplied = value["applied"] == false && value["existing"] != true;
+    if !output.status.success() || unapplied {
         let findings: Vec<&str> = value["findings"]
             .as_array()
             .into_iter()
             .flatten()
             .filter_map(|f| f["message"].as_str())
             .collect();
-        return Err(if findings.is_empty() {
+        return Err(if findings.is_empty() && !output.status.success() {
+            "bvault weigerde de wijziging".to_string()
+        } else if findings.is_empty() {
             "bvault schreef niets".to_string()
         } else {
             format!("bvault schreef niets: {}", findings.join("; "))
@@ -99,5 +99,25 @@ mod tests {
             "dossiers/example/a/a.md"
         );
         assert_eq!(moved_path(&result, "inbox/ab/ab.md"), "inbox/ab/ab.md");
+    }
+
+    #[test]
+    fn findings_of_a_refused_write_reach_the_user() {
+        let _guard = crate::test_env::lock();
+        let vault = crate::test_env::Vault::new();
+        let script = vault.path.join("bvault-stub");
+        std::fs::write(
+            &script,
+            "#!/bin/sh\necho '{\"applied\":false,\"findings\":[{\"message\":\"Broken link\"}]}'\nexit 1\n",
+        )
+        .unwrap();
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        unsafe { std::env::set_var("BVAULT", &script) };
+        assert_eq!(
+            run(&vault.path, &["move"]).unwrap_err(),
+            "bvault schreef niets: Broken link"
+        );
+        unsafe { std::env::remove_var("BVAULT") };
     }
 }

@@ -317,8 +317,13 @@ fn private(
         ])
         .output()
         .map_err(|e| e.to_string())?;
-    let value: Value = serde_json::from_slice(&output.stdout)
-        .map_err(|_| "De privé-taakprovider gaf geen geldig resultaat")?;
+    let value: Value = serde_json::from_slice(&output.stdout).map_err(|_| {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        match stderr.trim() {
+            "" => "De privé-taakprovider gaf geen geldig resultaat".to_string(),
+            message => format!("De privé-taakprovider gaf geen geldig resultaat: {message}"),
+        }
+    })?;
     if !output.status.success() || value["ok"] != true {
         return Err(value["error"]
             .as_str()
@@ -342,6 +347,26 @@ mod tests {
 
     fn open(vault: &Vault, rel: &str) {
         unsafe { env::set_var(ACTIVE_ENV, format!("{}\n{rel}", vault.path.display())) };
+    }
+
+    #[test]
+    fn a_silent_private_controller_shows_its_stderr() {
+        use std::os::unix::fs::PermissionsExt;
+        let _guard = crate::test_env::lock();
+        let vault = Vault::new();
+        vault.file("notes/t/t.md", "---\ntype: task\n---\n# T\n");
+        let controller = vault.path.join(".agents/bin/vault-task");
+        vault.file(
+            ".agents/bin/vault-task",
+            "#!/bin/sh\necho 'provider binary changed' >&2\nexit 1\n",
+        );
+        std::fs::set_permissions(&controller, std::fs::Permissions::from_mode(0o755)).unwrap();
+        open(&vault, "notes/t/t.md");
+        assert_eq!(
+            active("done", ID, "").unwrap_err(),
+            "De privé-taakprovider gaf geen geldig resultaat: provider binary changed"
+        );
+        unsafe { env::remove_var(ACTIVE_ENV) };
     }
 
     #[test]

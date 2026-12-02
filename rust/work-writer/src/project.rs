@@ -56,12 +56,15 @@ fn envelope(title: &str, placeholder: &str, choices: &[Choice]) -> Value {
     json!({"ok":true,"choices":{"title":title,"placeholder":placeholder,"items":items}})
 }
 
-/// The earlier result of `id`, if it asked for the same move.
-fn replay(root: &Root, name: &str, request: &str) -> Result<Option<Value>> {
+/// The earlier result of `id`, if it asked for the same move. After a move
+/// Obsidian follows the rename, so a retry may name the note at its new
+/// path: that counts as the same request when the input matches too.
+fn replay(root: &Root, name: &str, request: &str, input: &str, rel: &str) -> Result<Option<Value>> {
     let Some(saved) = root.receipt(name)? else {
         return Ok(None);
     };
-    if saved["request_hash"] != request {
+    let followed = saved["input"] == input && saved["path"] == rel;
+    if saved["request_hash"] != request && !followed {
         return Err(crate::state::OTHER_REQUEST.into());
     }
     let path = saved["path"].as_str().ok_or("Receipt mist pad")?;
@@ -83,7 +86,7 @@ pub fn task_project(root: &Root, rel: &str, id: &str, input: &str) -> Result<Val
     let request = hash(format!("task-project\n{input}\n{rel}").as_bytes());
     let prepared = (|| {
         if !input.is_empty()
-            && let Some(saved) = replay(root, &receipt, &request)?
+            && let Some(saved) = replay(root, &receipt, &request, input, rel)?
         {
             return Ok(Err(saved));
         }
@@ -109,7 +112,10 @@ pub fn task_project(root: &Root, rel: &str, id: &str, input: &str) -> Result<Val
     let at = clock::wall(clock::at(id, &root.profile)?);
     let result = bvault::run(&root.path, &["assign", rel, input, "--at", &at])?;
     let path = bvault::moved_path(&result, rel);
-    root.save_receipt(&receipt, &json!({"request_hash":request,"path":path}))?;
+    root.save_receipt(
+        &receipt,
+        &json!({"request_hash":request,"input":input,"from":rel,"path":path}),
+    )?;
     Ok(json!({"ok":true,"path":root.abs(&path)?,"action":"task-project","project":input}))
 }
 
@@ -123,7 +129,7 @@ pub fn move_note(root: &Root, rel: &str, id: &str, input: &str) -> Result<Value>
     let receipt = format!("move-{}.json", hash(id.as_bytes()));
     let request = hash(format!("move\n{input}\n{rel}").as_bytes());
     if !input.is_empty()
-        && let Some(saved) = replay(root, &receipt, &request)?
+        && let Some(saved) = replay(root, &receipt, &request, input, rel)?
     {
         return Ok(saved);
     }
@@ -153,9 +159,76 @@ pub fn move_note(root: &Root, rel: &str, id: &str, input: &str) -> Result<Value>
     }
     let result = bvault::run(&root.path, &args)?;
     let path = bvault::moved_path(&result, rel);
-    root.save_receipt(&receipt, &json!({"request_hash":request,"path":path}))?;
+    root.save_receipt(
+        &receipt,
+        &json!({"request_hash":request,"input":input,"from":rel,"path":path}),
+    )?;
     if path == rel {
         return Ok(json!({"ok":true,"changed":false,"path":root.abs(rel)?}));
     }
     Ok(json!({"ok":true,"changed":true,"path":root.abs(&path)?,"message":"Notitie verplaatst"}))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_env::Vault;
+    use std::os::unix::fs::PermissionsExt;
+
+    const ID: &str = "0123abcd-0000-4000-8000-000000000030";
+    const ID2: &str = "0123abcd-0000-4000-8000-000000000031";
+    const NOTE: &str = "inbox/20261202-a/20261202-a.md";
+    const MOVED: &str = "dossiers/example/20261202-a/20261202-a.md";
+
+    /// A `bvault` that moves the package the way the real one reports it.
+    fn stub_bvault(vault: &Vault) {
+        let script = vault.path.join("bvault-stub");
+        let root = vault.path.display();
+        std::fs::write(
+            &script,
+            format!(
+                "#!/bin/sh\nmv '{root}/inbox/20261202-a' '{root}/dossiers/example/20261202-a'\n\
+                 echo '{{\"applied\":true,\"changes\":[{{\"op\":\"rename\",\
+                 \"from\":\"inbox/20261202-a\",\"to\":\"dossiers/example/20261202-a\"}}]}}'\n"
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        unsafe { std::env::set_var("BVAULT", &script) };
+    }
+
+    #[test]
+    fn a_retry_from_the_followed_path_reports_the_first_move() {
+        let _guard = crate::test_env::lock();
+        let vault = Vault::new();
+        vault.file(NOTE, "---\ntype: note\n---\n# A\n");
+        stub_bvault(&vault);
+        let root = Root::open(&vault.path).unwrap();
+        let moved = move_note(&root, NOTE, ID, "dossiers/example").unwrap();
+        assert_eq!(moved["changed"], true);
+        assert!(vault.path.join(MOVED).is_file());
+        // Obsidian follows the rename: the retry names the new path.
+        let again = move_note(&root, MOVED, ID, "dossiers/example").unwrap();
+        assert_eq!(again["reused"], true);
+        assert_eq!(again["path"], json!(vault.path.join(MOVED)));
+        assert_eq!(
+            move_note(&root, MOVED, ID, "inbox").unwrap_err(),
+            crate::state::OTHER_REQUEST
+        );
+        unsafe { std::env::remove_var("BVAULT") };
+    }
+
+    #[test]
+    fn a_task_project_retry_from_the_followed_path_is_reused() {
+        let _guard = crate::test_env::lock();
+        let vault = Vault::new();
+        vault.file(NOTE, "---\ntype: task\nstatus: todo\n---\n# A\n");
+        stub_bvault(&vault);
+        let root = Root::open(&vault.path).unwrap();
+        let linked = task_project(&root, NOTE, ID2, "dossiers/example").unwrap();
+        assert_eq!(linked["project"], "dossiers/example");
+        let again = task_project(&root, MOVED, ID2, "dossiers/example").unwrap();
+        assert_eq!(again["reused"], true);
+        unsafe { std::env::remove_var("BVAULT") };
+    }
 }
