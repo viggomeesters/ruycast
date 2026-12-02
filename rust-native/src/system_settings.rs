@@ -7,7 +7,7 @@
 //! bundle metadata is read; no extension code is loaded.
 use objc2::rc::{autoreleasepool, Retained};
 use objc2::runtime::AnyObject;
-use objc2_foundation::{NSBundle, NSDictionary, NSString, NSURL};
+use objc2_foundation::{NSBundle, NSDictionary, NSNumber, NSString, NSURL};
 use rustcast_core::Command;
 use std::{
     path::Path,
@@ -59,8 +59,9 @@ pub fn scan(root: &Path, stop: &AtomicBool) -> Result<Vec<Command>, String> {
             panes.push(command);
         }
     }
-    panes.sort_by(|a, b| a.title.cmp(&b.title).then_with(|| a.id.cmp(&b.id)));
+    panes.sort_by(|a, b| a.id.cmp(&b.id));
     panes.dedup_by(|a, b| a.id == b.id);
+    panes.sort_by(|a, b| a.title.cmp(&b.title).then_with(|| a.id.cmp(&b.id)));
     Ok(panes)
 }
 
@@ -90,6 +91,7 @@ fn string(value: Option<Retained<AnyObject>>) -> Option<String> {
 fn aliases(title: &str, extra: &[&str]) -> Vec<String> {
     let plain: String = title
         .chars()
+        .filter(|c| *c != '\u{00ad}')
         .map(|c| match c {
             '\u{2010}' | '\u{2011}' => '-',
             '\u{00a0}' => ' ',
@@ -124,7 +126,8 @@ fn pane(path: &Path) -> Option<Command> {
     // Panes that do not opt into the URL scheme cannot be opened directly.
     let settings = dictionary(value(&attributes, "SettingsExtensionAttributes"))?;
     let opens = value(&settings, "allowsXAppleSystemPreferencesURLScheme")
-        .is_some_and(|v| unsafe { objc2::msg_send![&*v, boolValue] });
+        .and_then(|v| v.downcast::<NSNumber>().ok())
+        .is_some_and(|n| n.boolValue());
     if !opens {
         return None;
     }
@@ -264,6 +267,39 @@ mod tests {
             aliases("Wallet & Apple\u{a0}Pay", &[]),
             ["Wallet & Apple Pay", "Wallet & Apple Pay Settings"]
         );
+        assert_eq!(
+            aliases("Toegangs\u{ad}scherm", &[]),
+            ["Toegangsscherm", "Toegangsscherm Settings"]
+        );
+    }
+
+    #[test]
+    fn non_boolean_url_flag_is_skipped_and_panes_are_not_quicklinks_or_editable() {
+        let t = Temp::new();
+        let root = t.0.join("OddExt.appex/Contents");
+        fs::create_dir_all(&root).unwrap();
+        fs::write(root.join("Info.plist"), format!("<?xml version=\"1.0\" encoding=\"UTF-8\"?><plist version=\"1.0\"><dict><key>CFBundleIdentifier</key><string>com.apple.Odd-Settings.extension</string><key>CFBundleDisplayName</key><string>Odd</string><key>EXAppExtensionAttributes</key><dict><key>EXExtensionPointIdentifier</key><string>{EXTENSION_POINT}</string><key>SettingsExtensionAttributes</key><dict><key>allowsXAppleSystemPreferencesURLScheme</key><array/></dict></dict></dict></plist>")).unwrap();
+        assert!(scan(&t.0, &AtomicBool::new(false)).unwrap().is_empty());
+        t.appex(
+            "DisplaysExt",
+            "com.apple.Displays-Settings.extension",
+            EXTENSION_POINT,
+            true,
+            Some("Displays"),
+        );
+        let pane = scan(&t.0, &AtomicBool::new(false)).unwrap().remove(0);
+        let ids: Vec<_> = crate::actions::items(Some(&pane), false)
+            .into_iter()
+            .map(|i| i.id)
+            .collect();
+        for hidden in ["edit", "set-alias", "set-hotkey", "disable"] {
+            assert!(!ids.contains(&hidden), "{hidden} offered: {ids:?}");
+        }
+        assert!(!crate::session::LauncherScope::Quicklinks.matches(&pane));
+        assert_eq!(
+            crate::presentation::row_kind_label(&pane.id, &pane.kind),
+            "System Settings"
+        );
     }
 
     #[test]
@@ -285,7 +321,8 @@ mod tests {
     #[test]
     fn installed_mac_offers_displays_pane() {
         let root = Path::new(EXTENSIONS_ROOT);
-        if !root.join("DisplaysExt.appex").exists() {
+        // Only macOS versions without ExtensionKit panes are skipped.
+        if !root.exists() {
             return;
         }
         let panes = scan(root, &AtomicBool::new(false)).unwrap();
