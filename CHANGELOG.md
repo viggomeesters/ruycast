@@ -2,6 +2,8 @@
 
 ## 0.9.0 — current development
 
+- Open the launcher at one stable position per screen: the compact search bar and the full launcher share the same top edge and stay horizontally centered while they resize.
+
 - Outline the selected launcher result so the item that Enter will open is easy to spot.
 
 - Place launcher matches closer to the search field and remove the redundant Results heading.

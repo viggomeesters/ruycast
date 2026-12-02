@@ -1599,10 +1599,12 @@ impl Controller {
             [frame.origin.x,frame.origin.y,frame.size.width,frame.size.height],
             [search.origin.x,search.origin.y,search.size.width,search.size.height],
             visible,false,compact);
-        let width = if compact == state.launcher_compact.get() {
-            frame.size.width
+        // A fitted-height change keeps the current width; keep its x with it so
+        // the panel never drifts sideways.
+        let (x, width) = if compact == state.launcher_compact.get() {
+            (frame.origin.x, frame.size.width)
         } else {
-            width
+            (x, width)
         };
         let mut height = fitted_height.map_or(available_height, |target| target.min(available_height));
         let mut bottom = y + available_height - height;

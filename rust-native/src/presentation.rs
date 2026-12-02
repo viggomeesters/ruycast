@@ -84,7 +84,14 @@ pub fn palette_frame(visible: [f64; 4], clipboard: bool, compact: bool) -> [f64;
     let (base_width, base_height) = palette_size(clipboard, compact);
     let width = base_width.min((w - 2. * inset).max(1.));
     let height = base_height.min((h - 2. * inset).max(1.));
-    [x + (w - width) / 2., y + (h - height) / 2., width, height]
+    if clipboard {
+        return [x + (w - width) / 2., y + (h - height) / 2., width, height];
+    }
+    // Every launcher state shares the top edge of the centered full launcher,
+    // so the search field opens at one predictable spot on each screen.
+    let full_height = palette_size(false, false).1.min((h - 2. * inset).max(1.));
+    let top = y + (h + full_height) / 2.;
+    [x + (w - width) / 2., top - height, width, height]
 }
 pub fn resized_palette_frame(
     current: [f64; 4],
@@ -93,13 +100,18 @@ pub fn resized_palette_frame(
     clipboard: bool,
     compact: bool,
 ) -> [f64; 4] {
-    let [x, current_y, _, current_height] = current;
+    let [current_x, current_y, current_width, current_height] = current;
     let [_, input_y, _, field_height] = search_field;
     let field_y = current_y + input_y;
     let top_inset = (current_height - input_y - field_height).max(0.);
+    let center_x = current_x + current_width / 2.;
     let (mut width, mut height) = palette_size(clipboard, compact);
+    let mut x = center_x - width / 2.;
     if let Some([visible_x, visible_y, visible_width, _]) = visible {
-        width = width.min((visible_x + visible_width - 24. - x).max(1.));
+        // Keep the horizontal center while resizing, inside the screen margins.
+        width = width.min((visible_width - 48.).max(1.));
+        let (left, right) = (visible_x + 24., visible_x + visible_width - 24. - width);
+        x = (center_x - width / 2.).min(right).max(left);
         let top = field_y + field_height + top_inset;
         height = height.min((top - visible_y - 24.).max(1.));
     }
@@ -309,48 +321,80 @@ mod icon_tests {
         assert_eq!(LAUNCHER_CARD_CORNER_RADIUS, 6.);
         assert_eq!(
             palette_frame([0., 0., 1440., 900.], false, true),
-            [420., 414., 600., 72.]
+            [420., 623., 600., 72.]
         );
         assert_eq!(
             palette_frame([-1440., -900., 1440., 900.], false, true),
-            [-1020., -486., 600., 72.]
+            [-1020., -277., 600., 72.]
         );
         assert_eq!(
             palette_frame([0., 0., 640., 480.], false, true),
-            [24., 204., 592., 72.]
+            [24., 384., 592., 72.]
         );
         assert_eq!(
             resized_palette_frame(
-                [420., 414., 600., 72.],
+                [420., 623., 600., 72.],
                 [24., 2., 552., 44.],
                 Some([0., 0., 1440., 900.]),
                 false,
                 false,
             ),
-            [420., 24., 760., 462.]
+            [340., 205., 760., 490.]
         );
         assert_eq!(
             resized_palette_frame(
-                [420., 24., 760., 462.],
-                [24., 392., 712., 44.],
+                [340., 205., 760., 490.],
+                [24., 420., 712., 44.],
                 Some([0., 0., 1440., 900.]),
                 false,
                 true,
             ),
-            [420., 414., 600., 72.]
+            [420., 623., 600., 72.]
         );
         assert_eq!(
             resized_palette_frame(
-                [24., 204., 592., 72.],
+                [24., 384., 592., 72.],
                 [24., 2., 544., 44.],
                 Some([0., 0., 640., 480.]),
                 false,
                 false,
             ),
-            [24., 24., 592., 252.]
+            [24., 24., 592., 432.]
         );
         assert_eq!(empty_results_y(252.), 92.);
         assert_eq!(empty_results_y(490.), 330.);
         assert_eq!(empty_results_y(72.), 0.);
+    }
+
+    #[test]
+    fn launcher_opens_at_one_stable_position_per_screen() {
+        // #1987: compact and full launchers share the same top edge and center.
+        for screen in [
+            [0., 0., 1440., 900.],
+            [-1440., -900., 1440., 900.],
+            [1440., 120., 2560., 1415.],
+            [0., 0., 640., 480.],
+        ] {
+            let full = palette_frame(screen, false, false);
+            let compact = palette_frame(screen, false, true);
+            assert_eq!(full[1] + full[3], compact[1] + compact[3]);
+            assert_eq!(full[0] + full[2] / 2., compact[0] + compact[2] / 2.);
+            let field = [24., compact[3] - 70., compact[2] - 48., 44.];
+            assert_eq!(
+                resized_palette_frame(compact, field, Some(screen), false, false),
+                full
+            );
+        }
+        // Resizing near a screen edge stays inside the 24 pt margin.
+        assert_eq!(
+            resized_palette_frame(
+                [20., 400., 600., 72.],
+                [24., 2., 552., 44.],
+                Some([0., 0., 1440., 900.]),
+                false,
+                false,
+            ),
+            [24., 24., 760., 448.]
+        );
     }
 }
