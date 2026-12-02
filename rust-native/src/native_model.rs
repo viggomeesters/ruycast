@@ -832,6 +832,10 @@ impl Model {
             Self::Live { view, connection } => {
                 if let Some(row) = index.and_then(|i| view.rows.get(i)) {
                     if row.is_group {
+                        // Search Snippets day headings are labels only.
+                        if !connection.is_management {
+                            return;
+                        }
                         connection.action(Action::Library {
                             kind: "group".into(),
                             value: row.id.clone(),

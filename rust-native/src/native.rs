@@ -401,7 +401,7 @@ define_class!(
                 let row = self.rowAtPoint(point);
                 if row < 0 { return; }
                 let owner=self.target().and_then(|owner|owner.downcast::<Controller>().ok());
-                if let Some(owner)=owner{if owner.ivars().session.borrow().script_result().is_some() && owner.ivars().panel.firstResponder().and_then(|r|r.downcast_ref::<NSTextView>().map(|t|unsafe{msg_send![t,hasMarkedText]})).unwrap_or(false){return;}let group=owner.ivars().session.borrow().row(row as usize).is_some_and(|r|r.is_group);if group{let name=owner.ivars().session.borrow().row(row as usize).map(|r|r.id.to_string());if let Some(name)=name{owner.library_navigate("group",&name);}return;}}
+                if let Some(owner)=owner{if owner.ivars().session.borrow().script_result().is_some() && owner.ivars().panel.firstResponder().and_then(|r|r.downcast_ref::<NSTextView>().map(|t|unsafe{msg_send![t,hasMarkedText]})).unwrap_or(false){return;}let group=owner.ivars().session.borrow().row(row as usize).is_some_and(|r|r.is_group);if group{let name=owner.ivars().session.borrow().management().then(||owner.ivars().session.borrow().row(row as usize).map(|r|r.id.to_string())).flatten();if let Some(name)=name{owner.library_navigate("group",&name);}return;}}
                 self.selectRowIndexes_byExtendingSelection(&NSIndexSet::indexSetWithIndex(row as usize), false);
                 if let Some(action) = self.action() {
                     unsafe { self.sendAction_to(Some(action), self.target().as_deref()); }
@@ -1809,6 +1809,10 @@ impl Controller {
                 );
             }
             if reveal_selection {
+                // Keep a day/group heading directly above the selection in view.
+                if index > 0 && state.session.borrow().row(index - 1).is_some_and(|r| r.is_group) {
+                    state.table.scrollRowToVisible(index as isize - 1);
+                }
                 state.table.scrollRowToVisible(index as isize);
             }
         } else {

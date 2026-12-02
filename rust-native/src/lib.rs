@@ -49,6 +49,7 @@ mod request_values;
 pub mod runtime;
 pub mod runtime_health;
 pub mod session;
+pub mod snippet_days;
 pub mod state;
 pub mod startup;
 pub mod system_search;

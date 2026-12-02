@@ -165,6 +165,42 @@ impl View {
                 rows.iter().position(|row| !row.is_group && row.id == selected.id)
             });
             (rows, selection)
+        } else if session.launcher_scope == Some(crate::session::LauncherScope::Snippets)
+            && session.query.is_empty()
+            && !session.clipboard_mode
+        {
+            // Day headings like the library's group rows: non-selectable,
+            // selection mapped by id.
+            let commands: Vec<_> = session.rows().collect();
+            let stamps: Vec<_> = commands.iter().map(|c| session.catalog.recent_at(&c.id)).collect();
+            let now = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0., |d| d.as_secs_f64());
+            let headings = crate::snippet_days::current(&stamps, now);
+            let mut rows = Vec::with_capacity(commands.len() + 8);
+            for (command, heading) in commands.into_iter().zip(headings) {
+                if let Some(title) = heading {
+                    rows.push(Row {
+                        icon: presentation::Icon::Symbol(""),
+                        detail: None,
+                        keyword: None,
+                        id: format!("day:{title}"),
+                        title,
+                        kind: String::new(),
+                        hotkey: None,
+                        imported_hotkey: None,
+                        action: "",
+                        is_group: true,
+                        aliases: vec![],
+                        enabled: true,
+                    });
+                }
+                rows.push(command_row(command));
+            }
+            let selection = session.selected().and_then(|selected| {
+                rows.iter().position(|row| !row.is_group && row.id == selected.id)
+            });
+            (rows, selection)
         } else {
             (session.rows().map(command_row).collect(), session.selection)
         };
@@ -1395,6 +1431,42 @@ mod tests {
         assert_eq!(searched.selection, Some(1));
         assert_eq!(searched.rows[1].id, "Applications");
         assert!(!searched.rows[1].is_group);
+    }
+    #[test]
+    fn search_snippets_groups_rows_under_day_headings_and_maps_selection_by_id() {
+        use crate::session::{fixture, LauncherScope, Session};
+        let mut commands = fixture(4);
+        for command in &mut commands {
+            command.kind = "snippet".into();
+        }
+        let mut session = Session::new(commands);
+        session.launcher_scope = Some(LauncherScope::Snippets);
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs_f64();
+        session.catalog.prepare_recency(&std::collections::HashMap::from([
+            ("fixture.2".into(), now - 1.),
+            ("fixture.0".into(), now - 2.),
+        ]));
+        session.set_query("");
+        session.select_row(Some(0));
+        let view = View::from_session(&session, 0, 0, None, String::new());
+        let rows: Vec<_> = view.rows.iter().map(|r| (r.is_group, r.id.as_str())).collect();
+        // A run at the very start of the day may straddle midnight; both rows
+        // are recent, so at most one extra heading appears between them.
+        let today = view.rows.iter().filter(|r| r.is_group && r.title == "Today").count();
+        assert_eq!(today, 1, "{rows:?}");
+        assert_eq!(rows[0], (true, "day:Today"));
+        assert_eq!(rows[1], (false, "fixture.2"));
+        let other = rows.iter().position(|r| *r == (true, "day:Other Snippets")).unwrap();
+        assert_eq!(&rows[other + 1..], [(false, "fixture.1"), (false, "fixture.3")]);
+        assert_eq!(view.selection, Some(1));
+
+        session.set_query("Notes");
+        let searched = View::from_session(&session, 0, 0, None, String::new());
+        assert!(!searched.rows.is_empty());
+        assert!(searched.rows.iter().all(|r| !r.is_group));
     }
     #[test]
     fn writer_grant_is_serialized_with_dismissal_and_stop() {

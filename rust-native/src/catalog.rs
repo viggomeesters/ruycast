@@ -108,17 +108,16 @@ impl Catalog {
         self.prepare_recency(&recency);
         true
     }
+    /// Last successful use or change (Unix seconds), when one is recorded.
+    pub fn recent_at(&self, id: &str) -> Option<f64> {
+        self.recency.get(id).copied().filter(|time| time.is_finite() && *time > 0.)
+    }
     /// Snippets scope order: most recent use or change first, then usage
     /// count, then title. Rows without either signal stay alphabetical.
     pub fn sort_recent_first(&self, rows: &mut [usize]) {
         rows.sort_by_cached_key(|&index| {
             let command = &self.commands[index];
-            let recent = self
-                .recency
-                .get(&command.id)
-                .copied()
-                .filter(|weight| weight.is_finite() && *weight > 0.)
-                .unwrap_or(0.);
+            let recent = self.recent_at(&command.id).unwrap_or(0.);
             (
                 // Non-negative finite floats order like their bit patterns.
                 std::cmp::Reverse(recent.to_bits()),
