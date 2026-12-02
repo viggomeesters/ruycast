@@ -2021,7 +2021,7 @@ mod command_edit_tests {
 /// origin before reload so deleting an already-saved row never resurrects it.
 fn service_binding(c:&Command)->bool {
     crate::system_search::apple_shortcuts::recognizes(c) || (c.kind=="builtin" && c.arguments.is_empty() && [
-        ("builtin.settings","settings"),("builtin.dashboard","analytics"),("builtin.open-config","open-config"),("builtin.reload-config","reload-config"),("builtin.system-monitor","system-monitor"),
+        ("builtin.settings","settings"),("builtin.dashboard","analytics"),("builtin.open-config","open-config"),("builtin.reload-config","reload-config"),("builtin.restart","restart"),("builtin.system-monitor","system-monitor"),
         ("builtin.window-search","switch-windows"),("builtin.menu-actions","search-menu-items"),("builtin.safari-tabs","search-safari-tabs"),("builtin.apple-shortcuts","apple-shortcuts"),
     ].iter().any(|&(id,target)|c.id==id && c.target==target))
 }
