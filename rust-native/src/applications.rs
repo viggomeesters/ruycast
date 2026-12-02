@@ -27,6 +27,8 @@ use std::{
 pub struct Roots {
     paths: Vec<PathBuf>,
     confinement: Option<PathBuf>,
+    /// System Settings pane extensions; only the real system discovery reads them.
+    settings: Option<PathBuf>,
 }
 pub fn system_roots(home: &Path) -> Roots {
     let mut paths = vec![
@@ -39,6 +41,7 @@ pub fn system_roots(home: &Path) -> Roots {
     Roots {
         paths,
         confinement: None,
+        settings: Some(PathBuf::from(crate::system_settings::EXTENSIONS_ROOT)),
     }
 }
 #[cfg(feature = "test-tools")]
@@ -84,6 +87,7 @@ pub fn fixture_roots(paths: &crate::profile::ProfilePaths) -> Result<Roots, Stri
     Ok(Roots {
         paths,
         confinement: Some(home),
+        settings: None,
     })
 }
 fn canonical(value: &str) -> String {
@@ -294,6 +298,9 @@ pub fn scan(roots: &Roots, stop: &AtomicBool) -> Result<Vec<Command>, String> {
                 }
             })
         });
+        if let Some(root) = &roots.settings {
+            commands.extend(crate::system_settings::scan(root, stop)?);
+        }
         if stop.load(Ordering::Acquire) {
             return Err("App discovery cancelled.".into());
         }
@@ -412,6 +419,7 @@ mod tests {
             Roots {
                 paths: vec![self.0.clone()],
                 confinement: None,
+                settings: None,
             }
         }
     }
@@ -484,6 +492,7 @@ mod tests {
         let roots = Roots {
             paths: vec![t.0.join("system"), t.0.join("user")],
             confinement: None,
+            settings: None,
         };
         let apps = scan(&roots, &AtomicBool::new(false)).unwrap();
         assert_eq!(
@@ -497,6 +506,7 @@ mod tests {
         let roots = Roots {
             paths: vec![t.0.join("missing")],
             confinement: None,
+            settings: None,
         };
         assert!(scan(&roots, &AtomicBool::new(false)).unwrap().is_empty());
         assert!(scan(&roots, &AtomicBool::new(true))
@@ -512,6 +522,7 @@ mod tests {
         let roots = Roots {
             paths: vec![t.0.clone()],
             confinement: Some(t.0.canonicalize().unwrap()),
+            settings: None,
         };
         assert!(scan(&roots, &AtomicBool::new(false)).unwrap().is_empty());
     }
