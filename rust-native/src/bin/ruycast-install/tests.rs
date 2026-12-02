@@ -897,6 +897,7 @@ fn installer_owned_explicit_app_profile_config_and_relative_legacy_alias() {
             registration["EnvironmentVariables"]["RUYCAST_CONFIG_DIR"],
             json!(selected)
         );
+        assert_eq!(registration["ProcessType"], json!("Interactive"));
         assert_eq!(
             registration["EnvironmentVariables"]["RUYCAST_HOME"],
             json!(f

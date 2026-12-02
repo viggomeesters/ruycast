@@ -317,7 +317,10 @@ pub fn install(o: &Options, lease: &Lease, r: &mut dyn tools::Runner) -> Result<
         if let Some(config) = config.as_deref().filter(|s| !s.is_empty()) {
             environment["RUYCAST_CONFIG_DIR"] = json!(config);
         }
-        let agent = json!({"Label":NEW_ID,"ProgramArguments":[app.join("Contents/MacOS/RuycastApp")],"RunAtLoad":true,"KeepAlive":{"SuccessfulExit":false},"ThrottleInterval":10,"EnvironmentVariables":environment,"StandardOutPath":new_profile.join("launcher.log"),"StandardErrorPath":new_profile.join("launcher.log")});
+        // The launcher answers a global hotkey. Without an explicit process type
+        // launchd runs it as a Standard job with CPU and I/O resource limits, which made reopening
+        // after idle stall for hundreds of milliseconds (#1990).
+        let agent = json!({"Label":NEW_ID,"ProgramArguments":[app.join("Contents/MacOS/RuycastApp")],"RunAtLoad":true,"KeepAlive":{"SuccessfulExit":false},"ThrottleInterval":10,"ProcessType":"Interactive","EnvironmentVariables":environment,"StandardOutPath":new_profile.join("launcher.log"),"StandardErrorPath":new_profile.join("launcher.log")});
         let agent_bytes = tools::plist_bytes(&agent)?;
         wrote_agent = Some(agent_bytes.clone());
         fs::replace(&new_agent, &agent_bytes, new_before.as_deref(), 0o600)?;
