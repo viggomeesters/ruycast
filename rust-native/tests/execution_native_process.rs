@@ -594,13 +594,13 @@ fn real_work_capture_journal_recovery_fixture() {
     assert!(if receipt_phase {
         cfg!(target_os = "macos") && matches!(case.as_str(), "host-loss" | "bad-receipt-inode")
     } else if publication {
-        cfg!(target_os = "macos") && matches!(case.as_str(), "host-loss" | "bad-publication-release" | "bad-publication-seal")
+        cfg!(target_os = "macos") && matches!(case.as_str(), "host-loss" | "bad-publication-release" | "bad-publication-seal" | "parked-recovery-loss" | "parked-proof-drift")
     } else {
         case == "host-loss"
             || (stage == "journal" && matches!(case.as_str(), "refuse-publication" | "pending-same-bytes"))
             || (stage == "before-grant" && case == "refuse-before-grant")
     });
-    let host_loss = matches!(case.as_str(), "host-loss" | "pending-same-bytes" | "bad-publication-seal" | "bad-receipt-inode");
+    let host_loss = matches!(case.as_str(), "host-loss" | "pending-same-bytes" | "bad-publication-seal" | "bad-receipt-inode" | "parked-recovery-loss" | "parked-proof-drift");
     assert!(case != "pending-same-bytes" || cfg!(target_os = "macos"));
     const SIGNALS_SHA_ENV: &str = "VIGGO_CAPTURE_FIXTURE_SIGNALS_SHA256";
     let signals_sha = std::env::var_os(SIGNALS_SHA_ENV).map(|raw| {
@@ -678,7 +678,7 @@ fn real_work_capture_journal_recovery_fixture() {
     actions::view(&host, |view| view["formVisible"] == true);
     host.probe("run-input-type", json!({"text":"Fictional capture\n\nOwned body."}));
     actions::key(&host, 36, actions::CMD, "\r", false);
-    let wait_ready = |marker: &Path| {
+    let wait_ready = |host: &Bridge, marker: &Path| {
         let deadline = Instant::now() + Duration::from_secs(40);
         loop {
             let pid = fs::OpenOptions::new().read(true)
@@ -697,7 +697,7 @@ fn real_work_capture_journal_recovery_fixture() {
             thread::sleep(Duration::from_millis(20));
         }
     };
-    let ready_pid = wait_ready(&marker);
+    let ready_pid = wait_ready(&host, &marker);
     if stage == "before-grant" {
         if case == "refuse-before-grant" {
             publish_release(&capsule, "before-grant");
@@ -790,9 +790,9 @@ fn real_work_capture_journal_recovery_fixture() {
             assert_eq!(finishes[0]["success"], false);
             return;
         }
-        assert_eq!(wait_ready(&control.join("capture-publication.ready")), ready_pid);
+        assert_eq!(wait_ready(&host, &control.join("capture-publication.ready")), ready_pid);
         if receipt_phase {
-            assert_eq!(wait_ready(&control.join("capture-receipt.ready")), ready_pid);
+            assert_eq!(wait_ready(&host, &control.join("capture-receipt.ready")), ready_pid);
         }
         let seal_bytes = fs::read(control.join("capture-publication.json")).unwrap();
         let seal: Value = serde_json::from_slice(&seal_bytes).unwrap();
@@ -986,6 +986,93 @@ fn real_work_capture_journal_recovery_fixture() {
             }
             return;
         }
+        if matches!(case.as_str(), "parked-recovery-loss" | "parked-proof-drift") {
+            struct RecoveryChild(std::process::Child);
+            impl Drop for RecoveryChild {
+                fn drop(&mut self) {
+                    if self.0.try_wait().ok().flatten().is_none() {
+                        let _ = self.0.kill();
+                        let _ = self.0.wait();
+                    }
+                }
+            }
+            let mut stopped = RecoveryChild(recovery.env("VIGGO_CAPTURE_FIXTURE_ROLLBACK_PAUSE", "parked").spawn().unwrap());
+            let ready = capsule.join("control/capture-rollback-parked.ready");
+            assert_eq!(wait_ready(&host, &ready), stopped.0.id() as i32);
+            assert!(stopped.0.try_wait().unwrap().is_none());
+            let lock = fs::OpenOptions::new().read(true).write(true)
+                .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK).open(state.join("lock")).unwrap();
+            let meta = lock.metadata().unwrap();
+            assert_eq!((meta.dev(), meta.ino()), (original_lock.dev(), original_lock.ino()));
+            assert_eq!(unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) }, -1);
+            assert_eq!(std::io::Error::last_os_error().kind(), std::io::ErrorKind::WouldBlock);
+            assert!(!target.parent().unwrap().exists());
+            let package = state.join("package");
+            let directory = fs::symlink_metadata(&package).unwrap();
+            assert_eq!((directory.dev(), directory.ino()), directory_identity);
+            for path in [package.join(target.file_name().unwrap()), state.join("capture.md")] {
+                let meta = fs::symlink_metadata(&path).unwrap();
+                assert_eq!((meta.dev(), meta.ino(), meta.nlink()), note_identity);
+                assert_eq!(fs::read(path).unwrap(), body.as_bytes());
+            }
+            assert_eq!(fs::read(&pending).unwrap(), pending_bytes);
+            assert_eq!(fs::read(&seal_path).unwrap(), seal);
+            assert!(!state.join(&receipt).exists());
+            let proof = fs::read_dir(&state).unwrap()
+                .map(|entry| entry.unwrap())
+                .filter(|entry| entry.file_name().to_string_lossy().starts_with(".capture-rollback-v1-"))
+                .collect::<Vec<_>>();
+            assert_eq!(proof.len(), 1);
+            let meta = fs::symlink_metadata(proof[0].path()).unwrap();
+            assert!(meta.is_file());
+            assert_eq!((meta.len(), meta.nlink()), (0, 1));
+            stopped.0.kill().unwrap();
+            assert_eq!(stopped.0.wait().unwrap().signal(), Some(libc::SIGKILL));
+            assert_eq!(unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) }, 0);
+            drop(lock);
+            let paused_again = child_output::wait(recovery.spawn().unwrap(), Duration::from_secs(20));
+            expect_refusal(paused_again.status, &paused_again.stdout,
+                "Capture fixture rollback is already parked; retry without the pause");
+            assert_eq!(fs::read(&pending).unwrap(), pending_bytes);
+            assert_eq!(fs::read(&seal_path).unwrap(), seal);
+            assert!(!target.parent().unwrap().exists());
+            assert!(!state.join(&receipt).exists());
+            let directory = fs::symlink_metadata(&package).unwrap();
+            assert_eq!((directory.dev(), directory.ino()), directory_identity);
+            for member in [package.join(target.file_name().unwrap()), state.join("capture.md")] {
+                let meta = fs::symlink_metadata(&member).unwrap();
+                assert_eq!((meta.dev(), meta.ino(), meta.nlink()), note_identity);
+                assert_eq!(fs::read(member).unwrap(), body.as_bytes());
+            }
+            let parked_proof = fs::symlink_metadata(proof[0].path()).unwrap();
+            assert_eq!((parked_proof.dev(), parked_proof.ino(), parked_proof.len()), (meta.dev(), meta.ino(), 0));
+            recovery.env_remove("VIGGO_CAPTURE_FIXTURE_ROLLBACK_PAUSE");
+            if case == "parked-proof-drift" {
+                let original = proof[0].path();
+                let mut altered = proof[0].file_name().into_string().unwrap();
+                let last = altered.pop().unwrap();
+                altered.push(if last == '0' { '1' } else { '0' });
+                let altered = state.join(altered);
+                fs::rename(&original, &altered).unwrap();
+                let result = child_output::wait(recovery.spawn().unwrap(), Duration::from_secs(20));
+                expect_refusal(result.status, &result.stdout,
+                    "Capture fixture rollback proof does not match the original pair");
+                assert!(altered.is_file());
+                assert!(!original.exists());
+                assert_eq!(fs::read(&pending).unwrap(), pending_bytes);
+                assert_eq!(fs::read(&seal_path).unwrap(), seal);
+                assert!(!target.parent().unwrap().exists());
+                assert!(!state.join(&receipt).exists());
+                let directory = fs::symlink_metadata(&package).unwrap();
+                assert_eq!((directory.dev(), directory.ino()), directory_identity);
+                for path in [package.join(target.file_name().unwrap()), state.join("capture.md")] {
+                    let meta = fs::symlink_metadata(&path).unwrap();
+                    assert_eq!((meta.dev(), meta.ino(), meta.nlink()), note_identity);
+                    assert_eq!(fs::read(path).unwrap(), body.as_bytes());
+                }
+                return;
+            }
+        }
         if case == "bad-publication-seal" {
             let mut drift: Value = serde_json::from_slice(&seal).unwrap();
             drift["links"] = json!(3);
@@ -1009,6 +1096,8 @@ fn real_work_capture_journal_recovery_fixture() {
         }
         let lock = fs::symlink_metadata(state.join("lock")).unwrap();
         assert_eq!((lock.dev(), lock.ino()), (original_lock.dev(), original_lock.ino()));
+        assert!(!fs::read_dir(&state).unwrap().any(|entry|
+            entry.unwrap().file_name().to_string_lossy().starts_with(".capture-rollback-v1-")));
         let admission = state.join(format!("capture-admission-{receipt}"));
         assert!(admission.is_file());
         return;
