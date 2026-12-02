@@ -1,0 +1,25 @@
+[package]
+name = "work-writer"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.92"
+publish = false
+description = "Ruycast script target for Bubble Vault captures and task actions"
+
+# Standalone: not a member of any other workspace in this repository.
+[workspace]
+
+[[bin]]
+name = "viggo-work-writer"
+path = "src/main.rs"
+
+[dependencies]
+bubble-vault-core = { git = "https://github.com/viggomeesters/obsidian-bubble-vault", tag = "2.1.0" }
+bubble-vault-fs = { git = "https://github.com/viggomeesters/obsidian-bubble-vault", tag = "2.1.0" }
+libc = "0.2.191"
+serde_json = "1.0.154"
+sha2 = "0.10.9"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
