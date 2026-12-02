@@ -3,7 +3,7 @@ use super::*;
 pub(crate) fn known(target: &str) -> bool {
     matches!(
         target,
-        "settings" | "open-config" | "reload-config" | "system-monitor" | "lock-screen"
+        "settings" | "open-config" | "reload-config" | "restart" | "system-monitor" | "lock-screen"
             | "clipboard" | "snippets" | "quicklinks" | "create-snippet" | "create-quicklink"
     ) || builtin_scope(target).is_some()
 }
@@ -66,6 +66,9 @@ fn effect(
         .effect(ticket, wake(state), move |ticket| {
             if target == "reload-config" {
                 return crate::builtin_effects::reload(&root, &ticket);
+            }
+            if target == "restart" {
+                return crate::builtin_effects::restart(&root, &ticket, fixture);
             }
             if target == "lock-screen" && !fixture && crate::system_actions::legacy_lock(&ticket)? {
                 return Ok(());
@@ -213,7 +216,7 @@ pub(crate) fn cli(
     }
     if matches!(
         command.target.as_str(),
-        "reload-config" | "lock-screen" | "open-config"
+        "reload-config" | "restart" | "lock-screen" | "open-config"
     ) {
         if command.target == "open-config" && ui.is_none() {
             let _ = request.respond(
@@ -240,6 +243,7 @@ pub(crate) fn cli(
         };
         let outcome = match command.target.as_str() {
             "reload-config" => "reloaded",
+            "restart" => "restarting",
             "open-config" => "opened",
             _ => "dispatched",
         };

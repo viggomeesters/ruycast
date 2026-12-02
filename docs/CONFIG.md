@@ -162,6 +162,7 @@ All successful commands return `{"ok":true,...}` and exit 0. Failures return `{"
 - `config directory [ABSOLUTE_PATH]`: inspect or change the portable configuration folder.
 - `config path|get|init|validate [PATH]|reload|set KEY JSON|add JSON|remove ID`.
 - `start [--headless]`, `quit`: explicit lifecycle. Headless mode uses an isolated profile in tests, registers no hotkeys and captures no clipboard.
+- `restart [--headless]`: stop the profile's running host and start it again; with no host running it behaves like `start`. When the production LaunchAgent (`nl.viggomeesters.ruycast`) owns the profile, the restart goes through `launchctl kickstart -k` so launchd keeps its pinned `RUYCAST_HOME`. Otherwise the CLI quits the host, waits until `control.sock` is gone and starts it again; a headless host stays headless. The reply is the new `status`, including the new `pid`; the command exits non-zero when the host does not come back. `reload` only re-reads configuration.
 
 For direct local integrations the profile contains `control.sock`. Send one JSON object terminated by newline, max 1 MiB; the reply is one JSON object terminated by newline. Supported operations are visible in `AppState.handle`; the CLI is the maintained interface. No network listener is started.
 
@@ -185,7 +186,7 @@ Use `ruycast snippets list [query]`, `ruycast quicklinks list [query]`, `... add
 
 Settings → General offers System, Light, Dark and Graphite themes and a Menu Bar Icon toggle. CLI equivalents are `ruycast config set theme '"graphite"'` and `ruycast config set menuBarVisible false`. Old configurations default to the system theme and a visible icon.
 
-Search Settings, Open Configuration, Reload Configuration or System Monitor in the launcher. Settings also appears in the Commands library, where Alias & Shortcut assigns a hotkey. The menu bar contains only Open Launcher, Settings and Quit; its orange icon indicates a reported runtime problem.
+Search Settings, Open Configuration, Reload Configuration, Reload Ruycast or System Monitor in the launcher. Reload Ruycast (aliases `restart`, `reload-ruycast`, `herstart`) runs `ruycast restart` for the running profile in a detached helper, so the restart completes after the launcher itself stops; Reload Configuration only re-reads `config.json`. Settings also appears in the Commands library, where Alias & Shortcut assigns a hotkey. The menu bar contains only Open Launcher, Settings and Quit; its orange icon indicates a reported runtime problem.
 
 Commands with one free-text input stay in the launcher: select one and press Return or Tab, or type its exact alias followed by a space and input. Return runs it; Escape returns to search. Shift–Return or Actions → Expand Input opens the larger editor and preserves the text. Commands with multiple fields or options retain their forms. Technical script fields are under Advanced when editing a command.
 

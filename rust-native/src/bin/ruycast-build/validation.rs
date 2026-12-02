@@ -941,9 +941,10 @@ fn check_temporal_inputs(root:&Path, receipt:&Receipt, inputs:&serde_json::Value
     }
     Ok(())
 }
-const CLI_CONTRACT_CASES: [&str;2] = [
+const CLI_CONTRACT_CASES: [&str;3] = [
     "startup_discovery_tests::current_cli_roundtrips_owned_headless_clipboard_files_and_json_argv_without_dry_run_effects",
     "startup_discovery_tests::current_cli_starts_one_real_headless_owner_and_quits_without_capture_or_input",
+    "startup_discovery_tests::current_cli_restarts_one_real_headless_owner_with_a_new_pid_and_socket",
 ];
 fn cli_contract_socket_budget(fixture:&Path)->Result<()> {
     use std::os::unix::ffi::OsStrExt;
@@ -1664,10 +1665,10 @@ fn selected_step_output(name: &str, stdout: &[u8]) -> Result<()> {
     if name=="cli-contract-process" {
         let text=std::str::from_utf8(stdout).map_err(error)?;
         if CLI_CONTRACT_CASES.iter().any(|case|text.lines().filter(|line|*line==format!("test {case} ... ok")).count()!=1)
-            || text.lines().filter(|line|line.starts_with("test ")&&line.contains(" ... ")).count()!=2
+            || text.lines().filter(|line|line.starts_with("test ")&&line.contains(" ... ")).count()!=CLI_CONTRACT_CASES.len()
             || text.lines().filter(|line|line.starts_with("test result:")).count()!=1
-            || !text.lines().any(|line|line.starts_with("test result: ok. 2 passed; 0 failed; 0 ignored;")) {
-            return Err("Both mandatory CLI contract cases must actually pass without skips.".into());
+            || !text.lines().any(|line|line.starts_with("test result: ok. 3 passed; 0 failed; 0 ignored;")) {
+            return Err("All mandatory CLI contract cases must actually pass without skips.".into());
         }
     }
     if name == "core-unit"
@@ -3759,13 +3760,14 @@ mod tests {
             format!("{dashboard}{dashboard}"),
             String::new(),
         ] { assert!(selected_step_output("dashboard-export-process", invalid.as_bytes()).is_err()); }
-        let cli=format!("test {} ... ok\ntest {} ... ok\ntest result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 7 filtered out; finished in 0.1s\n",CLI_CONTRACT_CASES[0],CLI_CONTRACT_CASES[1]);
+        let cli=format!("test {} ... ok\ntest {} ... ok\ntest {} ... ok\ntest result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 7 filtered out; finished in 0.1s\n",CLI_CONTRACT_CASES[0],CLI_CONTRACT_CASES[1],CLI_CONTRACT_CASES[2]);
         assert!(selected_step_output("cli-contract-process",cli.as_bytes()).is_ok());
         for invalid in [
             cli.replace(CLI_CONTRACT_CASES[0],"unrelated_case"),
             cli.replace(CLI_CONTRACT_CASES[1],"unrelated_case"),
-            cli.replace("2 passed; 0 failed; 0 ignored;","0 passed; 0 failed; 2 ignored;"),
-            cli.replace("2 passed; 0 failed; 0 ignored;","1 passed; 1 failed; 0 ignored;"),
+            cli.replace(CLI_CONTRACT_CASES[2],"unrelated_case"),
+            cli.replace("3 passed; 0 failed; 0 ignored;","0 passed; 0 failed; 3 ignored;"),
+            cli.replace("3 passed; 0 failed; 0 ignored;","2 passed; 1 failed; 0 ignored;"),
             cli.replace(" ... ok"," ... ignored"),
             format!("test unrelated ... ok\n{cli}"),
             format!("test {} ... ok\n{cli}",CLI_CONTRACT_CASES[0]),

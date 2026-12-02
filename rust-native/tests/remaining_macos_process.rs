@@ -990,6 +990,7 @@ fn builtin_reload_uses_existing_writer_and_headless_ui_builtins_fail_explicitly(
     for (alias, identifier) in [
         ("open-config", "builtin.open-config"),
         ("reload-config", "builtin.reload-config"),
+        ("reload-ruycast", "builtin.restart"),
         ("settings", "builtin.settings"),
     ] {
         let search = host.cli(&["search", alias]);

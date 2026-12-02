@@ -92,3 +92,45 @@ pub fn validate(
     }
     crate::execution::budget(command, values["input"].as_str())
 }
+/// Restart this host through the bundled CLI (`ruycast restart`). The helper
+/// runs in its own session with null stdio so it survives this host being
+/// stopped, and it is pinned to this host's profile. Fixtures never spawn it.
+pub fn restart(root: &Path, ticket: &Ticket, fixture: bool) -> Result<(), String> {
+    use std::os::unix::process::CommandExt;
+    ticket.check()?;
+    if fixture || cfg!(test) {
+        return Ok(());
+    }
+    let cli = crate::supervision::discover().map_err(|_| {
+        "The Ruycast command-line tool is missing. Check the app installation."
+    })?;
+    let mut command = std::process::Command::new(cli);
+    command
+        .arg("restart")
+        .env("RUYCAST_HOME", root)
+        .env_remove("RUSTCAST_HOME")
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null());
+    // SAFETY: setsid is async-signal-safe and touches no Rust state.
+    unsafe {
+        command.pre_exec(|| {
+            if libc::setsid() < 0 {
+                Err(std::io::Error::last_os_error())
+            } else {
+                Ok(())
+            }
+        });
+    }
+    let mut child = command
+        .spawn()
+        .map_err(|error| format!("Could not start the Ruycast restart: {error}"))?;
+    // Reap the helper if this host outlives it; the helper keeps running when
+    // the host exits first.
+    let _ = std::thread::Builder::new()
+        .name("ruycast-restart-helper".into())
+        .spawn(move || {
+            let _ = child.wait();
+        });
+    Ok(())
+}

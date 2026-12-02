@@ -329,6 +329,7 @@ pub fn validate(value: &Value) -> Result<Config, String> {
                     "settings",
                     "open-config",
                     "reload-config",
+                    "restart",
                     "analytics",
                     "search-files",
                     "search-menu-items",

@@ -2,6 +2,8 @@
 
 ## 0.9.0 — current development
 
+- Restart Ruycast with `ruycast restart` or the new Reload Ruycast launcher command (aliases `restart`, `reload-ruycast`, `herstart`), for example after installing a new build or when discovered apps look stale. A host owned by the login agent restarts through launchd; other profiles quit and start again, and a headless profile stays headless. The command replies with the new status and fails clearly when Ruycast does not come back. Reload Configuration still only re-reads the configuration.
+
 - Group Search Snippets by the day each snippet was last used or changed, under Today, Yesterday and dated headings, with unused snippets under Other Snippets. The headings are labels only; arrow keys, clicks and Return skip them.
 
 - Show recently used or changed snippets first in Search Snippets. Keyword expansions now count as use, and creating or editing a snippet counts as a change; snippets without either stay in alphabetical order.

@@ -135,10 +135,13 @@ fn atomically(p: &Path, bytes: &[u8]) -> Result<()> {
     private_storage::write(p, bytes, true)
 }
 fn rpc(payload: Value) -> Result<Value> {
+    rpc_within(payload, Duration::from_secs(312))
+}
+fn rpc_within(payload: Value, timeout: Duration) -> Result<Value> {
     let mut s = UnixStream::connect(root()?.join("control.sock")).map_err(|e| {
         format!("Ruycast is not running or its socket is unavailable ({e}). Run: ruycast start")
     })?;
-    s.set_read_timeout(Some(Duration::from_secs(312)))
+    s.set_read_timeout(Some(timeout))
         .map_err(|e| e.to_string())?;
     writeln!(s, "{payload}").map_err(|e| e.to_string())?;
     let mut line = String::new();
@@ -725,12 +728,160 @@ fn supervised_script() -> Result<Value> {
     Ok(envelope)
 }
 
+/// Start a host for the active profile, or return the running host's status.
+fn start_host(headless: bool) -> Result<Value> {
+    if let Ok(v) = rpc(json!({"op":"status"})) {
+        return Ok(v);
+    }
+    private_dir(&root()?)?;
+    let log = OpenOptions::new()
+        .create(true)
+        .append(true)
+        .mode(0o600)
+        .custom_flags(libc::O_NOFOLLOW|libc::O_NONBLOCK|libc::O_CLOEXEC)
+        .open(root()?.join("launcher.log"))
+        .map_err(|e| e.to_string())?;
+    let metadata=log.metadata().map_err(|e|e.to_string())?;
+    if !metadata.is_file()||metadata.uid()!=unsafe{libc::getuid()}||metadata.nlink()!=1 {
+        return Err("Launcher log must be an owned regular file without hard links.".into());
+    }
+    let mut cmd = Command::new(binary()?);
+    cmd.env("RUYCAST_HOME", root()?)
+        .stdin(Stdio::null())
+        .stdout(log.try_clone().map_err(|e| e.to_string())?)
+        .stderr(log);
+    if headless {
+        cmd.arg("--headless");
+    }
+    let mut child = cmd.spawn().map_err(|e| e.to_string())?;
+    for _ in 0..60 {
+        if let Ok(v) = rpc(json!({"op":"status"})) {
+            if v["ok"] == true {
+                return Ok(v);
+            }
+        };
+        if child.try_wait().map_err(|e| e.to_string())?.is_some() {
+            break;
+        }
+        thread::sleep(Duration::from_millis(50));
+    }
+    Err("Ruycast could not start; inspect the profile's launcher.log.".into())
+}
+const LAUNCH_AGENT_LABEL: &str = "nl.viggomeesters.ruycast";
+/// The profile a loaded LaunchAgent pins, read from `launchctl print` output.
+/// Only the job's own `environment` block counts; inherited and default
+/// environments are ignored. A job without RUYCAST_HOME uses the account default.
+fn launch_agent_profile(print: &str, account_home: impl FnOnce() -> Result<PathBuf>) -> Option<PathBuf> {
+    let mut inside = false;
+    let mut profile = None;
+    for line in print.lines().map(str::trim) {
+        if line == "environment = {" {
+            inside = true;
+        } else if inside && line == "}" {
+            break;
+        } else if inside {
+            for key in ["RUYCAST_HOME", "RUSTCAST_HOME"] {
+                if let Some(value) = line.strip_prefix(key).and_then(|rest| rest.trim_start().strip_prefix("=>")) {
+                    if profile.is_none() || key == "RUYCAST_HOME" {
+                        profile = Some(PathBuf::from(value.trim()));
+                    }
+                }
+            }
+        }
+    }
+    profile.or_else(|| account_home().ok().map(|home| home.join(".config/ruycast")))
+}
+fn same_profile(a: &Path, b: &Path) -> bool {
+    a == b || matches!((a.canonicalize(), b.canonicalize()), (Ok(x), Ok(y)) if x == y)
+}
+/// The launchd service target when the production LaunchAgent is loaded and
+/// pins the active profile; otherwise the CLI owns the restart itself.
+fn launch_agent_service(profile: &Path) -> Option<String> {
+    let service = format!("gui/{}/{LAUNCH_AGENT_LABEL}", unsafe { libc::getuid() });
+    let output = Command::new("/bin/launchctl")
+        .args(["print", &service])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .output()
+        .ok()
+        .filter(|output| output.status.success())?;
+    let pinned = launch_agent_profile(&String::from_utf8_lossy(&output.stdout), account_home)?;
+    let pinned = absolute_profile(&pinned, Path::new("/")).ok()?;
+    same_profile(&pinned, profile).then_some(service)
+}
+fn host_pid(status: &Value) -> Option<u64> {
+    (status["ok"] == true).then(|| status["result"]["pid"].as_u64()).flatten()
+}
+fn process_alive(pid: u64) -> bool {
+    let Ok(pid) = libc::pid_t::try_from(pid) else { return false };
+    pid > 1 && (unsafe { libc::kill(pid, 0) } == 0 || io::Error::last_os_error().raw_os_error() == Some(libc::EPERM))
+}
+/// Stop the active profile's host and start it again, through launchd when the
+/// LaunchAgent owns it. With no running host this behaves like `start`.
+fn restart_host(headless: bool) -> Result<Value> {
+    use std::time::Instant;
+    let profile = root()?;
+    const PROBE: Duration = Duration::from_secs(5);
+    let previous = rpc_within(json!({"op":"status"}), PROBE).ok();
+    let old_pid = previous.as_ref().and_then(host_pid);
+    if let Some(service) = launch_agent_service(&profile) {
+        let output = Command::new("/bin/launchctl")
+            .args(["kickstart", "-k", &service])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped())
+            .output()
+            .map_err(|e| format!("Could not run launchctl: {e}"))?;
+        if !output.status.success() {
+            return Err(format!(
+                "launchctl kickstart failed for {service}: {}",
+                String::from_utf8_lossy(&output.stderr).trim()
+            ));
+        }
+        let deadline = Instant::now() + Duration::from_secs(6);
+        loop {
+            if let Ok(status) = rpc_within(json!({"op":"status"}), PROBE) {
+                if host_pid(&status).is_some_and(|pid| Some(pid) != old_pid) {
+                    return Ok(status);
+                }
+            }
+            if Instant::now() >= deadline {
+                return Err(format!("Ruycast did not come back within 6 seconds after launchctl kickstart of {service}; inspect the profile's launcher.log."));
+            }
+            thread::sleep(Duration::from_millis(50));
+        }
+    }
+    let headless = headless || previous.as_ref().is_some_and(|status| status["result"]["headless"] == true);
+    let socket = profile.join("control.sock");
+    if previous.is_none() && UnixStream::connect(&socket).is_ok() {
+        return Err("Ruycast is running but not responding to status; stop it before restarting.".into());
+    }
+    if previous.is_some() {
+        let stopped = rpc_within(json!({"op":"quit"}), PROBE)?;
+        if stopped["ok"] != true {
+            return Err(stopped["error"].as_str().unwrap_or("Ruycast refused to quit.").into());
+        }
+        let deadline = Instant::now() + Duration::from_secs(6);
+        while socket.exists() || old_pid.is_some_and(process_alive) {
+            if Instant::now() >= deadline {
+                return Err("Ruycast did not stop within 6 seconds; its control socket or process is still present.".into());
+            }
+            thread::sleep(Duration::from_millis(25));
+        }
+    }
+    let status = start_host(headless)?;
+    if status["ok"] != true || old_pid.is_some() && host_pid(&status) == old_pid {
+        return Err(status["error"].as_str().unwrap_or("Ruycast restart did not replace the running host.").into());
+    }
+    Ok(status)
+}
 fn execute(args: &[String]) -> Result<Value> {
     let name = args.first().map(String::as_str).unwrap_or("--help");
     match name {
         "--version" | "version" if args.len() == 1 => Ok(json!({"ok":true,"result":{"name":"Ruycast","version":rustcast_core::product_version::CURRENT,"implementation":"rust","component":"cli"}})),
         "--help" | "help" | "-h" => Ok(
-            json!({"ok":true,"commands":["status","performance [summary|reset --confirm]","search-ranking [summary|reset --confirm]","logs [--command ID] [--errors] [--limit N] | path | clear --confirm","analytics [summary|export|pause|resume|retention DAYS|reset --confirm]","monitor","processes [query]","commands","search [query] [--mode MODE]","run ID [--dry-run] [--input JSON_OR_TEXT] [--confirm] [--foreground ORIGINAL_JSON]","snippets list [query]|add JSON|remove ID","quicklinks list [query]|add JSON|remove ID","window LAYOUT","show [commands|clipboard|snippets|quicklinks|files|menus|windows|processes|settings|analytics]","usage","reload","start [--headless]","quit","config path|get|init|validate [PATH]|reload", "config directory [ABSOLUTE_PATH]","config set KEY JSON [--expect-sha256 SHA]","config replace @FILE --expect-sha256 SHA","config add JSON_OR_@FILE [--expect-sha256 SHA]","config remove ID [--expect-sha256 SHA]","clipboard list [query]|export [query]|import JSON_OR_@FILE|copy ID|paste ID|delete ID|clear|pause|resume"],"profile":root()?,"configFormat":"Readable JSON, version 1"}),
+            json!({"ok":true,"commands":["status","performance [summary|reset --confirm]","search-ranking [summary|reset --confirm]","logs [--command ID] [--errors] [--limit N] | path | clear --confirm","analytics [summary|export|pause|resume|retention DAYS|reset --confirm]","monitor","processes [query]","commands","search [query] [--mode MODE]","run ID [--dry-run] [--input JSON_OR_TEXT] [--confirm] [--foreground ORIGINAL_JSON]","snippets list [query]|add JSON|remove ID","quicklinks list [query]|add JSON|remove ID","window LAYOUT","show [commands|clipboard|snippets|quicklinks|files|menus|windows|processes|settings|analytics]","usage","reload","start [--headless]","restart [--headless]","quit","config path|get|init|validate [PATH]|reload", "config directory [ABSOLUTE_PATH]","config set KEY JSON [--expect-sha256 SHA]","config replace @FILE --expect-sha256 SHA","config add JSON_OR_@FILE [--expect-sha256 SHA]","config remove ID [--expect-sha256 SHA]","clipboard list [query]|export [query]|import JSON_OR_@FILE|copy ID|paste ID|delete ID|clear|pause|resume"],"profile":root()?,"configFormat":"Readable JSON, version 1"}),
         ).map(|mut value|{value["commands"].as_array_mut().expect("help command list").extend([
             json!("utilities import JSON_OR_@FILE"),
             json!("config import-commands SOURCE [--dry-run] [--without-hotkeys]"),
@@ -788,43 +939,12 @@ fn execute(args: &[String]) -> Result<Value> {
                 _ => config_edit(args),
             }
         }
-        "start" => {
-            if let Ok(v) = rpc(json!({"op":"status"})) {
-                return Ok(v);
+        "start" => start_host(args.iter().any(|a| a == "--headless")),
+        "restart" => {
+            if args[1..].iter().any(|a| a != "--headless") {
+                return Err("Use restart [--headless]".into());
             }
-            private_dir(&root()?)?;
-            let log = OpenOptions::new()
-                .create(true)
-                .append(true)
-                .mode(0o600)
-                .custom_flags(libc::O_NOFOLLOW|libc::O_NONBLOCK|libc::O_CLOEXEC)
-                .open(root()?.join("launcher.log"))
-                .map_err(|e| e.to_string())?;
-            let metadata=log.metadata().map_err(|e|e.to_string())?;
-            if !metadata.is_file()||metadata.uid()!=unsafe{libc::getuid()}||metadata.nlink()!=1 {
-                return Err("Launcher log must be an owned regular file without hard links.".into());
-            }
-            let mut cmd = Command::new(binary()?);
-            cmd.env("RUYCAST_HOME", root()?)
-                .stdin(Stdio::null())
-                .stdout(log.try_clone().map_err(|e| e.to_string())?)
-                .stderr(log);
-            if args.iter().any(|a| a == "--headless") {
-                cmd.arg("--headless");
-            }
-            let mut child = cmd.spawn().map_err(|e| e.to_string())?;
-            for _ in 0..60 {
-                if let Ok(v) = rpc(json!({"op":"status"})) {
-                    if v["ok"] == true {
-                        return Ok(v);
-                    }
-                };
-                if child.try_wait().map_err(|e| e.to_string())?.is_some() {
-                    break;
-                }
-                thread::sleep(Duration::from_millis(50));
-            }
-            Err("Ruycast could not start; inspect the profile's launcher.log.".into())
+            restart_host(args.iter().any(|a| a == "--headless"))
         }
         "run" => {
             let mut request=json!({"op":"execute","id":argument(args,1,"command id")?,"confirmed":args.iter().any(|s|s=="--confirm"),"dryRun":args.iter().any(|s|s=="--dry-run"),"values":if let Some(i)=args.iter().position(|s|s=="--input") {let input=argument(args,i+1,"input")?;parse(input.as_bytes()).ok().filter(|v|v.is_object()).unwrap_or_else(||json!({"input":input}))} else {json!({})}});
@@ -1648,6 +1768,85 @@ fn main() {
         while owned.base.join("p/control.sock").exists(){assert!(std::time::Instant::now()<deadline);thread::sleep(Duration::from_millis(5));}
         assert_eq!(fs::read(owned.base.join("p/config.json")).unwrap(),bytes);
         assert_test_binary(&cli,&cli_sha);assert_test_binary(&host,&host_sha);
+    }
+    #[test]
+    #[ignore = "Requires the mandatory late CLI parity matrix route with fresh builder-bound CLI and native binaries"]
+    fn current_cli_restarts_one_real_headless_owner_with_a_new_pid_and_socket() {
+        use std::os::unix::{fs::DirBuilderExt, process::CommandExt};
+        struct OwnedGroup { base: PathBuf, group: std::cell::Cell<Option<i32>> }
+        impl Drop for OwnedGroup {
+            fn drop(&mut self) {
+                if self.base.join("p/control.sock").exists() {
+                    if let Some(group)=self.group.get() { unsafe { libc::kill(-group,libc::SIGKILL); } }
+                }
+                let _=fs::remove_dir_all(&self.base);
+            }
+        }
+        let parent=PathBuf::from(env::var_os("RUYCAST_NATIVE_TEST_FIXTURE_DIR").expect("Owned fixture parent required"));
+        let (cli,cli_sha)=bound_test_binary("RUYCAST_CLI_PARITY_BINARY","RUYCAST_CLI_PARITY_BINARY_SHA256");
+        let (host,host_sha)=bound_test_binary("RUYCAST_CLI_PARITY_NATIVE","RUYCAST_CLI_PARITY_NATIVE_SHA256");
+        assert!(parent.is_absolute());
+        let base=parent.join(format!("cli-restart-{}",std::process::id()));
+        fs::DirBuilder::new().mode(0o700).create(&base).unwrap();
+        let owned=OwnedGroup{base,group:std::cell::Cell::new(None)};
+        fs::create_dir(owned.base.join("Applications")).unwrap();
+        fs::DirBuilder::new().mode(0o700).create(owned.base.join("p")).unwrap();
+        let mut config=default_config();
+        config["commands"]=json!([]);config["clipboard"]["enabled"]=json!(false);
+        config["snippetExpansionEnabled"]=json!(false);config["hyperKeyEnabled"]=json!(false);
+        validate(&config).unwrap();
+        let bytes=serde_json::to_vec(&config).unwrap();fs::write(owned.base.join("p/config.json"),&bytes).unwrap();
+        // Every CLI joins one owned process group, so each host it starts stays
+        // inside the group that the fixture kills on failure.
+        let run=|args:&[&str]| {
+            let mut command=Command::new(&cli);
+            command.args(args).env_clear().env("HOME",&owned.base).env("RUYCAST_HOME",owned.base.join("p"))
+                .env("RUYCAST_APP_BINARY",&host).env("PATH","/usr/bin:/bin")
+                .stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped())
+                .process_group(owned.group.get().unwrap_or(0));
+            let child=command.spawn().unwrap();
+            if owned.group.get().is_none(){owned.group.set(Some(i32::try_from(child.id()).unwrap()));}
+            let output=wait_owned_cli_output(child,Duration::from_secs(20),1024*1024).expect("Owned CLI restart/control deadline or output limit");
+            let stdout=String::from_utf8(output.stdout).expect("CLI JSON envelope is UTF-8");
+            let stderr=String::from_utf8(output.stderr).expect("CLI stderr is UTF-8");assert!(stderr.is_empty());
+            assert!(output.status.success(),"{stdout}");assert_eq!(stdout.lines().count(),1);
+            let response:Value=serde_json::from_str(&stdout).unwrap();assert_eq!(response["ok"],true);response
+        };
+        let gone=|pid:u64| unsafe{libc::kill(libc::pid_t::try_from(pid).unwrap(),0)}!=0&&io::Error::last_os_error().raw_os_error()==Some(libc::ESRCH);
+        // Nothing runs yet: restart behaves like start.
+        assert!(!owned.base.join("p/control.sock").exists());
+        let first=run(&["restart","--headless"]);
+        let first_pid=first["result"]["pid"].as_u64().unwrap();assert!(first_pid>1);
+        assert_eq!(first["result"]["headless"],true);
+        assert_eq!(run(&["status"])["result"]["pid"],first_pid);
+        // A running host is replaced by a new process with a working socket.
+        let second=run(&["restart","--headless"]);
+        let second_pid=second["result"]["pid"].as_u64().unwrap();
+        assert!(second_pid>1);assert_ne!(second_pid,first_pid);
+        assert!(gone(first_pid),"The previous host must have exited");
+        let status=run(&["status"]);
+        assert_eq!(status["result"]["pid"],second_pid);assert_eq!(status["result"]["headless"],true);
+        assert_eq!(status["result"]["profile"],owned.base.join("p").to_string_lossy().as_ref());
+        assert_eq!(status["result"]["commands"],0);assert_eq!(status["result"]["clipboardCaptureActive"],false);
+        assert!(run(&["commands"])["result"].is_array());
+        assert_eq!(fs::read(owned.base.join("p/config.json")).unwrap(),bytes);
+        run(&["quit"]);
+        let deadline=std::time::Instant::now()+Duration::from_secs(5);
+        while owned.base.join("p/control.sock").exists(){assert!(std::time::Instant::now()<deadline);thread::sleep(Duration::from_millis(5));}
+        assert_eq!(fs::read(owned.base.join("p/config.json")).unwrap(),bytes);
+        assert_test_binary(&cli,&cli_sha);assert_test_binary(&host,&host_sha);
+    }
+    #[test]fn restart_reads_only_the_launch_agent_job_environment(){
+        let print="gui/501/nl.viggomeesters.ruycast = {\n\tinherited environment = {\n\t\tRUYCAST_HOME => /inherited\n\t}\n\n\tdefault environment = {\n\t\tPATH => /usr/bin\n\t}\n\n\tenvironment = {\n\t\tOSLogRateLimit => 64\n\t\tRUYCAST_HOME => /Owned/Å profile\n\t\tXPC_SERVICE_NAME => nl.viggomeesters.ruycast\n\t}\n\tpid = 42\n}\n";
+        assert_eq!(launch_agent_profile(print,||panic!("unexpected account query")).unwrap(),Path::new("/Owned/Å profile"));
+        let legacy=print.replace("RUYCAST_HOME => /Owned/Å profile","RUSTCAST_HOME => /Owned/legacy");
+        assert_eq!(launch_agent_profile(&legacy,||panic!("unexpected account query")).unwrap(),Path::new("/Owned/legacy"));
+        let unset=print.replace("\t\tRUYCAST_HOME => /Owned/Å profile\n","");
+        assert_eq!(launch_agent_profile(&unset,||Ok("/Owned/account".into())).unwrap(),Path::new("/Owned/account/.config/ruycast"));
+        assert!(same_profile(Path::new("/Owned/p"),Path::new("/Owned/p")));
+        assert!(!same_profile(Path::new("/Owned/missing-a"),Path::new("/Owned/missing-b")));
+        assert_eq!(host_pid(&json!({"ok":true,"result":{"pid":7}})),Some(7));
+        assert_eq!(host_pid(&json!({"ok":false,"result":{"pid":7}})),None);
     }
     #[test]fn explicit_profile_validation_matches_native_planning(){
         for value in ["","../escape","/owned/../escape","bad\0path"] {assert!(absolute_profile(Path::new(value),Path::new("/owned/cwd")).is_err());}
