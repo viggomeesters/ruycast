@@ -2538,7 +2538,8 @@ fn polish_bindings(root: &Path) {
             assert_eq!(geometry["frame"][2], width as f64);
             h.settled();
             let view = h.probe(false, "read", json!({}));
-            assert_eq!(view["rows"], 3);
+            // Three snippets under one "Other Snippets" day heading.
+            assert_eq!(view["rows"], 4);
             assert_eq!(view["selectedId"], "fixture.greet");
             let text = view["screenText"]
                 .as_array()
@@ -2602,7 +2603,8 @@ fn polish_bindings(root: &Path) {
             );
             h.wait(|s| s["nativeUI"]["selectedId"] == "fixture.long");
             h.settled();
-            assert_eq!(h.probe(false, "read", json!({}))["selectedRow"], 1);
+            // Row 0 is the day heading.
+            assert_eq!(h.probe(false, "read", json!({}))["selectedRow"], 2);
             assert_eq!(fs::read(h.profile.join("config.json")).unwrap(), bytes);
         }
     }

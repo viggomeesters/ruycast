@@ -198,6 +198,7 @@ rust-native/src/settings_surface.rs
 rust-native/src/snippet_choice.rs
 rust-native/src/snippet_choice_request.rs
 rust-native/src/snippet_clipboard.rs
+rust-native/src/snippet_days.rs
 rust-native/src/snippet_output.rs
 rust-native/src/state.rs
 rust-native/src/supervision.rs

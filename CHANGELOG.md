@@ -2,6 +2,8 @@
 
 ## 0.9.0 — current development
 
+- Group Search Snippets by the day each snippet was last used or changed, under Today, Yesterday and dated headings, with unused snippets under Other Snippets. The headings are labels only; arrow keys, clicks and Return skip them.
+
 - Show recently used or changed snippets first in Search Snippets. Keyword expansions now count as use, and creating or editing a snippet counts as a change; snippets without either stay in alphabetical order.
 
 - Find and open macOS System Settings panes such as Displays, Wi-Fi, Bluetooth and Sound from the launcher. Ruycast reads the panes the running macOS version provides, so renamed or missing panes follow the system; plain spellings like "WiFi" and "Displays Settings" match too.
