@@ -412,6 +412,19 @@ pub(super) fn cli_local_search(
     let query = request["query"].as_str().unwrap_or("");
     let mode = request["mode"].as_str().unwrap_or("commands");
     let limit = request["limit"].as_i64().unwrap_or(100);
+    if mode == "snippets" {
+        // Same order as the Search Snippets launcher scope.
+        return with_local(state, query, 0, |catalog, mut rows| {
+            rows.retain(|&i| catalog.command(i).kind == "snippet");
+            if query.is_empty() {
+                catalog.sort_recent_first(&mut rows);
+            }
+            rows.into_iter()
+                .take(if limit <= 0 { usize::MAX } else { limit as usize })
+                .map(|i| catalog.command(i).clone())
+                .collect()
+        });
+    }
     local(state, query, 0)
         .into_iter()
         .filter(|command| match mode {
@@ -1974,6 +1987,10 @@ mod shortcut_budget_tests {
         );
         assert_eq!(all.len(), 117);
         assert!(all.iter().all(|command| command.kind == "snippet"));
+        let mut titles: Vec<_> = all.iter().map(|command| command.title.to_lowercase()).collect();
+        let listed = titles.clone();
+        titles.sort();
+        assert_eq!(listed, titles, "without use or change data snippets are alphabetical");
         let matching = cli_local_search(
             &case.state,
             &json!({"op":"search","query":"needle","mode":"snippets","limit":0}),
