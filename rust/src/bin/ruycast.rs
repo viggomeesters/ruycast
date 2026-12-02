@@ -768,18 +768,27 @@ fn start_host(headless: bool) -> Result<Value> {
     Err("Ruycast could not start; inspect the profile's launcher.log.".into())
 }
 const LAUNCH_AGENT_LABEL: &str = "nl.viggomeesters.ruycast";
-/// The profile a loaded LaunchAgent pins, read from `launchctl print` output.
-/// Only the job's own `environment` block counts; inherited and default
-/// environments are ignored. A job without RUYCAST_HOME uses the account default.
-fn launch_agent_profile(print: &str, account_home: impl FnOnce() -> Result<PathBuf>) -> Option<PathBuf> {
-    let mut inside = false;
-    let mut profile = None;
+/// The job's own top-level fields from `launchctl print` output.
+#[derive(Debug, PartialEq)]
+struct LaunchJob {
+    /// The profile the job pins. Only the job's own `environment` block counts;
+    /// inherited and default environments are ignored. A job without
+    /// RUYCAST_HOME uses the account default.
+    profile: Option<PathBuf>,
+    pid: Option<u64>,
+    running: bool,
+}
+fn launch_agent_job(print: &str, account_home: impl FnOnce() -> Result<PathBuf>) -> LaunchJob {
+    let (mut depth, mut in_environment) = (0usize, false);
+    let (mut profile, mut pid, mut running) = (None, None, false);
     for line in print.lines().map(str::trim) {
-        if line == "environment = {" {
-            inside = true;
-        } else if inside && line == "}" {
-            break;
-        } else if inside {
+        if line.ends_with('{') {
+            in_environment = depth == 1 && line == "environment = {";
+            depth += 1;
+        } else if line == "}" {
+            depth = depth.saturating_sub(1);
+            in_environment = false;
+        } else if in_environment && depth == 2 {
             for key in ["RUYCAST_HOME", "RUSTCAST_HOME"] {
                 if let Some(value) = line.strip_prefix(key).and_then(|rest| rest.trim_start().strip_prefix("=>")) {
                     if profile.is_none() || key == "RUYCAST_HOME" {
@@ -787,28 +796,49 @@ fn launch_agent_profile(print: &str, account_home: impl FnOnce() -> Result<PathB
                     }
                 }
             }
+        } else if depth == 1 {
+            if let Some(value) = line.strip_prefix("pid = ") {
+                pid = value.trim().parse().ok();
+            } else if let Some(value) = line.strip_prefix("state = ") {
+                running = value.trim() == "running";
+            }
         }
     }
-    profile.or_else(|| account_home().ok().map(|home| home.join(".config/ruycast")))
+    let profile = profile.or_else(|| account_home().ok().map(|home| home.join(".config/ruycast")));
+    LaunchJob { profile, pid, running }
 }
 fn same_profile(a: &Path, b: &Path) -> bool {
     a == b || matches!((a.canonicalize(), b.canonicalize()), (Ok(x), Ok(y)) if x == y)
 }
-/// The launchd service target when the production LaunchAgent is loaded and
-/// pins the active profile; otherwise the CLI owns the restart itself.
-fn launch_agent_service(profile: &Path) -> Option<String> {
+/// The production LaunchAgent's service target and job when it is loaded and
+/// pins the active profile; `None` when it is not loaded or pins another
+/// profile, so the CLI owns the restart itself. An inspection failure other
+/// than "service not found" refuses instead of guessing.
+fn launch_agent_owner(profile: &Path) -> Result<Option<(String, LaunchJob)>> {
     let service = format!("gui/{}/{LAUNCH_AGENT_LABEL}", unsafe { libc::getuid() });
     let output = Command::new("/bin/launchctl")
         .args(["print", &service])
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
-        .stderr(Stdio::null())
+        .stderr(Stdio::piped())
         .output()
-        .ok()
-        .filter(|output| output.status.success())?;
-    let pinned = launch_agent_profile(&String::from_utf8_lossy(&output.stdout), account_home)?;
-    let pinned = absolute_profile(&pinned, Path::new("/")).ok()?;
-    same_profile(&pinned, profile).then_some(service)
+        .map_err(|e| format!("Could not inspect {service} with launchctl ({e}); Ruycast was not restarted."))?;
+    // launchctl exits 113 when the service is not loaded in this domain.
+    if output.status.code() == Some(113) {
+        return Ok(None);
+    }
+    if !output.status.success() {
+        return Err(format!(
+            "Could not inspect {service} with launchctl ({}); Ruycast was not restarted.",
+            String::from_utf8_lossy(&output.stderr).trim()
+        ));
+    }
+    let job = launch_agent_job(&String::from_utf8_lossy(&output.stdout), account_home);
+    let Some(pinned) = job.profile.as_deref() else {
+        return Err(format!("Could not resolve the profile {service} uses; Ruycast was not restarted."));
+    };
+    let pinned = absolute_profile(pinned, Path::new("/"))?;
+    Ok(same_profile(&pinned, profile).then_some((service, job)))
 }
 fn host_pid(status: &Value) -> Option<u64> {
     (status["ok"] == true).then(|| status["result"]["pid"].as_u64()).flatten()
@@ -817,61 +847,92 @@ fn process_alive(pid: u64) -> bool {
     let Ok(pid) = libc::pid_t::try_from(pid) else { return false };
     pid > 1 && (unsafe { libc::kill(pid, 0) } == 0 || io::Error::last_os_error().raw_os_error() == Some(libc::EPERM))
 }
+const RESTART_PROBE: Duration = Duration::from_secs(5);
+/// Ask the running host to quit and wait, bounded, until its socket and process are gone.
+fn stop_host(old_pid: Option<u64>, socket: &Path) -> Result<()> {
+    let stopped = rpc_within(json!({"op":"quit"}), RESTART_PROBE)?;
+    if stopped["ok"] != true {
+        return Err(stopped["error"].as_str().unwrap_or("Ruycast refused to quit.").into());
+    }
+    let deadline = std::time::Instant::now() + Duration::from_secs(6);
+    while socket.exists() || old_pid.is_some_and(process_alive) {
+        if std::time::Instant::now() >= deadline {
+            return Err("Ruycast did not stop within 6 seconds; its control socket or process is still present.".into());
+        }
+        thread::sleep(Duration::from_millis(25));
+    }
+    Ok(())
+}
+/// Restart the LaunchAgent job and wait, bounded, for a host with a new pid.
+fn kickstart_host(service: &str, old_pid: Option<u64>) -> Result<Value> {
+    use std::time::Instant;
+    let output = Command::new("/bin/launchctl")
+        .args(["kickstart", "-k", service])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .output()
+        .map_err(|e| format!("Could not run launchctl: {e}"))?;
+    if !output.status.success() {
+        return Err(format!(
+            "launchctl kickstart failed for {service}: {}",
+            String::from_utf8_lossy(&output.stderr).trim()
+        ));
+    }
+    let deadline = Instant::now() + Duration::from_secs(20);
+    loop {
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            return Err(format!("Ruycast did not come back within 20 seconds after launchctl kickstart of {service}; inspect the profile's launcher.log."));
+        }
+        // Each probe ends before the overall deadline.
+        let probe = remaining.min(Duration::from_secs(2)).max(Duration::from_millis(50));
+        if let Ok(status) = rpc_within(json!({"op":"status"}), probe) {
+            if host_pid(&status).is_some_and(|pid| Some(pid) != old_pid) {
+                return Ok(status);
+            }
+        }
+        thread::sleep(Duration::from_millis(50));
+    }
+}
 /// Stop the active profile's host and start it again, through launchd when the
 /// LaunchAgent owns it. With no running host this behaves like `start`.
 fn restart_host(headless: bool) -> Result<Value> {
-    use std::time::Instant;
     let profile = root()?;
-    const PROBE: Duration = Duration::from_secs(5);
-    let previous = rpc_within(json!({"op":"status"}), PROBE).ok();
+    let socket = profile.join("control.sock");
+    let previous = rpc_within(json!({"op":"status"}), RESTART_PROBE).ok();
     let old_pid = previous.as_ref().and_then(host_pid);
-    if let Some(service) = launch_agent_service(&profile) {
-        let output = Command::new("/bin/launchctl")
-            .args(["kickstart", "-k", &service])
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::piped())
-            .output()
-            .map_err(|e| format!("Could not run launchctl: {e}"))?;
-        if !output.status.success() {
-            return Err(format!(
-                "launchctl kickstart failed for {service}: {}",
-                String::from_utf8_lossy(&output.stderr).trim()
-            ));
+    let unresponsive = previous.is_none() && UnixStream::connect(&socket).is_ok();
+    if let Some((service, job)) = launch_agent_owner(&profile)? {
+        if headless {
+            return Err(format!("restart --headless is not available while the LaunchAgent {LAUNCH_AGENT_LABEL} owns this profile; run restart without --headless."));
         }
-        let deadline = Instant::now() + Duration::from_secs(6);
-        loop {
-            if let Ok(status) = rpc_within(json!({"op":"status"}), PROBE) {
-                if host_pid(&status).is_some_and(|pid| Some(pid) != old_pid) {
-                    return Ok(status);
-                }
-            }
-            if Instant::now() >= deadline {
-                return Err(format!("Ruycast did not come back within 6 seconds after launchctl kickstart of {service}; inspect the profile's launcher.log."));
-            }
-            thread::sleep(Duration::from_millis(50));
+        if old_pid.is_some() && job.pid != old_pid {
+            // A manually started host serves this profile while the job is
+            // loaded but not serving it: stop that host before launchd starts one.
+            stop_host(old_pid, &socket)?;
+        } else if unresponsive && !job.running {
+            return Err("Ruycast is running but not responding to status; stop it before restarting.".into());
         }
+        return kickstart_host(&service, old_pid);
     }
     let headless = headless || previous.as_ref().is_some_and(|status| status["result"]["headless"] == true);
-    let socket = profile.join("control.sock");
-    if previous.is_none() && UnixStream::connect(&socket).is_ok() {
+    if unresponsive {
         return Err("Ruycast is running but not responding to status; stop it before restarting.".into());
     }
     if previous.is_some() {
-        let stopped = rpc_within(json!({"op":"quit"}), PROBE)?;
-        if stopped["ok"] != true {
-            return Err(stopped["error"].as_str().unwrap_or("Ruycast refused to quit.").into());
-        }
-        let deadline = Instant::now() + Duration::from_secs(6);
-        while socket.exists() || old_pid.is_some_and(process_alive) {
-            if Instant::now() >= deadline {
-                return Err("Ruycast did not stop within 6 seconds; its control socket or process is still present.".into());
-            }
-            thread::sleep(Duration::from_millis(25));
-        }
+        stop_host(old_pid, &socket)?;
     }
-    let status = start_host(headless)?;
-    if status["ok"] != true || old_pid.is_some() && host_pid(&status) == old_pid {
+    let started = |status: &Value| status["ok"] == true && !(old_pid.is_some() && host_pid(status) == old_pid);
+    let status = match start_host(headless) {
+        Ok(status) if started(&status) => status,
+        _ => {
+            // One bounded retry covers a start that raced the old host's teardown.
+            thread::sleep(Duration::from_millis(250));
+            start_host(headless)?
+        }
+    };
+    if !started(&status) {
         return Err(status["error"].as_str().unwrap_or("Ruycast restart did not replace the running host.").into());
     }
     Ok(status)
@@ -1836,13 +1897,17 @@ fn main() {
         assert_eq!(fs::read(owned.base.join("p/config.json")).unwrap(),bytes);
         assert_test_binary(&cli,&cli_sha);assert_test_binary(&host,&host_sha);
     }
-    #[test]fn restart_reads_only_the_launch_agent_job_environment(){
-        let print="gui/501/nl.viggomeesters.ruycast = {\n\tinherited environment = {\n\t\tRUYCAST_HOME => /inherited\n\t}\n\n\tdefault environment = {\n\t\tPATH => /usr/bin\n\t}\n\n\tenvironment = {\n\t\tOSLogRateLimit => 64\n\t\tRUYCAST_HOME => /Owned/Å profile\n\t\tXPC_SERVICE_NAME => nl.viggomeesters.ruycast\n\t}\n\tpid = 42\n}\n";
-        assert_eq!(launch_agent_profile(print,||panic!("unexpected account query")).unwrap(),Path::new("/Owned/Å profile"));
+    #[test]fn restart_reads_only_the_launch_agent_job_environment_pid_and_state(){
+        let print="gui/501/nl.viggomeesters.ruycast = {\n\tactive count = 1\n\tstate = running\n\tinherited environment = {\n\t\tRUYCAST_HOME => /inherited\n\t}\n\n\tdefault environment = {\n\t\tPATH => /usr/bin\n\t}\n\n\tenvironment = {\n\t\tOSLogRateLimit => 64\n\t\tRUYCAST_HOME => /Owned/Å profile\n\t\tXPC_SERVICE_NAME => nl.viggomeesters.ruycast\n\t}\n\tendpoints = {\n\t\t\"x\" = {\n\t\t\tpid = 99\n\t\t\tstate = waiting\n\t\t}\n\t}\n\tpid = 42\n}\n";
+        let job=launch_agent_job(print,||panic!("unexpected account query"));
+        assert_eq!(job,LaunchJob{profile:Some("/Owned/Å profile".into()),pid:Some(42),running:true});
         let legacy=print.replace("RUYCAST_HOME => /Owned/Å profile","RUSTCAST_HOME => /Owned/legacy");
-        assert_eq!(launch_agent_profile(&legacy,||panic!("unexpected account query")).unwrap(),Path::new("/Owned/legacy"));
+        assert_eq!(launch_agent_job(&legacy,||panic!("unexpected account query")).profile.unwrap(),Path::new("/Owned/legacy"));
         let unset=print.replace("\t\tRUYCAST_HOME => /Owned/Å profile\n","");
-        assert_eq!(launch_agent_profile(&unset,||Ok("/Owned/account".into())).unwrap(),Path::new("/Owned/account/.config/ruycast"));
+        assert_eq!(launch_agent_job(&unset,||Ok("/Owned/account".into())).profile.unwrap(),Path::new("/Owned/account/.config/ruycast"));
+        assert_eq!(launch_agent_job(&unset,||Err("unavailable".into())).profile,None);
+        let stopped=print.replace("\tstate = running\n","\tstate = not running\n").replace("\tpid = 42\n","");
+        assert_eq!(launch_agent_job(&stopped,||panic!("unexpected account query")),LaunchJob{profile:Some("/Owned/Å profile".into()),pid:None,running:false});
         assert!(same_profile(Path::new("/Owned/p"),Path::new("/Owned/p")));
         assert!(!same_profile(Path::new("/Owned/missing-a"),Path::new("/Owned/missing-b")));
         assert_eq!(host_pid(&json!({"ok":true,"result":{"pid":7}})),Some(7));
