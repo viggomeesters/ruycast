@@ -132,6 +132,39 @@ impl FeedbackQueue {
         }
     }
 }
+/// Completed expansions for usage and recency. Unlike failure notices these
+/// are not tied to a UI epoch; they wait while the channel is busy, up to
+/// `LIMIT` pending ids (further expansions are then not recorded).
+#[derive(Default)]
+struct ExpansionQueue(std::cell::RefCell<std::collections::VecDeque<String>>);
+impl ExpansionQueue {
+    const LIMIT: usize = 64;
+    fn submit(&self, id: &str) {
+        let mut queue = self.0.borrow_mut();
+        if queue.len() < Self::LIMIT {
+            queue.push_back(id.to_owned());
+        }
+    }
+    fn pending(&self) -> bool {
+        !self.0.borrow().is_empty()
+    }
+    fn drain(&self, events: &SyncSender<HostEvent>) {
+        let mut queue = self.0.borrow_mut();
+        while let Some(id) = queue.pop_front() {
+            match events.try_send(HostEvent::SnippetExpanded(id)) {
+                Ok(()) => {}
+                Err(TrySendError::Full(HostEvent::SnippetExpanded(id))) => {
+                    queue.push_front(id);
+                    return;
+                }
+                Err(_) => {
+                    queue.clear();
+                    return;
+                }
+            }
+        }
+    }
+}
 fn forward(events: &SyncSender<HostEvent>, mut head: Queued) -> Forward {
     match events.try_send(HostEvent::Hotkey(head.event)) {
         Ok(()) => Forward::Sent,
@@ -153,6 +186,7 @@ pub fn fixture_stop_before_refresh() {
 
 pub(crate) struct Service {
     feedback: Rc<FeedbackQueue>,
+    expansions: Rc<ExpansionQueue>,
     #[cfg(feature = "test-tools")]
     fixture: bool,
     server: keyboard_service::Server,
@@ -293,12 +327,20 @@ impl Service {
                 }
             }),
         );
+        let expansions = Rc::new(ExpansionQueue::default());
+        let reporting_expansions = expansions.clone();
+        let expansion_wake = client.clone();
+        keywords.set_expansion_reporting(Rc::new(move |id| {
+            reporting_expansions.submit(id);
+            expansion_wake.wake_main();
+        }));
         #[cfg(feature = "test-tools")]
         if fixture {
             ruycast_native::keyword_capture::fixture_bind(&keywords);
         }
         Ok(Self {
             feedback,
+            expansions,
             #[cfg(feature = "test-tools")]
             fixture,
             server,
@@ -450,6 +492,7 @@ impl Service {
         }
         self.keywords.pump();
         self.feedback.drain(&self.events, &self.ui);
+        self.expansions.drain(&self.events);
         let deadline = self.keywords.next_wake();
         if deadline != self.keyword_deadline
             || self.keyword_timer.as_ref().is_some_and(|t| !t.valid())
@@ -488,7 +531,7 @@ impl Service {
         if self.environment.schedule(wanted).is_err()
             || self
                 .environment
-                .retry(!self.pending.is_empty() || self.feedback.pending())
+                .retry(!self.pending.is_empty() || self.feedback.pending() || self.expansions.pending())
                 .is_err()
         {
             self.failed.store(true, Ordering::Release);
@@ -731,6 +774,26 @@ pub fn fixture_emit(code: u32, modifiers: u32, id: Option<u32>) -> Result<i32, S
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn expansion_queue_waits_while_channel_is_full_and_stays_bounded() {
+        let queue = ExpansionQueue::default();
+        let (tx, rx) = mpsc::sync_channel(1);
+        queue.submit("snippet.a");
+        queue.submit("snippet.b");
+        queue.drain(&tx);
+        assert!(queue.pending());
+        assert!(matches!(rx.try_recv(), Ok(HostEvent::SnippetExpanded(id)) if id == "snippet.a"));
+        queue.drain(&tx);
+        assert!(!queue.pending());
+        assert!(matches!(rx.try_recv(), Ok(HostEvent::SnippetExpanded(id)) if id == "snippet.b"));
+        for _ in 0..ExpansionQueue::LIMIT + 5 {
+            queue.submit("snippet.c");
+        }
+        assert_eq!(queue.0.borrow().len(), ExpansionQueue::LIMIT);
+        drop(rx);
+        queue.drain(&tx);
+        assert!(!queue.pending());
+    }
     fn event() -> RoutedPress {
         let (client, _server) = keyboard_service::channel();
         let (tx, _rx) = mpsc::sync_channel(1);

@@ -53,6 +53,8 @@ pub enum HostEvent {
         dismissal: u64,
         failure: crate::keyword_capture::Failure,
     },
+    /// A keyword expansion completed for this snippet command id.
+    SnippetExpanded(String),
     Hotkey(crate::hotkeys::RoutedPress),
     OpenCommit(crate::execution::CommitRequest),
     OpenHide(crate::execution::CommitRequest),

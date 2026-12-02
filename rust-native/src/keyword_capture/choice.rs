@@ -781,6 +781,7 @@ impl Request {
         }
         if outcome.complete {
             owner.completed.set(owner.completed.get().saturating_add(1));
+            owner.expanded(&self.prepared.command().id);
         } else if outcome.keyboard_possible {
             owner.partial.set(owner.partial.get().saturating_add(1));
         }

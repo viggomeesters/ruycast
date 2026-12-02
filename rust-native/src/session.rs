@@ -159,6 +159,9 @@ impl Session {
             .search(&self.query, if self.library.is_some() || self.launcher_scope.is_some() { 0 } else { 100 });
         if let Some(scope) = self.launcher_scope {
             rows.retain(|&i| scope.matches(self.catalog.command(i)));
+            if scope == LauncherScope::Snippets && self.query.is_empty() {
+                self.catalog.sort_recent_first(&mut rows);
+            }
             rows.truncate(100);
         }
         if let Some(nav) = &self.library {
@@ -460,6 +463,38 @@ mod tests {
     }
 
     #[test]
+    fn snippets_scope_lists_recent_use_or_change_first_then_titles() {
+        use std::collections::HashMap;
+        let mut commands = fixture(6);
+        for (command, title) in commands.iter_mut().zip(["delta", "Bravo", "alpha", "Echo", "charlie", "Foxtrot"]) {
+            command.kind = "snippet".into();
+            command.title = title.into();
+        }
+        commands[5].kind = "url".into();
+        let mut session = Session::new(commands);
+        session.launcher_scope = Some(LauncherScope::Snippets);
+        let ids = |session: &Session| session.rows().map(|row| row.title.clone()).collect::<Vec<_>>();
+
+        // Without use or change data the order is alphabetical, case-insensitive.
+        session.set_query("");
+        assert_eq!(ids(&session), ["alpha", "Bravo", "charlie", "delta", "Echo"]);
+
+        // Most recent first; usage counts break ties before titles.
+        session.catalog.prepare_recency(&HashMap::from([
+            ("fixture.3".into(), 200.),
+            ("fixture.0".into(), 300.),
+            ("fixture.5".into(), 900.),
+        ]));
+        session.catalog.set_usage(HashMap::from([("fixture.4".into(), 7)]));
+        session.set_query("");
+        assert_eq!(ids(&session), ["delta", "Echo", "charlie", "alpha", "Bravo"]);
+
+        // A query keeps match order with recency as tie-break.
+        session.set_query("alpha");
+        assert_eq!(ids(&session), ["alpha"]);
+    }
+
+    #[test]
     fn scoped_launcher_filters_before_limit_preserves_ranking_and_excludes_disabled() {
         let mut commands = fixture(240);
         for (i, command) in commands.iter_mut().enumerate() {
@@ -472,8 +507,13 @@ mod tests {
         for scope in [LauncherScope::Snippets, LauncherScope::Quicklinks] {
             session.launcher_scope = Some(scope);
             for query in ["", "résumé", "re\u{301}sume\u{301}"] {
-                let expected: Vec<_> = session.catalog.search(query, 0).into_iter()
-                    .filter(|&i| scope.matches(session.catalog.command(i))).take(100).collect();
+                let mut expected: Vec<_> = session.catalog.search(query, 0).into_iter()
+                    .filter(|&i| scope.matches(session.catalog.command(i))).collect();
+                if scope == LauncherScope::Snippets && query.is_empty() {
+                    session.catalog.sort_recent_first(&mut expected);
+                    assert_eq!(session.catalog.command(expected[0]).id, "fixture.126");
+                }
+                expected.truncate(100);
                 session.set_query(query);
                 assert_eq!(session.results, expected);
                 if query.is_empty() { assert!(!session.results.is_empty()); }
