@@ -2,6 +2,8 @@
 
 ## 0.9.0 — current development
 
+- Register the login agent as an interactive process so macOS no longer throttles Ruycast while it waits for the hotkey; reopening after idle no longer stalls for hundreds of milliseconds. Existing installations pick this up on their next install or update.
+
 - Open the launcher at one stable position per screen: the compact search bar and the full launcher share the same top edge and stay horizontally centered while they resize.
 
 - Outline the selected launcher result so the item that Enter will open is easy to spot.
