@@ -132,6 +132,38 @@ impl FeedbackQueue {
         }
     }
 }
+/// Completed expansions for usage and recency. Unlike failure notices these
+/// are not tied to a UI epoch, so none is dropped while the channel is busy.
+#[derive(Default)]
+struct ExpansionQueue(std::cell::RefCell<std::collections::VecDeque<String>>);
+impl ExpansionQueue {
+    const LIMIT: usize = 64;
+    fn submit(&self, id: &str) {
+        let mut queue = self.0.borrow_mut();
+        if queue.len() < Self::LIMIT {
+            queue.push_back(id.to_owned());
+        }
+    }
+    fn pending(&self) -> bool {
+        !self.0.borrow().is_empty()
+    }
+    fn drain(&self, events: &SyncSender<HostEvent>) {
+        let mut queue = self.0.borrow_mut();
+        while let Some(id) = queue.pop_front() {
+            match events.try_send(HostEvent::SnippetExpanded(id)) {
+                Ok(()) => {}
+                Err(TrySendError::Full(HostEvent::SnippetExpanded(id))) => {
+                    queue.push_front(id);
+                    return;
+                }
+                Err(_) => {
+                    queue.clear();
+                    return;
+                }
+            }
+        }
+    }
+}
 fn forward(events: &SyncSender<HostEvent>, mut head: Queued) -> Forward {
     match events.try_send(HostEvent::Hotkey(head.event)) {
         Ok(()) => Forward::Sent,
@@ -153,6 +185,7 @@ pub fn fixture_stop_before_refresh() {
 
 pub(crate) struct Service {
     feedback: Rc<FeedbackQueue>,
+    expansions: Rc<ExpansionQueue>,
     #[cfg(feature = "test-tools")]
     fixture: bool,
     server: keyboard_service::Server,
@@ -293,12 +326,20 @@ impl Service {
                 }
             }),
         );
+        let expansions = Rc::new(ExpansionQueue::default());
+        let reporting_expansions = expansions.clone();
+        let expansion_wake = client.clone();
+        keywords.set_expansion_reporting(Rc::new(move |id| {
+            reporting_expansions.submit(id);
+            expansion_wake.wake_main();
+        }));
         #[cfg(feature = "test-tools")]
         if fixture {
             ruycast_native::keyword_capture::fixture_bind(&keywords);
         }
         Ok(Self {
             feedback,
+            expansions,
             #[cfg(feature = "test-tools")]
             fixture,
             server,
@@ -450,6 +491,7 @@ impl Service {
         }
         self.keywords.pump();
         self.feedback.drain(&self.events, &self.ui);
+        self.expansions.drain(&self.events);
         let deadline = self.keywords.next_wake();
         if deadline != self.keyword_deadline
             || self.keyword_timer.as_ref().is_some_and(|t| !t.valid())
@@ -488,7 +530,7 @@ impl Service {
         if self.environment.schedule(wanted).is_err()
             || self
                 .environment
-                .retry(!self.pending.is_empty() || self.feedback.pending())
+                .retry(!self.pending.is_empty() || self.feedback.pending() || self.expansions.pending())
                 .is_err()
         {
             self.failed.store(true, Ordering::Release);

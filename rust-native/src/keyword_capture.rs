@@ -118,9 +118,12 @@ struct PendingCursor {
     lease: Lease,
     cursor: keyword_effects::Cursor,
 }
+/// Receives the command id of a completed expansion.
+pub type Expanded = Rc<dyn Fn(&str)>;
 pub(crate) struct Callback {
     analytics: RefCell<Rc<dyn Fn() -> Option<crate::analytics::Client>>>,
     feedback: RefCell<Rc<dyn Fn(Failure, Gate)>>,
+    expanded: RefCell<Expanded>,
     main: MainThreadMarker,
     choice: RefCell<Option<Rc<choice::Request>>>,
     choice_lives: Rc<Cell<usize>>,
@@ -178,6 +181,10 @@ impl Callback {
     fn feedback(&self, failure: Failure, gate: Gate) {
         let callback = self.feedback.borrow().clone();
         callback(failure, gate);
+    }
+    fn expanded(&self, id: &str) {
+        let callback = self.expanded.borrow().clone();
+        callback(id);
     }
     fn cancel_choice(&self) {
         let request = self.choice.borrow_mut().take();
@@ -481,6 +488,7 @@ impl Callback {
         }
         if outcome.complete {
             self.completed.set(self.completed.get().saturating_add(1));
+            self.expanded(&command.id);
         } else if outcome.keyboard_possible {
             self.partial.set(self.partial.get().saturating_add(1));
         }
@@ -638,6 +646,7 @@ impl Service {
             callback: Rc::new_cyclic(|weak| Callback {
                 analytics: RefCell::new(Rc::new(|| None)),
                 feedback: RefCell::new(Rc::new(|_, _| {})),
+                expanded: RefCell::new(Rc::new(|_| {})),
                 main,
                 choice: RefCell::new(None),
                 choice_lives: Rc::new(Cell::new(0)),
@@ -686,6 +695,10 @@ impl Service {
     ) {
         *self.callback.analytics.borrow_mut() = analytics;
         *self.callback.feedback.borrow_mut() = feedback;
+    }
+    /// Reports the command id of every completed expansion (usage/recency).
+    pub fn set_expansion_reporting(&self, expanded: Expanded) {
+        *self.callback.expanded.borrow_mut() = expanded;
     }
     pub fn update(&self, generation: u64, prepared: Arc<Prepared>) {
         let observe = self.callback.live.get()

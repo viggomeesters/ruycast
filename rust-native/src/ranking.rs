@@ -45,6 +45,15 @@ impl RankingStore {
         entries.insert(id.into(), now);
         self.publish(bounded_recency(entries, now))
     }
+    /// Records several successes in one publication (snippet edits).
+    pub fn record_many(&mut self, ids: &[String], now: f64) -> Result<SaveReceipt, String> {
+        if ids.iter().any(|id| id.is_empty() || id.len() > 512) || !now.is_finite() || now < 0. {
+            return Err("Invalid successful choice".into());
+        }
+        let mut entries = self.entries.clone();
+        entries.extend(ids.iter().map(|id| (id.clone(), now)));
+        self.publish(bounded_recency(entries, now))
+    }
     pub fn reset(&mut self) -> Result<SaveReceipt, String> {
         self.publish(HashMap::new())
     }
@@ -60,6 +69,40 @@ impl RankingStore {
         self.revision = self.revision.wrapping_add(1);
         Ok(receipt)
     }
+}
+
+/// Larger batches are imports, first loads or sync, not edits by hand.
+pub const MAX_EDITED_SNIPPETS: usize = 16;
+
+/// Snippets that are new or whose content changed between two configurations.
+/// Returns nothing for bulk changes above [`MAX_EDITED_SNIPPETS`].
+pub fn edited_snippets(
+    before: &[rustcast_core::Command],
+    after: &[rustcast_core::Command],
+) -> Vec<String> {
+    let before: HashMap<&str, &rustcast_core::Command> = before
+        .iter()
+        .filter(|c| c.kind == "snippet")
+        .map(|c| (c.id.as_str(), c))
+        .collect();
+    let edited: Vec<String> = after
+        .iter()
+        .filter(|c| c.kind == "snippet")
+        .filter(|c| {
+            before.get(c.id.as_str()).is_none_or(|b| {
+                b.title != c.title
+                    || b.target != c.target
+                    || b.keyword != c.keyword
+                    || b.aliases != c.aliases
+                    || b.snippet_output != c.snippet_output
+            })
+        })
+        .map(|c| c.id.clone())
+        .collect();
+    if edited.len() > MAX_EDITED_SNIPPETS {
+        return vec![];
+    }
+    edited
 }
 
 fn read_bytes(path: &Path) -> Option<Vec<u8>> {
@@ -81,6 +124,31 @@ fn read_bytes(path: &Path) -> Option<Vec<u8>> {
 mod tests {
     use super::*;
     use std::fs;
+    #[test]
+    fn edited_snippets_are_new_or_changed_and_bulk_changes_are_ignored() {
+        let mut before = crate::session::fixture(4);
+        for command in &mut before {
+            command.kind = "snippet".into();
+        }
+        before[3].kind = "url".into();
+        let mut after = before.clone();
+        after[0].target = "changed text".into();
+        after[1].enabled = Some(false);
+        after[3].target = "https://changed.example".into();
+        let mut new = before[2].clone();
+        new.id = "snippet.new".into();
+        after.push(new);
+        assert_eq!(edited_snippets(&before, &after), ["fixture.0", "snippet.new"]);
+        assert!(edited_snippets(&before, &before).is_empty());
+
+        let mut bulk = crate::session::fixture(MAX_EDITED_SNIPPETS + 1);
+        for command in &mut bulk {
+            command.kind = "snippet".into();
+        }
+        assert!(edited_snippets(&[], &bulk).is_empty());
+        assert_eq!(edited_snippets(&[], &bulk[..MAX_EDITED_SNIPPETS]).len(), MAX_EDITED_SNIPPETS);
+    }
+
     #[test]
     fn original_prepared_ranking_snapshots_track_success_reset_and_replacement() {
         struct TemporaryRoot(PathBuf);
@@ -132,6 +200,14 @@ mod tests {
         let mut after_reset = crate::catalog::Catalog::new(commands);
         after_reset.prepare_recency(ranking.entries());
         assert_eq!(ids(&after_reset)[0], "a");
+
+        let before_batch = ranking.revision;
+        ranking.record_many(&["a".into(), "b".into()], now).unwrap();
+        assert_ne!(ranking.revision, before_batch);
+        assert_eq!(ranking.entries().get("a"), Some(&now));
+        assert_eq!(ranking.entries().get("b"), Some(&now));
+        assert!(ranking.record_many(&[String::new()], now).is_err());
+        ranking.reset().unwrap();
 
         let mut replacement_commands = crate::session::fixture(1);
         replacement_commands[0].id = "new".into();

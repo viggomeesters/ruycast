@@ -108,6 +108,26 @@ impl Catalog {
         self.prepare_recency(&recency);
         true
     }
+    /// Snippets scope order: most recent use or change first, then usage
+    /// count, then title. Rows without either signal stay alphabetical.
+    pub fn sort_recent_first(&self, rows: &mut [usize]) {
+        rows.sort_by_cached_key(|&index| {
+            let command = &self.commands[index];
+            let recent = self
+                .recency
+                .get(&command.id)
+                .copied()
+                .filter(|weight| weight.is_finite() && *weight > 0.)
+                .unwrap_or(0.);
+            (
+                // Non-negative finite floats order like their bit patterns.
+                std::cmp::Reverse(recent.to_bits()),
+                std::cmp::Reverse(*self.usage.get(&command.id).unwrap_or(&0)),
+                command.title.to_lowercase(),
+                index,
+            )
+        });
+    }
     pub fn search(&self, query: &str, limit: usize) -> Vec<usize> {
         #[cfg(test)]
         WORK.with(|work| { let (index, recency, search) = work.get(); work.set((index, recency, search + 1)); });
