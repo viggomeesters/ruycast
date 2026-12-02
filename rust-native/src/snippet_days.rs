@@ -24,8 +24,10 @@ pub fn headings(stamps: &[Option<f64>], mut day: impl FnMut(f64) -> String) -> V
 /// Titles rows with the Mac's current calendar, time zone and locale.
 pub fn current(stamps: &[Option<f64>], now: f64) -> Vec<Option<String>> {
     autoreleasepool(|_| {
-        let calendar = NSCalendar::currentCalendar();
-        labelled(stamps, now, &calendar, &NSLocale::currentLocale())
+        // Follow time-zone and locale changes made while Ruycast runs.
+        objc2_foundation::NSTimeZone::resetSystemTimeZone();
+        let calendar = NSCalendar::autoupdatingCurrentCalendar();
+        labelled(stamps, now, &calendar, &NSLocale::autoupdatingCurrentLocale())
     })
 }
 
@@ -59,7 +61,10 @@ fn labelled(stamps: &[Option<f64>], now: f64, calendar: &NSCalendar, locale: &NS
         } else if Some(day) == yesterday {
             "Yesterday".into()
         } else {
-            formatter.setDateFormat(if year(stamp) == this { this_year.as_deref() } else { other_year.as_deref() });
+            match if year(stamp) == this { &this_year } else { &other_year } {
+                Some(format) => formatter.setDateFormat(Some(format)),
+                None => formatter.setDateStyle(objc2_foundation::NSDateFormatterStyle::FullStyle),
+            }
             formatter.stringFromDate(&date(stamp)).to_string()
         }
     })
