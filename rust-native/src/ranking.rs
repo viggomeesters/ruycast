@@ -47,11 +47,12 @@ impl RankingStore {
     }
     /// Records several successes in one publication (snippet edits).
     pub fn record_many(&mut self, ids: &[String], now: f64) -> Result<SaveReceipt, String> {
-        if ids.iter().any(|id| id.is_empty() || id.len() > 512) || !now.is_finite() || now < 0. {
+        if !now.is_finite() || now < 0. {
             return Err("Invalid successful choice".into());
         }
+        let valid = ids.iter().filter(|id| !id.is_empty() && id.len() <= 512);
         let mut entries = self.entries.clone();
-        entries.extend(ids.iter().map(|id| (id.clone(), now)));
+        entries.extend(valid.map(|id| (id.clone(), now)));
         self.publish(bounded_recency(entries, now))
     }
     pub fn reset(&mut self) -> Result<SaveReceipt, String> {
@@ -95,6 +96,8 @@ pub fn edited_snippets(
                     || b.keyword != c.keyword
                     || b.aliases != c.aliases
                     || b.snippet_output != c.snippet_output
+                    || b.arguments != c.arguments
+                    || b.input_prompt != c.input_prompt
             })
         })
         .map(|c| c.id.clone())
@@ -206,7 +209,10 @@ mod tests {
         assert_ne!(ranking.revision, before_batch);
         assert_eq!(ranking.entries().get("a"), Some(&now));
         assert_eq!(ranking.entries().get("b"), Some(&now));
-        assert!(ranking.record_many(&[String::new()], now).is_err());
+        ranking.record_many(&[String::new(), "c".into()], now).unwrap();
+        assert!(!ranking.entries().contains_key(""));
+        assert_eq!(ranking.entries().get("c"), Some(&now));
+        assert!(ranking.record_many(&["d".into()], f64::NAN).is_err());
         ranking.reset().unwrap();
 
         let mut replacement_commands = crate::session::fixture(1);

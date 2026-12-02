@@ -133,7 +133,8 @@ impl FeedbackQueue {
     }
 }
 /// Completed expansions for usage and recency. Unlike failure notices these
-/// are not tied to a UI epoch, so none is dropped while the channel is busy.
+/// are not tied to a UI epoch; they wait while the channel is busy, up to
+/// `LIMIT` pending ids (further expansions are then not recorded).
 #[derive(Default)]
 struct ExpansionQueue(std::cell::RefCell<std::collections::VecDeque<String>>);
 impl ExpansionQueue {
@@ -773,6 +774,26 @@ pub fn fixture_emit(code: u32, modifiers: u32, id: Option<u32>) -> Result<i32, S
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn expansion_queue_waits_while_channel_is_full_and_stays_bounded() {
+        let queue = ExpansionQueue::default();
+        let (tx, rx) = mpsc::sync_channel(1);
+        queue.submit("snippet.a");
+        queue.submit("snippet.b");
+        queue.drain(&tx);
+        assert!(queue.pending());
+        assert!(matches!(rx.try_recv(), Ok(HostEvent::SnippetExpanded(id)) if id == "snippet.a"));
+        queue.drain(&tx);
+        assert!(!queue.pending());
+        assert!(matches!(rx.try_recv(), Ok(HostEvent::SnippetExpanded(id)) if id == "snippet.b"));
+        for _ in 0..ExpansionQueue::LIMIT + 5 {
+            queue.submit("snippet.c");
+        }
+        assert_eq!(queue.0.borrow().len(), ExpansionQueue::LIMIT);
+        drop(rx);
+        queue.drain(&tx);
+        assert!(!queue.pending());
+    }
     fn event() -> RoutedPress {
         let (client, _server) = keyboard_service::channel();
         let (tx, _rx) = mpsc::sync_channel(1);

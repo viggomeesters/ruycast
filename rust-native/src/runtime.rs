@@ -1337,7 +1337,7 @@ fn run_graph(
     }
     let mut clipboard_settings_revision=state.configuration.revision;
     let mut snippet_revision = state.configuration.revision;
-    let mut snippet_baseline = state.configuration.current().commands.iter().filter(|c| c.kind == "snippet").cloned().collect::<Vec<_>>();
+    let mut snippet_baseline = snippet_snapshot(&state);
     let mut last_clipboard_maintenance=Instant::now();
     let mut quit = false;
     let mut shutdown_deliveries: Vec<mpsc::Receiver<bool>> = vec![];
@@ -1580,7 +1580,7 @@ fn run_graph(
         if snippet_revision != state.configuration.revision {
             snippet_revision = state.configuration.revision;
             record_snippet_edits(&mut state, &snippet_baseline);
-            snippet_baseline = state.configuration.current().commands.iter().filter(|c| c.kind == "snippet").cloned().collect();
+            snippet_baseline = snippet_snapshot(&state);
         }
         if clipboard_settings_revision!=state.configuration.revision || last_clipboard_maintenance.elapsed()>=Duration::from_secs(60) {
             clipboard_settings_revision=state.configuration.revision;
@@ -2268,12 +2268,24 @@ fn record_snippet_expansion(state: &mut SharedState, id: &str) {
     if !known {
         return;
     }
-    // Both stores are best effort here; the expansion itself already happened.
+    // The expansion itself already happened; storage problems stay visible
+    // through the usage storage error like other usage writers.
     let _ = state.ranking.record_success(id, crate::activity::now());
-    let _ = state.activity.success(id);
+    if let Err(error) = state.activity.success(id) {
+        state.activity.storage_error = Some(error);
+    }
+}
+fn snippet_snapshot(state: &SharedState) -> (std::path::PathBuf, Vec<rustcast_core::Command>) {
+    let current = state.configuration.current();
+    let snippets = current.commands.iter().filter(|c| c.kind == "snippet").cloned().collect();
+    (state.configuration.file.clone(), snippets)
 }
 /// New or edited snippets (any writer, also outside Ruycast) count as recent.
-fn record_snippet_edits(state: &mut SharedState, before: &[rustcast_core::Command]) {
+/// Switching to another configuration file is not an edit.
+fn record_snippet_edits(state: &mut SharedState, (file, before): &(std::path::PathBuf, Vec<rustcast_core::Command>)) {
+    if *file != state.configuration.file {
+        return;
+    }
     let edited = crate::ranking::edited_snippets(before, &state.configuration.current().commands);
     if !edited.is_empty() {
         let _ = state.ranking.record_many(&edited, crate::activity::now());
