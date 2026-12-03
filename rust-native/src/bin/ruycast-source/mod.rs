@@ -769,6 +769,14 @@ fn source_export_omits_retired_swift_packages() {
     );
 }
 #[test]
+fn source_export_omits_personal_work_writer() {
+    // Personal script target, not part of the shipped app; see docs/SOURCE-EXPORT.md.
+    let paths = policy().unwrap();
+    assert!(!paths
+        .iter()
+        .any(|path| path.starts_with("rust/work-writer/")));
+}
+#[test]
 fn source_export_omits_retired_check_helpers() {
     let paths = policy().unwrap();
     assert!(!paths.contains("Sources/RuycastApp/WindowSearchChecks.swift"));
