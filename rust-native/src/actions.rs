@@ -992,6 +992,14 @@ pub fn items(command: Option<&Command>, saved: bool) -> Vec<Item> {
                     shortcut,
                 });
             }
+            // Auto Quit settings for app-type commands
+            if c.kind == "app" {
+                items.push(Item {
+                    id: "auto-quit",
+                    title: "Auto Quit Settings…".into(),
+                    shortcut: None,
+                });
+            }
             if saved {
                 items.push(Item {
                     id: "remove",

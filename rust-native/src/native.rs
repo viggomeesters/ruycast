@@ -785,6 +785,20 @@ define_class!(
                     }
                     field.setLineBreakMode(NSLineBreakMode::ByTruncatingTail);
                     field.setAutoresizingMask(NSAutoresizingMaskOptions::ViewWidthSizable);
+                    // Add Auto Quit button for app-type commands in library management mode
+                    if library && command.kind == "app" {
+                        if let Model::Live{view: live_view, ..} = &*session {
+                            let target = ruycast_native::actions::Target {
+                                id: command.id.to_string(),
+                                epoch: live_view.epoch,
+                                catalog_revision: live_view.catalog_revision,
+                            };
+                            let button = crate::native_library::AutoQuitButton::new(self, target, live_view.dismissal, &command.title, column.width());
+                            let button_view = button.into_super().into_super().into_super();
+                            button_view.setFrame(rect(0., height - 30., column.width(), 30.));
+                            view.addSubview(&button_view);
+                        }
+                    }
                     if library {
                         view.setAccessibilityElement(true);
                         view.setAccessibilityRole(Some(unsafe { NSAccessibilityStaticTextRole }));

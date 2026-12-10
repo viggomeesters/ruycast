@@ -6145,7 +6145,7 @@ fn perform_named(
             }
             Ok(None)
         }
-        "set-alias" | "set-hotkey" | "remove" | "edit" => {
+        "set-alias" | "set-hotkey" | "remove" | "edit" | "auto-quit" => {
             if let Some(command) = command {
                 window.editing.open(
                     &state.configuration,
@@ -6153,7 +6153,7 @@ fn perform_named(
                     match name {
                         "set-alias" => crate::actions::Mode::Alias,
                         "set-hotkey" => crate::actions::Mode::Hotkey,
-                        "edit" => crate::actions::Mode::Edit,
+                        "edit" | "auto-quit" => crate::actions::Mode::Edit,
                         _ => crate::actions::Mode::Remove,
                     },
                 );

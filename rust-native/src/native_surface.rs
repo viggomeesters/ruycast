@@ -751,7 +751,7 @@ impl Surface {
                     item.title.clone()
                 };
                 button.setTitle(&NSString::from_str(&title));
-                let symbol=match item.id{"clipboard.paste"=>"doc.on.clipboard","clipboard.copy"|"copy-template"=>"doc.on.doc","clipboard.delete"|"remove"=>"trash","clipboard.settings"|"settings"=>"gearshape","edit"=>"pencil","set-alias"=>"text.cursor","set-hotkey"=>"keyboard","disable"=>"pause.circle","open"=>"return",_=>"command"};
+                let symbol=match item.id{"clipboard.paste"=>"doc.on.clipboard","clipboard.copy"|"copy-template"=>"doc.on.doc","clipboard.delete"|"remove"=>"trash","clipboard.settings"|"settings"=>"gearshape","edit"=>"pencil","set-alias"=>"text.cursor","set-hotkey"=>"keyboard","disable"=>"pause.circle","open"=>"return","auto-quit"=>"timer",_=>"command"};
                 button.setImage(NSImage::imageWithSystemSymbolName_accessibilityDescription(&NSString::from_str(symbol),None).as_deref());button.setImagePosition(NSCellImagePosition::ImageLeft);
                 button.setAccessibilityLabel(Some(&NSString::from_str(&item.title)));
                 button.setAccessibilityRole(Some(unsafe{NSAccessibilityButtonRole}));button.setAccessibilitySelected(i==data.action_selection);

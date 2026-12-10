@@ -246,3 +246,44 @@ impl BindingButton {
         button
     }
 }
+
+pub struct AutoQuitState {
+    owner: Weak<Controller>,
+    target: ruycast_native::actions::Target,
+    dismissal: u64,
+}
+define_class!(
+    #[unsafe(super=NSButton)]
+    #[thread_kind=MainThreadOnly]
+    #[ivars=AutoQuitState]
+    pub(crate) struct AutoQuitButton;
+    impl AutoQuitButton {
+        #[unsafe(method(openAutoQuit:))]
+        fn edit(&self,_:Option<&objc2_foundation::NSObject>){if let Some(owner)=self.ivars().owner.load(){owner.library_inline(self.ivars().target.clone(),self.ivars().dismissal,ruycast_native::actions::Mode::Edit);}}
+    }
+);
+impl AutoQuitButton {
+    pub fn new(
+        owner: &Controller,
+        target: ruycast_native::actions::Target,
+        dismissal: u64,
+        title: &str,
+        width: f64,
+    ) -> Retained<Self> {
+        let button = Self::alloc(owner.mtm()).set_ivars(AutoQuitState {
+            owner: Weak::new(owner),
+            target,
+            dismissal,
+        });
+        let button: Retained<Self> =
+            unsafe { objc2::msg_send![super(button),initWithFrame:rect(0.,0.,width,30.)] };
+        button.setTitle(&NSString::from_str("Auto Quit"));
+        button.setFont(Some(&NSFont::systemFontOfSize(12.)));
+        button.setAccessibilityLabel(Some(&NSString::from_str(&format!("Auto Quit settings for {}", title))));
+        unsafe {
+            button.setTarget(Some(&*button));
+            button.setAction(Some(sel!(openAutoQuit:)));
+        }
+        button
+    }
+}
