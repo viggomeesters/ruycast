@@ -204,6 +204,58 @@ fn label(main: MainThreadMarker, text: &str, y: f64, width: f64) -> Retained<NST
     label.setFont(Some(&NSFont::systemFontOfSize(12.)));
     label
 }
+/// Short explanation of an editor field: shown as a tool tip on hover and
+/// exposed as accessibility help, so VoiceOver reads it with the field.
+pub(crate) fn field_help(kind: &str, key: &str) -> Option<&'static str> {
+    Some(match (kind, key) {
+        (_, "title") => "The name shown in search results.",
+        ("snippet", "target") => "The text Ruycast pastes. Placeholders such as {clipboard}, {cursor}, {date} and {argument name=\"Name\"} are filled in when the snippet runs.",
+        ("url", "target") => "The web address to open. {query} or {argument name=\"Name\"} asks for a value first.",
+        ("path", "target") => "The folder or file to open: a full path or one starting with ~/.",
+        ("app", "target") => "The bundle identifier of the application to open, for example com.apple.Safari.",
+        ("script", "target") => "The executable to run: a full path or one starting with ~/.",
+        (_, "snippetOutput") => "How the text is pasted: as plain text, or formatted for Teams or Mail (HTML). Formatted modes turn Markdown links like [Guide](https://example.com) into links.",
+        (_, "keyword") => "Type this in most apps to insert the snippet, for example ;sig. Case-sensitive, no spaces, at most 64 characters. Requires snippet expansion in Settings.",
+        (_, "aliases") => "Extra search terms, separated by commas. An exact alias ranks this command first.",
+        (_, "hotkey") => "A key combination that runs this command from any app. Click, then press the keys. Escape cancels; Delete clears.",
+        (_, "applicationID") => "The application that opens this item. Leave it unset to use the macOS default.",
+        (_, "autoQuitMinutes") => "With Auto Quit on, quit the application after it has been in the background this many minutes without detected activity.",
+        (_, "inputPrompt") => "When set, Ruycast asks for text before running this command and uses this as the label. Scripts receive the text as {input}. Leave empty to run without asking.",
+        (_, "arguments") => "Each argument is passed to the script as one value, without shell expansion. {input} and {uuid} are replaced as whole values.",
+        (_, "timeout") => "Stop the script after this many seconds: 0.1 to 300, 30 when empty.",
+        _ => return None,
+    })
+}
+/// Example text shown in an empty field.
+pub(crate) fn field_example(kind: &str, key: &str) -> Option<&'static str> {
+    match (kind, key) {
+        ("snippet", "keyword") => Some(";sig"),
+        ("snippet", "aliases") => Some("sig, signature"),
+        _ => None,
+    }
+}
+/// Whether the form shows this field for this kind. Snippets and quicklinks
+/// ask for values through their own placeholders, so an input prompt would
+/// have no effect there; a saved value is kept untouched.
+pub(crate) fn shows_field(kind: &str, key: &str) -> bool {
+    !(key == "inputPrompt" && matches!(kind, "snippet" | "url"))
+}
+/// Sets (or clears) accessibility help without a tool tip, for views that are
+/// reused across forms or that show their own tool tip.
+fn set_help(view: &NSView, help: Option<&str>) {
+    view.setAccessibilityHelp(help.map(NSString::from_str).as_deref());
+}
+/// Explains a field: its heading gets a tool tip, the control a tool tip and
+/// accessibility help (read once by VoiceOver, on the control).
+fn explain(heading: &NSView, control: Option<&NSView>, help: Option<&str>) {
+    let Some(help) = help else { return };
+    let help = NSString::from_str(help);
+    heading.setToolTip(Some(&help));
+    if let Some(control) = control {
+        control.setToolTip(Some(&help));
+        control.setAccessibilityHelp(Some(&help));
+    }
+}
 fn text_area(
     main: MainThreadMarker,
     width: f64,
@@ -296,7 +348,7 @@ impl CommandFields {
             json!([f.origin.x, f.origin.y, f.size.width, f.size.height])
         };
         let arguments=self.arguments.borrow().iter().map(|t|json!({"identity":format!("{:p}",&**t),"undo":t.undoManager().is_some_and(|u|u.canUndo()),"selection":[t.selectedRange().location,t.selectedRange().length]})).collect::<Vec<_>>();
-        json!({"arguments":arguments,"advanced":self.advanced.borrow().as_ref().map(|b| b.ivars().expanded.get()),"staleAdvancedRetired":self.retained_advanced.borrow().as_ref().is_some_and(|b|b.target().is_none()),"scroll":frame(&self.scroll),"document":frame(&self.document),"fields":self.document.subviews().iter().map(|v|json!({"frame":frame(&v),"hidden":v.isHidden(),"identity":format!("{:p}",&*v),"label":v.accessibilityLabel().map(|s|s.to_string()),"text":v.downcast_ref::<NSTextField>().map(|t|t.stringValue().to_string())})).collect::<Vec<_>>(),"textIdentity":format!("{:p}",&*self.text),"marked":self.has_marked_text(),"undo":self.text.undoManager().is_some_and(|u|u.canUndo())})
+        json!({"arguments":arguments,"advanced":self.advanced.borrow().as_ref().map(|b| b.ivars().expanded.get()),"staleAdvancedRetired":self.retained_advanced.borrow().as_ref().is_some_and(|b|b.target().is_none()),"scroll":frame(&self.scroll),"document":frame(&self.document),"fields":self.document.subviews().iter().map(|v|json!({"frame":frame(&v),"hidden":v.isHidden(),"identity":format!("{:p}",&*v),"label":v.accessibilityLabel().map(|s|s.to_string()),"toolTip":v.toolTip().map(|s|s.to_string()),"help":v.accessibilityHelp().map(|s|s.to_string()),"placeholder":v.downcast_ref::<NSTextField>().and_then(|t|t.placeholderString()).map(|s|s.to_string()),"text":v.downcast_ref::<NSTextField>().map(|t|t.stringValue().to_string())})).collect::<Vec<_>>(),"textIdentity":format!("{:p}",&*self.text),"textHelp":self.text.accessibilityHelp().map(|s|s.to_string()),"outputHelp":self.output.accessibilityHelp().map(|s|s.to_string()),"marked":self.has_marked_text(),"undo":self.text.undoManager().is_some_and(|u|u.canUndo())})
     }
     /// Reflow attached controls only: resizing must not replace an active field
     /// editor, marked-text composition, undo manager, or callback identity.
@@ -741,13 +793,18 @@ impl CommandFields {
         value: &str,
         y: &mut f64,
     ) {
-        self.document
-            .addSubview(&label(main, title, *y, self.width.get()));
+        let heading = label(main, title, *y, self.width.get());
+        self.document.addSubview(&heading);
         *y += 24.;
         let input = NSTextField::textFieldWithString(&NSString::from_str(value), main);
         input.setFrame(rect(0., *y, self.width.get(), 28.));
         input.setFont(Some(&NSFont::systemFontOfSize(14.)));
         input.setAccessibilityLabel(Some(&NSString::from_str(title)));
+        let kind = self.base.borrow()["kind"].as_str().unwrap_or("").to_string();
+        explain(&heading, Some(&input), field_help(&kind, key));
+        if let Some(example) = field_example(&kind, key) {
+            input.setPlaceholderString(Some(&NSString::from_str(example)));
+        }
         self.document.addSubview(&input);
         if let Some(owner) = self.owner.borrow().as_ref().and_then(Weak::load) {
             unsafe {
@@ -767,6 +824,7 @@ impl CommandFields {
         self.text.setString(&NSString::from_str(value));
         self.text
             .setAccessibilityLabel(Some(&NSString::from_str(label_text)));
+        set_help(&self.text, None);
         self.text_scroll
             .setFrame(rect(0., 26., self.width.get(), 180.));
         self.document.addSubview(&self.text_scroll);
@@ -808,6 +866,7 @@ impl CommandFields {
         *self.base.borrow_mut() = command.clone();
         *self.text.ivars().owner.borrow_mut() = self.owner.borrow().as_ref().cloned();
         let kind = command["kind"].as_str().unwrap_or("");
+        set_help(&self.text, None);
         let mut y = 0.;
         self.field(
             main,
@@ -826,6 +885,8 @@ impl CommandFields {
                 command["target"].as_str().unwrap_or(""),
             ));
             self.text.setAccessibilityLabel(Some(ns_string!("Text")));
+            explain(&heading, None, field_help(kind, "target"));
+            set_help(&self.text, field_help(kind, "target"));
             self.document.addSubview(&self.text_scroll);
             let owner = self.owner.borrow().as_ref().cloned();
             let snippet = crate::native_snippet_editor::SnippetEditor::new(
@@ -843,8 +904,9 @@ impl CommandFields {
             *self.text.ivars().ruler.borrow_mut() = Some(snippet.ruler());
             *self.snippet.borrow_mut() = Some(snippet);
             y += 196.;
-            self.document
-                .addSubview(&label(main, "Output", y, self.width.get()));
+            let output_label = label(main, "Output", y, self.width.get());
+            explain(&output_label, Some(&self.output), field_help(kind, "snippetOutput"));
+            self.document.addSubview(&output_label);
             y += 24.;
             self.output.setFrame(rect(0., y, 230., 28.));
             self.output
@@ -928,15 +990,20 @@ impl CommandFields {
                 .unwrap_or_default(),
             &mut y,
         );
-        self.document
-            .addSubview(&label(main, "Shortcut", y, self.width.get()));
+        let shortcut_label = label(main, "Shortcut", y, self.width.get());
+        // The record button owns its tool tip while recording; it gets the
+        // help as accessibility help only.
+        explain(&shortcut_label, None, field_help(kind, "hotkey"));
+        set_help(record, field_help(kind, "hotkey"));
+        self.document.addSubview(&shortcut_label);
         y += 24.;
         record.setFrame(rect(0., y, 230., 30.));
         self.document.addSubview(record);
         y += 46.;
         if ["url", "path"].contains(&kind) {
-            self.document
-                .addSubview(&label(main, "Open with", y, self.width.get()));
+            let open_with = label(main, "Open with", y, self.width.get());
+            let open_with_help = field_help(kind, "applicationID");
+            self.document.addSubview(&open_with);
             y += 24.;
             *self.app_value.borrow_mut() =
                 command["applicationID"].as_str().unwrap_or("").to_string();
@@ -954,6 +1021,7 @@ impl CommandFields {
             b.setBezelStyle(NSBezelStyle::Push);
             b.setLineBreakMode(NSLineBreakMode::ByTruncatingTail);
             b.setAccessibilityLabel(Some(ns_string!("Open with")));
+            explain(&open_with, Some(&b), open_with_help);
             b.setImage(
                 NSImage::imageWithSystemSymbolName_accessibilityDescription(
                     ns_string!("chevron.down"),
@@ -971,13 +1039,15 @@ impl CommandFields {
             self.display_app();
             y += 44.;
         }
-        self.field(
-            main,
-            "inputPrompt",
-            "Input prompt",
-            command["inputPrompt"].as_str().unwrap_or(""),
-            &mut y,
-        );
+        if shows_field(kind, "inputPrompt") {
+            self.field(
+                main,
+                "inputPrompt",
+                "Input prompt",
+                command["inputPrompt"].as_str().unwrap_or(""),
+                &mut y,
+            );
+        }
         self.enabled.setState(if command["enabled"] == false {
             NSControlStateValueOff
         } else {
@@ -1017,8 +1087,9 @@ impl CommandFields {
                 command["target"].as_str().unwrap_or(""),
                 &mut y,
             );
-            self.document
-                .addSubview(&label(main, "Arguments", y, self.width.get()));
+            let arguments_label = label(main, "Arguments", y, self.width.get());
+            explain(&arguments_label, None, field_help(kind, "arguments"));
+            self.document.addSubview(&arguments_label);
             y += 24.;
             for (i, arg) in command["arguments"]
                 .as_array()
@@ -1033,6 +1104,7 @@ impl CommandFields {
                     "Argument {}",
                     i + 1
                 ))));
+                set_help(&text, field_help(kind, "arguments"));
                 self.document.addSubview(&scroll);
                 *text.ivars().owner.borrow_mut() = self.owner.borrow().as_ref().cloned();
                 self.arguments.borrow_mut().push(text);

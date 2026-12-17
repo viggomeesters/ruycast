@@ -268,6 +268,7 @@ impl RecordButton {
         self.ivars().beginning.set(false);
         self.ivars().token.set(0);
         self.ivars().recording.set(false);
+        self.setToolTip(None);
         self.ivars().lease.borrow_mut().take();
         self.ivars().parse.borrow_mut().reset();
         let value = self.ivars().value.borrow().clone();
@@ -930,6 +931,8 @@ impl Surface {
                 self.alias
                     .setStringValue(&NSString::from_str(&editor.aliases));
                 self.record.configure(editor.hotkey.clone());
+                // The full editor sets its own help on the shared recorder.
+                self.record.setAccessibilityHelp(None);
                 if editor.template_fields.is_some() {
                     self.command.clear();
                     self.template.focus(0);

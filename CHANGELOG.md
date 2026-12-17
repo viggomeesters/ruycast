@@ -4,6 +4,8 @@
 
 - Open Webcam (aliases `webcam`, `camera`) shows a live, mirrored preview of the default camera in a floating window. The first use asks for camera access; if access is off, Ruycast says so and opens the Camera privacy settings. Without a camera it reports that none was found. Closing the window or pressing Escape turns the camera off.
 
+- Explain each field of the command editor, such as Keyword, Aliases, Output and Shortcut. Hover a field or its heading for a short explanation; VoiceOver reads the same text, and the snippet Keyword and Aliases fields show an example while empty. The snippet and quicklink editors no longer show the Input prompt field, which has no effect there; a saved value is kept.
+
 - Restart Ruycast with `ruycast restart` or the new Reload Ruycast launcher command (aliases `restart`, `reload-ruycast`, `herstart`), for example after installing a new build or when discovered apps look stale. A host owned by the login agent restarts through launchd; other profiles quit and start again, and a headless profile stays headless. The command replies with the new status and fails clearly when Ruycast does not come back. Reload Configuration still only re-reads the configuration.
 
 - Group Search Snippets by the day each snippet was last used or changed, under Today, Yesterday and dated headings, with unused snippets under Other Snippets. The headings are labels only; arrow keys, clicks and Return skip them.
