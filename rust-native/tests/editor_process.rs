@@ -154,6 +154,67 @@ fn snippet_text_output_keyword_preserved() {
     assert_eq!(cmd["keyword"], ";new");
 }
 #[test]
+fn snippet_fields_explain_themselves_on_hover_and_to_voiceover() {
+    let h = host();
+    let mut cfg = default_config();
+    cfg["commands"].as_array_mut().unwrap().extend([
+        json!({"id":"snippet.fixture","title":"Snippet fixture","kind":"snippet","target":"Text","aliases":[]}),
+        json!({"id":"script.fixture","title":"Script fixture","kind":"script","target":"/usr/bin/true","aliases":[]}),
+    ]);
+    h.replace(&cfg, None);
+    assert_eq!(h.rpc(&json!({"op":"reload"}))["ok"], true);
+    show(&h, "snippet.fixture");
+    edit(&h);
+    let layout = h.probe("editor-layout", json!({}));
+    let fields = layout["fields"].as_array().unwrap().clone();
+    let control = |label: &str| {
+        fields
+            .iter()
+            .find(|f| f["label"] == label && f["help"].is_string())
+            .unwrap_or_else(|| panic!("{label} field in {layout}"))
+            .clone()
+    };
+    for (label, phrase) in [
+        ("Name", "search results"),
+        ("Keyword", "64 characters"),
+        ("Aliases", "separated by commas"),
+    ] {
+        let f = control(label);
+        assert!(f["help"].as_str().unwrap().contains(phrase), "{label}: {f}");
+        assert_eq!(f["toolTip"], f["help"], "{label}");
+    }
+    assert_eq!(control("Keyword")["placeholder"], ";sig");
+    assert_eq!(control("Aliases")["placeholder"], "sig, signature");
+    // Hovering a heading explains its field too.
+    for (heading, phrase) in [("Text", "{clipboard}"), ("Output", "Teams"), ("Shortcut", "key combination")] {
+        assert!(
+            fields.iter().any(|f| f["text"] == heading && f["toolTip"].as_str().is_some_and(|t| t.contains(phrase))),
+            "{heading} heading tool tip in {layout}"
+        );
+    }
+    // Snippets ask for values through their placeholders: no input prompt field.
+    assert!(!fields.iter().any(|f| f["label"] == "Input prompt" || f["text"] == "Input prompt"), "{layout}");
+    assert!(layout["textHelp"].as_str().unwrap().contains("{clipboard}"));
+    assert!(layout["outputHelp"].as_str().unwrap().contains("Teams"));
+    let record = h.probe("editor-record", json!({}));
+    assert!(record["help"].as_str().unwrap().contains("key combination"), "{record}");
+    p(&h, "cancel-editor");
+    // The reused text view and recorder carry nothing over to another kind.
+    show(&h, "script.fixture");
+    edit(&h);
+    let layout = h.probe("editor-layout", json!({}));
+    assert!(layout["textHelp"].is_null(), "{layout}");
+    let fields = layout["fields"].as_array().unwrap();
+    assert!(!fields.iter().any(|f| f["text"] == "Output"), "{layout}");
+    assert!(!fields.iter().any(|f| f["placeholder"] == "sig, signature"), "{layout}");
+    let prompt = fields
+        .iter()
+        .find(|f| f["label"] == "Input prompt" && f["help"].is_string())
+        .unwrap_or_else(|| panic!("script input prompt in {layout}"));
+    assert!(prompt["help"].as_str().unwrap().contains("{input}"), "{prompt}");
+    p(&h, "cancel-editor");
+}
+#[test]
 fn recording_changes_draft_only_and_escape_stops_without_closing() {
     let h = host();
     show(&h, "finder");
