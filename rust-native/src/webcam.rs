@@ -121,7 +121,7 @@ pub fn open(main: MainThreadMarker) -> Result<(), String> {
                             let _ = open(main);
                         }
                     });
-                    NSOperationQueue::mainQueue().addOperationWithBlock(&open_later);
+                    unsafe { NSOperationQueue::mainQueue().addOperationWithBlock(&open_later) };
                 }
             });
             unsafe { AVCaptureDevice::requestAccessForMediaType_completionHandler(video, &granted) };
