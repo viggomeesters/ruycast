@@ -154,6 +154,43 @@ fn snippet_text_output_keyword_preserved() {
     assert_eq!(cmd["keyword"], ";new");
 }
 #[test]
+fn snippet_fields_explain_themselves_on_hover_and_to_voiceover() {
+    let h = host();
+    fixture(
+        &h,
+        json!({"id":"snippet.fixture","title":"Snippet fixture","kind":"snippet","target":"Text","aliases":[]}),
+    );
+    edit(&h);
+    let layout = h.probe("editor-layout", json!({}));
+    let fields = layout["fields"].as_array().unwrap();
+    let field = |label: &str| {
+        fields
+            .iter()
+            .find(|f| f["label"] == label && f["help"].is_string())
+            .unwrap_or_else(|| panic!("{label} field in {layout}"))
+            .clone()
+    };
+    for label in ["Name", "Keyword", "Aliases", "Input prompt"] {
+        let f = field(label);
+        assert!(f["help"].as_str().is_some_and(|h| h.len() > 20), "{label}: {f}");
+        assert_eq!(f["toolTip"], f["help"], "{label}");
+    }
+    assert_eq!(field("Keyword")["placeholder"], ";sig");
+    assert_eq!(field("Aliases")["placeholder"], "sig, signature");
+    // Field headings carry the same tool tip, so hovering the label explains it too.
+    for heading in ["Text", "Output", "Shortcut"] {
+        assert!(
+            fields.iter().any(|f| f["text"] == heading && f["toolTip"].as_str().is_some_and(|t| t.len() > 20)),
+            "{heading} heading tool tip in {layout}"
+        );
+    }
+    assert!(layout["textHelp"].as_str().unwrap().contains("{clipboard}"));
+    assert!(layout["outputHelp"].as_str().unwrap().contains("Teams"));
+    let record = h.probe("editor-record", json!({}));
+    assert!(record["help"].as_str().unwrap().contains("key combination"), "{record}");
+    p(&h, "cancel-editor");
+}
+#[test]
 fn recording_changes_draft_only_and_escape_stops_without_closing() {
     let h = host();
     show(&h, "finder");
