@@ -7,7 +7,7 @@ use objc2::rc::Retained;
 use objc2::runtime::{Bool, ProtocolObject};
 use objc2::{define_class, msg_send, DefinedClass, MainThreadMarker, MainThreadOnly};
 use objc2_app_kit::{
-    NSAccessibility, NSApplication, NSBackingStoreType, NSFloatingWindowLevel, NSPanel, NSView, NSWindowDelegate,
+    NSAccessibility, NSAccessibilityImageRole, NSAlert, NSAlertFirstButtonReturn, NSApplication, NSBackingStoreType, NSFloatingWindowLevel, NSPanel, NSView, NSWindowDelegate,
     NSWindowStyleMask, NSWorkspace,
 };
 use objc2_av_foundation::{
@@ -15,7 +15,7 @@ use objc2_av_foundation::{
     AVCaptureVideoPreviewLayer, AVLayerVideoGravityResizeAspectFill, AVMediaTypeVideo,
 };
 use objc2_foundation::{
-    NSNotification, NSObject, NSObjectProtocol, NSOperationQueue, NSPoint, NSRect, NSSize,
+    NSBundle, NSNotification, NSObject, NSObjectProtocol, NSOperationQueue, NSPoint, NSRect, NSSize,
     NSString, NSURL,
 };
 use std::cell::RefCell;
@@ -26,6 +26,7 @@ pub const DENIED: &str =
 pub const RESTRICTED: &str = "Camera access is restricted on this Mac.";
 pub const NO_CAMERA: &str = "No camera found. Connect a camera and try again.";
 pub const UNAVAILABLE: &str = "The camera is unavailable. It may be in use by another app.";
+pub const NOT_BUNDLED: &str = "Open Webcam needs the installed Ruycast app.";
 const PRIVACY_PANE: &str = "x-apple.systempreferences:com.apple.preference.security?Privacy_Camera";
 
 /// What Open Webcam does for a camera permission and device state.
@@ -105,6 +106,14 @@ thread_local! {
 
 /// Opens the preview, asks for permission, or explains why it cannot.
 pub fn open(main: MainThreadMarker) -> Result<(), String> {
+    // Without a camera usage description macOS terminates the process on the
+    // first camera access, so a host running outside the app bundle refuses.
+    if NSBundle::mainBundle()
+        .objectForInfoDictionaryKey(&NSString::from_str("NSCameraUsageDescription"))
+        .is_none()
+    {
+        return Err(NOT_BUNDLED.into());
+    }
     let video = unsafe { AVMediaTypeVideo }.ok_or(UNAVAILABLE)?;
     let status = unsafe { AVCaptureDevice::authorizationStatusForMediaType(video) };
     let camera = unsafe { AVCaptureDevice::defaultDeviceWithMediaType(video) };
@@ -115,25 +124,54 @@ pub fn open(main: MainThreadMarker) -> Result<(), String> {
         }
         Decision::Ask => {
             let granted = RcBlock::new(|granted: Bool| {
-                if granted.as_bool() {
-                    let open_later = RcBlock::new(|| {
-                        if let Some(main) = MainThreadMarker::new() {
-                            let _ = open(main);
+                let granted = granted.as_bool();
+                let later = RcBlock::new(move || {
+                    if let Some(main) = MainThreadMarker::new() {
+                        if granted {
+                            if let Err(message) = open(main) {
+                                alert(main, &message, false);
+                            }
+                        } else {
+                            alert(main, DENIED, true);
                         }
-                    });
-                    unsafe { NSOperationQueue::mainQueue().addOperationWithBlock(&open_later) };
-                }
+                    }
+                });
+                unsafe { NSOperationQueue::mainQueue().addOperationWithBlock(&later) };
             });
             unsafe { AVCaptureDevice::requestAccessForMediaType_completionHandler(video, &granted) };
             Ok(())
         }
-        Decision::Refuse(message) => {
-            if message == DENIED {
-                if let Some(url) = NSURL::URLWithString(&NSString::from_str(PRIVACY_PANE)) {
-                    NSWorkspace::sharedWorkspace().openURL(&url);
-                }
-            }
-            Err(message.into())
+        // Explained in a dialog after the launcher has closed: a launcher
+        // message would disappear with the launcher.
+        Decision::Refuse(DENIED) => {
+            later(move |main| alert(main, DENIED, true));
+            Ok(())
+        }
+        Decision::Refuse(message) => Err(message.into()),
+    }
+}
+
+/// Runs `work` on the main thread after the current action has returned.
+fn later(work: impl Fn(MainThreadMarker) + 'static) {
+    let block = RcBlock::new(move || {
+        if let Some(main) = MainThreadMarker::new() {
+            work(main);
+        }
+    });
+    unsafe { NSOperationQueue::mainQueue().addOperationWithBlock(&block) };
+}
+fn alert(main: MainThreadMarker, message: &str, offer_settings: bool) {
+    let alert = NSAlert::new(main);
+    alert.setMessageText(&NSString::from_str("Open Webcam"));
+    alert.setInformativeText(&NSString::from_str(message));
+    if offer_settings {
+        alert.addButtonWithTitle(&NSString::from_str("Open Privacy Settings"));
+        alert.addButtonWithTitle(&NSString::from_str("Cancel"));
+    }
+    NSApplication::sharedApplication(main).activate();
+    if alert.runModal() == NSAlertFirstButtonReturn && offer_settings {
+        if let Some(url) = NSURL::URLWithString(&NSString::from_str(PRIVACY_PANE)) {
+            NSWorkspace::sharedWorkspace().openURL(&url);
         }
     }
 }
@@ -142,10 +180,14 @@ fn show(main: MainThreadMarker, camera: &AVCaptureDevice) -> Result<(), String> 
     let open = WINDOW.with(|w| {
         w.borrow()
             .as_ref()
-            .filter(|window| window.isVisible())
+            .filter(|window| window.isVisible() || window.isMiniaturized())
             .cloned()
     });
     if let Some(window) = open {
+        if window.isMiniaturized() {
+            window.deminiaturize(None);
+        }
+        window.orderFrontRegardless();
         window.makeKeyAndOrderFront(None);
         NSApplication::sharedApplication(main).activate();
         return Ok(());
@@ -192,6 +234,8 @@ fn show(main: MainThreadMarker, camera: &AVCaptureDevice) -> Result<(), String> 
         let _: () = msg_send![&*view, setLayer: &*layer];
     }
     view.setWantsLayer(true);
+    view.setAccessibilityElement(true);
+    view.setAccessibilityRole(Some(unsafe { NSAccessibilityImageRole }));
     view.setAccessibilityLabel(Some(&NSString::from_str("Live camera preview")));
     window.setContentView(Some(&view));
     window.center();
@@ -201,8 +245,17 @@ fn show(main: MainThreadMarker, camera: &AVCaptureDevice) -> Result<(), String> 
         let closed = gate.lock().unwrap_or_else(|p| p.into_inner());
         if !*closed {
             unsafe { running.0.startRunning() };
+            if !unsafe { running.0.isRunning() } {
+                // Say so in the window instead of showing a black picture.
+                later(|_| {
+                    if let Some(window) = current().filter(|w| w.isVisible() && !w.is_running()) {
+                        window.setSubtitle(&NSString::from_str(UNAVAILABLE));
+                    }
+                });
+            }
         }
     });
+    window.orderFrontRegardless();
     window.makeKeyAndOrderFront(None);
     NSApplication::sharedApplication(main).activate();
     WINDOW.with(|w| *w.borrow_mut() = Some(window));
