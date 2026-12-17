@@ -406,6 +406,7 @@ rust-native/src/system_settings.rs
 rust-native/src/utilities.rs
 rust-native/src/utility_jobs.rs
 rust-native/src/utility_storage.rs
+rust-native/src/webcam.rs
 rust-native/src/website_icons.rs
 rust-native/src/window_layout.rs
 rust-native/src/window_placement.rs

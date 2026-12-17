@@ -509,5 +509,5 @@ pub const CALLSITES:&[(&str,&str,&str)]=&[
 ("frozen-current/rust-native/src/system_search/native.rs","291047418fa02fe1c42c3c471c29e2cc9d1dd255011d595c405aeec576d85e93","line 381: for app in NSWorkspace::sharedWorkspace()"),
 ("frozen-current/rust-native/src/system_search/native.rs","291047418fa02fe1c42c3c471c29e2cc9d1dd255011d595c405aeec576d85e93","line 387: if app.activationPolicy() != NSApplicationActivationPolicy::Regular"),
 ("frozen-current/rust-native/src/system_search/native.rs","291047418fa02fe1c42c3c471c29e2cc9d1dd255011d595c405aeec576d85e93","line 564: for app in NSRunningApplication::runningApplicationsWithBundleIdentifier("),
-("frozen-current/rust-native/src/system_search/main_bridge.rs","1f3246daba485db04cd023437cb649868832bbec2d31907bad175cf96efe4917","line 205: let screens = objc2_app_kit::NSScreen::screens(main);"),
+("frozen-current/rust-native/src/system_search/main_bridge.rs","9f0a4363eb3c089e9287e52e69ccd873ab0ce3087439f41daa634fc1bc21f7b5","line 205: let screens = objc2_app_kit::NSScreen::screens(main);"),
 ];
