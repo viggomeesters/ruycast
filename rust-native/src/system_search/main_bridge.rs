@@ -283,6 +283,7 @@ impl Main {
                             "configuration"
                         }
                         Operation::Effect(crate::system_actions::Effect::Lock) => "lock",
+                        Operation::Effect(crate::system_actions::Effect::Webcam) => "webcam",
                     };
                     *self
                         .audit
@@ -324,6 +325,7 @@ mod fixture_guard_tests {
                 crate::system_actions::Effect::ActivityMonitor,
                 crate::system_actions::Effect::Configuration("/owned/config.json".into()),
                 crate::system_actions::Effect::Lock,
+                crate::system_actions::Effect::Webcam,
             ] {
                 assert!(client.effect(effect, &ticket).is_err());
             }
@@ -350,7 +352,7 @@ mod fixture_guard_tests {
             std::thread::sleep(std::time::Duration::from_millis(1));
         }
         let audit = worker.join().unwrap();
-        assert_eq!(audit["blocked"], 7);
+        assert_eq!(audit["blocked"], 8);
         assert_eq!(audit["enabled"], false);
         assert_eq!(audit["requests"], serde_json::json!({}));
     }

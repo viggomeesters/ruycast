@@ -2,6 +2,8 @@
 
 ## 0.9.0 — current development
 
+- Open Webcam (aliases `webcam`, `camera`, `open-webcam`) shows a live, mirrored preview of the default camera in a floating window. The first use asks for camera access; when access is off or declined, a dialog says so and offers to open the Camera privacy settings. Without a camera it reports that none was found, and a camera that cannot start is named in the window's title bar. Closing the window or pressing Escape turns the camera off.
+
 - Explain each field of the command editor, such as Keyword, Aliases, Output and Shortcut. Hover a field or its heading for a short explanation; VoiceOver reads the same text, and the snippet Keyword and Aliases fields show an example while empty. The snippet and quicklink editors no longer show the Input prompt field, which has no effect there; a saved value is kept.
 
 - Restart Ruycast with `ruycast restart` or the new Reload Ruycast launcher command (aliases `restart`, `reload-ruycast`, `herstart`), for example after installing a new build or when discovered apps look stale. A host owned by the login agent restarts through launchd; other profiles quit and start again, and a headless profile stays headless. The command replies with the new status and fails clearly when Ruycast does not come back. Reload Configuration still only re-reads the configuration.

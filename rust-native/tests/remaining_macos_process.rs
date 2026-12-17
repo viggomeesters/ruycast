@@ -305,6 +305,8 @@ fn hidden_startup_cli_routes_are_owned_before_the_first_show() {
     assert_eq!(restored["result"]["x"], 40.);
     assert_eq!(host.cli(&["run", "builtin.open-config"])["ok"], true);
     assert_eq!(host.cli(&["run", "owned.lock"])["ok"], true);
+    // Open Webcam reaches the owned effect fixture; no real camera is touched.
+    assert_eq!(host.cli(&["run", "builtin.open-webcam"])["ok"], true);
     let probe = host.ok(json!({"op":"system.fixture","action":"bridge-startup-probe"}));
     assert_eq!(probe["result"]["foregroundAbsent"], true);
     assert_eq!(probe["result"]["screens"][0]["width"], 1200.);
@@ -312,7 +314,7 @@ fn hidden_startup_cli_routes_are_owned_before_the_first_show() {
     assert_eq!(audit["blocked"], 0);
     assert_eq!(audit["requests"]["screens"], 3);
     assert_eq!(audit["requests"]["foreground"], 1);
-    for key in ["configuration", "lock", "activity-monitor"] {
+    for key in ["configuration", "lock", "activity-monitor", "webcam"] {
         assert_eq!(audit["requests"][key], 1);
     }
     let read = host.probe("read");
@@ -991,6 +993,7 @@ fn builtin_reload_uses_existing_writer_and_headless_ui_builtins_fail_explicitly(
         ("open-config", "builtin.open-config"),
         ("reload-config", "builtin.reload-config"),
         ("reload-ruycast", "builtin.restart"),
+        ("webcam", "builtin.open-webcam"),
         ("settings", "builtin.settings"),
     ] {
         let search = host.cli(&["search", alias]);
@@ -1079,6 +1082,9 @@ fn builtin_reload_uses_existing_writer_and_headless_ui_builtins_fail_explicitly(
         host.rpc(json!({"op":"execute","id":"builtin.open-config"}))["ok"],
         false
     );
+    let webcam = host.rpc(json!({"op":"execute","id":"builtin.open-webcam"}));
+    assert_eq!(webcam["ok"], false);
+    assert!(webcam["error"].as_str().unwrap().contains("app interface"), "{webcam}");
     let usage = host.ok(json!({"op":"usage"}));
     assert_eq!(usage["result"]["builtin.reload-config"], 1);
 }

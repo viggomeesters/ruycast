@@ -3,7 +3,7 @@ use super::*;
 pub(crate) fn known(target: &str) -> bool {
     matches!(
         target,
-        "settings" | "open-config" | "reload-config" | "restart" | "system-monitor" | "lock-screen"
+        "settings" | "open-config" | "reload-config" | "restart" | "system-monitor" | "lock-screen" | "open-webcam"
             | "clipboard" | "snippets" | "quicklinks" | "create-snippet" | "create-quicklink"
     ) || builtin_scope(target).is_some()
 }
@@ -76,6 +76,7 @@ fn effect(
             let value = match target.as_str() {
                 "open-config" => crate::system_actions::Effect::Configuration(file),
                 "lock-screen" => crate::system_actions::Effect::Lock,
+                "open-webcam" => crate::system_actions::Effect::Webcam,
                 _ => return Err("Unknown builtin effect.".into()),
             };
             services
@@ -216,11 +217,17 @@ pub(crate) fn cli(
     }
     if matches!(
         command.target.as_str(),
-        "reload-config" | "restart" | "lock-screen" | "open-config"
+        "reload-config" | "restart" | "lock-screen" | "open-config" | "open-webcam"
     ) {
         if command.target == "open-config" && ui.is_none() {
             let _ = request.respond(
                 json!({"ok":false,"error":"Open Configuration requires the app interface."}),
+            );
+            return Ok(());
+        }
+        if command.target == "open-webcam" && ui.is_none() {
+            let _ = request.respond(
+                json!({"ok":false,"error":"Open Webcam requires the app interface."}),
             );
             return Ok(());
         }
@@ -244,7 +251,7 @@ pub(crate) fn cli(
         let outcome = match command.target.as_str() {
             "reload-config" => "reloaded",
             "restart" => "restarting",
-            "open-config" => "opened",
+            "open-config" | "open-webcam" => "opened",
             _ => "dispatched",
         };
         let record = record_start(state, &command, "cli", &values);

@@ -88,6 +88,7 @@ pub mod local_icons;
 pub mod monitor;
 pub mod management_rest;
 pub mod system_actions;
+pub mod webcam;
 pub mod builtin_effects;
 
 pub mod main_services;
