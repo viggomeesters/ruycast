@@ -8,6 +8,7 @@ pub enum Effect {
     ActivityMonitor,
     Configuration(PathBuf),
     Lock,
+    Webcam,
 }
 #[link(name = "ApplicationServices", kind = "framework")]
 extern "C" {
@@ -112,10 +113,11 @@ pub fn legacy_lock(ticket: &Ticket) -> Result<bool, String> {
     Ok(true)
 }
 pub fn perform(effect: Effect, ticket: &Ticket) -> Result<(), String> {
-    let _main = objc2::MainThreadMarker::new().ok_or("System effects require the main thread.")?;
+    let main = objc2::MainThreadMarker::new().ok_or("System effects require the main thread.")?;
     ticket.check()?;
     match effect {
         Effect::Lock => Keyboard::production().lock(ticket),
+        Effect::Webcam => crate::webcam::open(main),
         Effect::ActivityMonitor | Effect::Configuration(_) => {
             let path = match effect {
                 Effect::Configuration(path) => path,

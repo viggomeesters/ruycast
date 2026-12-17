@@ -283,6 +283,7 @@ impl Main {
                             "configuration"
                         }
                         Operation::Effect(crate::system_actions::Effect::Lock) => "lock",
+                        Operation::Effect(crate::system_actions::Effect::Webcam) => "webcam",
                     };
                     *self
                         .audit
@@ -324,6 +325,7 @@ mod fixture_guard_tests {
                 crate::system_actions::Effect::ActivityMonitor,
                 crate::system_actions::Effect::Configuration("/owned/config.json".into()),
                 crate::system_actions::Effect::Lock,
+                crate::system_actions::Effect::Webcam,
             ] {
                 assert!(client.effect(effect, &ticket).is_err());
             }

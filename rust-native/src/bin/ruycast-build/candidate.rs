@@ -161,6 +161,7 @@ fn plist(version: &str, build: u64, icon: bool) -> Vec<u8> {
 <key>LSUIElement</key><true/>
 <key>NSHighResolutionCapable</key><true/>
 <key>NSAppleEventsUsageDescription</key><string>Ruycast searches open Safari tabs and switches to the tab you select.</string>
+<key>NSCameraUsageDescription</key><string>Ruycast shows a live preview from your camera when you run Open Webcam.</string>
 {icon}</dict></plist>
 "#).into_bytes()
 }
@@ -714,6 +715,7 @@ mod tests {
         for icon in [true, false] {
             let text = String::from_utf8(plist("0.9.0", 68, icon)).unwrap();
             assert!(text.contains("<key>NSAppleEventsUsageDescription</key><string>Ruycast searches open Safari tabs and switches to the tab you select.</string>"));
+            assert!(text.contains("<key>NSCameraUsageDescription</key><string>Ruycast shows a live preview from your camera when you run Open Webcam.</string>"));
             assert_eq!(text.contains("CFBundleIconFile"), icon);
             assert!(text.contains("<key>CFBundleVersion</key><string>68</string>"));
         }

@@ -339,6 +339,7 @@ pub fn validate(value: &Value) -> Result<Config, String> {
                     "kill-process",
                     "system-monitor",
                     "lock-screen",
+                    "open-webcam",
                     "utility-set-text",
                     "utility-paste-text",
                     "utility-text-history",
