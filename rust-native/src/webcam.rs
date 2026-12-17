@@ -7,7 +7,7 @@ use objc2::rc::Retained;
 use objc2::runtime::{Bool, ProtocolObject};
 use objc2::{define_class, msg_send, DefinedClass, MainThreadMarker, MainThreadOnly};
 use objc2_app_kit::{
-    NSApplication, NSBackingStoreType, NSFloatingWindowLevel, NSPanel, NSView, NSWindowDelegate,
+    NSAccessibility, NSApplication, NSBackingStoreType, NSFloatingWindowLevel, NSPanel, NSView, NSWindowDelegate,
     NSWindowStyleMask, NSWorkspace,
 };
 use objc2_av_foundation::{
@@ -87,6 +87,7 @@ impl WebcamWindow {
         let gate = self.ivars().gate.clone();
         let session = Session(self.ivars().session.clone());
         std::thread::spawn(move || {
+            let session = session;
             let mut closed = gate.lock().unwrap_or_else(|p| p.into_inner());
             *closed = true;
             unsafe { session.0.stopRunning() };
@@ -108,7 +109,10 @@ pub fn open(main: MainThreadMarker) -> Result<(), String> {
     let status = unsafe { AVCaptureDevice::authorizationStatusForMediaType(video) };
     let camera = unsafe { AVCaptureDevice::defaultDeviceWithMediaType(video) };
     match decide(status, camera.is_some()) {
-        Decision::Open => show(main, &camera.ok_or(NO_CAMERA)?),
+        Decision::Open => {
+            let camera = camera.ok_or(NO_CAMERA)?;
+            show(main, &camera)
+        }
         Decision::Ask => {
             let granted = RcBlock::new(|granted: Bool| {
                 if granted.as_bool() {
@@ -193,6 +197,7 @@ fn show(main: MainThreadMarker, camera: &AVCaptureDevice) -> Result<(), String> 
     window.center();
     let running = Session(session);
     std::thread::spawn(move || {
+        let running = running;
         let closed = gate.lock().unwrap_or_else(|p| p.into_inner());
         if !*closed {
             unsafe { running.0.startRunning() };
