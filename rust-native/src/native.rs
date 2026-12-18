@@ -733,9 +733,7 @@ define_class!(
                     }
                     // NSTableView accepts a missing cell. An empty field would be
                     // built and purged on every result-list reload.
-                    if command.app_shortcut.is_none() {
-                        return None;
-                    }
+                    command.app_shortcut?;
                 }
                 if name=="enabled" {
                     if let Model::Live{view,..}=&*session {

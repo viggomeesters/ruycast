@@ -267,9 +267,14 @@ pub struct Service {
     stop: Arc<AtomicBool>,
     threads: Vec<JoinHandle<()>>,
 }
+/// Publishes a fixture icon result for an origin.
+#[cfg(feature = "test-tools")]
+pub trait FixturePublish: Fn(&str, Option<Vec<u8>>) -> Result<(), String> {}
+#[cfg(feature = "test-tools")]
+impl<F: Fn(&str, Option<Vec<u8>>) -> Result<(), String>> FixturePublish for F {}
 impl Service {
     #[cfg(feature = "test-tools")]
-    pub fn owned_fixture() -> (Self, impl Fn(&str, Option<Vec<u8>>) -> Result<(), String>) {
+    pub fn owned_fixture() -> (Self, impl FixturePublish) {
         let (publisher, receiver) = mpsc::sync_channel(8);
         let service = Self {
             sender: None,
