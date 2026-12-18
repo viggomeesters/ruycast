@@ -1236,7 +1236,7 @@ fn native_prompted_window_and_builtin_submit_reach_owned_effect_once() {
             });
             assert!(!rejected
                 .to_string()
-                .contains("unavailable in the development build"));
+                .contains("Unknown built-in command"));
             assert_eq!(
                 host.ok(json!({"op":"system.fixture"}))["result"]["effects"],
                 before["result"]["effects"]
@@ -1257,7 +1257,7 @@ fn native_prompted_window_and_builtin_submit_reach_owned_effect_once() {
             assert!(
                 !closed
                     .to_string()
-                    .contains("unavailable in the development build"),
+                    .contains("Unknown built-in command"),
                 "{closed}"
             );
             assert_eq!(closed["windowShown"], false);

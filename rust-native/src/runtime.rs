@@ -1969,7 +1969,7 @@ fn run_graph(
                             Err(error) => json!({"ok":false,"error":error}),
                         }
                     } else {
-                        json!({"ok":false,"error":"This mode is not yet available in the Rust development build."})
+                        json!({"ok":false,"error":"This launcher mode is not available."})
                     }
                 } else {
                     dispatch(
@@ -4584,6 +4584,16 @@ fn finish_executions(
                 let Some(ui) = ui.upgrade() else {
                     continue;
                 };
+                // Logged above with the plain status; only the launcher shows why.
+                if let Some(explained) =
+                    crate::script_result::explained_failure(&response, capture.as_ref())
+                {
+                    // Result panels read the interpreted copy of the same failure.
+                    if interpreted.response["error"] == response["error"] {
+                        interpreted.response["error"] = json!(explained.clone());
+                    }
+                    response["error"] = json!(explained);
+                }
                 let window = if ui.is_management {
                     &mut *management
                 } else {
@@ -6110,7 +6120,7 @@ fn dispatch(
                 let mode = request["mode"].as_str().unwrap_or("commands");
                 if !["commands", "snippets", "quicklinks"].contains(&mode) {
                     return Err(
-                        "Search mode is not yet implemented in this Rust development host.".into(),
+                        "Search mode must be commands, snippets or quicklinks here; use clipboard list for clipboard history.".into(),
                     );
                 }
                 let commands = system::cli_local_search(state, request);
@@ -6125,7 +6135,7 @@ fn dispatch(
                 if request["dryRun"] == true {
                     Ok(json!({"ok":true,"result":command,"dryRun":true}))
                 } else {
-                    Err("Execution is not yet implemented in this Rust development host.".into())
+                    Err("Run commands with the app running, or pass --dry-run.".into())
                 }
             }
             Some("reload" | "config.directory") => {
@@ -6142,7 +6152,7 @@ fn dispatch(
             }
             Some("show") => Err("The palette is unavailable in headless mode.".into()),
             Some("quit") => Ok(json!({"ok":true,"result":{"state":"stopping"}})),
-            _ => Err("Unknown or not yet migrated operation.".into()),
+            _ => Err("Unknown operation.".into()),
         }
     })();
     result.unwrap_or_else(|error| json!({"ok":false,"error":error}))
@@ -6253,7 +6263,7 @@ fn perform_named(
             })?;
             Ok(None)
         }
-        _ => Err("This action is unavailable in the development build.".into()),
+        _ => Err("This action is not available for this item.".into()),
     }
 }
 

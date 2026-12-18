@@ -480,6 +480,36 @@ mod private_contract_tests {
 }
 /// `required` belongs to the originating job, never to whichever UI happens
 /// to exist at completion. In particular a choice follow-up can return only ok.
+/// For the launcher only, after logging: a bare exit status explained by the
+/// last line the script wrote to stderr, such as a Python exception. The
+/// response itself, its log entry and CLI output keep the plain status.
+pub fn explained_failure(
+    response: &Value,
+    capture: Option<&rustcast_core::script::Capture>,
+) -> Option<String> {
+    // A cut-off stream ends mid-log, not at the failure: show nothing then.
+    if response["ok"] == true
+        || capture.is_none_or(|c| c.stderr.truncated || !c.stderr.eof || !c.stderr.valid_utf8)
+    {
+        return None;
+    }
+    let status = response["error"]
+        .as_str()?
+        .strip_prefix("Script exited with status ")?
+        .strip_suffix('.')
+        .filter(|n| n.parse::<i64>().is_ok())?;
+    let line = response["stderr"]
+        .as_str()?
+        .lines()
+        .rev()
+        .map(str::trim)
+        .find(|l| !l.is_empty())?;
+    let mut reason: String = line.chars().filter(|c| !c.is_control()).take(200).collect();
+    if line.chars().count() > 200 {
+        reason.push('…');
+    }
+    (!reason.is_empty()).then(|| format!("Script exited with status {status}: {reason}"))
+}
 pub fn interpret(
     process: Value,
     required: bool,
@@ -935,6 +965,34 @@ mod tests {
                 .as_deref(),
             Some("valid prefix")
         );
+    }
+    #[test]
+    fn a_bare_exit_status_is_explained_by_the_last_stderr_line() {
+        let raw = json!({"ok":false,"exitCode":1,"error":"Script exited with status 1.","stdout":"","stderr":"Traceback (most recent call last):\n  File \"x\"\nModuleNotFoundError: No module named 'owned'\n\n"});
+        assert_eq!(
+            explained_failure(&raw, Some(&full())).as_deref(),
+            Some("Script exited with status 1: ModuleNotFoundError: No module named 'owned'")
+        );
+        let mut quiet = raw.clone();
+        quiet["stderr"] = json!("  \n");
+        assert_eq!(explained_failure(&quiet, Some(&full())), None);
+        let mut provider = raw.clone();
+        provider["error"] = json!("Provider error");
+        assert_eq!(explained_failure(&provider, Some(&full())), None);
+        let mut long = raw;
+        long["stderr"] = json!("x".repeat(500));
+        let text = explained_failure(&long, Some(&full())).unwrap();
+        assert!(text.ends_with('…') && text.chars().count() < 240, "{text}");
+        let mut cut = full();
+        cut.stderr.truncated = true;
+        assert_eq!(explained_failure(&long, Some(&cut)), None);
+        assert_eq!(explained_failure(&long, None), None);
+    }
+    fn full() -> rustcast_core::script::Capture {
+        let mut capture = rustcast_core::script::Capture::empty();
+        capture.stderr.eof = true;
+        capture.stderr.valid_utf8 = true;
+        capture
     }
     #[test]
     fn provider_passthrough_keeps_extras_and_both_presentations() {
