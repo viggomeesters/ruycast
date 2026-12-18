@@ -639,11 +639,17 @@ pub fn eligible(command: &Command) -> Result<(), String> {
     if command.enabled == Some(false) {
         return Err("Command is disabled.".into());
     }
+    if command.kind == "builtin" {
+        return Err(format!(
+            "Unknown built-in command \u{201c}{}\u{201d}. Check its target in Settings.",
+            command.target.chars().take(80).collect::<String>()
+        ));
+    }
     if command.kind != "script" {
-        return Err("This command is unavailable in the development build.".into());
+        return Err("This kind of command cannot run here.".into());
     }
     if command.id.starts_with("apple-shortcut.") {
-        return Err("Result handling for this script is not available yet.".into());
+        return Err("This Shortcut command was edited and can no longer run. Restore its original arguments or remove it.".into());
     }
     Ok(())
 }

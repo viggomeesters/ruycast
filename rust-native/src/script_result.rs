@@ -486,6 +486,49 @@ pub fn interpret(
     audience: Audience,
     capture: Option<&rustcast_core::script::Capture>,
 ) -> Interpreted {
+    let reason = (audience == Audience::Native)
+        .then(|| exit_reason(&process, capture))
+        .flatten();
+    let mut out = interpret_output(process, required, audience, capture);
+    if let Some(reason) = reason {
+        explain_exit(&mut out.response, &reason);
+    }
+    out
+}
+/// The last line a failing script wrote to stderr, such as a Python
+/// exception, so a bare exit status shows what went wrong.
+fn exit_reason(process: &Value, capture: Option<&rustcast_core::script::Capture>) -> Option<String> {
+    if process["ok"] == true || capture.is_some_and(|c| !c.stderr.valid_utf8) {
+        return None;
+    }
+    let stderr = process["stderr"].as_str()?;
+    let line = stderr.lines().rev().map(str::trim).find(|l| !l.is_empty())?;
+    let mut reason: String = line.chars().filter(|c| !c.is_control()).take(200).collect();
+    if line.chars().count() > 200 {
+        reason.push('…');
+    }
+    (!reason.is_empty()).then_some(reason)
+}
+fn explain_exit(response: &mut Value, reason: &str) {
+    if response["ok"] == true {
+        return;
+    }
+    let Some(error) = response["error"].as_str() else { return };
+    let Some(status) = error
+        .strip_prefix("Script exited with status ")
+        .and_then(|rest| rest.strip_suffix('.'))
+        .filter(|n| n.parse::<i64>().is_ok())
+    else {
+        return;
+    };
+    response["error"] = json!(format!("Script exited with status {status}: {reason}"));
+}
+fn interpret_output(
+    process: Value,
+    required: bool,
+    audience: Audience,
+    capture: Option<&rustcast_core::script::Capture>,
+) -> Interpreted {
     // Never parse potentially altered/truncated provider text, including a
     // complete-looking JSON prefix. A provider field cannot supply this proof.
     if audience == Audience::Native
@@ -935,6 +978,30 @@ mod tests {
                 .as_deref(),
             Some("valid prefix")
         );
+    }
+    #[test]
+    fn a_bare_exit_status_shows_the_last_stderr_line_only_in_the_app() {
+        let raw = json!({"ok":false,"exitCode":1,"error":"Script exited with status 1.","stdout":"","stderr":"Traceback (most recent call last):\n  File \"x\"\nModuleNotFoundError: No module named 'owned'\n\n"});
+        let native = interpret(raw.clone(), false, Audience::Native, Some(&capture()));
+        assert_eq!(
+            native.response["error"],
+            "Script exited with status 1: ModuleNotFoundError: No module named 'owned'"
+        );
+        let cli = interpret(raw.clone(), false, Audience::Cli, Some(&capture()));
+        assert_eq!(cli.response["error"], "Script exited with status 1.");
+        let mut quiet = raw.clone();
+        quiet["stderr"] = json!("  \n");
+        assert_eq!(
+            interpret(quiet, false, Audience::Native, Some(&capture())).response["error"],
+            "Script exited with status 1."
+        );
+        let mut long = raw;
+        long["stderr"] = json!("x".repeat(500));
+        let error = interpret(long, false, Audience::Native, Some(&capture())).response["error"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        assert!(error.ends_with('…') && error.chars().count() < 240, "{error}");
     }
     #[test]
     fn provider_passthrough_keeps_extras_and_both_presentations() {

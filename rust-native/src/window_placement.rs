@@ -51,6 +51,7 @@ pub fn apply(target: Frame, io: &mut impl Transport) -> Result<Frame> {
         // animate the change. Give the frame up to about 300 ms to settle
         // before another write can reset it.
         let settle = if attempt == 0 { &SETTLE[..] } else { &SETTLE[..RETRY_SETTLE] };
+        let (mut previous, mut last) = (None, None);
         for &delay in settle {
             if let Some(seconds) = delay {
                 io.pause(seconds)?;
@@ -61,9 +62,26 @@ pub fn apply(target: Frame, io: &mut impl Transport) -> Result<Frame> {
             if matches(actual, target) {
                 return Ok(actual);
             }
+            (previous, last) = (last, Some(actual));
+        }
+        // The window is where it should be, but the app keeps its own minimum
+        // or maximum size. Writing again cannot change that, so accept it once
+        // the frame has stopped moving.
+        if let (Some(previous), Some(last)) = (previous, last) {
+            if placed_at(last, target) && same(previous, last) {
+                return Ok(last);
+            }
         }
     }
     Err(CONSTRAINED.into())
+}
+fn placed_at(actual: Frame, target: Frame) -> bool {
+    valid(actual) && (actual.x - target.x).abs() < 8. && (actual.y - target.y).abs() < 8.
+}
+fn same(a: Frame, b: Frame) -> bool {
+    [a.x - b.x, a.y - b.y, a.width - b.width, a.height - b.height]
+        .iter()
+        .all(|d| d.abs() < 1.)
 }
 pub fn screen_index(window: Frame, screens: &[Frame]) -> Result<usize> {
     if !valid(window) || screens.is_empty() || screens.iter().any(|f| !valid(*f)) {
@@ -202,6 +220,47 @@ mod tests {
             constrained.calls.iter().filter(|c| **c == "read").count(),
             5 + RETRY_SETTLE * 2
         );
+    }
+    #[test]
+    fn a_size_the_app_keeps_is_accepted_once_the_window_is_in_place() {
+        struct Clamped {
+            calls: Vec<&'static str>,
+            current: Frame,
+        }
+        impl Transport for Clamped {
+            fn check(&mut self) -> Result<()> {
+                Ok(())
+            }
+            fn read(&mut self) -> Result<Frame> {
+                self.calls.push("read");
+                Ok(self.current)
+            }
+            fn resize(&mut self, target: Frame) -> Result<()> {
+                // A minimum width of 900 points.
+                self.current.width = target.width.max(900.);
+                self.current.height = target.height;
+                Ok(())
+            }
+            fn position(&mut self, target: Frame) -> Result<()> {
+                self.calls.push("position");
+                self.current.x = target.x;
+                self.current.y = target.y;
+                Ok(())
+            }
+            fn pause(&mut self, seconds: f64) -> Result<()> {
+                assert!(SETTLE.contains(&Some(seconds)));
+                Ok(())
+            }
+        }
+        let target = frame(0., 0., 720., 900.);
+        let mut io = Clamped {
+            calls: vec![],
+            current: frame(300., 200., 1000., 600.),
+        };
+        let placed = apply(target, &mut io).unwrap();
+        assert_eq!((placed.x, placed.y, placed.width, placed.height), (0., 0., 900., 900.));
+        // One write sequence: the clamp is accepted without writing again.
+        assert_eq!(io.calls.iter().filter(|c| **c == "position").count(), 1);
     }
     #[test]
     fn an_animated_resize_of_about_250_ms_settles_without_another_write() {

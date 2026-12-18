@@ -1062,6 +1062,10 @@ fn execute(args: &[String]) -> Result<Value> {
                 .filter(|s| s.as_str() != "--mode")
                 .map(String::as_str)
                 .unwrap_or("");
+            if mode == "clipboard" {
+                // Clipboard history has its own owned search.
+                return rpc(json!({"op":"clipboard.list","query":query}));
+            }
             rpc(json!({"op":"search","query":query,"mode":mode}))
         }
         "utilities" => {
