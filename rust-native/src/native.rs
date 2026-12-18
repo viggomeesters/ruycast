@@ -2573,6 +2573,10 @@ pub fn check(
             return Err("launcher placeholder must not be selectable text".into());
         }
         let compact_field_position=(compact_frame.origin.x+compact_input.origin.x,compact_frame.origin.y+compact_input.origin.y);
+        // #1993 (406120c) keeps the launcher's horizontal center while it
+        // resizes. Check never runs layout_for_mode, so hidden_launcher_screen
+        // stays unset and no screen margin clamps the resize.
+        let compact_center=compact_frame.origin.x+compact_frame.size.width/2.;
         if state.panel.firstResponder().as_deref().is_none_or(|r|!std::ptr::eq(r,compact_text as &NSResponder)) {
             return Err("compacting the launcher changed search focus".into());
         }
@@ -2599,7 +2603,8 @@ pub fn check(
             return Err("typing did not expand the launcher within the small-screen bounds".into());
         }
         let expanded_input=state.input.frame();
-        if expanded_frame.origin.x+expanded_input.origin.x!=compact_field_position.0
+        if expanded_frame.origin.x+expanded_frame.size.width/2.!=compact_center
+            || expanded_input.origin.x!=compact_input.origin.x
             || expanded_frame.origin.y+expanded_input.origin.y!=compact_field_position.1
         {
             return Err("typing moved the search field".into());
@@ -2691,7 +2696,8 @@ pub fn check(
             return Err("typing after clearing did not expand the results panel".into());
         }
         let typed_input=state.input.frame();
-        if typed_frame.origin.x+typed_input.origin.x!=compact_field_position.0
+        if typed_frame.origin.x+typed_frame.size.width/2.!=compact_center
+            || typed_input.origin.x!=compact_input.origin.x
             || typed_frame.origin.y+typed_input.origin.y!=compact_field_position.1
         {
             return Err("typing moved the search field instead of extending results below it".into());
