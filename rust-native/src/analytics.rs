@@ -441,7 +441,7 @@ pub fn failure_code(s: &str) -> &'static str {
         "script-exit"
     } else if t.contains("timed out") || t.contains("timeout") {
         "timeout"
-    } else if ["unavailable", "not found", "missing"]
+    } else if ["unavailable", "not available", "not found", "missing", "unknown built-in", "cannot run here"]
         .iter()
         .any(|s| t.contains(s))
     {

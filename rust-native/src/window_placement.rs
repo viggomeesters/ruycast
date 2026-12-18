@@ -70,7 +70,8 @@ pub fn apply(target: Frame, io: &mut impl Transport) -> Result<Frame> {
         // changed nothing. Accept that instead of failing the move.
         if let (Some(previous), Some(last)) = (previous, last) {
             if placed_at(last, target) && same(previous, last) {
-                if settled.is_some_and(|before| same(before, last)) {
+                // Only after the last attempt: some apps apply a size late.
+                if attempt == 2 && settled.is_some_and(|before| same(before, last)) {
                     return Ok(last);
                 }
                 settled = Some(last);
@@ -265,8 +266,8 @@ mod tests {
         };
         let placed = apply(target, &mut io).unwrap();
         assert_eq!((placed.x, placed.y, placed.width, placed.height), (0., 0., 900., 900.));
-        // Accepted once a second write sequence changed nothing.
-        assert_eq!(io.calls.iter().filter(|c| **c == "position").count(), 2);
+        // Accepted only after every write sequence changed nothing.
+        assert_eq!(io.calls.iter().filter(|c| **c == "position").count(), 3);
     }
     #[test]
     fn an_animated_resize_of_about_250_ms_settles_without_another_write() {
@@ -367,7 +368,7 @@ mod tests {
         };
         let placed = apply(target, &mut fixed).unwrap();
         assert_eq!((placed.x, placed.y, placed.width, placed.height), (target.x, target.y, 800., 600.));
-        assert_eq!(fixed.writes, 4);
+        assert_eq!(fixed.writes, 6);
 
         let mut refused = DynamicIo {
             current: frame(0., 0., 800., 600.),

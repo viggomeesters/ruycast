@@ -483,8 +483,14 @@ mod private_contract_tests {
 /// For the launcher only, after logging: a bare exit status explained by the
 /// last line the script wrote to stderr, such as a Python exception. The
 /// response itself, its log entry and CLI output keep the plain status.
-pub fn explained_failure(response: &Value) -> Option<String> {
-    if response["ok"] == true {
+pub fn explained_failure(
+    response: &Value,
+    capture: Option<&rustcast_core::script::Capture>,
+) -> Option<String> {
+    // A cut-off stream ends mid-log, not at the failure: show nothing then.
+    if response["ok"] == true
+        || capture.is_none_or(|c| c.stderr.truncated || !c.stderr.eof || !c.stderr.valid_utf8)
+    {
         return None;
     }
     let status = response["error"]
@@ -964,19 +970,29 @@ mod tests {
     fn a_bare_exit_status_is_explained_by_the_last_stderr_line() {
         let raw = json!({"ok":false,"exitCode":1,"error":"Script exited with status 1.","stdout":"","stderr":"Traceback (most recent call last):\n  File \"x\"\nModuleNotFoundError: No module named 'owned'\n\n"});
         assert_eq!(
-            explained_failure(&raw).as_deref(),
+            explained_failure(&raw, Some(&full())).as_deref(),
             Some("Script exited with status 1: ModuleNotFoundError: No module named 'owned'")
         );
         let mut quiet = raw.clone();
         quiet["stderr"] = json!("  \n");
-        assert_eq!(explained_failure(&quiet), None);
+        assert_eq!(explained_failure(&quiet, Some(&full())), None);
         let mut provider = raw.clone();
         provider["error"] = json!("Provider error");
-        assert_eq!(explained_failure(&provider), None);
+        assert_eq!(explained_failure(&provider, Some(&full())), None);
         let mut long = raw;
         long["stderr"] = json!("x".repeat(500));
-        let text = explained_failure(&long).unwrap();
+        let text = explained_failure(&long, Some(&full())).unwrap();
         assert!(text.ends_with('…') && text.chars().count() < 240, "{text}");
+        let mut cut = full();
+        cut.stderr.truncated = true;
+        assert_eq!(explained_failure(&long, Some(&cut)), None);
+        assert_eq!(explained_failure(&long, None), None);
+    }
+    fn full() -> rustcast_core::script::Capture {
+        let mut capture = rustcast_core::script::Capture::empty();
+        capture.stderr.eof = true;
+        capture.stderr.valid_utf8 = true;
+        capture
     }
     #[test]
     fn provider_passthrough_keeps_extras_and_both_presentations() {

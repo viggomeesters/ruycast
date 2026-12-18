@@ -1969,7 +1969,7 @@ fn run_graph(
                             Err(error) => json!({"ok":false,"error":error}),
                         }
                     } else {
-                        json!({"ok":false,"error":"This mode is not yet available in the Rust development build."})
+                        json!({"ok":false,"error":"This launcher mode is not available."})
                     }
                 } else {
                     dispatch(
@@ -4585,7 +4585,13 @@ fn finish_executions(
                     continue;
                 };
                 // Logged above with the plain status; only the launcher shows why.
-                if let Some(explained) = crate::script_result::explained_failure(&response) {
+                if let Some(explained) =
+                    crate::script_result::explained_failure(&response, capture.as_ref())
+                {
+                    // Result panels read the interpreted copy of the same failure.
+                    if interpreted.response["error"] == response["error"] {
+                        interpreted.response["error"] = json!(explained.clone());
+                    }
                     response["error"] = json!(explained);
                 }
                 let window = if ui.is_management {
@@ -6114,7 +6120,7 @@ fn dispatch(
                 let mode = request["mode"].as_str().unwrap_or("commands");
                 if !["commands", "snippets", "quicklinks"].contains(&mode) {
                     return Err(
-                        "Search mode must be commands, snippets, quicklinks or clipboard.".into(),
+                        "Search mode must be commands, snippets or quicklinks here; use clipboard list for clipboard history.".into(),
                     );
                 }
                 let commands = system::cli_local_search(state, request);

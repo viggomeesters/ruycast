@@ -1057,10 +1057,13 @@ fn execute(args: &[String]) -> Result<Value> {
                 .map(|i| argument(args, i + 1, "search mode"))
                 .transpose()?
                 .unwrap_or("commands");
+            // The first word that is neither --mode nor its value.
             let query = args
-                .get(1)
-                .filter(|s| s.as_str() != "--mode")
-                .map(String::as_str)
+                .iter()
+                .enumerate()
+                .skip(1)
+                .find(|(i, s)| s.as_str() != "--mode" && args[i - 1] != "--mode")
+                .map(|(_, s)| s.as_str())
                 .unwrap_or("");
             if mode == "clipboard" {
                 // Clipboard history has its own owned search.

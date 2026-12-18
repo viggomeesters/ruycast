@@ -14,6 +14,10 @@ pub(super) unsafe fn set(state: &State, node: Ptr, key: Ptr, value: Ptr) -> i32 
             );
             let mut data = state.data.lock().unwrap();
             data.placement = point;
+            if data.mode == "frame-constrained" {
+                // Kept away from the target, so the move cannot be accepted.
+                data.placement.x += 50.;
+            }
             data.effects += 1;
             return if data.mode == "frame-cannot-complete" {
                 CANNOT_COMPLETE
