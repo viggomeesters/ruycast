@@ -2593,12 +2593,20 @@ fn origin_valid_parts(
     match &context.origin {
         ExecutionOrigin::Clipboard(_) => false,
         ExecutionOrigin::Copy(original) => {
+            // Copying runs nothing, so a disabled item or a discovered
+            // System Settings pane may be copied while it still matches.
+            let same = |c: &rustcast_core::Command| {
+                execution_identity(
+                    original,
+                    &rustcast_core::Command {
+                        enabled: None,
+                        ..c.clone()
+                    },
+                )
+            };
             service_file(original)
-                || config
-                    .current()
-                    .commands
-                    .iter()
-                    .any(|c| execution_identity(original, c))
+                || config.current().commands.iter().any(same)
+                || apps.iter().any(same)
         }
         ExecutionOrigin::Utility=>utilities::recognizes(&context.command)&&context.command.target.starts_with("utility.history:"),
         ExecutionOrigin::Service(pin)=>*pin==config.revision && service_file(&context.command),

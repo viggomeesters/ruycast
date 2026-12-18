@@ -1192,19 +1192,7 @@ fn headless_missing_target_and_denied_ax_never_mutate_board() {
     }
 }
 
-#[test]
-fn copy_link_copies_the_raw_quicklink_target_without_opening_it() {
-    let _scenario = HOST_SCENARIOS
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
-    let target = "https://example.invalid/owned?q={query}";
-    let host = hidden_command_host(
-        json!({"id":"link.copy-fixture","title":"Copy Fixture","kind":"url","target":target,"aliases":["copyfixture"],"arguments":[]}),
-        &[],
-        true,
-    );
-    show_query(&host, "copyfixture");
-    let usage = host.rpc(&json!({"op":"usage"}));
+fn copy_link(host: &Bridge) {
     host.probe("key-event", json!({"code":40,"chars":"k","flags":1u64 << 20}));
     let deadline = Instant::now() + Duration::from_secs(4);
     let menu = loop {
@@ -1222,8 +1210,23 @@ fn copy_link_copies_the_raw_quicklink_target_without_opening_it() {
         .position(|label| label == "Copy Link")
         .unwrap();
     host.probe("action-button", json!({"index":index}));
-    done(&host);
+    done(host);
     host.settled(|_| true);
+}
+#[test]
+fn copy_link_copies_the_raw_quicklink_target_without_opening_it() {
+    let _scenario = HOST_SCENARIOS
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let target = "https://example.invalid/owned?q={query}";
+    let host = hidden_command_host(
+        json!({"id":"link.copy-fixture","title":"Copy Fixture","kind":"url","target":target,"aliases":["copyfixture"],"arguments":[]}),
+        &[],
+        true,
+    );
+    show_query(&host, "copyfixture");
+    let usage = host.rpc(&json!({"op":"usage"}));
+    copy_link(&host);
     let view = host.probe("read", json!({}));
     let notice = host.probe("notice-read", json!({}));
     assert!(!view.to_string().contains("unavailable"), "{view}");
@@ -1239,5 +1242,25 @@ fn copy_link_copies_the_raw_quicklink_target_without_opening_it() {
     assert_eq!(writes[0]["text"], target);
     assert!(!events.iter().any(|event| event["phase"] == "snippet-post"));
     // Copying is not a run of the quicklink.
+    assert_eq!(host.rpc(&json!({"op":"usage"})), usage);
+    // A disabled quicklink cannot open, but its link can still be copied.
+    let mut config: Value = serde_json::from_slice(&fs::read(&host.config).unwrap()).unwrap();
+    for command in config["commands"].as_array_mut().unwrap() {
+        if command["id"] == "link.copy-fixture" {
+            command["enabled"] = json!(false);
+        }
+    }
+    host.replace(&config, None);
+    host.settled(|_| true);
+    show_query(&host, "copyfixture");
+    copy_link(&host);
+    let events = trace(&host);
+    let writes: Vec<_> = events
+        .iter()
+        .filter(|event| event["phase"] == "snippet-write")
+        .collect();
+    assert_eq!(writes.len(), 2, "{events:?}");
+    assert_eq!(writes[1]["text"], target);
+    assert_eq!(host.probe("notice-read", json!({}))["text"], "Copied");
     assert_eq!(host.rpc(&json!({"op":"usage"})), usage);
 }
