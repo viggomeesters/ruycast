@@ -25,6 +25,24 @@ impl Manager {
         platform: &dyn Platform,
         ticket: &Ticket,
     ) -> Result<Frame> {
+        // A hotkey move has no list to refresh, so say what helps instead.
+        self.place(layout, identity, screens, platform, ticket)
+            .map_err(|error| {
+                if error == NOT_RESPONDING {
+                    "The app did not respond in time. Try again.".to_string()
+                } else {
+                    error
+                }
+            })
+    }
+    fn place(
+        &mut self,
+        layout: &str,
+        identity: Identity,
+        screens: &[Frame],
+        platform: &dyn Platform,
+        ticket: &Ticket,
+    ) -> Result<Frame> {
         ticket.check()?;
         if !platform.trusted() {
             return Err("Allow Ruycast in System Settings → Privacy & Security → Accessibility, then retry.".into());
@@ -37,8 +55,7 @@ impl Manager {
             return Err("Select a window first.".into());
         }
         let app = platform.application(identity.pid, ticket)?;
-        let window = platform
-            .element(app, "AXFocusedWindow", ticket)?
+        let window = retry_busy(ticket, || platform.element(app, "AXFocusedWindow", ticket))?
             .ok_or("Select a window first.")?;
         let mut io = Placement {
             platform,
@@ -70,13 +87,7 @@ impl Manager {
                 frame: old,
             });
         }
-        let actual = window_placement::apply(target, &mut io).map_err(|error| {
-            if error == NOT_RESPONDING {
-                "The app did not respond in time. Try again.".to_string()
-            } else {
-                error
-            }
-        })?;
+        let actual = window_placement::apply(target, &mut io)?;
         if layout == "restore" {
             self.saved.retain(|entry| {
                 !(entry.identity == identity && platform.same(entry.window, window))
@@ -95,22 +106,27 @@ struct Placement<'a> {
 /// Pauses before retrying an identity check that a busy app did not answer.
 /// The ticket deadline still bounds the whole move.
 const CHECK_BACKOFFS: [f64; 3] = [0.02, 0.04, 0.08];
+/// Repeats an Accessibility request that a busy app did not answer in time.
+fn retry_busy<T>(ticket: &Ticket, mut request: impl FnMut() -> Result<T>) -> Result<T> {
+    let mut backoffs = CHECK_BACKOFFS.into_iter();
+    loop {
+        match request() {
+            Err(error) if error == NOT_RESPONDING => {
+                let Some(pause) = backoffs.next() else {
+                    return Err(error);
+                };
+                std::thread::sleep(std::time::Duration::from_secs_f64(
+                    pause.min(ticket.remaining()?),
+                ));
+            }
+            result => return result,
+        }
+    }
+}
 impl Transport for Placement<'_> {
     fn check(&mut self) -> Result<()> {
-        let mut backoffs = CHECK_BACKOFFS.into_iter();
-        loop {
-            match self.check_once() {
-                Err(error) if error == NOT_RESPONDING => {
-                    let Some(pause) = backoffs.next() else {
-                        return Err(error);
-                    };
-                    std::thread::sleep(std::time::Duration::from_secs_f64(
-                        pause.min(self.ticket.remaining()?),
-                    ));
-                }
-                result => return result,
-            }
-        }
+        let ticket = self.ticket;
+        retry_busy(ticket, || self.check_once())
     }
     fn read(&mut self) -> Result<Frame> {
         self.check()?;

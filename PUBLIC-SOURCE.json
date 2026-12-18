@@ -345,7 +345,7 @@
     "rust-native/src/utility_storage.rs": "00255131a9838c67abc52af6b5d4f3f4ba46ab87298575e765e2c82b30f2c8d5",
     "rust-native/src/webcam.rs": "d507c72cf6a928f21ad5432851ba8a5d872e7e0ad5fedbe98f38c4e273df1ad9",
     "rust-native/src/website_icons.rs": "f2a47be9f31c257de4b9afa65a927f98431f95c44fba98a72fb00f1b290dc3de",
-    "rust-native/src/window_layout.rs": "53726b4ea059e675d2c56548b0cb7fdd07839fb0b148e1e42508816bd82b7a8f",
+    "rust-native/src/window_layout.rs": "d1b66320b5a9781f853920503e6494eaf13420920eba87bdb4adef3c5cbf72a2",
     "rust-native/src/window_placement.rs": "a02caf4f8e65cecbca83314af2581a242b3a0e6ee52c60a2d4522d5ab53991f2",
     "rust-native/src/workspace.rs": "9589d30bfe6690ebf2bbb6c236c2d802dee5ceb82a4856a5c3630f94a9279d72",
     "rust-native/src/workspace_activation.rs": "618d66bde54c6723efaa747e6284995269133d9b9796beaf5fb8ed4e8436c768",
