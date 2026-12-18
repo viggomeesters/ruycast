@@ -21,8 +21,8 @@ use std::{
 fn root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
 }
-/// The validator supplies its release core CLI; a plain checkout falls back
-/// to the default core debug build.
+/// Use the core CLI named by RUYCAST_TEST_CLI, like the other process tests,
+/// so a direct run needs no copy at the legacy debug path.
 fn core_cli() -> PathBuf {
     match std::env::var_os("RUYCAST_TEST_CLI") {
         Some(path) => {
