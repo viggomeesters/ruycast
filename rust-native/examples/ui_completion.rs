@@ -991,11 +991,17 @@ fn render_updates(root: &Path) {
         h.rpc(json!({"op":"show","mode":"commands","query":""}));
         let launcher_layout = || h.probe(false, "launcher-layout-read", json!({}));
         let initial = frame(false, "initial", &[], &["Finder", "Obsidian"]);
-        let search_origin = launcher_layout()["searchOrigin"].clone();
+        let opened = launcher_layout();
+        let search_origin = opened["searchOrigin"].as_array().unwrap().iter().map(|v| v.as_f64().unwrap()).collect::<Vec<_>>();
+        let opened_width = opened["width"].as_f64().unwrap();
+        // Since #1993 every launcher state keeps the top edge and resizes
+        // around its horizontal center, so the field shifts by half the width
+        // change and never moves vertically.
         let check_layout = |height: f64| {
             let layout = launcher_layout();
             assert_eq!(layout["height"], height, "{layout}");
-            assert_eq!(layout["searchOrigin"], search_origin, "Search field moved: {layout}");
+            let expected = json!([search_origin[0] + (opened_width - layout["width"].as_f64().unwrap()) / 2., search_origin[1]]);
+            assert_eq!(layout["searchOrigin"], expected, "Search field moved: {layout}");
             layout
         };
         check_layout(72.);
