@@ -78,6 +78,8 @@ struct ExecutionContext {
 enum ExecutionOrigin {
     Clipboard(u64),
     Saved,
+    /// Copy Link / Copy Template: the saved command whose raw target is copied.
+    Copy(Box<rustcast_core::Command>),
     Discovered(u64),
     Utility,
     Service(u64),
@@ -2584,13 +2586,22 @@ fn origin_valid_parts(
             (ExecutionOrigin::Saved, Some(c)) if execution_identity(&context.command, c) => {}
             (ExecutionOrigin::Discovered(_) | ExecutionOrigin::Service(_), None) if command_key(&context.command.id) == *key => {}
             (ExecutionOrigin::Utility,None) if command_key(&context.command.id)==*key=>{}
+            (ExecutionOrigin::Copy(original), Some(c)) if execution_identity(original, c) => {}
             _ => return false,
         }
     }
-    match context.origin {
+    match &context.origin {
         ExecutionOrigin::Clipboard(_) => false,
+        ExecutionOrigin::Copy(original) => {
+            service_file(original)
+                || config
+                    .current()
+                    .commands
+                    .iter()
+                    .any(|c| execution_identity(original, c))
+        }
         ExecutionOrigin::Utility=>utilities::recognizes(&context.command)&&context.command.target.starts_with("utility.history:"),
-        ExecutionOrigin::Service(pin)=>pin==config.revision && service_file(&context.command),
+        ExecutionOrigin::Service(pin)=>*pin==config.revision && service_file(&context.command),
         ExecutionOrigin::Saved => {
             config
                 .current()
@@ -2604,7 +2615,7 @@ fn origin_valid_parts(
                     ))
         }
         ExecutionOrigin::Discovered(pin) => {
-            pin == generation
+            *pin == generation
                 && apps.iter().any(|c| execution_identity(&context.command, c))
                 && crate::applications::available(&config.current().commands, &context.command)
         }
@@ -2843,6 +2854,7 @@ fn handle_paste_grant(
             })
             .ok_or("Command changed before snippet paste.")?;
         if matches!(context.origin,ExecutionOrigin::Clipboard(_)) && context.command.target=="copy-only" {return Ok(())}
+        if matches!(context.origin,ExecutionOrigin::Copy(_)) {return Ok(())}
         let Some(origin) = &context.snippet_hide else {
             return if phase == 0 {
                 Ok(())
@@ -2925,6 +2937,9 @@ fn start_snippet(
             Ok(payload)=>Some(crate::paste::Prepared::clipboard(payload,values["_copyOnly"]==true)),
             Err(error)=>{if let ExecutionDestination::Cli(request)=destination {let _=request.respond(json!({"ok":false,"error":error}));}return Err(error)}
         }
+    }else if matches!(origin,ExecutionOrigin::Copy(_)) {
+        // The raw target, placeholders included: nothing is rendered or pasted.
+        Some(crate::paste::Prepared::utility(command.target.clone(),false,true))
     }else{None};
     let trace = uuid();
     let logged_id =
@@ -2943,7 +2958,7 @@ fn start_snippet(
     let events = state.events.clone();
     let request_trace = trace.clone();
     let source = destination.source();
-    let history_operation=matches!(origin,ExecutionOrigin::Clipboard(_));
+    let history_operation=matches!(origin,ExecutionOrigin::Clipboard(_)|ExecutionOrigin::Copy(_));
     let context = ExecutionContext {
         diagnostic_id: None,
         capture_result: None,
@@ -3032,6 +3047,33 @@ fn start_snippet(
         }
     }
 }
+/// Copies the selected quicklink, path or snippet target through the same
+/// clipboard pipeline as clipboard history, without running the command.
+fn start_native_copy(
+    state: &mut SharedState,
+    window: &mut WindowRuntime,
+    ui: &Arc<Connection>,
+    dismissal: u64,
+    original: rustcast_core::Command,
+) -> Result<(), String> {
+    let copy = rustcast_core::Command {
+        id: original.id.clone(),
+        title: original.title.clone(),
+        kind: "snippet".into(),
+        target: original.target.clone(),
+        aliases: vec![],
+        arguments: vec![],
+        hotkey: None,
+        imported_hotkey: None,
+        timeout: None,
+        input_prompt: None,
+        keyword: None,
+        application_id: None,
+        enabled: None,
+        snippet_output: None,
+    };
+    start_native_snippet_from(state, window, ui, dismissal, copy, json!({}), None, Some(original))
+}
 fn start_native_snippet(
     state: &mut SharedState,
     window: &mut WindowRuntime,
@@ -3040,6 +3082,19 @@ fn start_native_snippet(
     command: rustcast_core::Command,
     values: Value,
     input_token: Option<u64>,
+) -> Result<(), String> {
+    start_native_snippet_from(state, window, ui, dismissal, command, values, input_token, None)
+}
+#[allow(clippy::too_many_arguments)]
+fn start_native_snippet_from(
+    state: &mut SharedState,
+    window: &mut WindowRuntime,
+    ui: &Arc<Connection>,
+    dismissal: u64,
+    command: rustcast_core::Command,
+    values: Value,
+    input_token: Option<u64>,
+    copy_of: Option<rustcast_core::Command>,
 ) -> Result<(), String> {
     let serial = window
         .execution_serial
@@ -3075,7 +3130,7 @@ fn start_native_snippet(
         input_token,
         result_origin: None,
     };
-    let origin=if command.id.starts_with("clipboard:"){ExecutionOrigin::Clipboard(state.clipboard.as_ref().map_or(0,|s|s.revision))}else{ExecutionOrigin::Saved};
+    let origin=if let Some(original)=copy_of {ExecutionOrigin::Copy(Box::new(original))}else if command.id.starts_with("clipboard:"){ExecutionOrigin::Clipboard(state.clipboard.as_ref().map_or(0,|s|s.revision))}else{ExecutionOrigin::Saved};
     start_snippet(
         state,
         command,
@@ -4389,7 +4444,8 @@ fn finish_executions(
                 }
             }
         }
-        if matches!(context.origin,ExecutionOrigin::Clipboard(_))&&response["ok"]==true {response["result"]["state"]=json!("copied");}
+        if matches!(context.origin,ExecutionOrigin::Clipboard(_)|ExecutionOrigin::Copy(_))&&response["ok"]==true {response["result"]["state"]=json!("copied");}
+        if matches!(context.origin,ExecutionOrigin::Copy(_))&&response["ok"]==true {response["utilityNotice"]=json!("Copied");}
         let audience = if matches!(&context.destination, ExecutionDestination::Cli(_)) {
             crate::script_result::Audience::Cli
         } else {
@@ -4460,7 +4516,7 @@ fn finish_executions(
                 response["exitCode"].as_i64(),
             );
         }
-        let history_operation=matches!(context.origin,ExecutionOrigin::Clipboard(_));
+        let history_operation=matches!(context.origin,ExecutionOrigin::Clipboard(_)|ExecutionOrigin::Copy(_));
         if !history_operation {state.activity.record_response_context(
             &context.trace,
             &context.logged_id,
@@ -6169,6 +6225,14 @@ fn perform_named(
             } else {
                 return Err("Settings window is unavailable.".into());
             }
+            Ok(None)
+        }
+        "copy-template" => {
+            let command = command.ok_or("No command selected")?;
+            if command.target.is_empty() {
+                return Err("Nothing to copy.".into());
+            }
+            start_native_copy(state, window, ui, dismissal, command)?;
             Ok(None)
         }
         "disable" | "enable" => {

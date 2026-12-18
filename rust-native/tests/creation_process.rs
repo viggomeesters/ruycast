@@ -287,3 +287,27 @@ fn cancelled_origin_filters_an_already_published_creation_view() {
     saved(&h);
     assert_eq!(fs::read(&h.config).unwrap(), before);
 }
+#[test]
+fn copy_link_copies_the_quicklink_target_without_opening_it() {
+    let h = host();
+    show(&h, "finder");
+    let draft = new_command(&h, "New Quicklink");
+    field(&h, "name", "Owned Copy Link");
+    field(&h, "target", "example.org/owned?q={query}");
+    probe(&h, "save-editor");
+    saved(&h);
+    let id = draft["id"].as_str().unwrap().to_string();
+    show(&h, "Owned Copy Link");
+    let usage = h.rpc(&json!({"op":"usage"}));
+    action(&h, "Copy Link");
+    let copied = view(&h, |v| {
+        v["actionsVisible"] == false && v.to_string().contains("Copied")
+    });
+    assert!(
+        !copied.to_string().contains("unavailable in the development build"),
+        "{copied}"
+    );
+    // Copying is not a run of the quicklink.
+    assert_eq!(h.rpc(&json!({"op":"usage"})), usage);
+    assert_eq!(command(&h, &id)["target"], "https://example.org/owned?q={query}");
+}
