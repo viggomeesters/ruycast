@@ -4584,6 +4584,10 @@ fn finish_executions(
                 let Some(ui) = ui.upgrade() else {
                     continue;
                 };
+                // Logged above with the plain status; only the launcher shows why.
+                if let Some(explained) = crate::script_result::explained_failure(&response) {
+                    response["error"] = json!(explained);
+                }
                 let window = if ui.is_management {
                     &mut *management
                 } else {

@@ -38,6 +38,7 @@ pub fn apply(target: Frame, io: &mut impl Transport) -> Result<Frame> {
     if !valid(target) {
         return Err("Cannot apply an invalid window frame.".into());
     }
+    let mut settled: Option<Frame> = None;
     for attempt in 0..3 {
         // Shrink before crossing displays, then resize again at the new origin:
         // macOS can clamp a taller window at its original position.
@@ -65,11 +66,16 @@ pub fn apply(target: Frame, io: &mut impl Transport) -> Result<Frame> {
             (previous, last) = (last, Some(actual));
         }
         // The window is where it should be, but the app keeps its own minimum
-        // or maximum size. Writing again cannot change that, so accept it once
-        // the frame has stopped moving.
+        // or maximum size: the frame stopped moving and writing it again
+        // changed nothing. Accept that instead of failing the move.
         if let (Some(previous), Some(last)) = (previous, last) {
             if placed_at(last, target) && same(previous, last) {
-                return Ok(last);
+                if settled.is_some_and(|before| same(before, last)) {
+                    return Ok(last);
+                }
+                settled = Some(last);
+            } else {
+                settled = None;
             }
         }
     }
@@ -259,8 +265,8 @@ mod tests {
         };
         let placed = apply(target, &mut io).unwrap();
         assert_eq!((placed.x, placed.y, placed.width, placed.height), (0., 0., 900., 900.));
-        // One write sequence: the clamp is accepted without writing again.
-        assert_eq!(io.calls.iter().filter(|c| **c == "position").count(), 1);
+        // Accepted once a second write sequence changed nothing.
+        assert_eq!(io.calls.iter().filter(|c| **c == "position").count(), 2);
     }
     #[test]
     fn an_animated_resize_of_about_250_ms_settles_without_another_write() {
@@ -353,13 +359,15 @@ mod tests {
         exact(apply(target, &mut delayed).unwrap());
         assert_eq!(delayed.writes, 4);
 
-        let mut constrained = DynamicIo {
+        // A window in place whose app keeps its size counts as moved.
+        let mut fixed = DynamicIo {
             current: frame(0., 0., 800., 600.),
             writes: 0,
             mode: ResizeMode::NeverApply,
         };
-        assert!(apply(target, &mut constrained).is_err());
-        assert_eq!(constrained.writes, 6);
+        let placed = apply(target, &mut fixed).unwrap();
+        assert_eq!((placed.x, placed.y, placed.width, placed.height), (target.x, target.y, 800., 600.));
+        assert_eq!(fixed.writes, 4);
 
         let mut refused = DynamicIo {
             current: frame(0., 0., 800., 600.),
