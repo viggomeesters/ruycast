@@ -303,17 +303,20 @@ fn main() {
                 assert_eq!(state.data.lock().unwrap().effects, 5);
             }
             "write-faults" => {
-                for (mode, error, width) in [
-                    ("frame-constrained", 0, 100.),
+                // Since #2011 the constrained fixture keeps the window 50
+                // points away from the requested x position.
+                for (mode, error, x, width) in [
+                    ("frame-constrained", 0, 134., 100.),
                     (
                         "frame-cannot-complete",
                         system_effects::CANNOT_COMPLETE,
+                        84.,
                         500.,
                     ),
                 ] {
                     state.set_mode(mode);
                     write_frame(&state, error);
-                    assert_eq!(frame(&state), (84., 93., width, 400.));
+                    assert_eq!(frame(&state), (x, 93., width, 400.));
                     assert_eq!(state.data.lock().unwrap().effects, 2);
                 }
                 state.set_mode("frame-denied");

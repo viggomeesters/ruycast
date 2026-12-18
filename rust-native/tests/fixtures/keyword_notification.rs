@@ -112,6 +112,11 @@ pub(super) unsafe extern "C" fn ruycast_keyword_fixture_app_matches_notification
     target: *mut c_void,
     value: *mut c_void,
 ) -> bool {
+    // Messaging nil answers NO in Objective-C; objc2 refuses it in debug
+    // builds, so answer the nil case explicitly.
+    if value.is_null() {
+        return false;
+    }
     let value = value.cast::<AnyObject>();
     let own: Bool = msg_send![value,isKindOfClass:*CLASS];
     if own.as_bool() {

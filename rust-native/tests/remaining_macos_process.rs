@@ -1112,7 +1112,11 @@ fn cli_clipboard_controls_keep_private_files_and_reject_headless_ui() {
         );
         value
     };
-    let seed = json!([{"id":"raycast-cli-private","text":"private fixture","date":"2026-11-17T00:00:00Z","source":"fixture"}]);
+    // A fixed date ages past the default 30-day retention and import then
+    // accepts but does not retain the item, so seed with the current time.
+    let date = chrono::DateTime::<chrono::Utc>::from(std::time::SystemTime::now())
+        .to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+    let seed = json!([{"id":"raycast-cli-private","text":"private fixture","date":date,"source":"fixture"}]);
     let imported = run(&["clipboard", "import", &seed.to_string()]);
     assert_eq!(imported["ok"], true, "{imported}");
     let paused = run(&["clipboard", "pause"]);

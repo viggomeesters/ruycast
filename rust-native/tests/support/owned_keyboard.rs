@@ -63,7 +63,7 @@ fn keyboard_fixture_sources() -> BTreeMap<PathBuf, String> {
         ),
         (
             "rust-native/tests/fixtures/keyword_notification.rs",
-            "9c98172da3060f1a7919e9ecec4c835739a671d5c5dcdb3816b6f6256e607d29",
+            "553ad45faa5c208814de4ad20ee5ac420ef1c7d692088a651654faab0dcba3e7",
         ),
         (
             "rust-native/tests/fixtures/keyword_board.rs",

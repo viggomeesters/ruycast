@@ -21,6 +21,18 @@ use std::{
 fn root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
 }
+/// Use the core CLI named by RUYCAST_TEST_CLI, like the other process tests,
+/// so a direct run needs no copy at the legacy debug path.
+fn core_cli() -> PathBuf {
+    match std::env::var_os("RUYCAST_TEST_CLI") {
+        Some(path) => {
+            let path = PathBuf::from(path);
+            assert!(path.is_absolute() && path.is_file(), "RUYCAST_TEST_CLI must name the built core CLI");
+            path
+        }
+        None => root().parent().unwrap().join("rust/target/debug/ruycast"),
+    }
+}
 fn build_fixtures() -> &'static (PathBuf, PathBuf) {
     static BUILT: OnceLock<(PathBuf, PathBuf)> = OnceLock::new();
     BUILT.get_or_init(|| {
@@ -326,8 +338,7 @@ impl Host {
         value
     }
     fn cli(&self, args: &[&str]) -> Value {
-        let cli = root().parent().unwrap().join("rust/target/debug/ruycast");
-        let output = Command::new(cli)
+        let output = Command::new(core_cli())
             .args(args)
             .env_clear()
             .env("HOME", &self.base)
@@ -469,8 +480,7 @@ fn cli_text_histories_import_and_real_storage_reopen() {
     );
     let oversized = host.base.join("oversized-import.json");
     fs::write(&oversized, vec![b' '; 1_048_577]).unwrap();
-    let cli = root().parent().unwrap().join("rust/target/debug/ruycast");
-    let output = Command::new(cli)
+    let output = Command::new(core_cli())
         .args(["utilities", "import", &format!("@{}", oversized.display())])
         .env("RUYCAST_HOME", &host.profile)
         .output()
