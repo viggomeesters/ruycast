@@ -991,11 +991,17 @@ fn render_updates(root: &Path) {
         h.rpc(json!({"op":"show","mode":"commands","query":""}));
         let launcher_layout = || h.probe(false, "launcher-layout-read", json!({}));
         let initial = frame(false, "initial", &[], &["Finder", "Obsidian"]);
-        let search_origin = launcher_layout()["searchOrigin"].clone();
+        let opened = launcher_layout();
+        let search_origin = opened["searchOrigin"].as_array().unwrap().iter().map(|v| v.as_f64().unwrap()).collect::<Vec<_>>();
+        let opened_width = opened["width"].as_f64().unwrap();
+        // Since #1993 every launcher state keeps the top edge and resizes
+        // around its horizontal center, so the field shifts by half the width
+        // change and never moves vertically.
         let check_layout = |height: f64| {
             let layout = launcher_layout();
             assert_eq!(layout["height"], height, "{layout}");
-            assert_eq!(layout["searchOrigin"], search_origin, "Search field moved: {layout}");
+            let expected = json!([search_origin[0] + (opened_width - layout["width"].as_f64().unwrap()) / 2., search_origin[1]]);
+            assert_eq!(layout["searchOrigin"], expected, "Search field moved: {layout}");
             layout
         };
         check_layout(72.);
@@ -3128,6 +3134,7 @@ fn interaction_trace(root: &Path) {
     for stage in reset["stages"].as_object().unwrap().values() {assert_eq!(stage["count"],0);assert_eq!(stage["cancelled"],0);assert_eq!(stage["retainedSamples"],0);}
     let terms=["E","Ex","Example 4","Example 42",""];
     let mut cycles=Vec::new();
+    let mut searched=0;
     for index in 0..100u64 {
         let query=terms[index as usize%terms.len()];
         let before=h.rpc(json!({"op":"performance"}));
@@ -3155,12 +3162,20 @@ fn interaction_trace(root: &Path) {
         assert_eq!(after["stages"]["input.reconcile"]["count"],index+1);
         assert_eq!(after["stages"]["input.model"]["count"],index+1);
         assert!(after["stages"]["host.drawCallback"]["count"].as_u64().unwrap()>draws_before,"Actual host capture did not draw in cycle {index}: {after}");
+        // An empty launcher query skips the catalog search since #873 (935fd4c),
+        // and #1973 (cb89fe9) reuses the session's local ranks for the tab
+        // projection instead of searching a second catalog: exactly one search
+        // model stage per non-empty edit and none for an empty one.
+        let searches=after["stages"]["search.model"]["count"].as_u64().unwrap()-before["stages"]["search.model"]["count"].as_u64().unwrap();
+        assert_eq!(searches,u64::from(!query.is_empty()),"Unexpected search model count in cycle {index}: {after}");
+        searched+=searches;
         cycles.push(json!({"cycle":index,"before":before,"reconciledBeforeCapture":reconciled,"afterCapture":after,"nativeQueryMatched":true,"hidden":true}));
     }
     let measured=h.rpc(json!({"op":"performance"}));
     assert_eq!(measured["stages"]["input.model"]["count"],100);
     assert_eq!(measured["stages"]["input.reconcile"]["count"],100);
-    assert!(measured["stages"]["search.model"]["count"].as_u64().unwrap()>=100);
+    assert_eq!(searched,80);
+    assert_eq!(measured["stages"]["search.model"]["count"],searched);
     assert!(measured["stages"]["host.drawCallback"]["count"].as_u64().unwrap()>=100);
     assert_eq!(measured["activeIntervals"],0);
     for stage in measured["stages"].as_object().unwrap().values() {
