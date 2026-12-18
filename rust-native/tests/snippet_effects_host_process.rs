@@ -1191,3 +1191,53 @@ fn headless_missing_target_and_denied_ax_never_mutate_board() {
         save(name, &response, &trace);
     }
 }
+
+#[test]
+fn copy_link_copies_the_raw_quicklink_target_without_opening_it() {
+    let _scenario = HOST_SCENARIOS
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let target = "https://example.invalid/owned?q={query}";
+    let host = hidden_command_host(
+        json!({"id":"link.copy-fixture","title":"Copy Fixture","kind":"url","target":target,"aliases":["copyfixture"],"arguments":[]}),
+        &[],
+        true,
+    );
+    show_query(&host, "copyfixture");
+    let usage = host.rpc(&json!({"op":"usage"}));
+    host.probe("key-event", json!({"code":40,"chars":"k","flags":1u64 << 20}));
+    let deadline = Instant::now() + Duration::from_secs(4);
+    let menu = loop {
+        let view = host.probe("read", json!({}));
+        if view["actionsVisible"] == true {
+            break view;
+        }
+        assert!(Instant::now() < deadline, "{view}");
+        thread::sleep(Duration::from_millis(10));
+    };
+    let index = menu["actionLabels"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .position(|label| label == "Copy Link")
+        .unwrap();
+    host.probe("action-button", json!({"index":index}));
+    done(&host);
+    host.settled(|_| true);
+    let view = host.probe("read", json!({}));
+    let notice = host.probe("notice-read", json!({}));
+    assert!(!view.to_string().contains("unavailable"), "{view}");
+    assert_eq!(notice["text"], "Copied");
+    assert_eq!(notice["success"], true);
+    let events = trace(&host);
+    let writes: Vec<_> = events
+        .iter()
+        .filter(|event| event["phase"] == "snippet-write")
+        .collect();
+    assert_eq!(writes.len(), 1, "{events:?}");
+    // The raw target, placeholders included, and nothing is pasted.
+    assert_eq!(writes[0]["text"], target);
+    assert!(!events.iter().any(|event| event["phase"] == "snippet-post"));
+    // Copying is not a run of the quicklink.
+    assert_eq!(host.rpc(&json!({"op":"usage"})), usage);
+}
