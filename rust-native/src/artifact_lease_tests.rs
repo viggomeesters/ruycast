@@ -71,6 +71,10 @@ fn owned_process_entry() {
     let mode = std::env::var("RUYCAST_LEASE_OWNED_MODE").expect("owned child mode");
     match mode.as_str() {
         "controller" => {
+            // A shell without job control starts background jobs with SIGINT
+            // ignored, and exec keeps that. Restore the default action so the
+            // interrupt case exercises a real Ctrl-C under any launcher.
+            unsafe { libc::signal(libc::SIGINT, libc::SIG_DFL) };
             let lease = Lease::acquire(&root).unwrap();
             let mut c = child(&root, "consumer");
             lease.apply_to_child(&mut c).unwrap();

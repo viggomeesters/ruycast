@@ -547,9 +547,13 @@ mod tests {
         }
     }
     fn temp() -> Temp {
+        // Parallel tests in one process can read the same clock value, so a
+        // per-process sequence number keeps each directory name unique.
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         let path = std::env::temp_dir().join(format!(
-            "ruycast-activity-{}-{}",
+            "ruycast-activity-{}-{}-{}",
             std::process::id(),
+            NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
             now().to_bits()
         ));
         fs::create_dir(&path).unwrap();
