@@ -75,6 +75,14 @@ fn capture(h: &Bridge, name: &str) -> (u32, u32) {
         u32::from_be_bytes(png[20..24].try_into().unwrap()),
     )
 }
+/// AppKit caches the view at the screen's backing scale, so a Retina display
+/// yields twice the logical size. Both axes must share one 1x or 2x scale.
+fn assert_logical_size(pixels: (u32, u32), logical: (u32, u32)) {
+    assert!(
+        pixels == logical || pixels == (logical.0 * 2, logical.1 * 2),
+        "capture {pixels:?} is not {logical:?} at 1x or 2x"
+    );
+}
 fn begin(h: &Bridge, id: &str, hotkey: bool) -> Value {
     let before = p(h, "read")["editorToken"].clone();
     settings(
@@ -145,7 +153,7 @@ fn outlook_bindings_are_editable_by_keyboard_at_minimum_settings_width() {
         assert!(text_contains(&view_before, label), "Missing {label}");
     }
     assert!(!text_contains(&view_before, "Suggestions"));
-    assert_eq!(capture(&h, "commands-outlook-680-before"), (680, 480));
+    assert_logical_size(capture(&h, "commands-outlook-680-before"), (680, 480));
 
     press(&h, 43, CMD | OPT, ",");
     view(&h, |v| v["formVisible"] == true && v["editorId"] == id);
@@ -167,7 +175,7 @@ fn outlook_bindings_are_editable_by_keyboard_at_minimum_settings_width() {
     let reopened = view(&h, |v| v["selectedId"] == id);
     assert!(text_contains(&reopened, "workoutlook"));
     assert!(text_contains(&reopened, "⌃ ⌥ O"));
-    assert_eq!(capture(&h, "commands-outlook-680-after"), (680, 480));
+    assert_logical_size(capture(&h, "commands-outlook-680-after"), (680, 480));
 
     settings(&h, "query", json!({"query":"zz-nothing-matched"}));
     view(&h, |v| {

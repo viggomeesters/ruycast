@@ -850,7 +850,9 @@ fn public_performance_cli_and_rpc_preserve_real_search_reset_schema_and_privacy(
         assert_eq!(result["sampleLimitPerStage"], 256);
         assert_eq!(result["scope"], "software stages; field reconciliation is not result drawing or physical presentation; host.drawCallback may be absent for layer-backed display; hotkey queue timing begins at callback receipt");
         let stages = result["stages"].as_object().unwrap();
-        assert_eq!(stages.len(), 42);
+        // The host is built with test-tools, which adds seven typing stages
+        // to the five public typing stages added in #1978.
+        assert_eq!(stages.len(), 54);
         for name in [
             "search.model",
             "clipboard.searchSlice",
@@ -894,6 +896,18 @@ fn public_performance_cli_and_rpc_preserve_real_search_reset_schema_and_privacy(
             "launcher.outsideMonitors",
             "launcher.makeKey",
             "launcher.orderFront",
+            "typing.runtimeQueue",
+            "typing.worker",
+            "typing.mainQueue",
+            "typing.appKit",
+            "typing.total",
+            "typing.burst",
+            "typing.mainDelivery",
+            "typing.callbackBeforeApply",
+            "typing.layoutTheme",
+            "typing.rows",
+            "typing.viewCopy",
+            "typing.fullReload",
         ] {
             let metric = &stages[name];
             assert!(metric["count"].is_u64() && metric["cancelled"].is_u64());
