@@ -182,8 +182,11 @@ impl Native {
             Ok(value)
         } else if [-25205, -25212].contains(&status) {
             Ok(None)
-        } else {
+        } else if status == -25204 {
+            // kAXErrorCannotComplete: the app was too busy to answer in time.
             Err(super::NOT_RESPONDING.into())
+        } else {
+            Err(super::UNAVAILABLE.into())
         }
     }
     fn placement_value(&self, node: Element, key: &str, t: &Ticket) -> Result<CF, String> {

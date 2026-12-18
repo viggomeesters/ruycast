@@ -7,6 +7,8 @@ pub const CONSTRAINED: &str =
     "The app constrained or did not finish applying the window size or position. Try again.";
 type Result<T> = std::result::Result<T, String>;
 const SETTLE: [Option<f64>; 5] = [None, Some(0.02), Some(0.04), Some(0.08), Some(0.16)];
+/// Later attempts follow a frame that already settled once, so wait less.
+const RETRY_SETTLE: usize = 3;
 
 pub fn valid(frame: Frame) -> bool {
     [frame.x, frame.y, frame.width, frame.height]
@@ -36,7 +38,7 @@ pub fn apply(target: Frame, io: &mut impl Transport) -> Result<Frame> {
     if !valid(target) {
         return Err("Cannot apply an invalid window frame.".into());
     }
-    for _ in 0..3 {
+    for attempt in 0..3 {
         // Shrink before crossing displays, then resize again at the new origin:
         // macOS can clamp a taller window at its original position.
         io.check()?;
@@ -48,7 +50,8 @@ pub fn apply(target: Frame, io: &mut impl Transport) -> Result<Frame> {
         // Some apps report AX writes before updating their frame, and some
         // animate the change. Give the frame up to about 300 ms to settle
         // before another write can reset it.
-        for delay in SETTLE {
+        let settle = if attempt == 0 { &SETTLE[..] } else { &SETTLE[..RETRY_SETTLE] };
+        for &delay in settle {
             if let Some(seconds) = delay {
                 io.pause(seconds)?;
             }
@@ -190,14 +193,14 @@ mod tests {
                 "resize", "position", "resize", "read", "pause", "read", "pause", "read"
             ]
         );
-        let mut constrained = self::io(15);
+        let mut constrained = self::io(11);
         assert_eq!(
             apply(constrained.result, &mut constrained).unwrap_err(),
             CONSTRAINED
         );
         assert_eq!(
             constrained.calls.iter().filter(|c| **c == "read").count(),
-            15
+            5 + RETRY_SETTLE * 2
         );
     }
     #[test]

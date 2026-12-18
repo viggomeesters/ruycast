@@ -1,7 +1,7 @@
 //! A bounded, verified window-layout owner shared by native and CLI commands.
 //! Original AX handles/process start identities are retained for Restore.
 use crate::{
-    system_search::{Element, Identity, Platform, Ticket, EXPIRED, NOT_RESPONDING},
+    system_search::{Element, Identity, Platform, Ticket, CANCELLED, EXPIRED, NOT_RESPONDING, UNAVAILABLE},
     window_placement::{self, Transport},
 };
 use rustcast_core::Frame;
@@ -28,8 +28,11 @@ impl Manager {
         // A hotkey move has no list to refresh, so say what helps instead.
         self.place(layout, identity, screens, platform, ticket)
             .map_err(|error| {
-                if error == NOT_RESPONDING {
-                    "The app did not respond in time. Try again.".to_string()
+                let expired = error == CANCELLED && std::time::Instant::now() >= ticket.deadline;
+                if error == NOT_RESPONDING || expired {
+                    SLOW.to_string()
+                } else if error == UNAVAILABLE {
+                    GONE.to_string()
                 } else {
                     error
                 }
@@ -103,7 +106,11 @@ struct Placement<'a> {
     window: Element,
     ticket: &'a Ticket,
 }
-/// Pauses before retrying an identity check that a busy app did not answer.
+/// Shown when a hotkey move runs out of time on a busy app.
+const SLOW: &str = "The app did not respond in time. Try again.";
+/// Shown when the window closed or the app quit during a hotkey move.
+const GONE: &str = "The window is no longer available.";
+/// Pauses before retrying an Accessibility read that a busy app did not answer.
 /// The ticket deadline still bounds the whole move.
 const CHECK_BACKOFFS: [f64; 3] = [0.02, 0.04, 0.08];
 /// Repeats an Accessibility request that a busy app did not answer in time.
@@ -141,11 +148,11 @@ impl Transport for Placement<'_> {
         self.platform.position(self.window, frame, self.ticket)
     }
     fn pause(&mut self, seconds: f64) -> Result<()> {
-        self.check()?;
+        // apply() checks the window right before and after every pause.
         std::thread::sleep(std::time::Duration::from_secs_f64(
             seconds.min(self.ticket.remaining()?),
         ));
-        self.check()
+        Ok(())
     }
 }
 impl Placement<'_> {
@@ -239,7 +246,7 @@ mod tests {
             manager
                 .move_window("left-half", identity, &screens, &fixture, &ticket)
                 .unwrap_err(),
-            "The app did not respond in time. Try again."
+            SLOW
         );
         fixture.busy_strings.store(0, std::sync::atomic::Ordering::SeqCst);
         let mut stale = identity;

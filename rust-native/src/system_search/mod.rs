@@ -18,6 +18,8 @@ use std::{sync::Arc, time::Instant};
 pub const EXPIRED: &str = "This result has expired. Search again.";
 /// An Accessibility request that the target app did not answer in time.
 pub const NOT_RESPONDING: &str = "The app did not respond. Refresh to retry.";
+/// An Accessibility request that failed for good, for example on a closed window.
+pub const UNAVAILABLE: &str = "The app or window is no longer available. Refresh to retry.";
 pub const CANCELLED: &str = "Search cancelled or timed out. Refresh to retry.";
 pub const SAFARI_PERMISSION: &str =
     "Allow Safari access in System Settings → Privacy & Security → Automation, then refresh.";
