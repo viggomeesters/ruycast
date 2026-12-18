@@ -183,7 +183,7 @@ impl Native {
         } else if [-25205, -25212].contains(&status) {
             Ok(None)
         } else {
-            Err("The app did not respond. Refresh to retry.".into())
+            Err(super::NOT_RESPONDING.into())
         }
     }
     fn placement_value(&self, node: Element, key: &str, t: &Ticket) -> Result<CF, String> {

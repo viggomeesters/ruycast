@@ -1,7 +1,7 @@
 //! A bounded, verified window-layout owner shared by native and CLI commands.
 //! Original AX handles/process start identities are retained for Restore.
 use crate::{
-    system_search::{Element, Identity, Platform, Ticket, EXPIRED},
+    system_search::{Element, Identity, Platform, Ticket, EXPIRED, NOT_RESPONDING},
     window_placement::{self, Transport},
 };
 use rustcast_core::Frame;
@@ -70,7 +70,13 @@ impl Manager {
                 frame: old,
             });
         }
-        let actual = window_placement::apply(target, &mut io)?;
+        let actual = window_placement::apply(target, &mut io).map_err(|error| {
+            if error == NOT_RESPONDING {
+                "The app did not respond in time. Try again.".to_string()
+            } else {
+                error
+            }
+        })?;
         if layout == "restore" {
             self.saved.retain(|entry| {
                 !(entry.identity == identity && platform.same(entry.window, window))
@@ -86,8 +92,48 @@ struct Placement<'a> {
     window: Element,
     ticket: &'a Ticket,
 }
+/// Pauses before retrying an identity check that a busy app did not answer.
+/// The ticket deadline still bounds the whole move.
+const CHECK_BACKOFFS: [f64; 3] = [0.02, 0.04, 0.08];
 impl Transport for Placement<'_> {
     fn check(&mut self) -> Result<()> {
+        let mut backoffs = CHECK_BACKOFFS.into_iter();
+        loop {
+            match self.check_once() {
+                Err(error) if error == NOT_RESPONDING => {
+                    let Some(pause) = backoffs.next() else {
+                        return Err(error);
+                    };
+                    std::thread::sleep(std::time::Duration::from_secs_f64(
+                        pause.min(self.ticket.remaining()?),
+                    ));
+                }
+                result => return result,
+            }
+        }
+    }
+    fn read(&mut self) -> Result<Frame> {
+        self.check()?;
+        self.platform.frame(self.window, self.ticket)
+    }
+    fn resize(&mut self, frame: Frame) -> Result<()> {
+        self.check()?;
+        self.platform.resize(self.window, frame, self.ticket)
+    }
+    fn position(&mut self, frame: Frame) -> Result<()> {
+        self.check()?;
+        self.platform.position(self.window, frame, self.ticket)
+    }
+    fn pause(&mut self, seconds: f64) -> Result<()> {
+        self.check()?;
+        std::thread::sleep(std::time::Duration::from_secs_f64(
+            seconds.min(self.ticket.remaining()?),
+        ));
+        self.check()
+    }
+}
+impl Placement<'_> {
+    fn check_once(&mut self) -> Result<()> {
         self.ticket.check()?;
         if !self.platform.trusted()
             || self.platform.identity(self.identity.pid) != Some(self.identity)
@@ -111,25 +157,6 @@ impl Transport for Placement<'_> {
             return Err(EXPIRED.into());
         }
         self.ticket.check()
-    }
-    fn read(&mut self) -> Result<Frame> {
-        self.check()?;
-        self.platform.frame(self.window, self.ticket)
-    }
-    fn resize(&mut self, frame: Frame) -> Result<()> {
-        self.check()?;
-        self.platform.resize(self.window, frame, self.ticket)
-    }
-    fn position(&mut self, frame: Frame) -> Result<()> {
-        self.check()?;
-        self.platform.position(self.window, frame, self.ticket)
-    }
-    fn pause(&mut self, seconds: f64) -> Result<()> {
-        self.check()?;
-        std::thread::sleep(std::time::Duration::from_secs_f64(
-            seconds.min(self.ticket.remaining()?),
-        ));
-        self.check()
     }
 }
 
@@ -184,6 +211,21 @@ mod tests {
             .move_window("maximize", identity, &screens, &fixture, &ticket)
             .is_err());
         assert_eq!(fixture.effects.lock().unwrap().len(), before);
+        fixture.edit(Element(1), |n| {
+            n.lists.insert("AXWindows".into(), vec![Element(2), Element(3)]);
+        });
+        fixture.busy_strings.store(2, std::sync::atomic::Ordering::SeqCst);
+        assert!(manager
+            .move_window("right-half", identity, &screens, &fixture, &ticket)
+            .is_ok());
+        fixture.busy_strings.store(usize::MAX, std::sync::atomic::Ordering::SeqCst);
+        assert_eq!(
+            manager
+                .move_window("left-half", identity, &screens, &fixture, &ticket)
+                .unwrap_err(),
+            "The app did not respond in time. Try again."
+        );
+        fixture.busy_strings.store(0, std::sync::atomic::Ordering::SeqCst);
         let mut stale = identity;
         stale.seconds += 1;
         assert!(manager
