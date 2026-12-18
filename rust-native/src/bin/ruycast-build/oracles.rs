@@ -823,7 +823,7 @@ const SETTINGS: &[SettingsGate] = &[
         "task_date::tests::original_natural_date_vectors_and_labels_match",
     ], unproven_invariants:&[] },
 ];
-const LOG_SOURCE_SHA256: &str = "21aa3653fa84386130db0015505a3919d89d1437611788212b947aa6ccf6a036";
+const LOG_SOURCE_SHA256: &str = "9af89063d00e2cea23408ce08fe50533089e8f3abeded4924255d1885a6d796e";
 const LOG_ORACLE_SHA256: &str = "9dd2ff68552ebcae0979530623309cafeb7a145a193444dc55a717e94a953455";
 const EDIT_COMMAND_ORACLE_SHA256: &str = "a91248845b9256c30f2906adc818e5e706034b6277a52519df2f8758203b1145";
 const VISUAL_ASSET_ORACLE_SHA256: &str = "4bd5994c6cc34a504e3f1576a0a21ca903636ed8293986ccde561a4c3b7304f0";
@@ -1093,7 +1093,7 @@ fn settings_sources(id: &str) -> &'static [(&'static str, &'static [u8], &'stati
             ("rust-native/src/clipboard_preview.rs", include_bytes!("../../clipboard_preview.rs"), "1406185c311781ff5be404caaa0d92ac76746a68f44fb54e3eedff5419241738"),
             ("rust-native/src/clipboard_image.rs", include_bytes!("../../clipboard_image.rs"), "37bc43506344b20c0334bc4737e29e5769d10384a908abd891134293ca1625db"),
             ("rust-native/src/clipboard_ownership.rs", include_bytes!("../../clipboard_ownership.rs"), "b38329314cae144ece5ca7063135db60c9deea8e3df6d3728e0b631c1f0e68b4"),
-            ("rust-native/src/activity.rs", include_bytes!("../../activity.rs"), "21aa3653fa84386130db0015505a3919d89d1437611788212b947aa6ccf6a036"),
+            ("rust-native/src/activity.rs", include_bytes!("../../activity.rs"), "9af89063d00e2cea23408ce08fe50533089e8f3abeded4924255d1885a6d796e"),
             ("rust-native/src/actions.rs", include_bytes!("../../actions.rs"), "127695574bdb01a6baddcb8cc2193d637c1fd9b4bab8bb01b37fc3a3f517392f"),
             ("rust/src/private_storage.rs", include_bytes!("../../../../rust/src/private_storage.rs"), "cefa77c11c4cd3543dc547f0696854d4e4601550fc701440803b74f4a8287092"),
             ("rust-native/tests/remaining_macos_process.rs", include_bytes!("../../../tests/remaining_macos_process.rs"), "16e8eccf7ae0d2f51c4e7c41560b6b94608cfca2ec20ba8e6747d8a8104f04f3"),
@@ -1160,7 +1160,7 @@ fn settings_sources(id: &str) -> &'static [(&'static str, &'static [u8], &'stati
             ("rust/Cargo.toml", include_bytes!("../../../../rust/Cargo.toml"), "35f9cfa76ee0df1d4c8596264d5daf64c5683395330cc5db35be1a6e70138949"),
             ("rust-toolchain.toml", include_bytes!("../../../../rust-toolchain.toml"), "d0c46cd3a68028a2d8bad683c5016ddafb0218922f8b2bb09e7fbae0ee73cf82"),
             ("rust-native/src/actions.rs", include_bytes!("../../actions.rs"), "127695574bdb01a6baddcb8cc2193d637c1fd9b4bab8bb01b37fc3a3f517392f"),
-            ("rust-native/src/activity.rs", include_bytes!("../../activity.rs"), "21aa3653fa84386130db0015505a3919d89d1437611788212b947aa6ccf6a036"),
+            ("rust-native/src/activity.rs", include_bytes!("../../activity.rs"), "9af89063d00e2cea23408ce08fe50533089e8f3abeded4924255d1885a6d796e"),
             ("rust-native/src/analytics.rs", include_bytes!("../../analytics.rs"), "f7a089baf8a402e8d66cd6765584e54ebe80db172ca1435a2a510ab34250715d"),
             ("config/default.json", include_bytes!("../../../../config/default.json"), "a13a90a2ccfd5c92cc39dba19e3792a55c04700c26118721636ad036eb7ebd7c"),
             ("rust-native/tests/support/owned_keyboard.rs", include_bytes!("../../../tests/support/owned_keyboard.rs"), "0a071d2c9864f22da227e72b77ed0d99e52dad330e2e34486ba56136fd2299e8"),
@@ -1252,7 +1252,7 @@ fn settings_sources(id: &str) -> &'static [(&'static str, &'static [u8], &'stati
             ("rust-native/src/script_result.rs", include_bytes!("../../script_result.rs"), "8140b28f2917621771b568af69bffeaae94620c80b4a19cc3c13d944afc2840e"),
             ("rust-native/src/script_session.rs", include_bytes!("../../script_session.rs"), "0323530ebe9eacfea569ce5da1b123a2c47d43c140a24340e1d97b3c4cc3774a"),
             ("rust-native/src/execution.rs", include_bytes!("../../execution.rs"), "43988aac96162599c6bad09eac90dba6ced58fbe3c79a7c31dcf89ca9be41578"),
-            ("rust-native/src/activity.rs", include_bytes!("../../activity.rs"), "21aa3653fa84386130db0015505a3919d89d1437611788212b947aa6ccf6a036"),
+            ("rust-native/src/activity.rs", include_bytes!("../../activity.rs"), "9af89063d00e2cea23408ce08fe50533089e8f3abeded4924255d1885a6d796e"),
             ("rust/src/script.rs", include_bytes!("../../../../rust/src/script.rs"), "2f7926a92c76a98d214d596768c1da542a8af4cf57e44749bd931f5819b74144"),
             ("rust-native/tests/script_result_basic_process.rs", include_bytes!("../../../tests/script_result_basic_process.rs"), "70e1a2de21b80f8702438acb49b03fac13576c84cc90e3857af8fc3aa48eb498"),
             ("rust-native/tests/script_result_native_process.rs", include_bytes!("../../../tests/script_result_native_process.rs"), "411547032977d9fdf57ee3760ad9b1ff2557af26c3767b7626e1d3a756ea3a5b"),
@@ -1323,7 +1323,7 @@ fn settings_sources(id: &str) -> &'static [(&'static str, &'static [u8], &'stati
             ("rust/Cargo.toml", include_bytes!("../../../../rust/Cargo.toml"), "35f9cfa76ee0df1d4c8596264d5daf64c5683395330cc5db35be1a6e70138949"),
             ("rust-toolchain.toml", include_bytes!("../../../../rust-toolchain.toml"), "d0c46cd3a68028a2d8bad683c5016ddafb0218922f8b2bb09e7fbae0ee73cf82"),
             ("rust-native/src/system_search/main_bridge.rs", include_bytes!("../../system_search/main_bridge.rs"), "9f0a4363eb3c089e9287e52e69ccd873ab0ce3087439f41daa634fc1bc21f7b5"),
-            ("rust-native/src/activity.rs", include_bytes!("../../activity.rs"), "21aa3653fa84386130db0015505a3919d89d1437611788212b947aa6ccf6a036"),
+            ("rust-native/src/activity.rs", include_bytes!("../../activity.rs"), "9af89063d00e2cea23408ce08fe50533089e8f3abeded4924255d1885a6d796e"),
             ("rust-native/src/session.rs", include_bytes!("../../session.rs"), "55facb0541d1f44e310bd316aa2482bf8e1550a1e649d1c4b709d83bb1e8a3c5"),
             ("rust-native/src/catalog.rs", include_bytes!("../../catalog.rs"), "f043bf25e61037b2e971f34362084f3937e765357f1309320057f3fc29522ba8"),
             ("config/default.json", include_bytes!("../../../../config/default.json"), "a13a90a2ccfd5c92cc39dba19e3792a55c04700c26118721636ad036eb7ebd7c"),
