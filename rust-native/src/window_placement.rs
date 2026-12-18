@@ -6,6 +6,9 @@ use rustcast_core::Frame;
 pub const CONSTRAINED: &str =
     "The app constrained or did not finish applying the window size or position. Try again.";
 type Result<T> = std::result::Result<T, String>;
+const SETTLE: [Option<f64>; 5] = [None, Some(0.02), Some(0.04), Some(0.08), Some(0.16)];
+/// Later attempts follow a frame that already settled once, so wait less.
+const RETRY_SETTLE: usize = 3;
 
 pub fn valid(frame: Frame) -> bool {
     [frame.x, frame.y, frame.width, frame.height]
@@ -35,7 +38,7 @@ pub fn apply(target: Frame, io: &mut impl Transport) -> Result<Frame> {
     if !valid(target) {
         return Err("Cannot apply an invalid window frame.".into());
     }
-    for _ in 0..3 {
+    for attempt in 0..3 {
         // Shrink before crossing displays, then resize again at the new origin:
         // macOS can clamp a taller window at its original position.
         io.check()?;
@@ -44,9 +47,11 @@ pub fn apply(target: Frame, io: &mut impl Transport) -> Result<Frame> {
         io.position(target)?;
         io.check()?;
         io.resize(target)?;
-        // Some apps report AX writes before updating their frame. Give the
-        // position a short chance to settle before another write can reset it.
-        for delay in [None, Some(0.02), Some(0.04)] {
+        // Some apps report AX writes before updating their frame, and some
+        // animate the change. Give the frame up to about 300 ms to settle
+        // before another write can reset it.
+        let settle = if attempt == 0 { &SETTLE[..] } else { &SETTLE[..RETRY_SETTLE] };
+        for &delay in settle {
             if let Some(seconds) = delay {
                 io.pause(seconds)?;
             }
@@ -160,7 +165,7 @@ mod tests {
             Ok(())
         }
         fn pause(&mut self, seconds: f64) -> Result<()> {
-            assert!(seconds == 0.02 || seconds == 0.04);
+            assert!(SETTLE.contains(&Some(seconds)));
             self.calls.push("pause");
             self.remaining_settle_ms = self.remaining_settle_ms.saturating_sub((seconds * 1000.) as u64);
             Ok(())
@@ -188,15 +193,23 @@ mod tests {
                 "resize", "position", "resize", "read", "pause", "read", "pause", "read"
             ]
         );
-        let mut constrained = self::io(9);
+        let mut constrained = self::io(11);
         assert_eq!(
             apply(constrained.result, &mut constrained).unwrap_err(),
             CONSTRAINED
         );
         assert_eq!(
             constrained.calls.iter().filter(|c| **c == "read").count(),
-            9
+            5 + RETRY_SETTLE * 2
         );
+    }
+    #[test]
+    fn an_animated_resize_of_about_250_ms_settles_without_another_write() {
+        let mut io = io(0);
+        io.settle_after_write_ms = 250;
+        assert!(matches(apply(io.result, &mut io).unwrap(), io.result));
+        // One write sequence; the reads wait for the animation to finish.
+        assert_eq!(io.calls.iter().filter(|c| **c == "position").count(), 1);
     }
     #[test]
     fn asynchronous_geometry_settles_before_the_next_write() {
@@ -253,7 +266,7 @@ mod tests {
                 Ok(())
             }
             fn pause(&mut self, seconds: f64) -> Result<()> {
-                assert!(seconds == 0.02 || seconds == 0.04);
+                assert!(SETTLE.contains(&Some(seconds)));
                 Ok(())
             }
         }
