@@ -292,7 +292,7 @@ fn copy_link_copies_the_quicklink_target_without_opening_it() {
     let h = host();
     show(&h, "finder");
     let draft = new_command(&h, "New Quicklink");
-    field(&h, "name", "Owned Copy Link");
+    field(&h, "title", "Owned Copy Link");
     field(&h, "target", "example.org/owned?q={query}");
     probe(&h, "save-editor");
     saved(&h);
