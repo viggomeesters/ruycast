@@ -1459,7 +1459,7 @@ fn settings_sources(id: &str) -> &'static [(&'static str, &'static [u8], &'stati
             ("rust-native/src/applications.rs", include_bytes!("../../applications.rs"), "9e37aa4fe6128d7c1a03a7118c4f9f9b1cf5c933075ea5d5bcd498c3ecb6312f"),
             ("rust-native/src/snippet_clipboard.rs", include_bytes!("../../snippet_clipboard.rs"), "679f57b5149bfa885e6710396a9d1d749b6981459b4e9cbd8bcef41f96b37911"),
             ("rust-native/src/benchmark_host/rpc.rs", include_bytes!("../../benchmark_host/rpc.rs"), "1faf3f1955d922d30dc409fddb6ab499931c3ae3918b651f32cec21c97d206f9"),
-            ("rust-native/src/bin/ruycast-build/validation.rs", include_bytes!("validation.rs"), "fb1cc7d6d6e7cd7f39595947e513648a3eebc44b2c7d89b4bcf71634e1af3045"),
+            ("rust-native/src/bin/ruycast-build/validation.rs", include_bytes!("validation.rs"), "fb33c50d55035c51b5392b76518bde2afc6372acfd0d701135d595af3897f17d"),
             ("rust/src/bin/ruycast.rs", include_bytes!("../../../../rust/src/bin/ruycast.rs"), "0d4c21648fbbae1f891ddba7102204af5eb8f2b4bbd0b8b568982fa6b65ef3e4"),
             ("rust/src/private_storage.rs", include_bytes!("../../../../rust/src/private_storage.rs"), "cefa77c11c4cd3543dc547f0696854d4e4601550fc701440803b74f4a8287092"),
             ("config/default.json", include_bytes!("../../../../config/default.json"), "a13a90a2ccfd5c92cc39dba19e3792a55c04700c26118721636ad036eb7ebd7c"),

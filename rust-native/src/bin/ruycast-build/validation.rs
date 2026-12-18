@@ -218,8 +218,73 @@ temporal-contract-2|c|test --manifest-path rust-native/Cargo.toml --bin ruycast-
 temporal-contract-3|c|test --manifest-path rust-native/Cargo.toml --bin ruycast-build --locked compat::temporal_contract_tests::artifact_mutation_during_final_consumer_cannot_publish_pipeline_pass -- --ignored --exact
 temporal-contract-4|c|test --manifest-path rust-native/Cargo.toml --bin ruycast-build --locked compat::temporal_contract_tests::settings_writer_and_performance_authority_refusal_keep_the_pipeline_lease -- --ignored --exact
 temporal-contract-5|c|test --manifest-path rust-native/Cargo.toml --bin ruycast-build --locked compat::temporal_contract_tests::shared_pipeline_lease_survives_successful_consumer_and_final_return -- --ignored --exact
+lib-test-tools|c|test --manifest-path rust-native/Cargo.toml --features test-tools --lib --locked
+bins-test-tools|c|test --manifest-path rust-native/Cargo.toml --features test-tools --bins --locked
+auto-quit-process|c|test --manifest-path rust-native/Cargo.toml --features test-tools --test auto_quit_process --locked
+clipboard-poll-benchmark-process|c|test --manifest-path rust-native/Cargo.toml --features test-tools --test clipboard_poll_benchmark_process --locked
+keyword-board-process|c|test --manifest-path rust-native/Cargo.toml --features test-tools --test keyword_board --locked
+keyword-core-process|c|test --manifest-path rust-native/Cargo.toml --features test-tools --test keyword_core --locked
+keyword-notification-process|c|test --manifest-path rust-native/Cargo.toml --features test-tools --test keyword_notification --locked
+provider-sdk-build|c|build --manifest-path rust-native/Cargo.toml --features test-tools --examples --release --locked
+choice-board-provider|c|test --manifest-path rust-native/Cargo.toml --features test-tools --test choice_board_rust_provider --locked
+choice-monitor-provider|c|test --manifest-path rust-native/Cargo.toml --features test-tools --test choice_monitor_rust_provider --locked
+clipboard-history-provider|c|test --manifest-path rust-native/Cargo.toml --features test-tools --test clipboard_history_rust_provider --locked
+hid-host-provider|c|test --manifest-path rust-native/Cargo.toml --features test-tools --test hid_host_provider --locked
+hid-provider|c|test --manifest-path rust-native/Cargo.toml --features test-tools --test hid_rust_provider --locked
+keyboard-host-provider|c|test --manifest-path rust-native/Cargo.toml --features test-tools --test keyboard_host_provider --locked
+keyword-provider|c|test --manifest-path rust-native/Cargo.toml --features test-tools --test keyword_rust_provider --locked
+snippet-effects-provider|c|test --manifest-path rust-native/Cargo.toml --features test-tools --test snippet_effects_rust_provider --locked
+system-nodes-provider|c|test --manifest-path rust-native/Cargo.toml --features test-tools --test system_nodes_rust_provider --locked
+workspace-provider|c|test --manifest-path rust-native/Cargo.toml --features test-tools --test workspace_rust_provider --locked
 release-build|b|ruycast-native release
 "#;
+// Provider tests load the release examples from `provider-sdk-build` through
+// CARGO_TARGET_DIR. Some also need an owned parent directory in a variable.
+const PROVIDER_STEPS: &[(&str, Option<&str>)] = &[
+    ("choice-board-provider", None),
+    ("choice-monitor-provider", Some("RUYCAST_CHOICE_TEST_PARENT")),
+    ("clipboard-history-provider", Some("RUYCAST_HISTORY_SDK_TEST_PARENT")),
+    ("hid-host-provider", Some("RUYCAST_HID_HOST_TEST_PARENT")),
+    ("hid-provider", None),
+    ("keyboard-host-provider", Some("RUYCAST_KEYBOARD_HOST_TEST_PARENT")),
+    ("keyword-provider", None),
+    ("snippet-effects-provider", Some("RUYCAST_SNIPPET_EFFECTS_TEST_PARENT")),
+    ("system-nodes-provider", None),
+    ("workspace-provider", Some("RUYCAST_WORKSPACE_TEST_PARENT")),
+];
+/// Removes a provider step's owned parent directory when the step ends.
+struct ProviderParent(PathBuf);
+impl Drop for ProviderParent {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+fn provider_environment(
+    root: &Path,
+    target: &str,
+    name: &str,
+    fixture: &Path,
+    command: &mut Command,
+) -> Result<Option<ProviderParent>> {
+    let Some((_, variable)) = PROVIDER_STEPS.iter().find(|(step, _)| *step == name) else {
+        return Ok(None);
+    };
+    artifact_paths(target)?;
+    command.env("CARGO_TARGET_DIR", root.join("rust-native/target/validation-build").join(target));
+    let Some(variable) = variable else { return Ok(None) };
+    let parent = fixture.join(format!("pv-{name}"));
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        // An interrupted run can leave the parent behind; it lies inside the
+        // owner-only fixture, and remove_dir_all does not follow symlinks.
+        if fs::symlink_metadata(&parent).is_ok() {
+            fs::remove_dir_all(&parent).map_err(error)?;
+        }
+        fs::DirBuilder::new().mode(0o700).create(&parent).map_err(error)?;
+    }
+    command.env(variable, &parent);
+    Ok(Some(ProviderParent(parent)))
+}
 const REFERENCES: &[(&str, &str)] = &[
     ("templateReference", "template-reference-bindings.json"),
     ("snippetReference", "snippet-reference-bindings.json"),
@@ -625,7 +690,7 @@ fn check_rust_policy_pair(root: &Path, target: &str, steps: &[serde_json::Value]
 fn step_timeout(name: &str) -> Duration {
     // The unit entry runs every default Rust test binary serially. Some tests
     // also compile a fresh fixture tool under their own shorter deadlines.
-    if name == "unit" {
+    if matches!(name, "unit" | "lib-test-tools" | "bins-test-tools" | "provider-sdk-build") {
         Duration::from_secs(720)
     } else {
         Duration::from_secs(180)
@@ -673,6 +738,7 @@ fn step(
     if entry.name == "snippet-effects-host-process" {
         snippet_effects_environment(root, &receipt.target, &mut command)?;
     }
+    let _provider_parent = provider_environment(root, &receipt.target, &entry.name, fixture, &mut command)?;
     if entry.name == "startup-process" {
         let (artifact, sha) = keyboard_fixture(root)?;
         command
@@ -2370,8 +2436,92 @@ mod tests {
     #[test]
     fn full_unit_step_gets_a_bounded_suite_timeout() {
         assert_eq!(step_timeout("unit"), Duration::from_secs(720));
+        for name in ["lib-test-tools", "bins-test-tools", "provider-sdk-build"] {
+            assert_eq!(step_timeout(name), Duration::from_secs(720), "{name}");
+        }
         assert_eq!(step_timeout("core-unit"), Duration::from_secs(180));
         assert_eq!(step_timeout("native-check"), Duration::from_secs(180));
+    }
+    #[test]
+    fn every_test_tools_integration_target_has_a_matrix_step() {
+        // The `unit` step runs the default-feature targets; a test-tools-only
+        // target compiles to nothing there and must have its own step. A target
+        // is test-tools-only through an inner cfg attribute in its crate root or
+        // through `required-features` on its `[[test]]` entry in Cargo.toml.
+        let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
+        let mut targets = std::collections::BTreeSet::new();
+        for entry in fs::read_dir(manifest.join("tests")).unwrap() {
+            let path = entry.unwrap().path();
+            let (stem, root) = if path.is_dir() {
+                (path.file_name().unwrap().to_str().unwrap().to_owned(), path.join("main.rs"))
+            } else if path.extension().is_some_and(|extension| extension == "rs") {
+                (path.file_stem().unwrap().to_str().unwrap().to_owned(), path.clone())
+            } else {
+                continue;
+            };
+            let Ok(source) = fs::read_to_string(&root) else { continue };
+            let tools_only = source
+                .lines()
+                .map(str::trim)
+                .take_while(|line| line.is_empty() || line.starts_with("//") || line.starts_with("#!["))
+                .any(|line| {
+                    let compact: String = line.chars().filter(|c| !c.is_whitespace()).collect();
+                    compact.starts_with("#![cfg(")
+                        && compact.contains("feature=\"test-tools\"")
+                        && !compact.contains("any(")
+                        && !compact.contains("not(")
+                });
+            if tools_only {
+                targets.insert(stem);
+            }
+        }
+        let cargo = fs::read_to_string(manifest.join("Cargo.toml")).unwrap();
+        for section in cargo.split("\n[").filter(|section| section.starts_with("[test]]")) {
+            let value = |key: &str| {
+                section.lines().find_map(|line| {
+                    let (name, value) = line.split_once('=')?;
+                    (name.trim() == key).then(|| value.trim().to_owned())
+                })
+            };
+            if value("required-features").is_some_and(|features| features.contains("\"test-tools\"")) {
+                targets.insert(value("name").unwrap().trim_matches('"').to_owned());
+            }
+        }
+        assert!(targets.contains("clipboard_pause_repair"), "Cargo.toml-gated targets must be found");
+        for target in &targets {
+            assert!(MATRIX.contains(&format!("--features test-tools --test {target} ")), "{target} has no validation step");
+        }
+        assert!(targets.len() > 70, "expected the test-tools integration targets, found {}", targets.len());
+        for (name, scope) in [("lib-test-tools", "--lib"), ("bins-test-tools", "--bins")] {
+            assert!(MATRIX.contains(&format!("{name}|c|test --manifest-path rust-native/Cargo.toml --features test-tools {scope} --locked\n")), "{name} must run unfiltered");
+        }
+    }
+    #[test]
+    fn provider_steps_name_their_release_examples_and_owned_parents() {
+        let steps = matrix("aarch64-apple-darwin").unwrap();
+        let names: Vec<_> = steps.iter().map(|step| step.name.as_str()).collect();
+        let build = names.iter().position(|name| *name == "provider-sdk-build").unwrap();
+        for (name, _) in PROVIDER_STEPS {
+            assert!(names.iter().position(|step| step == name).unwrap() > build, "{name}");
+        }
+        let fixture = super::super::tests::Fixture::new();
+        let root = &fixture.0;
+        let mut command = Command::new("true");
+        let parent = provider_environment(root, "aarch64-apple-darwin", "workspace-provider", root, &mut command).unwrap().unwrap();
+        let envs: BTreeMap<_, _> = command.get_envs().map(|(key, value)| (key.to_owned(), value.map(ToOwned::to_owned))).collect();
+        assert_eq!(envs[std::ffi::OsStr::new("CARGO_TARGET_DIR")].as_deref(), Some(root.join("rust-native/target/validation-build/aarch64-apple-darwin").as_os_str()));
+        assert_eq!(envs[std::ffi::OsStr::new("RUYCAST_WORKSPACE_TEST_PARENT")].as_deref(), Some(parent.0.as_os_str()));
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(fs::metadata(&parent.0).unwrap().permissions().mode() & 0o777, 0o700);
+        let owned = parent.0.clone();
+        drop(parent);
+        assert!(!owned.exists());
+        let mut plain = Command::new("true");
+        assert!(provider_environment(root, "aarch64-apple-darwin", "hid-provider", root, &mut plain).unwrap().is_none());
+        assert!(plain.get_envs().any(|(key, _)| key == "CARGO_TARGET_DIR"));
+        let mut other = Command::new("true");
+        assert!(provider_environment(root, "aarch64-apple-darwin", "unit", root, &mut other).unwrap().is_none());
+        assert_eq!(other.get_envs().count(), 0);
     }
     #[test]
     fn owned_validation_fixture_socket_path_fits_unix_domain_limit() {
@@ -3443,7 +3593,7 @@ mod tests {
         assert!(policy.arguments.windows(2).any(|pair|pair==["--test","rust_only_policy"]));
         assert!(!steps.iter().any(|step| step.arguments.iter().any(|arg| arg.ends_with("rust_only_policy.py"))));
         assert_eq!(steps.last().unwrap().name, "release-build");
-        assert_eq!(steps.len(), 156);
+        assert_eq!(steps.len(), 174);
         assert!(steps.iter().all(|step| matches!(
             step.arguments.first().map(String::as_str),
             Some("cargo") | Some(RUST_POLICY_ALIAS)
