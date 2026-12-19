@@ -49,11 +49,8 @@ fn actions_keyboard_badges_and_escape_keeps_palette() {
     assert_eq!(value["formVisible"],false);
     assert_eq!(value["windowShown"],false);
     for (label, badge) in [("Set Alias…", "⌥"), ("Set Hotkey…", "⇧")] {
-        assert!(value["actionLabels"].as_array().unwrap().iter().any(|v| v
-            .as_str()
-            .unwrap()
-            .starts_with(label)
-            && v.as_str().unwrap().contains(badge)));
+        let index = value["actionLabels"].as_array().unwrap().iter().position(|v| v == label).unwrap();
+        assert!(value["actionShortcuts"][index].as_str().unwrap().contains(badge));
     }
     h.capture("actions-menu");
     k(&h, 53, 0, "");
@@ -501,4 +498,50 @@ fn forms_and_actions_render_with_long_titles_in_light_and_dark() {
         h.capture(&format!("hotkey-long-{theme}"));
         cancel(&h);
     }
+}
+#[test]
+fn every_menu_action_shows_a_shortcut_that_works_with_the_menu_closed() {
+    let h = host();
+    show(&h, "safari");
+    k(&h, 40, CMD, "k");
+    let v = view(&h, |v| v["actionsVisible"] == true);
+    for (label, shortcut) in v["actionLabels"].as_array().unwrap().iter().zip(v["actionShortcuts"].as_array().unwrap()) {
+        assert_ne!(shortcut, "", "no shortcut on {label}");
+    }
+    assert_eq!(v["actionShortcuts"][0], "↵");
+    k(&h, 53, 0, "");
+    view(&h, |v| v["actionsVisible"] == false);
+    // ⇧⌘D disables the selected row without opening the menu.
+    k(&h, 2, CMD | SHIFT, "d");
+    h.settled(|s| s["configurationUpdating"] == false);
+    h.wait(|_| command(&h, "app.safari")["enabled"] == false);
+    assert_eq!(probe(&h, "read")["actionsVisible"], false);
+    // With the menu open the same keys work: ⌃X asks to remove the row.
+    show(&h, "finder");
+    k(&h, 40, CMD, "k");
+    view(&h, |v| v["actionsVisible"] == true);
+    let before = fs::read(&h.config).unwrap();
+    k(&h, 7, CTRL, "x");
+    let confirm = view(&h, |v| v["formVisible"] == true && v["editorId"] == "app.finder");
+    assert_eq!(confirm["actionsVisible"], false);
+    cancel(&h);
+    assert_eq!(fs::read(&h.config).unwrap(), before);
+    // With no results, ⌘N starts a new snippet and ⌘, opens Settings.
+    show(&h, "not-found-Ω");
+    k(&h, 40, CMD, "k");
+    let v = view(&h, |v| v["actionsVisible"] == true);
+    for (label, shortcut) in v["actionLabels"].as_array().unwrap().iter().zip(v["actionShortcuts"].as_array().unwrap()) {
+        assert_ne!(shortcut, "", "no shortcut on {label}");
+    }
+    k(&h, 53, 0, "");
+    view(&h, |v| v["actionsVisible"] == false);
+    let before = fs::read(&h.config).unwrap();
+    k(&h, 45, CMD, "n");
+    let draft = view(&h, |v| v["formVisible"] == true && text_contains(v, "Name"));
+    assert!(probe(&h, "command-read")["value"]["id"].as_str().unwrap().starts_with("snippet."), "{draft}");
+    cancel(&h);
+    assert_eq!(fs::read(&h.config).unwrap(), before);
+    show(&h, "not-found-Ω");
+    k(&h, 43, CMD, ",");
+    h.wait(|s| s["managementUI"]["visible"] == true);
 }

@@ -621,6 +621,10 @@ fn management_run_preserves_management_and_hides_only_palette_peer() {
         .iter()
         .position(|label| label == "Insert Snippet")
         .unwrap();
+    // Return edits in the Library, so running answers to ⌘O there.
+    assert_eq!(actions["actionShortcuts"][index], "⌘ O");
+    let edit = actions["actionLabels"].as_array().unwrap().iter().position(|label| label == "Edit").unwrap();
+    assert_eq!(actions["actionShortcuts"][edit], "⌘ E");
     host.probe("action-button", json!({"surface":"settings","index":index}));
     wait_event(&mut host, "snippet-post", |_| true);
     done(&host);

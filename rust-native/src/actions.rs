@@ -959,7 +959,7 @@ pub fn items(command: Option<&Command>, saved: bool) -> Vec<Item> {
             items.push(Item {
                 id: "open",
                 title: crate::presentation::action_title(c).into(),
-                shortcut: None,
+                shortcut: Some("return"),
             });
         }
         if ["snippet", "url", "path"].contains(&c.kind.as_str()) {
@@ -971,7 +971,7 @@ pub fn items(command: Option<&Command>, saved: bool) -> Vec<Item> {
                     "Copy Link"
                 }
                 .into(),
-                shortcut: None,
+                shortcut: Some("cmd+shift+c"),
             });
         }
         // System Settings panes are discovered, not configured: nothing to edit or bind.
@@ -981,9 +981,9 @@ pub fn items(command: Option<&Command>, saved: bool) -> Vec<Item> {
                 ("set-alias", "Set Alias…", Some("cmd+alt+,")),
                 ("set-hotkey", "Set Hotkey…", Some("cmd+shift+,")),
                 if c.enabled == Some(false) {
-                    ("enable", "Enable", None)
+                    ("enable", "Enable", Some("cmd+shift+d"))
                 } else {
-                    ("disable", "Disable", None)
+                    ("disable", "Disable", Some("cmd+shift+d"))
                 },
             ] {
                 items.push(Item {
@@ -996,7 +996,7 @@ pub fn items(command: Option<&Command>, saved: bool) -> Vec<Item> {
                 items.push(Item {
                     id: "remove",
                     title: "Remove".into(),
-                    shortcut: None,
+                    shortcut: Some("ctrl+x"),
                 });
             }
         }
@@ -1010,17 +1010,17 @@ pub fn items(command: Option<&Command>, saved: bool) -> Vec<Item> {
     items.push(Item {
         id: "settings",
         title: "Settings".into(),
-        shortcut: None,
+        shortcut: Some("cmd+,"),
     });
-    for (id, title) in [
-        ("new-snippet", "New Snippet…"),
-        ("new-quicklink", "New Quicklink…"),
-        ("new-script", "New Shell Command…"),
+    for (id, title, shortcut) in [
+        ("new-snippet", "New Snippet…", "cmd+n"),
+        ("new-quicklink", "New Quicklink…", "cmd+shift+n"),
+        ("new-script", "New Shell Command…", "cmd+alt+n"),
     ] {
         items.push(Item {
             id,
             title: title.into(),
-            shortcut: None,
+            shortcut: Some(shortcut),
         });
     }
     items

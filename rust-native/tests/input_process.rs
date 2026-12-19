@@ -725,6 +725,21 @@ fn empty_run_validation_retains_inline_focus_and_typing() {
     assert_eq!(host.rpc(&json!({"op":"logs"}))["result"], json!([]));
 }
 #[test]
+fn inline_menu_shortcuts_work_while_the_menu_is_open() {
+    let host = host();
+    inline_open(&host, false);
+    inline_type(&host, "menu value");
+    key(&host, 40, "k", actions::CMD);
+    let menu = view(&host, |v| v["actionsVisible"] == true);
+    for (label, shortcut) in menu["actionLabels"].as_array().unwrap().iter().zip(menu["actionShortcuts"].as_array().unwrap()) {
+        assert_ne!(shortcut, "", "no shortcut on {label}");
+    }
+    // ⌘. is Cancel Input: it ends the input without running anything.
+    key(&host, 47, ".", actions::CMD);
+    view(&host, |v| v["runInputInline"] == false && v["actionsVisible"] == false);
+    assert_eq!(host.rpc(&json!({"op":"logs"}))["result"], json!([]));
+}
+#[test]
 fn inline_menu_escape_keeps_text_and_keyboard_expand_uses_selection() {
     let host = host();
     inline_open(&host, false);

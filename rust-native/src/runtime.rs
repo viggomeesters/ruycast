@@ -849,8 +849,20 @@ impl WindowRuntime {
             }),
         );
         if self.utility.mode.is_some() {
+            // Utility rows are transient: there is nothing saved to edit, bind,
+            // disable or remove, so those actions would only fail.
+            let saved = self.session.selected().is_some_and(|c| state.configuration.current().commands.iter().any(|s| s.id == c.id));
+            if !saved {
+                view.action_items.retain(|item| !matches!(item.id, "edit" | "set-alias" | "set-hotkey" | "disable" | "enable" | "remove"));
+            }
             for item in &mut view.action_items {
                 if item.id == "edit" { item.shortcut = None; }
+            }
+        }
+        if self.session.library.is_some() {
+            // In the Library, Return edits the row, so Open answers to ⌘O there.
+            for item in &mut view.action_items {
+                if item.id == "open" { item.shortcut = Some("cmd+o"); }
             }
         }
         system::extend_items(&mut view.action_items,self);
@@ -911,8 +923,8 @@ impl WindowRuntime {
         }
         if view.clipboard.is_some() {
             view.rows=Arc::new(view.rows.iter().cloned().map(|mut r|{r.action="Paste";r.kind="Clipboard".into();r}).collect());
-            view.action_items = if self.session.selected().is_some(){[("clipboard.paste","Paste"),("clipboard.copy","Copy"),("clipboard.delete","Delete")].into_iter().map(|(id,title)|crate::actions::Item{id,title:title.into(),shortcut:None}).collect()}else{vec![]};
-            view.action_items.push(crate::actions::Item{id:"clipboard.settings",title:"Settings".into(),shortcut:None});
+            view.action_items = if self.session.selected().is_some(){[("clipboard.paste","Paste","return"),("clipboard.copy","Copy","cmd+return"),("clipboard.delete","Delete","ctrl+x")].into_iter().map(|(id,title,shortcut)|crate::actions::Item{id,title:title.into(),shortcut:Some(shortcut)}).collect()}else{vec![]};
+            view.action_items.push(crate::actions::Item{id:"clipboard.settings",title:"Settings".into(),shortcut:Some("cmd+,")});
             view.action_target=crate::actions::target(&self.session,self.epoch);
         }
         self.last_view = Some(view.clone());
@@ -3635,25 +3647,26 @@ fn input_items(editing: &crate::actions::Editing) -> Vec<crate::actions::Item> {
         .and_then(|t| editing.input(t))
         .is_none_or(|(c, _, _)| c.enabled != Some(false));
     [
-        ("input-run", "Run"),
-        ("input-expand", "Expand Input…"),
-        ("input-cancel", "Cancel Input"),
-        ("edit", "Edit…"),
-        ("set-alias", "Set Alias…"),
-        ("set-hotkey", "Set Hotkey…"),
+        ("input-run", "Run", "return"),
+        ("input-expand", "Expand Input…", "cmd+return"),
+        ("input-cancel", "Cancel Input", "cmd+."),
+        ("edit", "Edit…", "cmd+e"),
+        ("set-alias", "Set Alias…", "cmd+alt+,"),
+        ("set-hotkey", "Set Hotkey…", "cmd+shift+,"),
         (
             if enabled { "disable" } else { "enable" },
             if enabled { "Disable" } else { "Enable" },
+            "cmd+shift+d",
         ),
-        ("remove", "Remove…"),
-        ("settings", "Settings"),
+        ("remove", "Remove…", "ctrl+x"),
+        ("settings", "Settings", "cmd+,"),
     ]
     .into_iter()
-    .filter(|(id, _)| enabled || *id != "input-run")
-    .map(|(id, title)| crate::actions::Item {
+    .filter(|(id, _, _)| enabled || *id != "input-run")
+    .map(|(id, title, shortcut)| crate::actions::Item {
         id,
         title: title.into(),
-        shortcut: None,
+        shortcut: Some(shortcut),
     })
     .collect()
 }
