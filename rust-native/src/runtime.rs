@@ -6186,7 +6186,10 @@ fn perform_named(
     if name=="refresh-system" && window.session.library.is_none() {
         state.system.service.refresh();window.system.refresh();window.message.clear();window.session.actions_open=false;return Ok(None);
     }
-    if !items.iter().any(|item| item.id == name) {
+    // Settings and creation are left out of a selected row's menu, but the
+    // Library's own add button and inline drafts still ask for them by name.
+    let app_wide = matches!(name, "settings" | "new-snippet" | "new-quicklink" | "new-script");
+    if !app_wide && !items.iter().any(|item| item.id == name) {
         return Err("Action is unavailable.".into());
     }
     window.session.actions_open = false;

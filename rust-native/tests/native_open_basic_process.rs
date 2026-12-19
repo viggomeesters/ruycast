@@ -1509,7 +1509,7 @@ fn new_quicklink_prefill_uses_real_named_main_service_without_execution() {
             false,
             Some(text),
         );
-        show(&h, "nativeopen");
+        show(&h, "not-found-Ω");
         let before = fs::read(&h.config).unwrap();
         action(&h, "New Quicklink");
         view(&h, |v| v["formVisible"] == true);

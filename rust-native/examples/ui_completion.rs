@@ -2262,7 +2262,8 @@ fn feedback_actions(root: &Path) {
         assert_eq!(h.probe(false,"read",json!({}))["recording"],false);
         h.probe(false,"cancel-editor",json!({}));h.settled();
 
-        // A saved snippet has eleven command actions; provider actions use their own context.
+        // A saved snippet has seven command actions: only what applies to the row,
+        // no Settings or creation. Provider actions use their own context.
         key(0,1<<20,"a");key(51,0,"");
         let blank=h.probe(false,"read",json!({}));
         assert_eq!(blank["input"],"");assert_eq!(blank["rows"],0);assert!(blank["selectedId"].is_null());
@@ -2270,13 +2271,13 @@ fn feedback_actions(root: &Path) {
         h.wait(|_|h.probe(false,"read",json!({}))["selectedId"]=="snippet.fixture");
         key(40,1<<20,"k");
         let largest=h.probe(false,"read",json!({}));
-        assert_eq!(largest["actionLabels"],json!(["Insert Snippet","Copy Template","Edit   ⌘ E","Set Alias…   ⌥ ⌘ ,","Set Hotkey…   ⇧ ⌘ ,","Disable","Remove","Settings","New Snippet…","New Quicklink…","New Shell Command…"]));
+        assert_eq!(largest["actionLabels"],json!(["Insert Snippet","Copy Template","Edit\t⌘ E","Set Alias…\t⌥ ⌘ ,","Set Hotkey…\t⇧ ⌘ ,","Disable","Remove"]));
         for _ in 0..20 {key(125,0,"");}
-        assert_eq!(h.probe(false,"read",json!({}))["actionSelection"],10);
+        assert_eq!(h.probe(false,"read",json!({}))["actionSelection"],6);
         for width in [600.,760.] {
             h.probe(false,"dashboard-size",json!({"width":width,"height":490.}));
             let controls=h.probe(false,"read",json!({}))["menuControls"].clone();
-            assert_eq!(controls.as_array().unwrap().len(),11);
+            assert_eq!(controls.as_array().unwrap().len(),7);
             for control in controls.as_array().unwrap() {assert_eq!(control["hit"],true);assert_eq!(control["inside"],true);}
             h.capture(false,&format!("actions-largest-{theme}-{width}"));
         }

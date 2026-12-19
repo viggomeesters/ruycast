@@ -9,6 +9,9 @@ use actions::{
 };
 use serde_json::{json, Value};
 use std::{fs, time::Duration};
+/// Creation lives in the menu only when no row is selected: a query that
+/// matches nothing leaves the selection empty.
+const NO_MATCH: &str = "not-found-Ω";
 fn probe(h: &Bridge, action: &str) -> Value {
     actions::probe(h, action)
 }
@@ -35,7 +38,7 @@ fn action_index(value: &Value, label: &str) -> usize {
         .unwrap()
 }
 fn start_slow(h: &Bridge) {
-    show(h, "finder");
+    show(h, NO_MATCH);
     press(h, 40, CMD, "k");
     let v = view(h, |v| v["actionsVisible"] == true);
     probe(h, "arm-slow-prefill");
@@ -50,7 +53,7 @@ fn start_slow(h: &Bridge) {
 #[test]
 fn empty_results_keep_all_three_creation_actions_available() {
     let h = host();
-    show(&h, "not-found-Ω");
+    show(&h, NO_MATCH);
     let before = fs::read(&h.config).unwrap();
     press(&h, 40, CMD, "k");
     let v = view(&h, |v| v["actionsVisible"] == true);
@@ -65,9 +68,21 @@ fn empty_results_keep_all_three_creation_actions_available() {
     assert_eq!(fs::read(&h.config).unwrap(), before);
 }
 #[test]
-fn snippet_is_created_only_after_save_and_resolves_by_alias() {
+fn selected_row_menu_leaves_out_settings_and_creation() {
     let h = host();
     show(&h, "finder");
+    press(&h, 40, CMD, "k");
+    let v = view(&h, |v| v["actionsVisible"] == true);
+    let labels = v["actionLabels"].as_array().unwrap();
+    for name in ["Settings", "New Snippet…", "New Quicklink…", "New Shell Command…"] {
+        assert!(!labels.contains(&json!(name)), "{name} offered for a selected row: {labels:?}");
+    }
+    assert!(labels.iter().any(|l| l.as_str().unwrap().starts_with("Edit")));
+}
+#[test]
+fn snippet_is_created_only_after_save_and_resolves_by_alias() {
+    let h = host();
+    show(&h, NO_MATCH);
     let before = fs::read(&h.config).unwrap();
     let count = rows(&h).len();
     let draft = new_command(&h, "New Snippet");
@@ -97,7 +112,7 @@ fn snippet_is_created_only_after_save_and_resolves_by_alias() {
 #[test]
 fn validation_retains_new_identity_then_repairs() {
     let h = host();
-    show(&h, "finder");
+    show(&h, NO_MATCH);
     let before = fs::read(&h.config).unwrap();
     let draft = new_command(&h, "New Snippet");
     probe(&h, "save-editor");
@@ -112,7 +127,7 @@ fn validation_retains_new_identity_then_repairs() {
 #[test]
 fn quicklinks_normalize_domain_and_file_path_without_hidden_general_clipboard() {
     let h = host();
-    show(&h, "finder");
+    show(&h, NO_MATCH);
     let draft = new_command(&h, "New Quicklink");
     assert_eq!(draft["target"], "https://");
     field(&h, "target", "example.org/path");
@@ -134,7 +149,7 @@ fn quicklinks_normalize_domain_and_file_path_without_hidden_general_clipboard() 
 #[test]
 fn shell_command_arguments_and_draft_hotkey_are_literal() {
     let h = host();
-    show(&h, "finder");
+    show(&h, NO_MATCH);
     let before = fs::read(&h.config).unwrap();
     let draft = new_command(&h, "New Shell Command");
     probe(&h, "add-argument");
@@ -156,7 +171,7 @@ fn shell_command_arguments_and_draft_hotkey_are_literal() {
 #[test]
 fn external_changes_survive_and_identity_collision_never_overwrites() {
     let h = host();
-    show(&h, "finder");
+    show(&h, NO_MATCH);
     new_command(&h, "New Shell Command");
     let mut cfg = config(&h);
     cfg["clipboard"]["limit"] = json!(92);
@@ -188,7 +203,11 @@ fn full_creation_menu_light_dark_and_maximum_actions_fit() {
         show(&h, "snippet.fixture");
         press(&h, 40, CMD, "k");
         let v = view(&h, |v| v["actionsVisible"] == true);
-        assert_eq!(v["actionLabels"].as_array().unwrap().len(), 11);
+        let labels = v["actionLabels"].as_array().unwrap();
+        assert_eq!(labels.len(), 7, "{labels:?}");
+        // A label carries its shortcut after a tab: compare the titles alone.
+        let titles: Vec<_> = labels.iter().map(|l| l.as_str().unwrap().split('\t').next().unwrap()).collect();
+        assert_eq!(titles[1..], ["Copy Template", "Edit", "Set Alias…", "Set Hotkey…", "Disable", "Remove"]);
         h.capture(&format!("create-full-menu-{theme}"));
         press(&h, 53, 0, "");
     }
@@ -196,7 +215,7 @@ fn full_creation_menu_light_dark_and_maximum_actions_fit() {
 #[test]
 fn queued_creation_menu_cancel_during_busy_owner_stays_cancelled() {
     let h = host();
-    show(&h, "finder");
+    show(&h, NO_MATCH);
     let before = fs::read(&h.config).unwrap();
     press(&h, 40, CMD, "k");
     let value = view(&h, |v| v["actionsVisible"] == true);
@@ -214,7 +233,7 @@ fn queued_creation_menu_cancel_during_busy_owner_stays_cancelled() {
 #[test]
 fn menu_escape_during_in_progress_prefill_does_not_open_a_zombie_editor() {
     let h = host();
-    show(&h, "finder");
+    show(&h, NO_MATCH);
     let before = fs::read(&h.config).unwrap();
     press(&h, 40, CMD, "k");
     let value = view(&h, |v| v["actionsVisible"] == true);
@@ -222,11 +241,18 @@ fn menu_escape_during_in_progress_prefill_does_not_open_a_zombie_editor() {
     probe(&h, "arm-slow-prefill");
     probe(&h, "schedule-menu-escape");
     h.probe("action-button", json!({"index":index}));
+    // The escape is scheduled 0.2 s out and the slow prefill takes 0.5 s: wait
+    // until the escape has ended the preparation, or a later step races it.
+    h.wait(|s| s["nativeUI"]["creationPreparing"] == true);
+    h.wait(|s| s["nativeUI"]["creationPreparing"] == false);
     h.settled(|_| true);
     let value = view(&h, |v| v["actionsVisible"] == false);
     assert_eq!(value["prefillTestRuns"], 1);
     assert_eq!(value["formVisible"], false);
     assert_eq!(fs::read(&h.config).unwrap(), before);
+    // With the menu already gone the escape also closed the palette: reopen it
+    // and prove creation still works.
+    show(&h, NO_MATCH);
     new_command(&h, "New Snippet");
     probe(&h, "cancel-editor");
     saved(&h);
@@ -246,7 +272,7 @@ fn pending_prefill_keeps_owner_responsive_and_new_query_retires_draft() {
     h.settled(|_| true);
     assert_eq!(probe(&h, "read")["formVisible"], false);
     assert_eq!(fs::read(&h.config).unwrap(), before);
-    show(&h, "finder");
+    show(&h, NO_MATCH);
     new_command(&h, "New Snippet");
     probe(&h, "cancel-editor");
     saved(&h);
@@ -280,7 +306,7 @@ fn pending_prefill_does_not_hold_shutdown_open() {
 #[test]
 fn cancelled_origin_filters_an_already_published_creation_view() {
     let h = host();
-    show(&h, "finder");
+    show(&h, NO_MATCH);
     let before = fs::read(&h.config).unwrap();
     new_command(&h, "New Snippet");
     probe(&h, "cancel-creation-origin");
