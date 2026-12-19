@@ -1400,13 +1400,13 @@ pub(super) fn extend_items(items: &mut Vec<crate::actions::Item>, window: &Windo
         items.push(crate::actions::Item {
             id: "refresh-system",
             title: "Refresh".into(),
-            shortcut: None,
+            shortcut: Some("cmd+r"),
         });
         if [Scope::MainTabs, Scope::Tabs].contains(&window.system.scope) {
             items.push(crate::actions::Item {
                 id: "safari-access",
                 title: "Allow Safari Access…".into(),
-                shortcut: None,
+                shortcut: Some("cmd+shift+a"),
             });
         }
     }

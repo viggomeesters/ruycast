@@ -2271,7 +2271,8 @@ fn feedback_actions(root: &Path) {
         h.wait(|_|h.probe(false,"read",json!({}))["selectedId"]=="snippet.fixture");
         key(40,1<<20,"k");
         let largest=h.probe(false,"read",json!({}));
-        assert_eq!(largest["actionLabels"],json!(["Insert Snippet","Copy Template","Edit\t⌘ E","Set Alias…\t⌥ ⌘ ,","Set Hotkey…\t⇧ ⌘ ,","Disable","Remove"]));
+        assert_eq!(largest["actionLabels"],json!(["Insert Snippet","Copy Template","Edit","Set Alias…","Set Hotkey…","Disable","Remove"]));
+        assert_eq!(largest["actionShortcuts"],json!(["↵","⇧ ⌘ C","⌘ E","⌥ ⌘ ,","⇧ ⌘ ,","⇧ ⌘ D","⌃ X"]));
         for _ in 0..20 {key(125,0,"");}
         assert_eq!(h.probe(false,"read",json!({}))["actionSelection"],6);
         for width in [600.,760.] {

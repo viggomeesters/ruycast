@@ -205,9 +205,8 @@ fn full_creation_menu_light_dark_and_maximum_actions_fit() {
         let v = view(&h, |v| v["actionsVisible"] == true);
         let labels = v["actionLabels"].as_array().unwrap();
         assert_eq!(labels.len(), 7, "{labels:?}");
-        // A label carries its shortcut after a tab: compare the titles alone.
-        let titles: Vec<_> = labels.iter().map(|l| l.as_str().unwrap().split('\t').next().unwrap()).collect();
-        assert_eq!(titles[1..], ["Copy Template", "Edit", "Set Alias…", "Set Hotkey…", "Disable", "Remove"]);
+        assert_eq!(&labels[1..], &[json!("Copy Template"), json!("Edit"), json!("Set Alias…"), json!("Set Hotkey…"), json!("Disable"), json!("Remove")]);
+        assert_eq!(v["actionShortcuts"], json!(["↵", "⇧ ⌘ C", "⌘ E", "⌥ ⌘ ,", "⇧ ⌘ ,", "⇧ ⌘ D", "⌃ X"]));
         h.capture(&format!("create-full-menu-{theme}"));
         press(&h, 53, 0, "");
     }

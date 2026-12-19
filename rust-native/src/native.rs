@@ -2301,6 +2301,41 @@ fn rect(x: f64, y: f64, w: f64, h: f64) -> NSRect {
     NSRect::new(NSPoint::new(x, y), NSSize::new(w, h))
 }
 
+/// The menu action whose shortcut this key press is. Plain and Shift-only
+/// presses (Return, Escape, typing) keep their own handling.
+fn shortcut_action(items: &[ruycast_native::actions::Item], event: &NSEvent) -> Option<&'static str> {
+    let flags = event.modifierFlags();
+    let mods: Vec<&str> = [
+        (NSEventModifierFlags::Control, "ctrl"),
+        (NSEventModifierFlags::Option, "alt"),
+        (NSEventModifierFlags::Shift, "shift"),
+        (NSEventModifierFlags::Command, "cmd"),
+    ]
+    .into_iter()
+    .filter(|(flag, _)| flags.contains(*flag))
+    .map(|(_, name)| name)
+    .collect();
+    if !mods.iter().any(|m| matches!(*m, "ctrl" | "alt" | "cmd")) {
+        return None;
+    }
+    // Letters follow the typed character so ⌘N means N on any layout; other
+    // keys (Return, comma, period) use their key code.
+    let typed = event.charactersIgnoringModifiers().map(|s| s.to_string().to_lowercase()).unwrap_or_default();
+    let key = match typed.as_str() {
+        letter if letter.len() == 1 && letter.chars().all(|c| c.is_ascii_lowercase()) => letter,
+        _ => ruycast_native::recorder::key_name(event.keyCode())?,
+    };
+    items
+        .iter()
+        .find(|item| {
+            item.shortcut.is_some_and(|shortcut| {
+                let mut parts: Vec<&str> = shortcut.split('+').collect();
+                parts.pop() == Some(key) && parts.len() == mods.len() && parts.iter().all(|p| mods.contains(p))
+            })
+        })
+        .map(|item| item.id)
+}
+
 fn commands_search_frame(width: f64, height: f64, has_filter: bool) -> NSRect {
     let controls = if has_filter { 400. } else { 186. };
     rect(24., height - 88., width - controls, 30.)
@@ -7440,7 +7475,7 @@ fn native_probe(
             let inside=content.as_ref().zip(center).is_some_and(|(v,p)|{let b=v.bounds();p.x>=b.origin.x&&p.y>=b.origin.y&&p.x<b.origin.x+b.size.width&&p.y<b.origin.y+b.size.height});
             serde_json::json!({"title":button.title().to_string(),"frame":[frame.origin.x,frame.origin.y,frame.size.width,frame.size.height],"hit":hit,"inside":inside})
         }).collect::<Vec<_>>();
-        let mut response = serde_json::json!({"ok":true,"result":{"rows":state.table.numberOfRows(),"selectedRow":state.table.selectedRow(),"selectedId":state.session.borrow().selected().map(|row|row.id.to_string()),"actionSelection":state.session.borrow().surface().action_selection,"menuControls":menu_controls,"responderMenu":state.panel.firstResponder().is_some_and(|r|std::ptr::eq::<objc2::runtime::AnyObject>(&*r as *const _ as *const _,&*state.surface.menu as *const _ as *const _)),"responderSearch":state.panel.firstResponder().is_some_and(|r|std::ptr::eq::<objc2::runtime::AnyObject>(&*r as *const _ as *const _,&*state.input as *const _ as *const _) || r.downcast_ref::<NSTextView>().and_then(|t|t.delegate()).is_some_and(|d|std::ptr::eq::<objc2::runtime::AnyObject>(&*d as *const _ as *const _,&*state.input as *const _ as *const _))),"input":state.input.stringValue().to_string(),"modelQuery":state.session.borrow().query(),"scriptResult":state.session.borrow().script_result(),"resultPanel":state.result_panel.probe(),"appearance":state.panel.effectiveAppearance().name().to_string(),"explicitAppearance":state.panel.appearance().map(|a|a.name().to_string()),"windowShown":state.panel.isVisible(),"blockedOrders":state.panel.ivars().blocked_orders.get(),"orderingAllowed":state.panel.ivars().ordering_allowed,"hiddenVisibilityRepairs":state.panel.ivars().hidden_repairs.get(),"lastHiddenVisibilityRepair":state.panel.ivars().last_hidden_repair.borrow().clone(),"windowKey":state.panel.isKeyWindow(),"windowMain":state.panel.isMainWindow(),"prefillTestRuns":connection.test_prefill_runs(),"actionsVisible":!state.surface.menu.isHidden(),"actionLabels":state.surface.menu_buttons().iter().filter(|b|!b.isHidden() && !state.surface.menu.isHidden()).map(|b|b.title().to_string()).collect::<Vec<_>>(),"formVisible":!state.surface.form.isHidden(),"saveEnabled":state.surface.save.isEnabled(),"runInputInline":state.session.borrow().surface().editor.is_some_and(|e|e.run_inline),"inlineVisible":state.surface.inline_visible.get(),"aliasValue":state.surface.alias.stringValue().to_string(),"recording":state.surface.record.recording(),"recordingPreparing":state.surface.record.preparing(),"editorSaving":state.session.borrow().editor_saving(),"editorRequestPending":state.surface.pending.get().is_some(),"commandScrollY":state.surface.command.scroll.contentView().bounds().origin.y,"commandScrollMaxY":state.surface.command.scroll.documentView().map(|v|(v.frame().size.height-state.surface.command.scroll.contentView().bounds().size.height).max(0.)),"editorToken":state.session.borrow().surface().editor.map(|e|e.token),"editorId":state.session.borrow().surface().editor.map(|e|e.id),"screenText":screen_text(controller),"accessibilityText":accessibility_text(controller)}});
+        let mut response = serde_json::json!({"ok":true,"result":{"rows":state.table.numberOfRows(),"selectedRow":state.table.selectedRow(),"selectedId":state.session.borrow().selected().map(|row|row.id.to_string()),"actionSelection":state.session.borrow().surface().action_selection,"menuControls":menu_controls,"responderMenu":state.panel.firstResponder().is_some_and(|r|std::ptr::eq::<objc2::runtime::AnyObject>(&*r as *const _ as *const _,&*state.surface.menu as *const _ as *const _)),"responderSearch":state.panel.firstResponder().is_some_and(|r|std::ptr::eq::<objc2::runtime::AnyObject>(&*r as *const _ as *const _,&*state.input as *const _ as *const _) || r.downcast_ref::<NSTextView>().and_then(|t|t.delegate()).is_some_and(|d|std::ptr::eq::<objc2::runtime::AnyObject>(&*d as *const _ as *const _,&*state.input as *const _ as *const _))),"input":state.input.stringValue().to_string(),"modelQuery":state.session.borrow().query(),"scriptResult":state.session.borrow().script_result(),"resultPanel":state.result_panel.probe(),"appearance":state.panel.effectiveAppearance().name().to_string(),"explicitAppearance":state.panel.appearance().map(|a|a.name().to_string()),"windowShown":state.panel.isVisible(),"blockedOrders":state.panel.ivars().blocked_orders.get(),"orderingAllowed":state.panel.ivars().ordering_allowed,"hiddenVisibilityRepairs":state.panel.ivars().hidden_repairs.get(),"lastHiddenVisibilityRepair":state.panel.ivars().last_hidden_repair.borrow().clone(),"windowKey":state.panel.isKeyWindow(),"windowMain":state.panel.isMainWindow(),"prefillTestRuns":connection.test_prefill_runs(),"actionsVisible":!state.surface.menu.isHidden(),"actionLabels":state.surface.menu_buttons().iter().filter(|b|!b.isHidden() && !state.surface.menu.isHidden()).map(|b|b.title().to_string().split('\t').next().unwrap_or_default().to_string()).collect::<Vec<_>>(),"actionShortcuts":state.surface.menu_buttons().iter().filter(|b|!b.isHidden() && !state.surface.menu.isHidden()).map(|b|b.title().to_string().split_once('\t').map(|(_,s)|s.to_string()).unwrap_or_default()).collect::<Vec<_>>(),"formVisible":!state.surface.form.isHidden(),"saveEnabled":state.surface.save.isEnabled(),"runInputInline":state.session.borrow().surface().editor.is_some_and(|e|e.run_inline),"inlineVisible":state.surface.inline_visible.get(),"aliasValue":state.surface.alias.stringValue().to_string(),"recording":state.surface.record.recording(),"recordingPreparing":state.surface.record.preparing(),"editorSaving":state.session.borrow().editor_saving(),"editorRequestPending":state.surface.pending.get().is_some(),"commandScrollY":state.surface.command.scroll.contentView().bounds().origin.y,"commandScrollMaxY":state.surface.command.scroll.documentView().map(|v|(v.frame().size.height-state.surface.command.scroll.contentView().bounds().size.height).max(0.)),"editorToken":state.session.borrow().surface().editor.map(|e|e.token),"editorId":state.session.borrow().surface().editor.map(|e|e.id),"screenText":screen_text(controller),"accessibilityText":accessibility_text(controller)}});
         let recorder = serde_json::json!({"recorderResponder":state.panel.firstResponder().is_some_and(|r|std::ptr::eq::<objc2::runtime::AnyObject>(&*r as *const _ as *const _,&*state.surface.record as *const _ as *const _)),"recorderAccessibilityLabel":NSAccessibilityButton::accessibilityLabel(&**state.surface.record).map(|label|label.to_string()),"recorderAcquireStarts":state.recorder_acquire_starts.get(),"recorderPendingInputs":connection.pending_owned_inputs(),"keyEventHandled":state.key_event_handled.get()});
         response["result"].as_object_mut().expect("Native read object").extend(recorder.as_object().expect("Recorder read object").clone());
         let lifecycle = serde_json::json!({"releasedWhenClosed":state.panel.isReleasedWhenClosed(),"panelOpaque":state.panel.isOpaque(),"panelHasShadow":state.panel.hasShadow(),"panelBackgroundAlpha":state.panel.backgroundColor().alphaComponent(),"panelLevel":state.panel.level(),"movableByWindowBackground":state.panel.isMovableByWindowBackground(),"collectionBehavior":state.panel.collectionBehavior().0,"outsideGeneration":state.outside_generation.get(),"outsideArmed":state.outside.borrow().is_some(),"outsideGlobalInstalled":state.outside.borrow().as_ref().is_some_and(|m|m.global.is_some()),"outsideLocalInstalled":state.outside.borrow().as_ref().is_some_and(|m|m.local.is_some())});
@@ -8440,6 +8475,15 @@ impl Controller {
                     }
                     return true;
                 }
+                if self.ivars().session.borrow().input_menu_open() {
+                    let items = self.ivars().session.borrow().surface().items;
+                    if let Some(id) = shortcut_action(&items, event) {
+                        if !event.isARepeat() {
+                            self.ivars().session.borrow().input_menu(Some(id.into()), None);
+                        }
+                        return true;
+                    }
+                }
                 return false;
             }
             let data = self.ivars().session.borrow().surface();
@@ -8557,6 +8601,23 @@ impl Controller {
                         binding == "edit" && data.actions_open,
                         usize::try_from(self.ivars().table.selectedRow()).ok(),
                     );
+                }
+                return true;
+            }
+            // Every other action shown with a shortcut in the ⌘K menu answers to
+            // it too, with the menu open or closed.
+            let composing = self.ivars().panel.firstResponder().and_then(|r| {
+                r.downcast_ref::<NSTextView>().map(|t| unsafe { msg_send![t, hasMarkedText] })
+            }).unwrap_or(false);
+            if let Some(id) = shortcut_action(&data.items, event).filter(|_| !composing) {
+                if !event.isARepeat() {
+                    self.sync_query();
+                    self.ivars().session.borrow_mut().named(
+                        id,
+                        data.actions_open,
+                        usize::try_from(self.ivars().table.selectedRow()).ok(),
+                    );
+                    self.reconcile();
                 }
                 return true;
             }

@@ -35,9 +35,8 @@ fn command_e_opens_selected_snippet_from_list_and_menu() {
     assert_eq!(restored["input"], "Fixture");
     key(&h, 40, CMD, "k", false);
     let menu = view(&h, |v| v["actionsVisible"] == true);
-    assert!(menu["actionLabels"].as_array().unwrap().iter().any(|v| {
-        v.as_str().is_some_and(|s| s.starts_with("Edit") && s.contains("⌘") && s.contains('E'))
-    }));
+    let index = menu["actionLabels"].as_array().unwrap().iter().position(|v| v == "Edit").unwrap();
+    assert_eq!(menu["actionShortcuts"][index], "⌘ E");
     key(&h, 14, CMD, "e", false);
     let editor = view(&h, |v| v["formVisible"] == true);
     assert_eq!(editor["editorId"], "snippet.second");
