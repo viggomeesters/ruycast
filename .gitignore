@@ -3,3 +3,5 @@
 .DS_Store
 __pycache__/
 *.pyc
+# check-native copies the CLI to rust/target/debug/ruycast for compatibility.
+rust/target/
