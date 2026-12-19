@@ -1001,6 +1001,12 @@ pub fn items(command: Option<&Command>, saved: bool) -> Vec<Item> {
             }
         }
     }
+    // The menu is about the selected row only. App-wide actions (Settings and
+    // creating new commands) appear only when nothing is selected; with a row they
+    // stay reachable as launcher commands and from Settings.
+    if command.is_some() {
+        return items;
+    }
     items.push(Item {
         id: "settings",
         title: "Settings".into(),
@@ -1387,6 +1393,14 @@ mod tests {
         edit.open(&store, &base, Mode::Input);
         assert!(edit.update_input(token, 3, "stale").is_err());
         assert_eq!(edit.input(edit.token().unwrap()).unwrap().1, "");
+    }
+    #[test]
+    fn selected_row_menu_only_offers_actions_for_that_row() {
+        let ids = |c: Option<&Command>| items(c, true).into_iter().map(|i| i.id).collect::<Vec<_>>();
+        let app = discovered();
+        assert_eq!(ids(Some(&app)), ["open", "edit", "set-alias", "set-hotkey", "disable", "remove"]);
+        let none = ids(None);
+        assert_eq!(none, ["settings", "new-snippet", "new-quicklink", "new-script"]);
     }
     fn discovered() -> Command {
         serde_json::from_value(json!({"id":"discovered.fixture","title":"Fixture App","kind":"app","target":"dev.fixture.app","aliases":[]})).unwrap()

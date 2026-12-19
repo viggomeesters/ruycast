@@ -39,12 +39,14 @@ define_class!(
     impl SurfaceBackground{
         #[unsafe(method(drawRect:))]
         fn draw(&self,_:NSRect){
-            if self.identifier().is_some_and(|s|s.to_string()=="actions-menu"){
+            if self.identifier().is_some_and(|s|s.to_string()=="actions-selection"){
+                NSColor::labelColor().colorWithAlphaComponent(0.09).setFill();NSBezierPath::bezierPathWithRoundedRect_xRadius_yRadius(self.bounds(),6.,6.).fill();
+            }else if self.identifier().is_some_and(|s|s.to_string()=="actions-menu"){
                 NSColor::windowBackgroundColor().setFill();let bounds=self.bounds();let path=NSBezierPath::bezierPathWithRoundedRect_xRadius_yRadius(rect(0.5,0.5,bounds.size.width-1.,bounds.size.height-1.),9.,9.);path.fill();NSColor::separatorColor().setStroke();path.setLineWidth(1.);path.stroke();
             }else{crate::native_settings::color(crate::native_settings::palette(self,self.ivars().get()).background).setFill();NSRectFill(self.bounds());}
         }
         #[unsafe(method(acceptsFirstResponder))]
-        fn accepts(&self)->bool{true}
+        fn accepts(&self)->bool{self.identifier().is_none_or(|s|s.to_string()!="actions-selection")}
         #[unsafe(method(keyDown:))]
         fn key(&self,event:&NSEvent){
             if let Some(window)=self.window(){unsafe{let _:bool=msg_send![&*window,performKeyEquivalent:event];}}
@@ -361,6 +363,7 @@ pub struct Surface {
     pub heading: Retained<NSTextField>,
     pub field_label: Retained<NSTextField>,
     pub menu_heading: Retained<NSTextField>,
+    menu_selection: Retained<SurfaceBackground>,
     pub buttons: RefCell<Vec<Retained<NSButton>>>,
     menu_generation: Cell<u64>,
     input_buttons: RefCell<Vec<Retained<NSButton>>>,
@@ -392,6 +395,98 @@ fn button(main: MainThreadMarker, title: &str, frame: NSRect) -> Retained<NSButt
     b.setFont(Some(&NSFont::systemFontOfSize(13.)));
     b
 }
+/// One quiet row: the title in the label colour, and the shortcut (if any) in
+/// grey against a right-aligned tab stop so every shortcut lines up.
+fn menu_title(title: &str, shortcut: Option<String>) -> Retained<objc2_foundation::NSAttributedString> {
+    use objc2::AnyThread;
+    use objc2::runtime::AnyObject;
+    use objc2_foundation::{NSArray, NSAttributedString, NSDictionary, NSMutableAttributedString};
+    let paragraph = NSMutableParagraphStyle::new();
+    let tab = unsafe {
+        NSTextTab::initWithTextAlignment_location_options(
+            NSTextTab::alloc(),
+            NSTextAlignment::Right,
+            222.,
+            &NSDictionary::new(),
+        )
+    };
+    paragraph.setTabStops(Some(&NSArray::from_retained_slice(&[tab])));
+    paragraph.setLineBreakMode(NSLineBreakMode::ByTruncatingTail);
+    let font = NSFont::systemFontOfSize(13.);
+    let attributes = |color: &NSColor| {
+        NSDictionary::from_slices(
+            &[unsafe { NSFontAttributeName }, unsafe { NSForegroundColorAttributeName }, unsafe { NSParagraphStyleAttributeName }],
+            &[&*font as &AnyObject, color as &AnyObject, &*paragraph as &AnyObject],
+        )
+    };
+    let text = NSMutableAttributedString::new();
+    let part = |value: &str, color: &NSColor| unsafe {
+        NSAttributedString::initWithString_attributes(NSAttributedString::alloc(), &NSString::from_str(value), Some(&attributes(color)))
+    };
+    text.appendAttributedString(&part(title, &NSColor::labelColor()));
+    if let Some(shortcut) = shortcut {
+        text.appendAttributedString(&part(&format!("\t{shortcut}"), &NSColor::secondaryLabelColor()));
+    }
+    Retained::into_super(text)
+}
+/// SF Symbols differ in width; centre each one in the same box so every title
+/// starts at the same x. Template, so the button tints it grey.
+fn menu_icon(name: &str) -> Option<Retained<NSImage>> {
+    let symbol = NSImage::imageWithSystemSymbolName_accessibilityDescription(&NSString::from_str(name), None)?
+        .imageWithSymbolConfiguration(&NSImageSymbolConfiguration::configurationWithPointSize_weight(12., unsafe { NSFontWeightRegular }))?;
+    let size = NSSize::new(20., 16.);
+    let draw = block2::RcBlock::new(move |bounds: NSRect| -> objc2::runtime::Bool {
+        let own = symbol.size();
+        symbol.drawInRect(rect(
+            (bounds.size.width - own.width) / 2.,
+            (bounds.size.height - own.height) / 2.,
+            own.width,
+            own.height,
+        ));
+        objc2::runtime::Bool::YES
+    });
+    let image = NSImage::imageWithSize_flipped_drawingHandler(size, false, &draw);
+    image.setTemplate(true);
+    Some(image)
+}
+fn menu_row_frame(height: f64, has_heading: bool, index: usize) -> NSRect {
+    rect(12., height - (if has_heading { 62. } else { 38. }) - index as f64 * 30., 256., 28.)
+}
+fn style_menu_row(button: &NSButton, item: &Item, selected: bool) {
+    button.setAttributedTitle(&menu_title(&item.title, item.shortcut.map(|key| presentation::shortcut(key).0)));
+    button.setImage(menu_icon(menu_symbol(item)).as_deref());
+    button.setImagePosition(NSCellImagePosition::ImageLeft);
+    button.setImageHugsTitle(true);
+    button.setContentTintColor(Some(&NSColor::secondaryLabelColor()));
+    button.setAccessibilityLabel(Some(&NSString::from_str(&item.title)));
+    button.setAccessibilityRole(Some(unsafe { NSAccessibilityButtonRole }));
+    button.setAccessibilitySelected(selected);
+    button.setState(if selected { NSControlStateValueOn } else { NSControlStateValueOff });
+}
+fn menu_symbol(item: &Item) -> &'static str {
+    match item.id {
+        "open" => "return",
+        "copy-template" if item.title.starts_with("Copy Link") => "link",
+        "clipboard.copy" | "copy-template" => "doc.on.doc",
+        "clipboard.paste" => "doc.on.clipboard",
+        "clipboard.delete" | "remove" => "trash",
+        "clipboard.settings" | "settings" => "gearshape",
+        "edit" => "pencil",
+        "set-alias" => "character.cursor.ibeam",
+        "set-hotkey" => "keyboard",
+        "disable" => "pause.circle",
+        "enable" => "play.circle",
+        "new-snippet" => "doc.badge.plus",
+        "new-quicklink" => "link.badge.plus",
+        "new-script" => "terminal",
+        "refresh-system" => "arrow.clockwise",
+        "safari-access" => "safari",
+        "input-run" => "play",
+        "input-expand" => "arrow.up.left.and.arrow.down.right",
+        "input-cancel" => "xmark",
+        _ => "circle",
+    }
+}
 impl Surface {
     pub(crate) fn set_alias_enabled(&self, enabled: bool) {
         // Disabling NSTextField ends its shared field-editor session and loses
@@ -418,6 +513,13 @@ impl Surface {
         menu.setIdentifier(Some(ns_string!("actions-menu")));
         let menu_heading = label(main, rect(12., 278., 256., 24.), 11.);
         menu.addSubview(&menu_heading);
+        let menu_selection: Retained<SurfaceBackground> = unsafe {
+            let v = SurfaceBackground::alloc(main).set_ivars(Cell::new(false));
+            msg_send![super(v),initWithFrame:rect(8.,0.,264.,28.)]
+        };
+        menu_selection.setIdentifier(Some(ns_string!("actions-selection")));
+        menu_selection.setHidden(true);
+        menu.addSubview(&menu_selection);
         let mut buttons = vec![];
         for i in 0..11 {
             let b = button(main, "", rect(12., 244. - i as f64 * 30., 256., 28.));
@@ -494,6 +596,7 @@ impl Surface {
             heading,
             field_label,
             menu_heading,
+            menu_selection,
             buttons: RefCell::new(buttons),
             menu_generation: Cell::new(0),
             input_buttons: RefCell::new(vec![]),
@@ -708,7 +811,7 @@ impl Surface {
         self.menu_heading
             .setStringValue(&NSString::from_str(&data.title));
         let has_heading=!data.title.is_empty();self.menu_heading.setHidden(!has_heading);
-        let height = (if has_heading{74.}else{20.}) + data.items.len() as f64 * 30.;
+        let height = (if has_heading{40.}else{18.}) + data.items.len() as f64 * 30.;
         self.menu.setFrameSize(NSSize::new(280., height));
         if let Some(parent) = unsafe { self.menu.superview() } {
             let mut frame = self.menu.frame();
@@ -716,7 +819,7 @@ impl Surface {
             self.menu.setFrame(frame);
         }
         self.menu_heading
-            .setFrame(rect(12., height - 36., 256., 24.));
+            .setFrame(rect(12., height - 30., 256., 20.));
         if self.menu_generation.get() != data.menu_token || self.buttons.borrow().len() != data.items.len() {
             for old in self.buttons.borrow_mut().drain(..) {
                 unsafe {
@@ -741,28 +844,24 @@ impl Surface {
             }
             self.menu_generation.set(data.menu_token);
         }
+        let mut selected_frame = None;
         for (i, button) in self.buttons.borrow().iter().enumerate() {
-            button.setFrame(rect(12., height - (if has_heading{70.}else{38.}) - i as f64 * 30., 256., 28.));
+            let frame = menu_row_frame(height, has_heading, i);
+            button.setFrame(frame);
             let item = data.items.get(i);
             button.setHidden(run_inline || item.is_none());
             if let Some(item) = item {
-                let title = if let Some(key) = item.shortcut {
-                    format!("{}   {}", item.title, presentation::shortcut(key).0)
-                } else {
-                    item.title.clone()
-                };
-                button.setTitle(&NSString::from_str(&title));
-                let symbol=match item.id{"clipboard.paste"=>"doc.on.clipboard","clipboard.copy"|"copy-template"=>"doc.on.doc","clipboard.delete"|"remove"=>"trash","clipboard.settings"|"settings"=>"gearshape","edit"=>"pencil","set-alias"=>"text.cursor","set-hotkey"=>"keyboard","disable"=>"pause.circle","open"=>"return",_=>"command"};
-                button.setImage(NSImage::imageWithSystemSymbolName_accessibilityDescription(&NSString::from_str(symbol),None).as_deref());button.setImagePosition(NSCellImagePosition::ImageLeft);
-                button.setAccessibilityLabel(Some(&NSString::from_str(&item.title)));
-                button.setAccessibilityRole(Some(unsafe{NSAccessibilityButtonRole}));button.setAccessibilitySelected(i==data.action_selection);
-                button.highlight(i == data.action_selection);
-                button.setState(if i == data.action_selection {
-                    NSControlStateValueOn
-                } else {
-                    NSControlStateValueOff
-                });
+                let selected = i == data.action_selection;
+                if selected && !run_inline {
+                    selected_frame = Some(rect(8., frame.origin.y, 264., frame.size.height));
+                }
+                style_menu_row(button, item, selected);
             }
+        }
+        self.menu_selection.setHidden(selected_frame.is_none());
+        if let Some(frame) = selected_frame {
+            self.menu_selection.setFrame(frame);
+            self.menu_selection.setNeedsDisplay(true);
         }
     }
 
@@ -802,7 +901,7 @@ impl Surface {
                         let b = button(
                             self.form.mtm(),
                             &item.title,
-                            rect(12., self.menu.frame().size.height - 70. - i as f64 * 30., 256., 28.),
+                            menu_row_frame(self.menu.frame().size.height, !data.title.is_empty(), i),
                         );
                         b.setBordered(false);
                         b.setAlignment(NSTextAlignment::Left);
@@ -817,8 +916,19 @@ impl Surface {
                     self.input_menu_token.set(data.menu_token);
                 }
             }
-            for (i, b) in self.input_buttons.borrow().iter().enumerate() {
-                b.highlight(i == data.action_selection);
+            let mut selected_frame = None;
+            for (i, (b, item)) in self.input_buttons.borrow().iter().zip(&data.items).enumerate() {
+                let selected = i == data.action_selection;
+                style_menu_row(b, item, selected);
+                if selected {
+                    let frame = b.frame();
+                    selected_frame = Some(rect(8., frame.origin.y, 264., frame.size.height));
+                }
+            }
+            self.menu_selection.setHidden(selected_frame.is_none());
+            if let Some(frame) = selected_frame {
+                self.menu_selection.setFrame(frame);
+                self.menu_selection.setNeedsDisplay(true);
             }
         } else {
             self.clear_input_buttons();
