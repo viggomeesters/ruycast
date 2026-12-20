@@ -77,7 +77,7 @@ fn selected_row_menu_leaves_out_settings_and_creation() {
     for name in ["Settings", "New Snippet…", "New Quicklink…", "New Shell Command…"] {
         assert!(!labels.contains(&json!(name)), "{name} offered for a selected row: {labels:?}");
     }
-    assert!(labels.iter().any(|l| l.as_str().unwrap().starts_with("Edit")));
+    assert!(labels.iter().any(|l| l.as_str().unwrap().starts_with("Rename")));
 }
 #[test]
 fn snippet_is_created_only_after_save_and_resolves_by_alias() {

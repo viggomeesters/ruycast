@@ -21,6 +21,8 @@ pub struct Row {
     pub id: String,
     pub icon: presentation::Icon,
     pub detail: Option<String>,
+    /// The bundle of an application row, for its Auto Quit countdown.
+    pub app: Option<String>,
     pub keyword: Option<String>,
     pub title: String,
     pub kind: String,
@@ -107,6 +109,7 @@ impl View {
             id: command.id.clone(),
             icon: presentation::icon(command),
             detail: None,
+            app: (command.kind == "app").then(|| command.target.clone()),
             keyword: command.keyword.clone(),
             title: command.title.clone(),
             kind: command.kind.clone(),
@@ -137,6 +140,7 @@ impl View {
                 rows.push(Row {
                     icon: presentation::Icon::Symbol(""),
                     detail: None,
+                    app: None,
                     keyword: None,
                     id: group.title.clone(),
                     title: format!(
@@ -183,6 +187,7 @@ impl View {
                     rows.push(Row {
                         icon: presentation::Icon::Symbol(""),
                         detail: None,
+                        app: None,
                         keyword: None,
                         id: format!("day:{title}"),
                         title,

@@ -32,7 +32,7 @@ fn edit(host: &Bridge) {
         .as_array()
         .unwrap()
         .iter()
-        .position(|label| label.as_str().unwrap().starts_with("Edit"))
+        .position(|label| label.as_str().unwrap().starts_with("Auto Quit"))
         .unwrap();
     host.probe("action-button", json!({"index":index}));
     view(host, |v| v["formVisible"] == true);
@@ -127,11 +127,15 @@ fn app_editor_persists_auto_quit_and_renders_light_and_dark() {
         assert!(screen["screenText"]
             .as_array()
             .unwrap()
-            .contains(&json!("May interrupt recordings or helper audio.")));
+            .contains(&json!("Ruycast cannot see recordings or helper audio, so it may quit during one.")));
         assert!(screen["screenText"]
             .as_array()
             .unwrap()
             .contains(&json!("Allow quitting when activity is unknown")));
+        // The Auto Quit editor shows only Auto Quit: no name, bundle or aliases.
+        for other in ["Name", "Application", "Aliases", "Shortcut"] {
+            assert!(!screen["screenText"].as_array().unwrap().contains(&json!(other)), "{screen}");
+        }
         if let Some(directory) = std::env::var_os("RUYCAST_AUTO_QUIT_EVIDENCE_DIR") {
             let directory = PathBuf::from(directory);
             fs::create_dir_all(&directory).unwrap();

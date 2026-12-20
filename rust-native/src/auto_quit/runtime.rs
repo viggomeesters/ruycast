@@ -28,6 +28,9 @@ impl Runtime {
     pub fn reset_application(&mut self, application: &str) {
         self.tracker.reset_application(application);
     }
+    pub fn remaining(&self, now: Duration) -> Vec<(String, Duration)> {
+        self.tracker.remaining(now)
+    }
     pub fn tick(&mut self, adapter: &mut impl Adapter) -> Result<usize, String> {
         let preferences = match adapter.preferences() {
             Ok(value) => value,

@@ -9,7 +9,10 @@ use objc2_app_kit::{
 };
 use objc2_foundation::{NSNotification, NSNotificationCenter, NSObjectProtocol, NSOperationQueue};
 use ruycast_native::{
-    auto_quit::{native::Native, runtime::Runtime},
+    auto_quit::{
+        native::Native,
+        runtime::{Adapter, Runtime},
+    },
     profile::ProfilePaths,
 };
 use std::{
@@ -20,6 +23,31 @@ use std::{
     sync::Arc,
 };
 type Wake = Arc<dyn Fn() + Send + Sync>;
+thread_local! {
+    /// Main-thread Auto Quit countdowns: lowercased bundle → whole minutes left.
+    static COUNTDOWN: RefCell<std::collections::HashMap<String, u64>> = RefCell::default();
+    static COUNTDOWN_CHANGED: Cell<bool> = const { Cell::new(false) };
+}
+/// Row label for an application that Auto Quit is counting down.
+pub fn countdown(application: &str) -> Option<String> {
+    COUNTDOWN.with(|c| {
+        c.borrow()
+            .get(&application.to_ascii_lowercase())
+            .map(|minutes| format!("Quits in {minutes} min"))
+    })
+}
+/// True once after the shown countdowns changed.
+pub fn take_countdown_changed() -> bool {
+    COUNTDOWN_CHANGED.with(|c| c.replace(false))
+}
+fn publish_countdown(next: std::collections::HashMap<String, u64>) {
+    COUNTDOWN.with(|c| {
+        if *c.borrow() != next {
+            *c.borrow_mut() = next;
+            COUNTDOWN_CHANGED.with(|changed| changed.set(true));
+        }
+    });
+}
 struct State {
     closed: Cell<bool>,
     paused: Cell<u8>,
@@ -182,9 +210,21 @@ impl Monitor {
             // intervals. It is retried on the next bounded main-loop tick.
             let _ = self.runtime.tick(&mut self.native);
         }
+        let now = Adapter::now(&self.native);
+        publish_countdown(
+            self.runtime
+                .remaining(now)
+                .into_iter()
+                // Past its deadline the app was asked once, or a safeguard held
+                // it: no countdown is left to show.
+                .filter(|(_, left)| !left.is_zero())
+                .map(|(application, left)| (application, left.as_secs().div_ceil(60).max(1)))
+                .collect(),
+        );
         self.arm()
     }
     pub fn stop(&mut self) {
+        publish_countdown(Default::default());
         self.state.closed.set(true);
         self.timer.take();
         self.state.wake.borrow_mut().take();

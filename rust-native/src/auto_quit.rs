@@ -168,6 +168,20 @@ impl Tracker {
         due
     }
 
+    /// Time left per application in the background, the soonest process
+    /// first. Shown as a countdown; it never admits a quit.
+    pub fn remaining(&self, now: Duration) -> Vec<(String, Duration)> {
+        let mut soonest: HashMap<String, Duration> = HashMap::new();
+        for interval in self.intervals.values() {
+            let left = interval.deadline.saturating_sub(now);
+            let entry = soonest
+                .entry(interval.application.to_ascii_lowercase())
+                .or_insert(left);
+            *entry = (*entry).min(left);
+        }
+        soonest.into_iter().collect()
+    }
+
     /// Tests the latest snapshot only. It cannot replace an immediate OS check
     /// or prove foreground/media/recording safety between observations.
     pub fn is_current(&self, due: &Due) -> bool {
@@ -211,6 +225,21 @@ mod tests {
                 minutes,
             },
         )])
+    }
+    #[test]
+    fn remaining_counts_down_only_while_in_the_background() {
+        let mut tracker = Tracker::default();
+        let mut application = app();
+        let settings = settings(5);
+        tracker.observe(clock(10), std::slice::from_ref(&application), &settings);
+        assert_eq!(
+            tracker.remaining(clock(70)),
+            vec![("test.synthetic.editor".to_string(), clock(240))]
+        );
+        assert_eq!(tracker.remaining(clock(999))[0].1, Duration::ZERO);
+        application.activity = Activity::Foreground;
+        tracker.observe(clock(80), &[application], &settings);
+        assert!(tracker.remaining(clock(80)).is_empty());
     }
     #[test]
     fn expiry_pins_the_original_application_and_process_without_clock_drift() {

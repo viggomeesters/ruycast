@@ -12,6 +12,7 @@ pub struct RowRef<'a> {
     pub id: &'a str,
     pub icon: presentation::Icon,
     pub detail: Option<&'a str>,
+    pub app: Option<&'a str>,
     pub keyword: Option<&'a str>,
     pub title: &'a str,
     pub kind: &'a str,
@@ -645,6 +646,7 @@ impl Model {
     pub fn row(&self, index: usize) -> Option<RowRef<'_>> {
         match self {
             Self::Fixture(s) => s.row(index).map(|c| RowRef {
+                app: (c.kind == "app").then_some(c.target.as_str()),
                 id: &c.id,
                 icon: presentation::icon(c),
                 detail: None,
@@ -665,6 +667,7 @@ impl Model {
                 id: &c.id,
                 icon: c.icon.clone(),
                 detail: c.detail.as_deref(),
+                app: c.app.as_deref(),
                 keyword:c.keyword.as_deref(),
                 title: &c.title,
                 kind: &c.kind,

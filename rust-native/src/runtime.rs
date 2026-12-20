@@ -875,17 +875,14 @@ impl WindowRuntime {
             // disable or remove, so those actions would only fail.
             let saved = self.session.selected().is_some_and(|c| state.configuration.current().commands.iter().any(|s| s.id == c.id));
             if !saved {
-                view.action_items.retain(|item| !matches!(item.id, "edit" | "set-alias" | "set-hotkey" | "disable" | "enable" | "remove"));
+                view.action_items.retain(|item| !matches!(item.id, "edit" | "rename" | "auto-quit" | "set-alias" | "set-hotkey" | "disable" | "enable" | "remove"));
             }
             for item in &mut view.action_items {
-                if item.id == "edit" { item.shortcut = None; }
+                if matches!(item.id, "edit" | "rename") { item.shortcut = None; }
             }
         }
         if self.session.library.is_some() {
-            // In the Library, Return edits the row, so Open answers to ⌘O there.
-            for item in &mut view.action_items {
-                if item.id == "open" { item.shortcut = Some("cmd+o"); }
-            }
+            library_items(&mut view.action_items);
         }
         system::extend_items(&mut view.action_items,self);
         if self.editing.run_inline() {
@@ -916,6 +913,7 @@ impl WindowRuntime {
                         id: r.id.clone(),
                         icon: crate::presentation::Icon::Symbol("command"),
                         detail: None,
+                        app: None,
                         keyword: None,
                         title: r.title.clone(),
                         kind: r.subtitle.clone(),
@@ -3705,6 +3703,25 @@ fn admit_request(
         }
     }
 }
+/// The Library's own menu: Return edits there, so Open answers to ⌘O, and an
+/// application keeps its full form as Edit next to its small editors.
+fn library_items(items: &mut Vec<crate::actions::Item>) {
+    for item in items.iter_mut() {
+        if item.id == "open" { item.shortcut = Some("cmd+o"); }
+    }
+    if let Some(at) = items.iter().position(|item| item.id == "rename") {
+        items[at].shortcut = None;
+        items.insert(at, crate::actions::Item { id: "edit", title: "Edit".into(), shortcut: Some("cmd+e") });
+    }
+}
+/// The small editors an application gets instead of the full form.
+fn edit_scope(action: &str) -> Option<&'static str> {
+    match action {
+        "rename" => Some("name"),
+        "auto-quit" => Some("autoQuit"),
+        _ => None,
+    }
+}
 fn input_items(editing: &crate::actions::Editing) -> Vec<crate::actions::Item> {
     let enabled = editing
         .token()
@@ -5575,9 +5592,10 @@ fn process_inputs(
                         window.session.actions_open = false;
                         Ok(())
                     }
-                    "edit" | "set-alias" | "set-hotkey" | "remove" => {
+                    "edit" | "rename" | "auto-quit" | "set-alias" | "set-hotkey" | "remove" => {
+                        let scope = edit_scope(chosen.as_str());
                         let mode = match chosen.as_str() {
-                            "edit" => crate::actions::Mode::Edit,
+                            "edit" | "rename" | "auto-quit" => crate::actions::Mode::Edit,
                             "set-alias" => crate::actions::Mode::Alias,
                             "set-hotkey" => crate::actions::Mode::Hotkey,
                             _ => crate::actions::Mode::Remove,
@@ -5590,6 +5608,9 @@ fn process_inputs(
                             input.deadline,
                             move |store, editing, _, _| {
                                 editing.edit_input(store, mode)?;
+                                if let Some(scope) = scope {
+                                    editing.scope(scope);
+                                }
                                 editing.bind_origin_menu(Some(menu));
                                 Ok((None, ConfigAfter::None))
                             },
@@ -5936,6 +5957,9 @@ fn process_inputs(
                             .any(|saved| saved.id == c.id)
                     }),
                 );
+                if window.session.library.is_some() {
+                    library_items(&mut items);
+                }
                 system::extend_items(&mut items,window);
                 match key.as_str() {
                     "moveDown:" | "insertTab:" => {
@@ -6290,7 +6314,11 @@ fn perform_named(
     // Settings and creation are left out of a selected row's menu, but the
     // Library's own add button and inline drafts still ask for them by name.
     let app_wide = matches!(name, "settings" | "new-snippet" | "new-quicklink" | "new-script");
-    if !app_wide && !items.iter().any(|item| item.id == name) {
+    // The Library keeps the full form for an application (Return and Edit).
+    let library_form = name == "edit"
+        && window.session.library.is_some()
+        && items.iter().any(|item| item.id == "rename");
+    if !app_wide && !library_form && !items.iter().any(|item| item.id == name) {
         return Err("Action is unavailable.".into());
     }
     window.session.actions_open = false;
@@ -6323,7 +6351,7 @@ fn perform_named(
             }
             Ok(None)
         }
-        "set-alias" | "set-hotkey" | "remove" | "edit" => {
+        "set-alias" | "set-hotkey" | "remove" | "edit" | "rename" | "auto-quit" => {
             if let Some(command) = command {
                 window.editing.open(
                     &state.configuration,
@@ -6331,10 +6359,13 @@ fn perform_named(
                     match name {
                         "set-alias" => crate::actions::Mode::Alias,
                         "set-hotkey" => crate::actions::Mode::Hotkey,
-                        "edit" => crate::actions::Mode::Edit,
+                        "edit" | "rename" | "auto-quit" => crate::actions::Mode::Edit,
                         _ => crate::actions::Mode::Remove,
                     },
                 );
+                if let Some(scope) = edit_scope(name) {
+                    window.editing.scope(scope);
+                }
                 window.editing.bind_origin_menu(origin_menu);
             }
             Ok(None)
@@ -6443,7 +6474,7 @@ fn clipboard_input(state:&mut SharedState,window:&mut WindowRuntime,ui:&Arc<Conn
     match &input.action {
         // Clipboard rows project private payloads as transient commands. They
         // must never enter the saved-command editor or configuration writer.
-        Action::Named{name,..} if matches!(name.as_str(),"set-alias"|"set-hotkey"|"edit"|"remove"|"enable"|"disable")=>return true,
+        Action::Named{name,..} if matches!(name.as_str(),"set-alias"|"set-hotkey"|"edit"|"rename"|"auto-quit"|"remove"|"enable"|"disable")=>return true,
         Action::Clipboard{operation:op,id,revision,epoch,dismissal}=>{
             let current=state.clipboard.as_ref().map(|s|s.revision);
             if current!=Some(*revision)||*epoch!=window.epoch||*dismissal!=window.dismissal||*dismissal!=ui.latest_dismissal()||window.session.selected().and_then(|c|c.id.strip_prefix("clipboard:")).map(str::to_owned)!=*id{return true}
@@ -6502,7 +6533,7 @@ mod inline_tests {
         let before = std::fs::read(&config_file).unwrap();
         let revision = state.configuration.revision;
         let clip_revision = state.clipboard.as_ref().unwrap().revision;
-        for name in ["set-alias", "set-hotkey", "edit", "remove", "enable", "disable"] {
+        for name in ["set-alias", "set-hotkey", "edit", "rename", "auto-quit", "remove", "enable", "disable"] {
             ui.action(Action::Named { name: name.into(), target: None, menu_token: None });
             process_inputs(&mut state, &mut window, &ui);
             assert!(window.editing.token().is_none(), "clipboard action opened editor: {name}");
