@@ -433,7 +433,7 @@ fn discovered_app_alias_hotkey_edit_and_disable_persist() {
     saved(&h);
     assert_eq!(discovered(&h, "dev.fixture.a")["hotkey"], "shift+cmd+1");
     show(&h, "Fixture Browser B");
-    action(&h, "Edit");
+    action(&h, "Rename");
     view(&h, |v| v["formVisible"] == true);
     h.probe(
         "command-input",

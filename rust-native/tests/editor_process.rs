@@ -1,4 +1,5 @@
-//! Native editor cases on owned hidden Actions fixtures.
+//! Native editor cases on owned hidden Actions fixtures. Applications open
+//! small scoped editors, so full-editor cases use the Documents path command.
 #![cfg(feature = "test-tools")]
 #[allow(dead_code)]
 #[path = "support/native_editor.rs"]
@@ -39,34 +40,34 @@ fn text_lower(v: &Value, needle: &str) -> bool {
 #[test]
 fn name_alias_and_native_typing_save_and_cancel() {
     let h = host();
-    show(&h, "finder");
+    show(&h, "documents");
     let before = fs::read(&h.config).unwrap();
     edit(&h);
     assert!(!p(&h, "read")["screenText"]
         .as_array()
         .unwrap()
         .contains(&json!("Enabled")));
-    h.probe("command-type", json!({"text":"Finder Renamed"}));
-    field(&h, "aliases", "myfinder, büro");
+    h.probe("command-type", json!({"text":"Documents Renamed"}));
+    field(&h, "aliases", "mydocs, büro");
     h.capture("edit-app");
     press(&h, 36, CMD, "");
     saved(&h);
-    assert_eq!(command(&h, "app.finder")["title"], "Finder Renamed");
+    assert_eq!(command(&h, "path.documents")["title"], "Documents Renamed");
     assert_eq!(
-        command(&h, "app.finder")["aliases"],
-        json!(["myfinder", "büro"])
+        command(&h, "path.documents")["aliases"],
+        json!(["mydocs", "büro"])
     );
     edit(&h);
     field(&h, "title", "Must not save");
     p(&h, "cancel-editor");
     saved(&h);
-    assert_eq!(command(&h, "app.finder")["title"], "Finder Renamed");
+    assert_eq!(command(&h, "path.documents")["title"], "Documents Renamed");
     assert_ne!(fs::read(&h.config).unwrap(), before);
 }
 #[test]
 fn validation_preserves_full_draft_and_native_name_focus() {
     let h = host();
-    show(&h, "finder");
+    show(&h, "documents");
     edit(&h);
     let before = fs::read(&h.config).unwrap();
     field(&h, "aliases", "safari");
@@ -79,26 +80,26 @@ fn validation_preserves_full_draft_and_native_name_focus() {
     field(&h, "aliases", "repaired");
     p(&h, "save-editor");
     saved(&h);
-    assert_eq!(command(&h, "app.finder")["title"], "After rejection");
+    assert_eq!(command(&h, "path.documents")["title"], "After rejection");
 }
 #[test]
 fn external_change_merges_unedited_fields_and_conflict_keeps_draft() {
     let h = host();
-    show(&h, "finder");
+    show(&h, "documents");
     edit(&h);
     field(&h, "title", "Local name");
     let mut cfg = config(&h);
-    cfg["commands"][0]["aliases"] = json!(["external"]);
+    cfg["commands"][3]["aliases"] = json!(["external"]);
     cfg["clipboard"]["limit"] = json!(87);
     h.replace(&cfg, None);
     p(&h, "save-editor");
     saved(&h);
-    assert_eq!(command(&h, "app.finder")["aliases"], json!(["external"]));
+    assert_eq!(command(&h, "path.documents")["aliases"], json!(["external"]));
     assert_eq!(config(&h)["clipboard"]["limit"], 87);
     edit(&h);
     field(&h, "title", "My draft");
     let mut cfg = config(&h);
-    cfg["commands"][0]["title"] = json!("Outside");
+    cfg["commands"][3]["title"] = json!("Outside");
     h.replace(&cfg, None);
     let before = fs::read(&h.config).unwrap();
     p(&h, "save-editor");
@@ -217,7 +218,7 @@ fn snippet_fields_explain_themselves_on_hover_and_to_voiceover() {
 #[test]
 fn recording_changes_draft_only_and_escape_stops_without_closing() {
     let h = host();
-    show(&h, "finder");
+    show(&h, "documents");
     edit(&h);
     let before = fs::read(&h.config).unwrap();
     p(&h, "record");
@@ -231,7 +232,7 @@ fn recording_changes_draft_only_and_escape_stops_without_closing() {
     assert_eq!(p(&h, "command-read")["value"]["hotkey"], "cmd+n");
     p(&h, "save-editor");
     saved(&h);
-    assert_eq!(command(&h, "app.finder")["hotkey"], "cmd+n");
+    assert_eq!(command(&h, "path.documents")["hotkey"], "cmd+n");
 }
 #[test]
 fn quicklink_domain_and_file_url_normalize() {
@@ -290,7 +291,7 @@ fn snippet_undo_is_local_to_the_opened_draft() {
 #[test]
 fn native_composition_and_multiline_escape_routes() {
     let h = host();
-    show(&h, "finder");
+    show(&h, "documents");
     edit(&h);
     let before = fs::read(&h.config).unwrap();
     p(&h, "command-ime");
@@ -341,7 +342,7 @@ fn alias_form_noop_preserves_literal_comma_alias() {
 #[test]
 fn full_editor_queued_save_cancel_does_not_publish() {
     let h = host();
-    show(&h, "finder");
+    show(&h, "documents");
     edit(&h);
     let before = fs::read(&h.config).unwrap();
     field(&h, "title", "Must not publish");
@@ -361,7 +362,7 @@ fn detached_old_argument_cannot_cancel_a_new_editor() {
     p(&h, "retain-argument");
     p(&h, "cancel-editor");
     saved(&h);
-    show(&h, "finder");
+    show(&h, "documents");
     edit(&h);
     let token = p(&h, "read")["editorToken"].clone();
     p(&h, "old-text-command");
@@ -374,12 +375,12 @@ fn long_editor_heading_and_scrolled_fields_in_light_and_dark() {
     for theme in ["light", "dark"] {
         let mut cfg = default_config();
         cfg["theme"] = json!(theme);
-        cfg["commands"][0]["title"] =
-            json!(format!("Finder — {}", "Unicode büro 日本語 ".repeat(12)));
+        cfg["commands"][3]["title"] =
+            json!(format!("Documents — {}", "Unicode büro 日本語 ".repeat(12)));
         h.replace(&cfg, None);
         assert_eq!(h.rpc(&json!({"op":"reload"}))["ok"], true);
         h.settled(|s| s["theme"] == theme);
-        show(&h, "finder");
+        show(&h, "documents");
         edit(&h);
         h.capture(&format!("edit-long-{theme}"));
         let value = h.probe("command-scroll", json!({"y":260}));

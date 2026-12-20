@@ -245,6 +245,13 @@ impl Editing {
         }
     }
     /// Exactly one ephemeral run draft can underlie a configuration editor.
+    /// Limits an open editor to one part of the command: "name" or "autoQuit".
+    /// The scope travels only with the draft and is never saved.
+    pub fn scope(&mut self, scope: &str) {
+        if let Some(editor) = self.editor.as_mut().filter(|e| e.view.mode == Mode::Edit) {
+            editor.view.command["_editScope"] = json!(scope);
+        }
+    }
     pub fn edit_input(&mut self, store: &mut ConfigStore, mode: Mode) -> Result<(), String> {
         if self.suspended_input.is_some() || mode == Mode::Input {
             return Err("Finish the open editor first.".into());
@@ -868,6 +875,9 @@ fn auto_quit_preference(store: &ConfigStore, application: &str) -> Value {
 /// `_autoQuit` travels only with the editor draft. It is never command data.
 fn command_document(edited: &Value) -> Value {
     let mut document = edited.clone();
+    if let Some(object) = document.as_object_mut() {
+        object.remove("_editScope");
+    }
     if document["kind"] == "app" {
         if let Some(object) = document.as_object_mut() {
             object.remove("_autoQuit");
@@ -976,8 +986,18 @@ pub fn items(command: Option<&Command>, saved: bool) -> Vec<Item> {
         }
         // System Settings panes are discovered, not configured: nothing to edit or bind.
         if !c.id.starts_with("system.") && !crate::system_settings::is_pane(c) {
+            // An application's bundle is its identity: it gets small editors
+            // for its name and Auto Quit instead of the full form.
+            let app = c.kind == "app";
+            let edits: &[(&'static str, &'static str, Option<&'static str>)] = if app {
+                &[("rename", "Rename…", Some("cmd+e")), ("auto-quit", "Auto Quit…", Some("cmd+alt+q"))]
+            } else {
+                &[("edit", "Edit", Some("cmd+e"))]
+            };
+            for &(id, title, shortcut) in edits {
+                items.push(Item { id, title: title.into(), shortcut });
+            }
             for (id, title, shortcut) in [
-                ("edit", "Edit", Some("cmd+e")),
                 ("set-alias", "Set Alias…", Some("cmd+alt+,")),
                 ("set-hotkey", "Set Hotkey…", Some("cmd+shift+,")),
                 if c.enabled == Some(false) {
@@ -1137,6 +1157,25 @@ mod tests {
         fn drop(&mut self) {
             fs::remove_dir_all(&self.0).unwrap();
         }
+    }
+    #[test]
+    fn scoped_rename_saves_the_name_without_saving_its_scope() {
+        let temp = Temp::new();
+        let mut store = temp.store();
+        let command = store.current().commands[0].clone();
+        assert_eq!(command.kind, "app");
+        let mut editing = Editing::default();
+        editing.open(&store, &command, Mode::Edit);
+        editing.scope("name");
+        let token = editing.token().unwrap();
+        let mut edited = editing.view().unwrap().command;
+        assert_eq!(edited["_editScope"], "name");
+        edited["title"] = json!("Renamed application");
+        editing.update_command(token, edited);
+        editing.save(&mut store, token, None, None).unwrap();
+        assert_eq!(store.current().commands[0].title, "Renamed application");
+        assert_eq!(store.current().commands[0].target, command.target);
+        assert!(!String::from_utf8_lossy(store.snapshot()).contains("_editScope"));
     }
     #[test]
     fn auto_quit_editor_merges_only_its_application_and_refuses_conflicts() {
@@ -1398,7 +1437,7 @@ mod tests {
     fn selected_row_menu_only_offers_actions_for_that_row() {
         let ids = |c: Option<&Command>| items(c, true).into_iter().map(|i| i.id).collect::<Vec<_>>();
         let app = discovered();
-        assert_eq!(ids(Some(&app)), ["open", "edit", "set-alias", "set-hotkey", "disable", "remove"]);
+        assert_eq!(ids(Some(&app)), ["open", "rename", "auto-quit", "set-alias", "set-hotkey", "disable", "remove"]);
         let none = ids(None);
         assert_eq!(none, ["settings", "new-snippet", "new-quicklink", "new-script"]);
     }

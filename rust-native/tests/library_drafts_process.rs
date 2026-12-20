@@ -97,7 +97,7 @@ fn different_window_drafts_merge_and_keep_each_others_focus() {
 fn same_field_conflict_retains_second_draft() {
     let h = host();
     actions::show(&h, "finder");
-    actions::action(&h, "Edit");
+    actions::action(&h, "Rename");
     actions::view(&h, |v| v["formVisible"] == true && text_contains(v, "Name"));
     h.probe(
         "command-input",

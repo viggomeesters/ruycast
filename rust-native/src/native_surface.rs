@@ -1057,6 +1057,12 @@ impl Surface {
                 } else if editor.mode == Mode::Edit {
                     self.command
                         .load(self.form.mtm(), &editor.command, &self.record);
+                    // A small editor (Rename, Auto Quit) has no binding fields:
+                    // keep the recorder and alias field from an earlier form out.
+                    if editor.command.get("_editScope").is_some() {
+                        self.record.removeFromSuperview();
+                        self.alias.removeFromSuperview();
+                    }
                     if let Some(field) = self.command.fields.borrow().first() {
                         panel.makeFirstResponder(Some(&field.input));
                     }

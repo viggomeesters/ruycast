@@ -766,7 +766,7 @@ define_class!(
                     "aliases"=>command.aliases.join(", "),
                     "enabled"=>if command.enabled{"Enabled".into()}else{"Disabled".into()},
                     "shortcut" => command.app_shortcut.map(|s|s.keys.join(" ")).or_else(||command.hotkey.map(presentation::shortcut).map(|v|v.0)).unwrap_or_default(),
-                    "kind" => if command.system {if command.id.starts_with("system.tab:"){"Safari Tab"}else if command.id.starts_with("system.window:"){"Window"}else if command.id.starts_with("system.menu:"){"Menu Action"}else if command.id.starts_with("system.kill:"){"Process"}else{"Shortcut"}}else{command.subtitle.unwrap_or_else(||presentation::row_kind_label(command.id,command.kind))}.into(),
+                    "kind" => if let Some(countdown)=command.app.filter(|_|!command.system&&!session.management()).and_then(crate::native_auto_quit::countdown) {countdown} else {if command.system {if command.id.starts_with("system.tab:"){"Safari Tab"}else if command.id.starts_with("system.window:"){"Window"}else if command.id.starts_with("system.menu:"){"Menu Action"}else if command.id.starts_with("system.kill:"){"Process"}else{"Shortcut"}}else{command.subtitle.unwrap_or_else(||presentation::row_kind_label(command.id,command.kind))}.into()},
                     _ => command.title.to_string(),
                 };
                 if name == "kind" {
@@ -1429,6 +1429,19 @@ impl Controller {
         }
         controller.reconcile();
         controller
+    }
+    /// Redraws only the right-hand label column, e.g. for an Auto Quit countdown.
+    pub(crate) fn refresh_kind_column(&self) {
+        let table = &self.ivars().table;
+        let column = table.columnWithIdentifier(ns_string!("kind"));
+        let rows = table.numberOfRows();
+        if column < 0 || rows <= 0 {
+            return;
+        }
+        table.reloadDataForRowIndexes_columnIndexes(
+            &NSIndexSet::indexSetWithIndexesInRange(objc2_foundation::NSRange::new(0, rows as usize)),
+            &NSIndexSet::indexSetWithIndex(column as usize),
+        );
     }
     fn update_footer(&self) {
         let session = self.ivars().session.borrow();
@@ -3574,6 +3587,7 @@ fn run_graph(
                 }
                 if let Err(error)=source_clipboard_monitor.borrow_mut().pump(){windows[0].1.request_stop();panic!("{error}");}
                 if let Some(monitor)=source_auto_quit.borrow_mut().as_mut(){if let Err(error)=monitor.pump(){windows[0].1.request_stop();panic!("{error}");}}
+                if crate::native_auto_quit::take_countdown_changed(){windows[0].0.refresh_kind_column();}
                 let icons_changed=crate::native_rows::poll();
                 windows[0].0.ivars().menu_bar.pump(&windows[0].0);
                 #[cfg(feature = "test-tools")]

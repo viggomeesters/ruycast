@@ -73,8 +73,8 @@ fn actions_keyboard_badges_and_escape_keeps_palette() {
     saved(&h);
     k(&h, 40, CMD, "k");
     view(&h, |v| v["actionsVisible"] == true);
-    k(&h, 125, 0, "");
-    k(&h, 125, 0, "");
+    // Open, Rename…, Auto Quit…, Set Alias…
+    for _ in 0..3 { k(&h, 125, 0, ""); }
     k(&h, 36, 0, "");
     view(&h, |v| {
         v["formVisible"] == true && text_contains(v, "Alias")

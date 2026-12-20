@@ -2083,7 +2083,7 @@ fn actions_menu(root: &Path) {
         assert_eq!(h.rpc(json!({"op":"status"}))["nativeUI"]["visible"],true);
         key(40,1<<20,"k");key(40,1<<20,"k");assert_eq!(read()["actionsVisible"],false);
         key(40,1<<20,"k");let menu=read();
-        let edit=menu["actionLabels"].as_array().unwrap().iter().position(|v|v.as_str().unwrap().starts_with("Edit")).unwrap();
+        let edit=menu["actionLabels"].as_array().unwrap().iter().position(|v|v.as_str().unwrap().starts_with("Edit")||v.as_str().unwrap().starts_with("Rename")).unwrap();
         for _ in 0..edit {key(125,0,"");}key(36,0,"\r");
         h.wait(|_|read()["editorId"]==selected);assert_eq!(read()["actionsVisible"],false);
         let edit_token=read()["editorToken"].clone();
@@ -2255,7 +2255,7 @@ fn feedback_actions(root: &Path) {
         assert_eq!(toggled["responderSearch"],true);
         key(40,1<<20,"k");
         let menu=h.probe(false,"read",json!({}));
-        let edit=menu["actionLabels"].as_array().unwrap().iter().position(|v|v.as_str().is_some_and(|s|s.starts_with("Edit"))).unwrap();
+        let edit=menu["actionLabels"].as_array().unwrap().iter().position(|v|v.as_str().is_some_and(|s|s.starts_with("Edit")||s.starts_with("Rename"))).unwrap();
         for _ in 0..edit {key(125,0,"");}
         key(36,0,"\r");
         h.wait(|_|h.probe(false,"read",json!({}))["editorId"]==id);

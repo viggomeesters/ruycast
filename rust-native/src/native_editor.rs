@@ -868,14 +868,26 @@ impl CommandFields {
         let kind = command["kind"].as_str().unwrap_or("");
         set_help(&self.text, None);
         let mut y = 0.;
-        self.field(
-            main,
-            "title",
-            "Name",
-            command["title"].as_str().unwrap_or(""),
-            &mut y,
-        );
-        if kind == "snippet" {
+        // Applications open small editors for one part at a time; an
+        // application's bundle is its identity and is never edited here.
+        self.enabled.setState(if command["enabled"] == false {
+            NSControlStateValueOff
+        } else {
+            NSControlStateValueOn
+        });
+        let scope = command["_editScope"].as_str().map(str::to_owned);
+        let full = scope.is_none();
+        if full || scope.as_deref() == Some("name") {
+            self.field(
+                main,
+                "title",
+                "Name",
+                command["title"].as_str().unwrap_or(""),
+                &mut y,
+            );
+        }
+        if !full {
+        } else if kind == "snippet" {
             let heading = label(main, "Text", y, self.width.get());
             self.document.addSubview(&heading);
             y += 24.;
@@ -926,7 +938,7 @@ impl CommandFields {
                 command["keyword"].as_str().unwrap_or(""),
                 &mut y,
             );
-        } else if kind != "script" {
+        } else if kind != "script" && kind != "app" {
             let title = match kind {
                 "url" => "Website",
                 "path" => "Folder",
@@ -942,7 +954,7 @@ impl CommandFields {
                 &mut y,
             );
         }
-        if kind == "app" {
+        if kind == "app" && (full || scope.as_deref() == Some("autoQuit")) {
             self.auto_quit.setFrame(rect(0., y, self.width.get(), 28.));
             self.auto_quit.setState(if command["_autoQuit"]["enabled"] == true {
                 NSControlStateValueOn
@@ -950,19 +962,6 @@ impl CommandFields {
                 NSControlStateValueOff
             });
             self.document.addSubview(&self.auto_quit);
-            y += 36.;
-            self.document.addSubview(&label(
-                main,
-                "May interrupt recordings or helper audio.",
-                y,
-                self.width.get(),
-            ));
-            y += 28.;
-            self.auto_quit_risk.setFrame(rect(0., y, self.width.get(), 28.));
-            self.auto_quit_risk.setState(if command["_autoQuit"]["allowUnverifiedActivity"] == true {
-                NSControlStateValueOn
-            } else { NSControlStateValueOff });
-            self.document.addSubview(&self.auto_quit_risk);
             y += 36.;
             self.field(
                 main,
@@ -974,7 +973,23 @@ impl CommandFields {
                     .to_string(),
                 &mut y,
             );
+            self.auto_quit_risk.setFrame(rect(0., y, self.width.get(), 28.));
+            self.auto_quit_risk.setState(if command["_autoQuit"]["allowUnverifiedActivity"] == true {
+                NSControlStateValueOn
+            } else { NSControlStateValueOff });
+            self.document.addSubview(&self.auto_quit_risk);
+            y += 30.;
+            let note = label(
+                main,
+                "Ruycast cannot see recordings or helper audio, so it may quit during one.",
+                y,
+                self.width.get(),
+            );
+            note.setTextColor(Some(&NSColor::secondaryLabelColor()));
+            self.document.addSubview(&note);
+            y += 36.;
         }
+        if full {
         self.field(
             main,
             "aliases",
@@ -1048,11 +1063,6 @@ impl CommandFields {
                 &mut y,
             );
         }
-        self.enabled.setState(if command["enabled"] == false {
-            NSControlStateValueOff
-        } else {
-            NSControlStateValueOn
-        });
         if kind == "script" {
             let closed_height = y + 36.;
             let button = AdvancedButton::alloc(main).set_ivars(AdvancedState {
@@ -1146,6 +1156,7 @@ impl CommandFields {
                 y = closed_height;
             }
             *self.advanced.borrow_mut() = Some(button);
+        }
         }
         self.bind_buttons();
         self.document.setFrameSize(NSSize::new(self.width.get(), y));
