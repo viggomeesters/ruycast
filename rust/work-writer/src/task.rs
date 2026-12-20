@@ -171,6 +171,7 @@ pub fn edit(root: &Root, rel: &str, action: &str, id: &str, input: &str) -> Resu
                     author,
                     source: FORMAT_SOURCE,
                     lines: None,
+                    daily: None,
                 };
                 match to_bubbles::note_to_bubbles(profile, before, &request) {
                     Ok(moved) => Ok(moved.note),
