@@ -942,3 +942,51 @@ fn quick_capture_ids_use_native_return_shift_return_ime_and_single_submission_in
     drop(host);
     fs::remove_dir_all(markers).unwrap();
 }
+#[test]
+fn paste_text_menu_adds_and_opens_set_text_when_it_is_missing() {
+    // An imported configuration may have Paste Text without Set Text.
+    let host = Host::configured("paste-set-text", true, 600, false, true, false, |config: &mut Value| {
+        config["commands"].as_array_mut().unwrap().retain(|c| c["target"] != "utility-set-text");
+    });
+    let set_text_count = || {
+        let config: Value = serde_json::from_slice(&fs::read(host.profile.join("config.json")).unwrap()).unwrap();
+        config["commands"].as_array().unwrap().iter().filter(|c| c["target"] == "utility-set-text").count()
+    };
+    assert_eq!(set_text_count(), 0);
+    for (round, text) in ["Owned first text", "Owned second text"].into_iter().enumerate() {
+        host.show("commands", "upaste");
+        host.key(40, "k", 1 << 20);
+        let end = Instant::now() + Duration::from_secs(6);
+        let menu = loop {
+            let read = host.probe("read", json!({}));
+            if read["actionsVisible"] == true {
+                break read;
+            }
+            assert!(Instant::now() < end, "{read}");
+            std::thread::sleep(Duration::from_millis(10));
+        };
+        let labels = menu["actionLabels"].as_array().unwrap();
+        let index = labels.iter().position(|l| l == "Set Text…").unwrap_or_else(|| panic!("{labels:?}"));
+        assert_eq!(menu["actionShortcuts"][index], "⌘ T", "{menu}");
+        host.probe("action-button", json!({"index": index}));
+        host.wait(|s| s["nativeUI"]["editorOpen"] == true);
+        host.probe("run-inline-type", json!({"text": text}));
+        host.key(36, "\r", 0);
+        host.wait(|s| s["nativeUI"]["editorOpen"] == false);
+        host.settled();
+        let end = Instant::now() + Duration::from_secs(6);
+        loop {
+            let saved: Value = fs::read(host.profile.join("utilities.json"))
+                .ok()
+                .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+                .unwrap_or_default();
+            if saved["savedText"] == text {
+                break;
+            }
+            assert!(Instant::now() < end, "round {round}: {saved}");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        // Added once, then reused.
+        assert_eq!(set_text_count(), 1);
+    }
+}

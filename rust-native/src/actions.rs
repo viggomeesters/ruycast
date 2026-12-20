@@ -984,6 +984,14 @@ pub fn items(command: Option<&Command>, saved: bool) -> Vec<Item> {
                 shortcut: Some("cmd+shift+c"),
             });
         }
+        // Paste Text pastes what Set Text saved: offer that from its menu.
+        if c.kind == "builtin" && c.target == "utility-paste-text" {
+            items.push(Item {
+                id: "set-text",
+                title: "Set Text…".into(),
+                shortcut: Some("cmd+t"),
+            });
+        }
         // System Settings panes are discovered, not configured: nothing to edit or bind.
         if !c.id.starts_with("system.") && !crate::system_settings::is_pane(c) {
             // An application's bundle is its identity: it gets small editors
@@ -1069,6 +1077,31 @@ pub fn set_enabled(
     enabled: bool,
 ) -> Result<SaveReceipt, String> {
     set_enabled_inner(store, command, enabled, None)
+}
+/// The Set Text built-in that Paste Text reads from. A configuration that has
+/// only Paste Text (as an imported one may) gets it added once.
+pub const SET_TEXT_ID: &str = "builtin.utility-set-text";
+pub fn set_text_command(store: &ConfigStore) -> Option<&Command> {
+    store
+        .current()
+        .commands
+        .iter()
+        .find(|c| c.kind == "builtin" && c.target == "utility-set-text" && c.input_prompt.is_some())
+}
+pub fn add_set_text(store: &mut ConfigStore) -> Result<Option<String>, String> {
+    store.reload_limited(Some(32_000_000))?;
+    if set_text_command(store).is_some() {
+        return Ok(None);
+    }
+    let mut value: Value = serde_json::from_slice(store.snapshot()).map_err(|e| e.to_string())?;
+    let rows = value["commands"]
+        .as_array_mut()
+        .ok_or("Invalid command configuration.")?;
+    if rows.iter().any(|c| c["id"] == SET_TEXT_ID) {
+        return Err("Set Text is configured without a prompt. Edit it in Settings.".into());
+    }
+    rows.push(json!({"id":SET_TEXT_ID,"title":"Set Text","kind":"builtin","target":"utility-set-text","inputPrompt":"Text"}));
+    Ok(store.save(&value)?.warning)
 }
 pub fn set_enabled_with_apps(
     store: &mut ConfigStore,
@@ -1157,6 +1190,24 @@ mod tests {
         fn drop(&mut self) {
             fs::remove_dir_all(&self.0).unwrap();
         }
+    }
+    #[test]
+    fn paste_text_menu_offers_set_text_which_is_added_once() {
+        let temp = Temp::new();
+        let mut store = temp.store();
+        let paste = Command { id: "builtin.utility-paste-text".into(), kind: "builtin".into(), target: "utility-paste-text".into(), ..store.current().commands[0].clone() };
+        assert!(items(Some(&paste), true).iter().any(|i| i.id == "set-text" && i.shortcut == Some("cmd+t")));
+        assert!(!items(store.current().commands.first(), true).iter().any(|i| i.id == "set-text"));
+        let before = store.current().commands.len();
+        if set_text_command(&store).is_none() {
+            add_set_text(&mut store).unwrap();
+            assert_eq!(store.current().commands.len(), before + 1);
+        }
+        let added = set_text_command(&store).unwrap().clone();
+        assert_eq!(added.input_prompt.as_deref(), Some("Text"));
+        let count = store.current().commands.len();
+        add_set_text(&mut store).unwrap();
+        assert_eq!(store.current().commands.len(), count);
     }
     #[test]
     fn scoped_rename_saves_the_name_without_saving_its_scope() {

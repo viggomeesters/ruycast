@@ -231,7 +231,7 @@ impl<S: Storage> Utilities<S> {
                     .profile()?
                     .saved_text
                     .filter(|s| !s.is_empty())
-                    .ok_or("Save text with Set Text first.")?;
+                    .ok_or("Save text first with Set Text… (⌘T).")?;
                 Ok(Effect::Paste(text))
             }
             "utility-password" => {
