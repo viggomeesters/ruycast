@@ -6388,6 +6388,20 @@ fn perform_named(
             start_native_copy(state, window, ui, dismissal, command)?;
             Ok(None)
         }
+        "set-text" => {
+            if let Some(set) = crate::actions::set_text_command(&state.configuration).cloned() {
+                if set.enabled == Some(false) {
+                    return Err("Set Text is disabled. Enable it in Settings.".into());
+                }
+                admit_native_command(state, window, ui, dismissal, set)?;
+                return Ok(None);
+            }
+            start_configuration_edit(state, window, ui, deadline, move |store, _, _, _| {
+                let warning = crate::actions::add_set_text(store)?;
+                Ok((warning, ConfigAfter::Named { name: "set-text".into(), origin: None }))
+            })?;
+            Ok(None)
+        }
         "disable" | "enable" => {
             let command = command.ok_or("No command selected")?;
             let enabled = name == "enable";
@@ -6474,7 +6488,7 @@ fn clipboard_input(state:&mut SharedState,window:&mut WindowRuntime,ui:&Arc<Conn
     match &input.action {
         // Clipboard rows project private payloads as transient commands. They
         // must never enter the saved-command editor or configuration writer.
-        Action::Named{name,..} if matches!(name.as_str(),"set-alias"|"set-hotkey"|"edit"|"rename"|"auto-quit"|"remove"|"enable"|"disable")=>return true,
+        Action::Named{name,..} if matches!(name.as_str(),"set-alias"|"set-hotkey"|"edit"|"rename"|"auto-quit"|"set-text"|"remove"|"enable"|"disable")=>return true,
         Action::Clipboard{operation:op,id,revision,epoch,dismissal}=>{
             let current=state.clipboard.as_ref().map(|s|s.revision);
             if current!=Some(*revision)||*epoch!=window.epoch||*dismissal!=window.dismissal||*dismissal!=ui.latest_dismissal()||window.session.selected().and_then(|c|c.id.strip_prefix("clipboard:")).map(str::to_owned)!=*id{return true}
@@ -6533,7 +6547,7 @@ mod inline_tests {
         let before = std::fs::read(&config_file).unwrap();
         let revision = state.configuration.revision;
         let clip_revision = state.clipboard.as_ref().unwrap().revision;
-        for name in ["set-alias", "set-hotkey", "edit", "rename", "auto-quit", "remove", "enable", "disable"] {
+        for name in ["set-alias", "set-hotkey", "edit", "rename", "auto-quit", "set-text", "remove", "enable", "disable"] {
             ui.action(Action::Named { name: name.into(), target: None, menu_token: None });
             process_inputs(&mut state, &mut window, &ui);
             assert!(window.editing.token().is_none(), "clipboard action opened editor: {name}");
