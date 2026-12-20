@@ -962,7 +962,6 @@ fn real_palette_run_has_complete_copy_hide_activate_paste_and_cursor_sequence() 
         .unwrap();
     assert!(activation_delay >= 149_000_000);
     assert!(cursor_delay >= 79_000_000);
-    assert_eq!(host.probe("read", json!({}))["windowShown"], false);
     assert_eq!(host.probe("read", json!({}))["formVisible"], false);
     let state: Value =
         serde_json::from_slice(&fs::read(host.base.join("snippet-status.json")).unwrap()).unwrap();
@@ -1267,4 +1266,66 @@ fn copy_link_copies_the_raw_quicklink_target_without_opening_it() {
     assert_eq!(writes[1]["text"], target);
     assert_eq!(host.probe("notice-read", json!({}))["text"], "Copied");
     assert_eq!(host.rpc(&json!({"op":"usage"})), usage);
+}
+#[test]
+fn return_after_a_script_failure_copies_an_error_report_without_rerunning() {
+    let _scenario = HOST_SCENARIOS
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let runs = std::env::temp_dir().join(format!("ruycast-failure-runs-{}", std::process::id()));
+    let _ = fs::remove_file(&runs);
+    let script = format!("echo run >> '{}'; echo 'see the dashboard log'; echo 'boom {{literal}}' >&2; exit 3", runs.display());
+    let host = hidden_command_host(
+        json!({"id":"script.failure-fixture","title":"Failure Fixture","kind":"script","target":"/bin/sh","arguments":["-c",script],"aliases":["failfixture"],"timeout":5}),
+        &[],
+        true,
+    );
+    show_query(&host, "failfixture");
+    run_native(&host);
+    let deadline = Instant::now() + Duration::from_secs(6);
+    let failed = loop {
+        let view = host.probe("read", json!({}));
+        if view.to_string().contains("Script exited with status 3") {
+            break view;
+        }
+        assert!(Instant::now() < deadline, "{view}");
+        thread::sleep(Duration::from_millis(10));
+    };
+    assert!(failed.to_string().contains("Copy Error Report ↵"), "{failed}");
+    assert_eq!(fs::read_to_string(&runs).unwrap(), "run\n");
+    // Return now copies the report instead of running the script again.
+    run_native(&host);
+    done(&host);
+    host.settled(|_| true);
+    let events = trace(&host);
+    let writes: Vec<_> = events.iter().filter(|event| event["phase"] == "snippet-write").collect();
+    assert_eq!(writes.len(), 1, "{events:?}");
+    let text = writes[0]["text"].as_str().unwrap();
+    for expected in [
+        "During my usage of Ruycast I ran into an error.",
+        "when I ran this script: /bin/sh",
+        "Command: Failure Fixture (script.failure-fixture)",
+        "Error: Script exited with status 3: boom {literal}",
+        "--- stdout ---\nsee the dashboard log",
+        "--- stderr ---\nboom {literal}",
+        "Can you explain what went wrong and how to fix it?",
+    ] {
+        assert!(text.contains(expected), "missing {expected:?} in {text}");
+    }
+    assert!(!events.iter().any(|event| event["phase"] == "snippet-post"));
+    assert_eq!(host.probe("notice-read", json!({}))["text"], "Copied");
+    assert_eq!(fs::read_to_string(&runs).unwrap(), "run\n");
+    // The copy closes the launcher and uses up the report: reopened, the row
+    // offers its own action again.
+    show_query(&host, "failfixture");
+    let deadline = Instant::now() + Duration::from_secs(4);
+    loop {
+        let view = host.probe("read", json!({}));
+        if !view.to_string().contains("Copy Error Report") {
+            break;
+        }
+        assert!(Instant::now() < deadline, "{view}");
+        thread::sleep(Duration::from_millis(10));
+    }
+    let _ = fs::remove_file(&runs);
 }

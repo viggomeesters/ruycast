@@ -478,6 +478,69 @@ mod private_contract_tests {
         .is_none());
     }
 }
+/// What Return copies after a script failed in the launcher: when, which
+/// script, the error and everything it wrote, framed as a question for an AI
+/// assistant. Built from what the launcher already holds; nothing is re-run.
+pub fn failure_report(
+    command: &rustcast_core::Command,
+    response: &Value,
+    capture: Option<&rustcast_core::script::Capture>,
+    when: &str,
+) -> String {
+    let mut text = format!(
+        "During my usage of Ruycast I ran into an error.\n\
+         It happened on {when}, when I ran this script: {}\n\
+         Command: {} ({})\n",
+        command.target, command.title, command.id
+    );
+    if !command.arguments.is_empty() {
+        text.push_str(&format!("Arguments: {}\n", command.arguments.join(" ")));
+    }
+    text.push_str(&format!(
+        "\nThis is the error and the logging it produced:\n\nError: {}\n",
+        response["error"].as_str().unwrap_or("Script failed.")
+    ));
+    for (name, stream) in [
+        ("stdout", capture.map(|c| &c.stdout)),
+        ("stderr", capture.map(|c| &c.stderr)),
+    ] {
+        let body = response[name]
+            .as_str()
+            .or_else(|| response["result"][name].as_str())
+            .unwrap_or("")
+            .trim_end();
+        if body.is_empty() {
+            continue;
+        }
+        let cut = stream.is_some_and(|s| s.truncated);
+        text.push_str(&format!(
+            "\n--- {name}{} ---\n{body}\n",
+            if cut { " (cut off by Ruycast)" } else { "" }
+        ));
+    }
+    text.push_str("\nCan you explain what went wrong and how to fix it?\n");
+    text
+}
+/// "20 December 2026 08:18" in the Mac's own time zone.
+pub fn local_time_label() -> String {
+    const MONTHS: [&str; 12] = [
+        "January", "February", "March", "April", "May", "June", "July",
+        "August", "September", "October", "November", "December",
+    ];
+    let mut tm: libc::tm = unsafe { std::mem::zeroed() };
+    let now = unsafe { libc::time(std::ptr::null_mut()) };
+    if unsafe { libc::localtime_r(&now, &mut tm) }.is_null() {
+        return String::from("an unknown time");
+    }
+    format!(
+        "{} {} {} {:02}:{:02}",
+        tm.tm_mday,
+        MONTHS[tm.tm_mon.clamp(0, 11) as usize],
+        tm.tm_year + 1900,
+        tm.tm_hour,
+        tm.tm_min
+    )
+}
 /// `required` belongs to the originating job, never to whichever UI happens
 /// to exist at completion. In particular a choice follow-up can return only ok.
 /// For the launcher only, after logging: a bare exit status explained by the

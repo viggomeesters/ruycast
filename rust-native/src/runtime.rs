@@ -419,6 +419,9 @@ struct WindowRuntime {
     visibility_intent: Option<Instant>,
     query_intent: Option<Instant>,
     message: String,
+    /// The failed script's command id, the query and epoch it failed in, and
+    /// the report Return copies while that row is still the one showing.
+    failure_report: Option<(String, String, u64, String)>,
     #[cfg(feature = "test-tools")]
     last_named_refusal: Option<Value>,
     dismissal: u64,
@@ -443,6 +446,24 @@ struct WindowRuntime {
     row_by_id: std::collections::HashMap<String, usize>,
 }
 impl WindowRuntime {
+    /// The failure report Return copies: only while the launcher still shows
+    /// that failure for that row, with nothing else (menu, editor, result
+    /// panel, Library, clipboard history) in front of it.
+    fn copyable_failure(&self) -> Option<(&str, &str)> {
+        let (id, query, epoch, text) = self.failure_report.as_ref()?;
+        (*query == self.session.query
+            && *epoch == self.epoch
+            && !self.message.is_empty()
+            && self.session.visible
+            && self.session.selected().is_some_and(|c| &c.id == id)
+            && !self.session.actions_open
+            && self.session.library.is_none()
+            && !self.session.clipboard_mode
+            && self.utility.mode.is_none()
+            && self.editing.token().is_none()
+            && self.results.token().is_none())
+        .then_some((id.as_str(), text.as_str()))
+    }
     fn new(
         session: crate::session::Session,
         editing: crate::actions::Editing,
@@ -481,6 +502,7 @@ impl WindowRuntime {
             visibility_intent: None,
             query_intent: None,
             message: String::new(),
+            failure_report: None,
             #[cfg(feature = "test-tools")]
             last_named_refusal: None,
             dismissal: 0,
@@ -921,6 +943,13 @@ impl WindowRuntime {
             };
             view.script_result = Some(result);
         }
+        if let Some((id, _)) = self.copyable_failure() {
+            let id = id.to_owned();
+            view.rows = Arc::new(view.rows.iter().cloned().map(|mut r| {
+                if r.id == id { r.action = "Copy Error Report"; }
+                r
+            }).collect());
+        }
         if view.clipboard.is_some() {
             view.rows=Arc::new(view.rows.iter().cloned().map(|mut r|{r.action="Paste";r.kind="Clipboard".into();r}).collect());
             view.action_items = if self.session.selected().is_some(){[("clipboard.paste","Paste","return"),("clipboard.copy","Copy","cmd+return"),("clipboard.delete","Delete","ctrl+x")].into_iter().map(|(id,title,shortcut)|crate::actions::Item{id,title:title.into(),shortcut:Some(shortcut)}).collect()}else{vec![]};
@@ -940,6 +969,7 @@ impl WindowRuntime {
             return Err("A newer palette action superseded this request.".into());
         }
         ui.begin_open_trace(self.show_serial.wrapping_add(1), received);
+        self.failure_report = None;
         if self.session.clipboard_mode {if !self.clipboard_hidden_cleared {self.capture_clipboard_results();}self.clipboard_scan=None;self.clipboard_unpublished=false;self.clipboard_hidden_cleared=false;self.clipboard_hidden_selected=None;self.clipboard_deferred.clear();self.session.clipboard_mode=false;self.config_revision=u64::MAX;}
         let leaving_launcher_scope = self.session.launcher_scope.take().is_some();
         self.native_source = "launcher";
@@ -3069,6 +3099,28 @@ fn start_snippet(
 }
 /// Copies the selected quicklink, path or snippet target through the same
 /// clipboard pipeline as clipboard history, without running the command.
+/// Return on a row whose script just failed copies the failure report
+/// instead of running the script again. False when there is none to copy.
+fn copy_failure_report(
+    state: &mut SharedState,
+    window: &mut WindowRuntime,
+    ui: &Arc<Connection>,
+    dismissal: u64,
+) -> bool {
+    let Some((_, text)) = window.copyable_failure() else {
+        return false;
+    };
+    let text = text.to_owned();
+    let command = window.session.selected().cloned();
+    window.failure_report = None;
+    window.stamp = None;
+    if let Some(command) = command {
+        if let Err(error) = start_native_copy_text(state, window, ui, dismissal, command, text) {
+            window.message = error;
+        }
+    }
+    true
+}
 fn start_native_copy(
     state: &mut SharedState,
     window: &mut WindowRuntime,
@@ -3076,11 +3128,23 @@ fn start_native_copy(
     dismissal: u64,
     original: rustcast_core::Command,
 ) -> Result<(), String> {
+    let target = original.target.clone();
+    start_native_copy_text(state, window, ui, dismissal, original, target)
+}
+/// Copy `text` as is, on behalf of `original`: nothing is rendered or run.
+fn start_native_copy_text(
+    state: &mut SharedState,
+    window: &mut WindowRuntime,
+    ui: &Arc<Connection>,
+    dismissal: u64,
+    original: rustcast_core::Command,
+    text: String,
+) -> Result<(), String> {
     let copy = rustcast_core::Command {
         id: original.id.clone(),
         title: original.title.clone(),
         kind: "snippet".into(),
-        target: original.target.clone(),
+        target: text,
         aliases: vec![],
         arguments: vec![],
         hotkey: None,
@@ -4017,6 +4081,7 @@ fn admit_native_command(
     dismissal: u64,
     command: rustcast_core::Command,
 ) -> Result<(), String> {
+    window.failure_report = None;
     if command.enabled == Some(false) {
         return Err("Command is disabled.".into());
     }
@@ -4839,6 +4904,17 @@ fn finish_executions(
                         .as_str()
                         .unwrap_or("Script failed.")
                         .into();
+                    window.failure_report = Some((
+                        context.command.id.clone(),
+                        window.session.query.clone(),
+                        window.epoch,
+                        crate::script_result::failure_report(
+                            &context.command,
+                            &response,
+                            capture.as_ref(),
+                            &crate::script_result::local_time_label(),
+                        ),
+                    ));
                     if source == "hotkey" {
                         window.notify(window.message.clone(), false);
                     }
@@ -5000,7 +5076,13 @@ fn process_inputs(
         if ui.latest_intent() != intent {
             window.execution_effect = None;
             window.session.visible = visible;
-            window.message.clear();
+            // A failure Return can still copy keeps its message on screen.
+            // Once it no longer applies the report is gone for good, so moving
+            // back to the failed row runs it again.
+            if window.copyable_failure().is_none() {
+                window.message.clear();
+                window.failure_report = None;
+            }
             if visible && window.session.clipboard_mode && window.clipboard_hidden_cleared { window.sync(state); }
         }
     }
@@ -5927,6 +6009,9 @@ fn process_inputs(
                     }
                     window.visibility_intent = Some(input.received);
                 }
+                if selector == "insertNewline:" && copy_failure_report(state, window, ui, input.dismissal) {
+                    continue;
+                }
                 if window.session.library.is_some() && selector == "insertNewline:" {
                     if let Err(error) = perform_named(
                         state,
@@ -6007,6 +6092,9 @@ fn process_inputs(
                 let index = window.session.rows().position(|c| c.id == id);
                 if index.is_some() {
                     window.session.select_row(index);
+                    if copy_failure_report(state, window, ui, input.dismissal) {
+                        continue;
+                    }
                     if window.session.library.is_some() {
                         if let Err(error) = perform_named(
                             state,
