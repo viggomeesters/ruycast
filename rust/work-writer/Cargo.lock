@@ -13,8 +13,8 @@ dependencies = [
 
 [[package]]
 name = "bubble-vault-core"
-version = "2.1.0"
-source = "git+https://github.com/viggomeesters/obsidian-bubble-vault?tag=2.1.0#b660f26c96c34f2c3e208d97050229a74a13399c"
+version = "2.13.0"
+source = "git+https://github.com/viggomeesters/obsidian-bubble-vault?tag=2.13.0#c525fe23fd73c988921372216e1db973ec9df3b6"
 dependencies = [
  "serde",
  "toml",
@@ -23,8 +23,8 @@ dependencies = [
 
 [[package]]
 name = "bubble-vault-fs"
-version = "2.1.0"
-source = "git+https://github.com/viggomeesters/obsidian-bubble-vault?tag=2.1.0#b660f26c96c34f2c3e208d97050229a74a13399c"
+version = "2.13.0"
+source = "git+https://github.com/viggomeesters/obsidian-bubble-vault?tag=2.13.0#c525fe23fd73c988921372216e1db973ec9df3b6"
 dependencies = [
  "bubble-vault-core",
  "serde_json",
