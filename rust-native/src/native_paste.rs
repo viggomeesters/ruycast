@@ -25,6 +25,7 @@ extern "C" {
     fn CGEventSetFlags(event: *mut c_void, flags: u64);
     fn CGEventSetIntegerValueField(event: *mut c_void, field: u32, value: i64);
     fn CGEventPost(tap: u32, event: *mut c_void);
+    fn CGEventKeyboardSetUnicodeString(event: *mut c_void, count: usize, buffer: *const u16);
 }
 #[link(name = "CoreFoundation", kind = "framework")]
 extern "C" {
@@ -36,6 +37,27 @@ enum Phase {
     Hide,
     Paste(Instant),
     Cursor { at: Instant, remaining: usize },
+    Type { at: Instant, next: usize },
+}
+/// Pause between typed characters, so slow fields keep up.
+const TYPE_INTERVAL: Duration = Duration::from_millis(5);
+/// Most characters typed in one tick when the timer fires late.
+const TYPE_BURST: usize = 25;
+/// Keeps App Nap from stretching the typing timer while Ruycast is hidden.
+struct Activity(Retained<objc2::runtime::ProtocolObject<dyn NSObjectProtocol>>);
+impl Activity {
+    fn begin() -> Self {
+        use objc2_foundation::{NSActivityOptions, NSProcessInfo, NSString};
+        Self(NSProcessInfo::processInfo().beginActivityWithOptions_reason(
+            NSActivityOptions::UserInitiated | NSActivityOptions::LatencyCritical,
+            &NSString::from_str("Typing text"),
+        ))
+    }
+}
+impl Drop for Activity {
+    fn drop(&mut self) {
+        unsafe { objc2_foundation::NSProcessInfo::processInfo().endActivity(&self.0) }
+    }
 }
 enum Step {
     Pending(Pending),
@@ -47,6 +69,8 @@ struct Pending {
     item: Option<PreparedItem>,
     phase: Phase,
     copied: isize,
+    keys: Vec<(u16, Vec<u16>)>,
+    activity: Option<Activity>,
 }
 pub struct Service {
     main: MainThreadMarker,
@@ -161,7 +185,7 @@ impl Service {
             let item=if ticket.prepared.concealed {PreparedItem::concealed(self.main,&ticket.prepared.payload.text)}else if let Some(payload)=&ticket.prepared.clipboard{PreparedItem::history(self.main,payload)}else{PreparedItem::new(self.main,&ticket.prepared.payload)};
             let Some(item)=item else{return fail(ticket,"Clipboard item could not be prepared.")};
             if !ticket.request_grant(false){let outcome=ticket.authority.dispatch.retire();return Step::Finished(ticket,outcome)}
-            return Step::Pending(Pending{ticket,app:None,item:Some(item),phase:Phase::Commit,copied:0});
+            return Step::Pending(Pending{ticket,app:None,item:Some(item),phase:Phase::Commit,copied:0,keys:Vec::new(),activity:None});
         }
         let trusted = if self.fixture {
             #[cfg(feature = "test-tools")]
@@ -192,9 +216,27 @@ impl Service {
         if app.isTerminated() || !app.isEqual(Some(remembered)) {
             return fail(ticket, "Choose an app to insert the snippet into.");
         }
-        let item=if ticket.prepared.concealed {PreparedItem::concealed(self.main,&ticket.prepared.payload.text)}else if let Some(payload)=&ticket.prepared.clipboard {PreparedItem::history(self.main,payload)}else{PreparedItem::new(self.main,&ticket.prepared.payload)};
-        let Some(item) = item else {
-            return fail(ticket, "Could not copy text.");
+        // Typed text never touches the clipboard.
+        let keys = if ticket.prepared.typed {
+            let keys = paste::typed_keys(&ticket.prepared.payload.text);
+            if keys.is_empty() {
+                return fail(ticket, "There is no text to type.");
+            }
+            if keys.len() > paste::TYPE_LIMIT {
+                return fail(ticket, "This text is too long to type. Keep it under 20,000 characters.");
+            }
+            keys
+        } else {
+            Vec::new()
+        };
+        let item = if ticket.prepared.typed {
+            None
+        } else {
+            let item=if ticket.prepared.concealed {PreparedItem::concealed(self.main,&ticket.prepared.payload.text)}else if let Some(payload)=&ticket.prepared.clipboard {PreparedItem::history(self.main,payload)}else{PreparedItem::new(self.main,&ticket.prepared.payload)};
+            let Some(item) = item else {
+                return fail(ticket, "Could not copy text.");
+            };
+            Some(item)
         };
         if !ticket.authority.live() {
             let outcome = ticket.authority.dispatch.retire();
@@ -207,9 +249,11 @@ impl Service {
         Step::Pending(Pending {
             ticket,
             app:Some(app),
-            item: Some(item),
+            item,
             phase: Phase::Commit,
             copied: 0,
+            keys,
+            activity: None,
         })
     }
     fn target(&self, expected: &NSRunningApplication) -> bool {
@@ -217,11 +261,14 @@ impl Service {
             .frontmostApplication()
             .is_some_and(|app| !expected.isTerminated() && app.isEqual(Some(expected)))
     }
-    fn pair(&self, key: u16, flags: u64, allowed: impl Fn() -> bool) -> Result<(), String> {
+    fn pair(&self, key: u16, flags: u64, text: &[u16], allowed: impl Fn() -> bool) -> Result<(), String> {
         type Create = unsafe extern "C" fn(*const c_void, u16, bool) -> *mut c_void;
         type Flags = unsafe extern "C" fn(*mut c_void, u64);
         type Integer = unsafe extern "C" fn(*mut c_void, u32, i64);
         type Post = unsafe extern "C" fn(u32, *mut c_void);
+        type Unicode = unsafe extern "C" fn(*mut c_void, usize, *const u16);
+        #[allow(unused_mut)]
+        let mut unicode: Unicode = CGEventKeyboardSetUnicodeString;
         #[allow(unused_mut)]
         let mut functions: (Create, Flags, Integer, Post) = (
             CGEventCreateKeyboardEvent,
@@ -254,6 +301,16 @@ impl Service {
                         c"ruycast_snippet_fixture_post".as_ptr(),
                     )),
                 );
+                if !text.is_empty() {
+                    let symbol = libc::dlsym(
+                        libc::RTLD_DEFAULT,
+                        c"ruycast_snippet_fixture_unicode".as_ptr(),
+                    );
+                    if symbol.is_null() {
+                        return Err("Complete snippet fixture boundary is not installed.".into());
+                    }
+                    unicode = std::mem::transmute::<*mut c_void, Unicode>(symbol);
+                }
             }
         }
         struct Event(*mut c_void);
@@ -273,6 +330,9 @@ impl Service {
             unsafe {
                 (functions.1)(event.0, flags);
                 (functions.2)(event.0, 42, GENERATED_TAG);
+                if !text.is_empty() {
+                    unicode(event.0, text.len(), text.as_ptr());
+                }
             }
         }
         if !allowed() {
@@ -327,6 +387,16 @@ impl Service {
                         "Choose an app to insert the snippet into.".into(),
                     );
                 }
+                }
+                // Typing commits only at its first key, so a failure before
+                // that reports that nothing was typed.
+                if pending.ticket.prepared.typed {
+                    if !pending.ticket.request_grant(true) {
+                        let outcome = pending.ticket.authority.dispatch.retire();
+                        return Step::Finished(pending.ticket, outcome);
+                    }
+                    pending.phase = Phase::Hide;
+                    return Step::Pending(pending);
                 }
                 let board = self.board();
                 let item = pending.item.take().expect("prepared item before grant");
@@ -393,7 +463,7 @@ impl Service {
                     let outcome = pending.ticket.authority.dispatch.retire();
                     return Step::Finished(pending.ticket, outcome);
                 }
-                if self.board().changeCount() != pending.copied {
+                if !pending.ticket.prepared.typed && self.board().changeCount() != pending.copied {
                     return failure(
                         pending.ticket,
                         "The clipboard changed before the snippet could be pasted.".into(),
@@ -407,6 +477,21 @@ impl Service {
             Phase::Paste(at) => {
                 if Instant::now() < at {
                     return Step::Pending(pending);
+                }
+                if pending.ticket.prepared.typed {
+                    if !self.target(pending.app.as_ref().expect("paste target")) {
+                        return failure(
+                            pending.ticket,
+                            "The target app did not come to the front. Nothing was typed.".into(),
+                        );
+                    }
+                    if !pending.ticket.authority.dispatch.enter() {
+                        let outcome = pending.ticket.authority.dispatch.retire();
+                        return Step::Finished(pending.ticket, outcome);
+                    }
+                    pending.activity = Some(Activity::begin());
+                    pending.phase = Phase::Type { at, next: 0 };
+                    return self.advance(pending, hide);
                 }
                 if self.board().changeCount() != pending.copied {
                     return failure(
@@ -428,7 +513,7 @@ impl Service {
                             .as_ref()
                             .is_some_and(|b| b.changeCount() == pending.copied)
                 };
-                if let Err(error) = self.pair(9, 1 << 20, allowed) {
+                if let Err(error) = self.pair(9, 1 << 20, &[], allowed) {
                     return failure(pending.ticket, error);
                 }
                 if let Some(remaining) = pending.ticket.prepared.cursor_steps {
@@ -451,7 +536,7 @@ impl Service {
                     );
                 }
                 for _ in 0..remaining.min(64) {
-                    if let Err(error) = self.pair(123, 0, || {
+                    if let Err(error) = self.pair(123, 0, &[], || {
                         pending.ticket.authority.live() && self.target(pending.app.as_ref().expect("paste target"))
                     }) {
                         return failure(pending.ticket, error);
@@ -463,6 +548,49 @@ impl Service {
                 pending.phase = Phase::Cursor {
                     at: Instant::now(),
                     remaining: remaining - 64,
+                };
+            }
+            Phase::Type { at, next } => {
+                let now = Instant::now();
+                if now < at {
+                    return Step::Pending(pending);
+                }
+                // A late timer catches up with a short burst, so a throttled
+                // run keeps its pace without flooding the target.
+                let due = 1 + (now.duration_since(at).as_micros() / TYPE_INTERVAL.as_micros()) as usize;
+                let end = (next + due.min(TYPE_BURST)).min(pending.keys.len());
+                let mut index = next;
+                let posted = {
+                    let app = pending.app.as_ref().expect("paste target");
+                    let mut result = Ok(());
+                    while index < end {
+                        if !self.target(app) {
+                            result = Err(format!(
+                                "Typing stopped after {index} of {} characters: the target app is no longer in front.",
+                                pending.keys.len()
+                            ));
+                            break;
+                        }
+                        let (key, text) = &pending.keys[index];
+                        result = self.pair(*key, 0, text, || {
+                            pending.ticket.authority.live() && self.target(app)
+                        });
+                        if result.is_err() {
+                            break;
+                        }
+                        index += 1;
+                    }
+                    result
+                };
+                if let Err(error) = posted {
+                    return failure(pending.ticket, error);
+                }
+                if index >= pending.keys.len() {
+                    return Step::Finished(pending.ticket, Outcome::success());
+                }
+                pending.phase = Phase::Type {
+                    at: Instant::now() + TYPE_INTERVAL,
+                    next: index,
                 };
             }
         }
@@ -518,7 +646,7 @@ impl Service {
         }
         if let Some(pending) = &self.active {
             let phase_due = match pending.phase {
-                Phase::Paste(at) | Phase::Cursor { at, .. } => Some(at),
+                Phase::Paste(at) | Phase::Cursor { at, .. } | Phase::Type { at, .. } => Some(at),
                 _ => None,
             };
             let due = phase_due
@@ -547,6 +675,7 @@ impl Service {
                 Phase::Hide => "hide-grant",
                 Phase::Paste(_) => "paste-timer",
                 Phase::Cursor { .. } => "cursor-timer",
+                Phase::Type { .. } => "type-timer",
             });
             let value = serde_json::json!({"active":self.active.is_some(),"pending":self.queue.len(),"phase":phase,"timer":self.timer.is_some(),"previousPID":self.previous.as_ref().map(|a|a.processIdentifier()),"ownChangeCount":self.own_write.get()});
             let tmp = self.home.join(".snippet-status.tmp");

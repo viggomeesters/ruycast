@@ -279,15 +279,27 @@ pub unsafe extern "C" fn ruycast_snippet_fixture_integer(
     set_number(event.cast(), "tag", &NSNumber::new_i64(value));
 }
 #[no_mangle]
+pub unsafe extern "C" fn ruycast_snippet_fixture_unicode(
+    event: *mut c_void,
+    count: usize,
+    buffer: *const u16,
+) {
+    let text = String::from_utf16(std::slice::from_raw_parts(buffer, count))
+        .unwrap_or_else(|_| libc::abort());
+    let _: () = msg_send![event.cast::<AnyObject>(), setObject:&*NSString::from_str(&text), forKey:&*NSString::from_str("text")];
+}
+#[no_mangle]
 pub unsafe extern "C" fn ruycast_snippet_fixture_post(tap: u32, event: *mut c_void) {
     require_ready();
     if tap != 0 {
         libc::abort();
     }
     let event = event.cast();
+    let text: Option<Retained<NSString>> =
+        msg_send![event, objectForKey:&*NSString::from_str("text")];
     record(
         "snippet-post",
-        json!({"key":number(event,"key").as_u16(),"down":number(event,"down").as_bool(),"flags":number(event,"flags").as_u64(),"tag":number(event,"tag").as_i64(),"pid":front_pid()}),
+        json!({"key":number(event,"key").as_u16(),"down":number(event,"down").as_bool(),"flags":number(event,"flags").as_u64(),"tag":number(event,"tag").as_i64(),"pid":front_pid(),"text":text.map(|t|t.to_string())}),
     );
 }
 pub(super) fn ready() -> u64 {
