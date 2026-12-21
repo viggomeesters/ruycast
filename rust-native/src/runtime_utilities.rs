@@ -477,7 +477,12 @@ pub(super) fn start(
                     secret: false,
                 } => {
                     let copy_only = command.target != "utility-paste-text";
-                    let prepared = crate::paste::Prepared::utility(text, false, copy_only);
+                    // Paste Text is for fields that refuse paste: it types.
+                    let prepared = if copy_only {
+                        crate::paste::Prepared::utility(text, false, true)
+                    } else {
+                        crate::paste::Prepared::typed(text)
+                    };
                     let grant_events = events.clone();
                     let grant_trace = request_trace.clone();
                     let grant_live = live.clone();

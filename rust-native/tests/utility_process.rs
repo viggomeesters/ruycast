@@ -571,9 +571,31 @@ fn native_multiline_capture_return_shift_return_and_paste_use_real_responders() 
     host.show("commands", "upaste");
     assert_eq!(host.cli(&["run", "upaste"])["ok"], true);
     let trace = fs::read_to_string(host.base.join("workspace-trace.jsonl")).unwrap();
-    assert!(trace.contains("snippet-post"));
-    assert!(trace.contains("first\\nsecond") || trace.contains("first\nsecond"));
     assert!(!trace.contains("unexpected-general"));
+    // Paste Text types: one key press per character, no ⌘V, no clipboard.
+    let posts: Vec<Value> = trace
+        .lines()
+        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+        .filter(|event| event["phase"] == "snippet-post")
+        .collect();
+    assert!(posts.iter().all(|e| e["key"] != 9 && e["flags"] == 0), "{posts:?}");
+    // Every event is tagged as Ruycast's own and goes to the same target app.
+    assert!(posts.iter().all(|e| e["tag"] == posts[0]["tag"] && e["pid"] == posts[0]["pid"]));
+    assert_ne!(posts[0]["tag"], 0);
+    let typed: String = posts
+        .iter()
+        .filter(|e| e["down"] == true)
+        .map(|e| match e["key"].as_u64() {
+            Some(36) => "\n".to_owned(),
+            _ => e["text"].as_str().unwrap_or("?").to_owned(),
+        })
+        .collect();
+    assert_eq!(typed, "first\nsecond");
+    assert_eq!(posts.len(), 2 * "first\nsecond".chars().count());
+    assert!(
+        !trace.contains("\"snippet-write\"") && !trace.contains("\"snippet-clear\""),
+        "Paste Text must leave the clipboard alone"
+    );
 }
 
 #[test]

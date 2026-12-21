@@ -38,10 +38,14 @@ pub struct Prepared {
     pub clipboard: Option<crate::clipboard_history::Payload>,
     pub copy_only: bool,
     pub concealed: bool,
+    /// Type the text as key events instead of pasting it through the
+    /// clipboard, for fields that block or break paste.
+    pub typed: bool,
 }
 impl Prepared {
-    pub fn clipboard(payload:crate::clipboard_history::Payload,copy_only:bool)->Self{Self{payload:Payload{text:String::new(),html:None,cursor:None},cursor_steps:None,clipboard:Some(payload),copy_only,concealed:false}}
-    pub fn utility(text:String,secret:bool,copy_only:bool)->Self{Self{payload:Payload{text,html:None,cursor:None},cursor_steps:None,clipboard:None,copy_only,concealed:secret}}
+    pub fn clipboard(payload:crate::clipboard_history::Payload,copy_only:bool)->Self{Self{payload:Payload{text:String::new(),html:None,cursor:None},cursor_steps:None,clipboard:Some(payload),copy_only,concealed:false,typed:false}}
+    pub fn utility(text:String,secret:bool,copy_only:bool)->Self{Self{payload:Payload{text,html:None,cursor:None},cursor_steps:None,clipboard:None,copy_only,concealed:secret,typed:false}}
+    pub fn typed(text:String)->Self{Self{payload:Payload{text,html:None,cursor:None},cursor_steps:None,clipboard:None,copy_only:false,concealed:false,typed:true}}
     pub fn render(
         command: &rustcast_core::Command,
         values: &Value,
@@ -91,6 +95,7 @@ impl Prepared {
                 cursor_steps,
                 clipboard: None,
                 copy_only: false,
+                typed: false,
                 concealed: false,
             })
         })
@@ -119,6 +124,31 @@ impl Outcome {
             committed,
         }
     }
+}
+/// The most characters Paste Text types in one run (about 100 seconds).
+pub const TYPE_LIMIT: usize = 20_000;
+/// Key events that type `text`: Return and Tab as their keys, every other
+/// character as Unicode text on a neutral key.
+pub fn typed_keys(text: &str) -> Vec<(u16, Vec<u16>)> {
+    let mut keys = Vec::new();
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            '\r' => {
+                if chars.peek() == Some(&'\n') {
+                    chars.next();
+                }
+                keys.push((36, Vec::new()));
+            }
+            '\n' => keys.push((36, Vec::new())),
+            '\t' => keys.push((48, Vec::new())),
+            c => {
+                let mut units = [0u16; 2];
+                keys.push((0, c.encode_utf16(&mut units).to_vec()));
+            }
+        }
+    }
+    keys
 }
 #[derive(Default)]
 pub struct Dispatch(AtomicU8, Mutex<Option<Outcome>>); // 0 preparing; 1 may mutate clipboard; 2 retired before; 3 retired after.
@@ -328,6 +358,20 @@ impl Client {
 mod tests {
     use super::*;
     #[test]
+    fn typed_keys_send_return_tab_and_whole_characters() {
+        let keys = typed_keys("a\r\nb\tü😀\n");
+        let a = vec![u16::from(b'a')];
+        let b = vec![u16::from(b'b')];
+        assert_eq!(keys[0], (0, a));
+        assert_eq!(keys[1], (36, vec![]));
+        assert_eq!(keys[2], (0, b));
+        assert_eq!(keys[3], (48, vec![]));
+        assert_eq!(keys[4], (0, vec![0xfc]));
+        assert_eq!(keys[5], (0, "😀".encode_utf16().collect::<Vec<_>>()));
+        assert_eq!(keys[6], (36, vec![]));
+        assert_eq!(keys.len(), 7);
+    }
+    #[test]
     fn retirement_preserves_known_completion_and_partial_effect_truth() {
         let before = Dispatch::default();
         assert!(!before.retire().committed);
@@ -360,6 +404,7 @@ mod tests {
                     cursor_steps: None,
                     clipboard: None,
                     copy_only: false,
+                typed: false,
                     concealed: false,
                 },
                 Arc::default(),
