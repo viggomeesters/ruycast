@@ -1361,6 +1361,17 @@ fn run_graph(
     if let Some(keyboard) = &state.keyboard {
         keyboard.attach_analytics(state.analytics.client());
     }
+    // Apps installed while Ruycast runs appear without a restart: the app
+    // folders are checked every few seconds and rescanned when they change.
+    // A scan starts only when no scan runs and the folders have stopped
+    // changing for one check, so a copy in progress is read when complete.
+    let mut discovery_signature = crate::applications::signature(&roots);
+    let mut discovery_seen = discovery_signature.clone();
+    let mut discovery_previous = discovery_signature.clone();
+    let mut discovery_running = true;
+    let mut discovery_checked = Instant::now();
+    let discovery_roots = roots.clone();
+    let discovery_events = tx.clone();
     let mut discovery = crate::applications::Discovery::start(roots, tx.clone())?;
     let mut palette = WindowRuntime::new(session, editing, &state);
     let management_ui = ui.as_ref().and_then(|ui| ui.peer());
@@ -1607,6 +1618,7 @@ fn run_graph(
                     .config_busy()
                     .then(|| Instant::now() + Duration::from_millis(20)),
             )
+            .chain(Some(discovery_checked + Duration::from_secs(3)))
             .min();
         let event = if let Some(wake) = wake {
             match rx.recv_timeout(wake.saturating_duration_since(Instant::now())) {
@@ -1638,20 +1650,53 @@ fn run_graph(
                 }
             }
         }
+        if discovery_checked.elapsed() >= Duration::from_secs(3) {
+            discovery_checked = Instant::now();
+            let current = crate::applications::signature(&discovery_roots);
+            if !discovery_running && current != discovery_signature && current == discovery_seen {
+                // The current list stays in use until the new scan arrives.
+                discovery_previous = std::mem::replace(&mut discovery_signature, current.clone());
+                discovery = crate::applications::Discovery::start(discovery_roots.clone(), discovery_events.clone())?;
+                discovery_running = true;
+            }
+            discovery_seen = current;
+        }
         if let Some(result) = discovery.take_with_choices() {
+            discovery_running = false;
             state.discovery_pending = false;
-            palette.stamp = None;
-            management.stamp = None;
             match result {
                 Ok((applications, choices)) => {
-                    state.app_choices = choices;
-                    state.applications = applications;
-                    state.applications_revision = state
-                        .applications_revision
-                        .checked_add(1)
-                        .expect("application revision exhausted");
+                    state.discovery_error = None;
+                    // An unchanged rescan keeps the revision, so a launch
+                    // pinned to it is not retired as a changed selection.
+                    let same = |a: &[rustcast_core::Command], b: &[rustcast_core::Command]| {
+                        serde_json::to_value(a).ok() == serde_json::to_value(b).ok()
+                    };
+                    let choices_same = choices.0.len() == state.app_choices.0.len()
+                        && choices.0.iter().zip(state.app_choices.0.iter()).all(|(a, b)| {
+                            a.command_id == b.command_id && a.id == b.id && a.label == b.label
+                        });
+                    if state.applications_revision == 0
+                        || !same(&applications, &state.applications)
+                        || !choices_same
+                    {
+                        palette.stamp = None;
+                        management.stamp = None;
+                        state.app_choices = choices;
+                        state.applications = applications;
+                        state.applications_revision = state
+                            .applications_revision
+                            .checked_add(1)
+                            .expect("application revision exhausted");
+                    }
                 }
-                Err(error) => state.discovery_error = Some(error),
+                Err(error) => {
+                    // Retry at the next check instead of waiting for another change.
+                    discovery_signature = discovery_previous.clone();
+                    palette.stamp = None;
+                    management.stamp = None;
+                    state.discovery_error = Some(error);
+                }
             }
         }
         if let Some(ui) = &ui {

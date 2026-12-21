@@ -24,11 +24,66 @@ use std::{
     thread::JoinHandle,
 };
 
+#[derive(Clone)]
 pub struct Roots {
     paths: Vec<PathBuf>,
     confinement: Option<PathBuf>,
     /// System Settings pane extensions; only the real system discovery reads them.
     settings: Option<PathBuf>,
+}
+/// What changes when an app is added, removed or renamed: the modification
+/// times of each root and of its visible subfolders (such as Utilities).
+/// Comparing two of these is cheap enough to do every few seconds.
+pub type Signature = Vec<(PathBuf, Option<std::time::SystemTime>)>;
+pub fn signature(roots: &Roots) -> Signature {
+    let modified = |path: &Path| std::fs::metadata(path).and_then(|m| m.modified()).ok();
+    let visible = |path: &Path| {
+        path.file_name()
+            .and_then(|n| n.to_str())
+            .is_some_and(|n| !n.starts_with('.'))
+    };
+    let is_app = |path: &Path| {
+        path.extension()
+            .and_then(|e| e.to_str())
+            .is_some_and(|e| e.eq_ignore_ascii_case("app"))
+    };
+    let children = |folder: &Path| -> Vec<PathBuf> {
+        let Ok(entries) = std::fs::read_dir(folder) else {
+            return Vec::new();
+        };
+        let mut out: Vec<PathBuf> = entries
+            .filter_map(Result::ok)
+            // Symlinks are not followed: one to a sleeping volume would stall the
+            // main loop on every check. The scan does not follow them either.
+            .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
+            .map(|e| e.path())
+            .filter(|p| visible(p))
+            .collect();
+        out.sort();
+        out
+    };
+    let mut out = Signature::new();
+    for root in &roots.paths {
+        out.push((root.clone(), modified(root)));
+        for child in children(root) {
+            if is_app(&child) {
+                // Info.plist changes when an app is updated in place or
+                // finishes copying, which the folder time does not show.
+                let plist = child.join("Contents/Info.plist");
+                let time = modified(&plist);
+                out.push((plist, time));
+                continue;
+            }
+            let time = modified(&child);
+            out.push((child.clone(), time));
+            for app in children(&child).into_iter().filter(|p| is_app(p)) {
+                let plist = app.join("Contents/Info.plist");
+                let time = modified(&plist);
+                out.push((plist, time));
+            }
+        }
+    }
+    out
 }
 pub fn system_roots(home: &Path) -> Roots {
     let mut paths = vec![
@@ -139,6 +194,12 @@ pub fn merge(configured: &[Command], applications: &[Command]) -> Vec<Command> {
     })
 }
 fn metadata(url: &NSURL) -> Option<Command> {
+    // NSBundle caches what it reads per path. Never open a bundle that is
+    // still being copied, or it stays empty until Ruycast restarts.
+    let path = url.path()?.to_string();
+    if !Path::new(&path).join("Contents/Info.plist").is_file() {
+        return None;
+    }
     let bundle = NSBundle::bundleWithURL(url)?;
     // Reject malformed identifiers before the typed Cocoa string accessor.
     bundle
@@ -461,6 +522,35 @@ mod tests {
             && c.id == format!("discovered.{}", c.target)
             && c.aliases.is_empty()
             && c.hotkey.is_none()));
+    }
+    #[test]
+    fn signature_changes_when_apps_are_added_or_removed_at_any_level() {
+        let t = Temp::new();
+        fs::create_dir(t.0.join("Utilities")).unwrap();
+        let roots = t.roots();
+        let first = signature(&roots);
+        assert_eq!(first, signature(&roots));
+        let wait = || std::thread::sleep(std::time::Duration::from_millis(20));
+        wait();
+        let app = t.bundle("New.app", "dev.fixture.new", "");
+        let added = signature(&roots);
+        assert_ne!(first, added);
+        wait();
+        t.bundle("Utilities/Tool.app", "dev.fixture.tool", "");
+        let nested = signature(&roots);
+        assert_ne!(added, nested);
+        wait();
+        fs::remove_dir_all(app).unwrap();
+        assert_ne!(nested, signature(&roots));
+        // Other files inside an app bundle are not a reason to rescan, but
+        // its Info.plist is: it changes when the app is updated or copied.
+        let stable = signature(&roots);
+        wait();
+        fs::write(t.0.join("Utilities/Tool.app/Contents/extra"), b"x").unwrap();
+        assert_eq!(stable, signature(&roots));
+        wait();
+        t.bundle("Utilities/Tool.app", "dev.fixture.tool", "<key>CFBundleName</key><string>Tool 2</string>");
+        assert_ne!(stable, signature(&roots));
     }
     #[test]
     fn foundation_depth_boundary_is_four_for_apps_and_three_for_descent() {
