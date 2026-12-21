@@ -368,3 +368,48 @@ fn malformed_metadata_types_do_not_abort_worker() {
         vec![json!("Fixture fallback")]
     );
 }
+#[test]
+fn apps_installed_or_removed_while_running_appear_without_restart() {
+    let mut h = Host::new(Config::current(), false);
+    fs::create_dir_all(h.applications.join("Utilities")).unwrap();
+    h.start();
+    ready(&h);
+    assert!(search(&h, "Fixture").is_empty());
+    let titles = |h: &Host| {
+        search(h, "Fixture")
+            .iter()
+            .map(|c| c["title"].as_str().unwrap().to_owned())
+            .collect::<std::collections::BTreeSet<_>>()
+            .into_iter()
+            .collect::<Vec<_>>()
+    };
+    let until = |h: &Host, expected: Vec<&str>| {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            let found = titles(h);
+            if found == expected {
+                return;
+            }
+            assert!(Instant::now() < deadline, "{found:?} != {expected:?}");
+            thread::sleep(Duration::from_millis(100));
+        }
+    };
+    bundle(&h.applications, "Late", Some("dev.fixture.late"), None, Some("Fixture Late"));
+    until(&h, vec!["Fixture Late"]);
+    bundle(
+        &h.applications.join("Utilities"),
+        "Tool",
+        Some("dev.fixture.tool"),
+        None,
+        Some("Fixture Tool"),
+    );
+    until(&h, vec!["Fixture Late", "Fixture Tool"]);
+    fs::remove_dir_all(h.applications.join("Late.app")).unwrap();
+    until(&h, vec!["Fixture Tool"]);
+    // A slow copy: the bundle folder exists long before its Info.plist.
+    fs::create_dir_all(h.applications.join("Slow.app/Contents")).unwrap();
+    thread::sleep(Duration::from_secs(7));
+    assert_eq!(titles(&h), vec!["Fixture Tool"]);
+    bundle(&h.applications, "Slow", Some("dev.fixture.slow"), None, Some("Fixture Slow"));
+    until(&h, vec!["Fixture Slow", "Fixture Tool"]);
+}

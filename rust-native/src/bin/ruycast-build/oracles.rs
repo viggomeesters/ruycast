@@ -848,7 +848,7 @@ fn settings_sources(id: &str) -> &'static [(&'static str, &'static [u8], &'stati
         "--check-polish" => &[
             ("rust-native/tests/support/child_output.rs", include_bytes!("../../../tests/support/child_output.rs"), "417c818c0cf77cd5fb87dfa96ecf139860771791327090bcb157ca38e14d4e28"),
             ("rust-native/examples/ui_completion.rs", include_bytes!("../../../examples/ui_completion.rs"), "f285b6224c1822d93284bcd1b2cf4aa6de5e8f18b13edf196c334433f176d37f"),
-            ("rust-native/src/runtime.rs", include_bytes!("../../runtime.rs"), "d05d5be1ea204aba4f6642c4e7de9c6727c16623cd379a66883dbfc7fe1321c2"),
+            ("rust-native/src/runtime.rs", include_bytes!("../../runtime.rs"), "75088f81751c78eecfa5025e6ba1acfa7012d9e53dd418c02a5cb05b9ee93061"),
             ("rust-native/src/runtime_system.rs", include_bytes!("../../runtime_system.rs"), "b6fa42bfc516d4d2caed1e63b951460dfcf08c88680f36cb86fe1b5a7397883d"),
             ("rust-native/src/actions.rs", include_bytes!("../../actions.rs"), "8fe8943611424e1d6e823888fd966005dc46ed67b01451e0191ecbee1020f789"),
             ("rust-native/src/native.rs", include_bytes!("../../native.rs"), "dff7c9ad19a3b60759c236bfb64a61c82114b90d5093e7d986080bba434f2f5a"),
@@ -915,7 +915,7 @@ fn settings_sources(id: &str) -> &'static [(&'static str, &'static [u8], &'stati
             // Feedback and the retired nested system helper have scoped Rust
             // evidence; historical helper provenance is not an active caller,
             // a host/matrix grant or exact callback-thread/token parity.
-            ("rust-native/src/runtime.rs", include_bytes!("../../runtime.rs"), "d05d5be1ea204aba4f6642c4e7de9c6727c16623cd379a66883dbfc7fe1321c2"),
+            ("rust-native/src/runtime.rs", include_bytes!("../../runtime.rs"), "75088f81751c78eecfa5025e6ba1acfa7012d9e53dd418c02a5cb05b9ee93061"),
             ("rust-native/src/native.rs", include_bytes!("../../native.rs"), "dff7c9ad19a3b60759c236bfb64a61c82114b90d5093e7d986080bba434f2f5a"),
             ("rust-native/src/actions.rs", include_bytes!("../../actions.rs"), "8fe8943611424e1d6e823888fd966005dc46ed67b01451e0191ecbee1020f789"),
             ("rust-native/src/processes.rs", include_bytes!("../../processes.rs"), "3dd132e3eaaf7c74c5e73c1cbeb11fc32bee276f88d9fe5764149b8fd3800de5"),
@@ -992,7 +992,7 @@ fn settings_sources(id: &str) -> &'static [(&'static str, &'static [u8], &'stati
             ("rust-native/tests/support/child_output.rs", include_bytes!("../../../tests/support/child_output.rs"), "417c818c0cf77cd5fb87dfa96ecf139860771791327090bcb157ca38e14d4e28"),
             // The final eight binding fields and real queued-recorder ACK are
             // carried by item-binding-original-process, never by Polish alone.
-            ("rust-native/src/runtime.rs", include_bytes!("../../runtime.rs"), "d05d5be1ea204aba4f6642c4e7de9c6727c16623cd379a66883dbfc7fe1321c2"),
+            ("rust-native/src/runtime.rs", include_bytes!("../../runtime.rs"), "75088f81751c78eecfa5025e6ba1acfa7012d9e53dd418c02a5cb05b9ee93061"),
             ("rust-native/src/native.rs", include_bytes!("../../native.rs"), "dff7c9ad19a3b60759c236bfb64a61c82114b90d5093e7d986080bba434f2f5a"),
             ("rust-native/src/actions.rs", include_bytes!("../../actions.rs"), "8fe8943611424e1d6e823888fd966005dc46ed67b01451e0191ecbee1020f789"),
             ("rust-native/src/processes.rs", include_bytes!("../../processes.rs"), "3dd132e3eaaf7c74c5e73c1cbeb11fc32bee276f88d9fe5764149b8fd3800de5"),
@@ -1028,7 +1028,7 @@ fn settings_sources(id: &str) -> &'static [(&'static str, &'static [u8], &'stati
             ("rust-native/tests/support/native_actions.rs", include_bytes!("../../../tests/support/native_actions.rs"), "b972915f1a9cfabe18298d65e45e3442bbccd48bff002333e1c38f20562bc2fb"),
             // Original local-data conjunctions and retained native-choice/open
             // components are qualified separately from full matrix execution.
-            ("rust-native/src/runtime.rs", include_bytes!("../../runtime.rs"), "d05d5be1ea204aba4f6642c4e7de9c6727c16623cd379a66883dbfc7fe1321c2"),
+            ("rust-native/src/runtime.rs", include_bytes!("../../runtime.rs"), "75088f81751c78eecfa5025e6ba1acfa7012d9e53dd418c02a5cb05b9ee93061"),
             ("rust-native/src/native.rs", include_bytes!("../../native.rs"), "dff7c9ad19a3b60759c236bfb64a61c82114b90d5093e7d986080bba434f2f5a"),
             ("rust-native/src/actions.rs", include_bytes!("../../actions.rs"), "8fe8943611424e1d6e823888fd966005dc46ed67b01451e0191ecbee1020f789"),
             ("rust-native/src/processes.rs", include_bytes!("../../processes.rs"), "3dd132e3eaaf7c74c5e73c1cbeb11fc32bee276f88d9fe5764149b8fd3800de5"),
@@ -1072,7 +1072,7 @@ fn settings_sources(id: &str) -> &'static [(&'static str, &'static [u8], &'stati
         ],
         "--check-rich-resources" => &[
             ("rust-native/tests/support/child_output.rs", include_bytes!("../../../tests/support/child_output.rs"), "417c818c0cf77cd5fb87dfa96ecf139860771791327090bcb157ca38e14d4e28"),
-            ("rust-native/src/runtime.rs", include_bytes!("../../runtime.rs"), "d05d5be1ea204aba4f6642c4e7de9c6727c16623cd379a66883dbfc7fe1321c2"),
+            ("rust-native/src/runtime.rs", include_bytes!("../../runtime.rs"), "75088f81751c78eecfa5025e6ba1acfa7012d9e53dd418c02a5cb05b9ee93061"),
             ("rust-native/src/runtime_system.rs", include_bytes!("../../runtime_system.rs"), "b6fa42bfc516d4d2caed1e63b951460dfcf08c88680f36cb86fe1b5a7397883d"),
             ("rust-native/src/connected.rs", include_bytes!("../../connected.rs"), "f644f225d2132a59514ed8cc5dd3ea41072f3c2d9766f9cb680fc098f597758b"),
             ("rust-native/src/native.rs", include_bytes!("../../native.rs"), "dff7c9ad19a3b60759c236bfb64a61c82114b90d5093e7d986080bba434f2f5a"),
@@ -1132,7 +1132,7 @@ fn settings_sources(id: &str) -> &'static [(&'static str, &'static [u8], &'stati
             ("rust-native/tests/support/runtime_host.rs", include_bytes!("../../../tests/support/runtime_host.rs"), "7ee547661e2140346ef50fdbcad5d4979382fe7085a73c546a722f7d93fde323"),
             ("rust-native/tests/support/status_rpc.rs", include_bytes!("../../../tests/support/status_rpc.rs"), "5e90f9727e654f4d7428506950cc212691bd0b888d302b73b42017c722e52311"),
             ("rust-native/tests/support/child_output.rs", include_bytes!("../../../tests/support/child_output.rs"), "417c818c0cf77cd5fb87dfa96ecf139860771791327090bcb157ca38e14d4e28"),
-            ("rust-native/src/runtime.rs", include_bytes!("../../runtime.rs"), "d05d5be1ea204aba4f6642c4e7de9c6727c16623cd379a66883dbfc7fe1321c2"),
+            ("rust-native/src/runtime.rs", include_bytes!("../../runtime.rs"), "75088f81751c78eecfa5025e6ba1acfa7012d9e53dd418c02a5cb05b9ee93061"),
             ("rust-native/src/runtime_system.rs", include_bytes!("../../runtime_system.rs"), "b6fa42bfc516d4d2caed1e63b951460dfcf08c88680f36cb86fe1b5a7397883d"),
             ("rust-native/src/connected.rs", include_bytes!("../../connected.rs"), "f644f225d2132a59514ed8cc5dd3ea41072f3c2d9766f9cb680fc098f597758b"),
             ("rust-native/src/native.rs", include_bytes!("../../native.rs"), "dff7c9ad19a3b60759c236bfb64a61c82114b90d5093e7d986080bba434f2f5a"),
@@ -1177,7 +1177,7 @@ fn settings_sources(id: &str) -> &'static [(&'static str, &'static [u8], &'stati
             ("rust-native/tests/support/runtime_host.rs", include_bytes!("../../../tests/support/runtime_host.rs"), "7ee547661e2140346ef50fdbcad5d4979382fe7085a73c546a722f7d93fde323"),
             ("rust-native/tests/support/status_rpc.rs", include_bytes!("../../../tests/support/status_rpc.rs"), "5e90f9727e654f4d7428506950cc212691bd0b888d302b73b42017c722e52311"),
             ("rust-native/tests/support/child_output.rs", include_bytes!("../../../tests/support/child_output.rs"), "417c818c0cf77cd5fb87dfa96ecf139860771791327090bcb157ca38e14d4e28"),
-            ("rust-native/src/runtime.rs", include_bytes!("../../runtime.rs"), "d05d5be1ea204aba4f6642c4e7de9c6727c16623cd379a66883dbfc7fe1321c2"),
+            ("rust-native/src/runtime.rs", include_bytes!("../../runtime.rs"), "75088f81751c78eecfa5025e6ba1acfa7012d9e53dd418c02a5cb05b9ee93061"),
             ("rust-native/src/runtime_system.rs", include_bytes!("../../runtime_system.rs"), "b6fa42bfc516d4d2caed1e63b951460dfcf08c88680f36cb86fe1b5a7397883d"),
             ("rust-native/src/connected.rs", include_bytes!("../../connected.rs"), "f644f225d2132a59514ed8cc5dd3ea41072f3c2d9766f9cb680fc098f597758b"),
             ("rust-native/src/native.rs", include_bytes!("../../native.rs"), "dff7c9ad19a3b60759c236bfb64a61c82114b90d5093e7d986080bba434f2f5a"),
@@ -1220,7 +1220,7 @@ fn settings_sources(id: &str) -> &'static [(&'static str, &'static [u8], &'stati
             ("rust-native/tests/support/runtime_host.rs", include_bytes!("../../../tests/support/runtime_host.rs"), "7ee547661e2140346ef50fdbcad5d4979382fe7085a73c546a722f7d93fde323"),
             ("rust-native/tests/support/status_rpc.rs", include_bytes!("../../../tests/support/status_rpc.rs"), "5e90f9727e654f4d7428506950cc212691bd0b888d302b73b42017c722e52311"),
             ("rust-native/tests/support/child_output.rs", include_bytes!("../../../tests/support/child_output.rs"), "417c818c0cf77cd5fb87dfa96ecf139860771791327090bcb157ca38e14d4e28"),
-            ("rust-native/src/runtime.rs", include_bytes!("../../runtime.rs"), "d05d5be1ea204aba4f6642c4e7de9c6727c16623cd379a66883dbfc7fe1321c2"),
+            ("rust-native/src/runtime.rs", include_bytes!("../../runtime.rs"), "75088f81751c78eecfa5025e6ba1acfa7012d9e53dd418c02a5cb05b9ee93061"),
             ("rust-native/src/runtime_system.rs", include_bytes!("../../runtime_system.rs"), "b6fa42bfc516d4d2caed1e63b951460dfcf08c88680f36cb86fe1b5a7397883d"),
             ("rust-native/src/connected.rs", include_bytes!("../../connected.rs"), "f644f225d2132a59514ed8cc5dd3ea41072f3c2d9766f9cb680fc098f597758b"),
             ("rust-native/src/native.rs", include_bytes!("../../native.rs"), "dff7c9ad19a3b60759c236bfb64a61c82114b90d5093e7d986080bba434f2f5a"),
@@ -1274,7 +1274,7 @@ fn settings_sources(id: &str) -> &'static [(&'static str, &'static [u8], &'stati
         // #1945: revalidated the original render crosswalk on d4754e6 using
         // render-updates-process (26 hidden AppKit captures across both themes).
         "--check-render-updates" => &[
-            ("rust-native/src/runtime.rs", include_bytes!("../../runtime.rs"), "d05d5be1ea204aba4f6642c4e7de9c6727c16623cd379a66883dbfc7fe1321c2"),
+            ("rust-native/src/runtime.rs", include_bytes!("../../runtime.rs"), "75088f81751c78eecfa5025e6ba1acfa7012d9e53dd418c02a5cb05b9ee93061"),
             ("rust-native/src/connected.rs", include_bytes!("../../connected.rs"), "f644f225d2132a59514ed8cc5dd3ea41072f3c2d9766f9cb680fc098f597758b"),
             ("rust-native/src/native.rs", include_bytes!("../../native.rs"), "dff7c9ad19a3b60759c236bfb64a61c82114b90d5093e7d986080bba434f2f5a"),
             ("rust-native/src/native_model.rs", include_bytes!("../../native_model.rs"), "29f8db127293a79fec3864fee8389d5bb4ba049d67a5ece309d5e9c40da56e74"),
@@ -1298,7 +1298,7 @@ fn settings_sources(id: &str) -> &'static [(&'static str, &'static [u8], &'stati
             ("rust-native/tests/support/status_rpc.rs", include_bytes!("../../../tests/support/status_rpc.rs"), "5e90f9727e654f4d7428506950cc212691bd0b888d302b73b42017c722e52311"),
             ("rust-native/src/benchmark_host/rpc.rs", include_bytes!("../../benchmark_host/rpc.rs"), "1faf3f1955d922d30dc409fddb6ab499931c3ae3918b651f32cec21c97d206f9"),
             ("rust-native/tests/support/child_output.rs", include_bytes!("../../../tests/support/child_output.rs"), "417c818c0cf77cd5fb87dfa96ecf139860771791327090bcb157ca38e14d4e28"),
-            ("rust-native/src/runtime.rs", include_bytes!("../../runtime.rs"), "d05d5be1ea204aba4f6642c4e7de9c6727c16623cd379a66883dbfc7fe1321c2"),
+            ("rust-native/src/runtime.rs", include_bytes!("../../runtime.rs"), "75088f81751c78eecfa5025e6ba1acfa7012d9e53dd418c02a5cb05b9ee93061"),
             ("rust-native/src/runtime_system.rs", include_bytes!("../../runtime_system.rs"), "b6fa42bfc516d4d2caed1e63b951460dfcf08c88680f36cb86fe1b5a7397883d"),
             ("rust-native/src/connected.rs", include_bytes!("../../connected.rs"), "f644f225d2132a59514ed8cc5dd3ea41072f3c2d9766f9cb680fc098f597758b"),
             ("rust-native/src/native.rs", include_bytes!("../../native.rs"), "dff7c9ad19a3b60759c236bfb64a61c82114b90d5093e7d986080bba434f2f5a"),
@@ -1335,7 +1335,7 @@ fn settings_sources(id: &str) -> &'static [(&'static str, &'static [u8], &'stati
         ],
         "--check-performance-pipeline" => &[
             ("rust-native/tests/support/child_output.rs", include_bytes!("../../../tests/support/child_output.rs"), "417c818c0cf77cd5fb87dfa96ecf139860771791327090bcb157ca38e14d4e28"),
-            ("rust-native/src/runtime.rs", include_bytes!("../../runtime.rs"), "d05d5be1ea204aba4f6642c4e7de9c6727c16623cd379a66883dbfc7fe1321c2"),
+            ("rust-native/src/runtime.rs", include_bytes!("../../runtime.rs"), "75088f81751c78eecfa5025e6ba1acfa7012d9e53dd418c02a5cb05b9ee93061"),
             ("rust-native/src/runtime_private_tests.rs", include_bytes!("../../runtime_private_tests.rs"), "2448462f511e52c4f0483d52a4e832754afae6ab7cdca28f578dab2ec736b9e9"),
             ("rust-native/src/native.rs", include_bytes!("../../native.rs"), "dff7c9ad19a3b60759c236bfb64a61c82114b90d5093e7d986080bba434f2f5a"),
             ("rust-native/src/connected.rs", include_bytes!("../../connected.rs"), "f644f225d2132a59514ed8cc5dd3ea41072f3c2d9766f9cb680fc098f597758b"),
@@ -1428,7 +1428,7 @@ fn settings_sources(id: &str) -> &'static [(&'static str, &'static [u8], &'stati
             ("rust-native/tests/startup_process.rs", include_bytes!("../../../tests/startup_process.rs"), "cb1441b9c63056ed828df688e8af5a4f6cbfd3208352d37f493c51a8ef0a06cd"),
             ("rust/src/lib.rs", include_bytes!("../../../../rust/src/lib.rs"), "3509e86e898e12080e7d8ce41ab1c9dc585da119810ac615618071d677d46533"),
             ("rust-native/tests/hid_sdk_process.rs", include_bytes!("../../../tests/hid_sdk_process.rs"), "3c1ee6344215d23d7cceb3f98dd33839db406b7ea50fa05cd5502624f7dd664d"),
-            ("rust-native/tests/applications_discovery_process.rs", include_bytes!("../../../tests/applications_discovery_process.rs"), "2ee5c97267c9c915e0572c22c13c3a5bf327e1c218f3ad744b63978ca3a44dbb"),
+            ("rust-native/tests/applications_discovery_process.rs", include_bytes!("../../../tests/applications_discovery_process.rs"), "4d0393b4991e05e8947bc4a60d0460a94d2030311a654ef5c6b2ecd02d41b86c"),
             ("rust-native/tests/app_picker_identity_process.rs", include_bytes!("../../../tests/app_picker_identity_process.rs"), "b47a6725726fe3d591814a96c1d77a4daefb390fa39ae959ddb78b6df04ec8ad"),
             ("rust-native/tests/capture_native_process.rs", include_bytes!("../../../tests/capture_native_process.rs"), "17e6f192ef92ef31e6d1eff4a30f8def71b17b7c68a9016cea77d793f8f5daa7"),
             ("rust-native/tests/bridge_process.rs", include_bytes!("../../../tests/bridge_process.rs"), "5e281d85d5122f4758e648ce78133657377df963c3fedf827a17b609e778ec3d"),
@@ -1449,7 +1449,7 @@ fn settings_sources(id: &str) -> &'static [(&'static str, &'static [u8], &'stati
             ("rust-native/tests/fixtures/keyword_missing_value_type.rs", include_bytes!("../../../tests/fixtures/keyword_missing_value_type.rs"), "42f9ff7232ab6de5835f047e010e9639e1a004029b9e0ba755bb81d9619f5b13"),
             ("rust-native/src/main.rs", include_bytes!("../../main.rs"), "0605da031f2344ca1a3927fb9f3c60aa10c0ac6d5c9bfeaefb1cd41906be7f08"),
             ("rust-native/src/control.rs", include_bytes!("../../control.rs"), "253616615e2b18bbe9248e9843c35a56ac81df5f4a51d1e9dfde38be63dfc0c1"),
-            ("rust-native/src/runtime.rs", include_bytes!("../../runtime.rs"), "d05d5be1ea204aba4f6642c4e7de9c6727c16623cd379a66883dbfc7fe1321c2"),
+            ("rust-native/src/runtime.rs", include_bytes!("../../runtime.rs"), "75088f81751c78eecfa5025e6ba1acfa7012d9e53dd418c02a5cb05b9ee93061"),
             ("rust-native/src/connected.rs", include_bytes!("../../connected.rs"), "f644f225d2132a59514ed8cc5dd3ea41072f3c2d9766f9cb680fc098f597758b"),
             ("rust-native/src/actions.rs", include_bytes!("../../actions.rs"), "8fe8943611424e1d6e823888fd966005dc46ed67b01451e0191ecbee1020f789"),
             ("rust-native/src/session.rs", include_bytes!("../../session.rs"), "55facb0541d1f44e310bd316aa2482bf8e1550a1e649d1c4b709d83bb1e8a3c5"),
@@ -1457,7 +1457,7 @@ fn settings_sources(id: &str) -> &'static [(&'static str, &'static [u8], &'stati
             ("rust-native/src/native_keyboard.rs", include_bytes!("../../native_keyboard.rs"), "b421c74f08c74642a72a72f303da434d95863fc8d727fc2251a2350e2b27f64d"),
             ("rust-native/src/permissions.rs", include_bytes!("../../permissions.rs"), "a7418b358ef08064ae684e3b30d33a5a4c7ff6bf0c397c4c4d2942f0384b9f3e"),
             ("rust-native/src/native_clipboard_preferences.rs", include_bytes!("../../native_clipboard_preferences.rs"), "543b821350085b99f29e919a696605e87d6f34645953d6e786b5ccaf24408ee0"),
-            ("rust-native/src/applications.rs", include_bytes!("../../applications.rs"), "9e37aa4fe6128d7c1a03a7118c4f9f9b1cf5c933075ea5d5bcd498c3ecb6312f"),
+            ("rust-native/src/applications.rs", include_bytes!("../../applications.rs"), "9086980e00859b588387be219df4da4cd46f2643340907a83e1ce445ea5979d1"),
             ("rust-native/src/snippet_clipboard.rs", include_bytes!("../../snippet_clipboard.rs"), "679f57b5149bfa885e6710396a9d1d749b6981459b4e9cbd8bcef41f96b37911"),
             ("rust-native/src/benchmark_host/rpc.rs", include_bytes!("../../benchmark_host/rpc.rs"), "1faf3f1955d922d30dc409fddb6ab499931c3ae3918b651f32cec21c97d206f9"),
             ("rust-native/src/bin/ruycast-build/validation.rs", include_bytes!("validation.rs"), "fb33c50d55035c51b5392b76518bde2afc6372acfd0d701135d595af3897f17d"),
@@ -1471,7 +1471,7 @@ fn settings_sources(id: &str) -> &'static [(&'static str, &'static [u8], &'stati
             ("rust-toolchain.toml", include_bytes!("../../../../rust-toolchain.toml"), "d0c46cd3a68028a2d8bad683c5016ddafb0218922f8b2bb09e7fbae0ee73cf82"),
         ],
         "--check-command-log" => &[
-            ("rust-native/src/runtime.rs", include_bytes!("../../runtime.rs"), "d05d5be1ea204aba4f6642c4e7de9c6727c16623cd379a66883dbfc7fe1321c2"),
+            ("rust-native/src/runtime.rs", include_bytes!("../../runtime.rs"), "75088f81751c78eecfa5025e6ba1acfa7012d9e53dd418c02a5cb05b9ee93061"),
             ("rust-native/src/runtime_system.rs", include_bytes!("../../runtime_system.rs"), "b6fa42bfc516d4d2caed1e63b951460dfcf08c88680f36cb86fe1b5a7397883d"),
             ("rust-native/src/runtime_utilities.rs", include_bytes!("../../runtime_utilities.rs"), "bbf750b91ca8178b0da5b228b8a2fa877f158c6d05dd4fadc80e9e40c7db4e34"),
             ("rust-native/src/runtime_builtins.rs", include_bytes!("../../runtime_builtins.rs"), "4af61f189cb6230870a973fc3d9bf4a70c9c693e59485ee28355885e357587cc"),
@@ -1564,7 +1564,7 @@ fn settings_sources(id: &str) -> &'static [(&'static str, &'static [u8], &'stati
             ("rust-native/src/bin/private_results_fixture.rs", include_bytes!("../private_results_fixture.rs"), "7e6e2194d2de003c6d1dcc80544298bfe171d692553bbffa42ed0fec070db098"),
             ("rust-native/src/main.rs", include_bytes!("../../main.rs"), "0605da031f2344ca1a3927fb9f3c60aa10c0ac6d5c9bfeaefb1cd41906be7f08"),
             ("rust-native/src/control.rs", include_bytes!("../../control.rs"), "253616615e2b18bbe9248e9843c35a56ac81df5f4a51d1e9dfde38be63dfc0c1"),
-            ("rust-native/src/runtime.rs", include_bytes!("../../runtime.rs"), "d05d5be1ea204aba4f6642c4e7de9c6727c16623cd379a66883dbfc7fe1321c2"),
+            ("rust-native/src/runtime.rs", include_bytes!("../../runtime.rs"), "75088f81751c78eecfa5025e6ba1acfa7012d9e53dd418c02a5cb05b9ee93061"),
             ("rust-native/src/execution.rs", include_bytes!("../../execution.rs"), "43988aac96162599c6bad09eac90dba6ced58fbe3c79a7c31dcf89ca9be41578"),
             ("rust-native/src/connected.rs", include_bytes!("../../connected.rs"), "f644f225d2132a59514ed8cc5dd3ea41072f3c2d9766f9cb680fc098f597758b"),
             ("rust-native/src/native.rs", include_bytes!("../../native.rs"), "dff7c9ad19a3b60759c236bfb64a61c82114b90d5093e7d986080bba434f2f5a"),
