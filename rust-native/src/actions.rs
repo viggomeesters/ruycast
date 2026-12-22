@@ -991,7 +991,13 @@ pub fn items(command: Option<&Command>, saved: bool) -> Vec<Item> {
                 title: "Set Text…".into(),
                 shortcut: Some("cmd+t"),
             });
+            items.push(Item {
+                id: "text-history",
+                title: "Type from History…".into(),
+                shortcut: Some("cmd+y"),
+            });
         }
+
         // System Settings panes are discovered, not configured: nothing to edit or bind.
         if !c.id.starts_with("system.") && !crate::system_settings::is_pane(c) {
             // An application's bundle is its identity: it gets small editors
@@ -1197,6 +1203,8 @@ mod tests {
         let mut store = temp.store();
         let paste = Command { id: "builtin.utility-paste-text".into(), kind: "builtin".into(), target: "utility-paste-text".into(), ..store.current().commands[0].clone() };
         assert!(items(Some(&paste), true).iter().any(|i| i.id == "set-text" && i.shortcut == Some("cmd+t")));
+        assert!(items(Some(&paste), true).iter().any(|i| i.id == "text-history" && i.shortcut == Some("cmd+y")));
+
         assert!(!items(store.current().commands.first(), true).iter().any(|i| i.id == "set-text"));
         let before = store.current().commands.len();
         if set_text_command(&store).is_none() {

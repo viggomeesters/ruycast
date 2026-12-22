@@ -47,6 +47,8 @@ pub trait Storage {
 pub enum Effect {
     Saved(&'static str),
     Paste(String),
+    /// Type one Text History entry; Paste Text's saved text stays as it is.
+    Type(String),
     Copy { text: String, secret: bool },
 }
 // Deliberately no Debug implementation: an execution error/log must never
@@ -140,6 +142,15 @@ impl<S: Storage> Utilities<S> {
         for (index, entry) in entries.into_iter().take(kind.limit()).enumerate() {
             let title = if kind == Kind::Password {
                 format!("Password · {}", entry.created)
+            } else if kind == Kind::Text {
+                // One line; a long text also says how long it is.
+                let short = preview(&entry.value);
+                let length = entry.value.graphemes(true).count();
+                if short.ends_with('…') && short.graphemes(true).count() > 100 {
+                    format!("{short} · {length} characters")
+                } else {
+                    short
+                }
             } else {
                 preview(&entry.value)
             };
@@ -287,12 +298,21 @@ impl<S: Storage> Utilities<S> {
                 let token = target
                     .strip_prefix("utility.history:")
                     .ok_or("This history item expired. Search again.")?;
+                let (typing, token) = match token.strip_prefix("type:") {
+                    Some(token) => (true, token),
+                    None => (false, token),
+                };
                 let (kind, entry) = self
                     .selected
                     .get(token)
                     .cloned()
                     .ok_or("This history item expired. Search again.")?;
-                if kind == Kind::Text {
+                if typing {
+                    if kind != Kind::Text {
+                        return Err("Only Text History entries can be typed.".into());
+                    }
+                    Ok(Effect::Type(entry.value))
+                } else if kind == Kind::Text {
                     let mut profile = self.profile()?;
                     profile.saved_text = Some(entry.value);
                     self.save(&profile)?;
@@ -308,6 +328,18 @@ impl<S: Storage> Utilities<S> {
     }
 }
 
+/// The command that types a history row without changing the saved text,
+/// or None for any other row. Only Text History offers it; execution
+/// refuses the other kinds.
+pub fn type_command(row: &rustcast_core::Command) -> Option<rustcast_core::Command> {
+    let token = row.id.strip_prefix("utility.history.")?;
+    if row.target != format!("utility.history:{token}") {
+        return None;
+    }
+    let mut command = row.clone();
+    command.target = format!("utility.history:type:{token}");
+    Some(command)
+}
 pub fn preview(text: &str) -> String {
     // Swift splits Characters, not scalars: a whitespace-led composed
     // character (for example SPACE + combining acute) is removed as a whole.
@@ -487,6 +519,33 @@ mod tests {
         assert!(utilities.execute(&target, None).is_ok());
         utilities.commands("text-history", "missing").unwrap();
         assert!(utilities.execute(&target, None).is_err());
+    }
+    #[test]
+    fn a_text_history_entry_types_without_changing_the_saved_text() {
+        let mut utilities = Utilities::new(Memory::default());
+        utilities.execute("utility-set-text", Some("NL91 ABNA 0417 1643 00")).unwrap();
+        utilities.execute("utility-set-text", Some("Main Street 1")).unwrap();
+        let long = "x".repeat(150);
+        utilities.execute("utility-set-text", Some(&long)).unwrap();
+        let rows = utilities.commands("text-history", "").unwrap();
+        assert_eq!(rows[0].title, format!("{}… · 150 characters", "x".repeat(100)));
+        assert!(rows.iter().all(|row| type_command(row).is_some()));
+        let older = type_command(&rows[2]).unwrap();
+        assert!(older.target.starts_with("utility.history:type:"));
+        match utilities.execute(&older.target, None).unwrap() {
+            Effect::Type(text) => assert!(text == "NL91 ABNA 0417 1643 00"),
+            _ => panic!("expected a type effect"),
+        }
+        match utilities.execute("utility-paste-text", None).unwrap() {
+            Effect::Paste(text) => assert!(text == long, "saved text is unchanged"),
+            _ => panic!("expected paste effect"),
+        }
+        utilities.execute("utility-username", None).unwrap();
+        let usernames = utilities.commands("username-history", "").unwrap();
+        let forged = type_command(&usernames[0]).unwrap();
+        assert!(utilities.execute(&forged.target, None).is_err(), "only text rows type");
+        utilities.execute("utility-set-text", Some("Wait…")).unwrap();
+        assert_eq!(utilities.commands("text-history", "").unwrap()[0].title, "Wait…");
     }
     #[test]
     fn preview_counts_graphemes_and_collapses_whitespace() {
