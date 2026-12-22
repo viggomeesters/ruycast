@@ -87,19 +87,19 @@ fn app_editor_persists_auto_quit_and_renders_light_and_dark() {
             .iter()
             .any(|s| s.as_str().unwrap().contains("positive whole number"))
     });
+    if let Some(directory) = std::env::var_os("RUYCAST_AUTO_QUIT_EVIDENCE_DIR") {
+        fs::create_dir_all(&directory).unwrap();
+        host.probe("screenshot", json!({}));
+        fs::copy(
+            host.profile.join("native-probe.png"),
+            PathBuf::from(directory).join("auto-quit-error.png"),
+        )
+        .unwrap();
+    }
     assert_eq!(fs::read(&host.config).unwrap(), initial);
     input(&host, "autoQuitMinutes", "17");
+    // One checkbox: turning Auto Quit on is enough to save it (#2028).
     host.probe("command-input", json!({"key":"autoQuit","value":true}));
-    let before_consent = fs::read(&host.config).unwrap();
-    host.probe("save-editor", json!({}));
-    view(&host, |v| {
-        v["screenText"]
-            .as_array()
-            .unwrap()
-            .contains(&json!("Auto Quit requires separate activity consent."))
-    });
-    assert_eq!(fs::read(&host.config).unwrap(), before_consent);
-    host.probe("command-input", json!({"key":"autoQuitRisk","value":true}));
     save(&host);
     for theme in ["light", "dark"] {
         let mut current: Value = serde_json::from_slice(&fs::read(&host.config).unwrap()).unwrap();
@@ -128,7 +128,7 @@ fn app_editor_persists_auto_quit_and_renders_light_and_dark() {
             .as_array()
             .unwrap()
             .contains(&json!("Ruycast cannot see recordings or helper audio, so it may quit during one.")));
-        assert!(screen["screenText"]
+        assert!(!screen["screenText"]
             .as_array()
             .unwrap()
             .contains(&json!("Allow quitting when activity is unknown")));

@@ -1650,7 +1650,7 @@ impl Controller {
             state.input.setFrame(rect(24., size.height - 70., size.width - 48., 44.));
             state.heading.setFrame(rect(24., size.height - 110., size.width - 48., 20.));
             state.footer.setFrame(rect(24., 14., size.width - 48., 22.));
-            state.notice.setFrame(rect(24., 42., size.width - 48., 24.));
+            state.notice.setFrame(notice_frame(state, size.width));
         }
     }
     fn reconcile(&self) {
@@ -1701,7 +1701,7 @@ impl Controller {
                 let has_filter = !matches!(library_tab.as_deref(), Some("snippets" | "quicklinks"));
                 state.input.setFrame(commands_search_frame(size.width, size.height, has_filter));
                 state.footer.setFrame(rect(24.,14.,size.width-48.,22.));
-                state.notice.setFrame(rect(24.,42.,size.width-48.,24.));
+                state.notice.setFrame(notice_frame(state, size.width));
                 state.scroll.setFrameSize(NSSize::new(
                     size.width - 32.,
                     (size.height - COMMANDS_TABLE_TOP_INSET).max(80.),
@@ -1948,6 +1948,32 @@ impl Controller {
             }
         }
         state.surface.apply(&data, &state.panel);
+        // The editor's Save and Cancel row spans y 22-54: keep an error above
+        // it, so it neither covers nor blocks the buttons.
+        if let Some(content) = state.panel.contentView() {
+            let width = content.bounds().size.width;
+            state.notice.setFrame(notice_frame(state, width));
+        }
+        // Save errors show in the notice, which sits below the editor form and
+        // so was hidden behind it (#2028). Lift it above the form while the
+        // form shows, and back under the actions menu otherwise.
+        if let Some(parent) = unsafe { state.notice.superview() } {
+            let views = parent.subviews();
+            let index = |view: &NSView| {
+                (0..views.count()).find(|&i| std::ptr::eq(&*views.objectAtIndex(i), view))
+            };
+            let notice = index(&state.notice);
+            let form = index(&state.surface.form);
+            let menu = index(&state.surface.menu);
+            let place = if !state.surface.form.isHidden() {
+                (notice < form).then_some((objc2_app_kit::NSWindowOrderingMode::Above, &*state.surface.form as &NSView))
+            } else {
+                (notice > menu).then_some((objc2_app_kit::NSWindowOrderingMode::Below, &*state.surface.menu as &NSView))
+            };
+            if let Some((mode, relative)) = place {
+                parent.addSubview_positioned_relativeTo(&state.notice, mode, Some(relative));
+            }
+        }
         let link_open=state.surface.command.link_open();
         state.surface.cancel.setEnabled(!link_open);
         if link_open {state.surface.save.setHidden(true);state.surface.save.setEnabled(false);state.surface.record.stop();state.surface.record.setEnabled(false);}
@@ -2971,6 +2997,15 @@ fn inline_tracking_trace(controller: &Controller, phase: &str) {
     let event = serde_json::json!({"phase":phase,"mode":mode,"pending":state.surface.pending.get(),"editorToken":data.editor.as_ref().map(|e|e.token),"editorSaving":data.editor.as_ref().is_some_and(|e|e.saving),"inline":state.surface.inline_visible.get()});
     if let Ok(mut file) = std::fs::OpenOptions::new().append(true).open(path) {
         let _ = writeln!(file, "{event}");
+    }
+}
+/// In an editor the notice is one line in the 16 pt gap between the Save
+/// row (top at 54) and the content (from 70), so it covers neither.
+fn notice_frame(state: &State, width: f64) -> NSRect {
+    if state.surface.form.isHidden() {
+        rect(24., 42., width - 48., 24.)
+    } else {
+        rect(24., 54., width - 48., 16.)
     }
 }
 fn snapshot(controller: &Controller, output: Option<&std::path::Path>) -> Result<(), String> {

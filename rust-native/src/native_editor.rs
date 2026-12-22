@@ -973,12 +973,10 @@ impl CommandFields {
                     .to_string(),
                 &mut y,
             );
-            self.auto_quit_risk.setFrame(rect(0., y, self.width.get(), 28.));
-            self.auto_quit_risk.setState(if command["_autoQuit"]["allowUnverifiedActivity"] == true {
-                NSControlStateValueOn
-            } else { NSControlStateValueOff });
-            self.document.addSubview(&self.auto_quit_risk);
-            y += 30.;
+            // Turning Auto Quit on is the consent: the note right under it says
+            // what Ruycast cannot see. A separate, required second checkbox
+            // read as optional and blocked saving without a visible reason.
+            self.auto_quit_risk.removeFromSuperview();
             let note = label(
                 main,
                 "Ruycast cannot see recordings or helper audio, so it may quit during one.",
@@ -1196,14 +1194,12 @@ impl CommandFields {
                         .filter(|minutes| *minutes > 0)
                         .ok_or("Auto Quit minutes must be a positive whole number (1–4294967295).")?;
                     value["_autoQuit"]["minutes"] = json!(minutes);
-                    if self.auto_quit.state() == NSControlStateValueOn && self.auto_quit_risk.state() != NSControlStateValueOn {
-                        return Err("Auto Quit requires separate activity consent.".into());
-                    }
-                    value["_autoQuit"]["enabled"] = json!(self.auto_quit.state() == NSControlStateValueOn);
-                    if self.auto_quit_risk.state() == NSControlStateValueOn {
+                    let on = self.auto_quit.state() == NSControlStateValueOn;
+                    value["_autoQuit"]["enabled"] = json!(on);
+                    // Enabling is the consent (see the note under the box).
+                    // Turning it off keeps an earlier consent as it was.
+                    if on {
                         value["_autoQuit"]["allowUnverifiedActivity"] = json!(true);
-                    } else if let Some(preference) = value["_autoQuit"].as_object_mut() {
-                        preference.remove("allowUnverifiedActivity");
                     }
                 }
                 "aliases" => {
