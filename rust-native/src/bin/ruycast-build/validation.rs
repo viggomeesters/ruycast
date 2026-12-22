@@ -690,7 +690,11 @@ fn check_rust_policy_pair(root: &Path, target: &str, steps: &[serde_json::Value]
 fn step_timeout(name: &str) -> Duration {
     // The unit entry runs every default Rust test binary serially. Some tests
     // also compile a fresh fixture tool under their own shorter deadlines.
-    if matches!(name, "unit" | "lib-test-tools" | "bins-test-tools" | "provider-sdk-build") {
+    // The full unit entry gets more room: on a busy Mac its suites passed but
+    // took longer than 720 s together.
+    if name == "unit" {
+        Duration::from_secs(1500)
+    } else if matches!(name, "lib-test-tools" | "bins-test-tools" | "provider-sdk-build") {
         Duration::from_secs(720)
     } else {
         Duration::from_secs(180)
@@ -2435,7 +2439,7 @@ mod tests {
     }
     #[test]
     fn full_unit_step_gets_a_bounded_suite_timeout() {
-        assert_eq!(step_timeout("unit"), Duration::from_secs(720));
+        assert_eq!(step_timeout("unit"), Duration::from_secs(1500));
         for name in ["lib-test-tools", "bins-test-tools", "provider-sdk-build"] {
             assert_eq!(step_timeout(name), Duration::from_secs(720), "{name}");
         }

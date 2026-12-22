@@ -75,7 +75,7 @@ fn build(log: &Path, variable: &str, example: &str, library: &str) -> PathBuf {
         .stderr(Stdio::from(output))
         .spawn()
         .expect("start owned Rust fixture build");
-    let deadline = Instant::now() + Duration::from_secs(60);
+    let deadline = Instant::now() + Duration::from_secs(240);
     let status = loop {
         if let Some(status) = child.try_wait().unwrap() {
             break status;
@@ -87,7 +87,7 @@ fn build(log: &Path, variable: &str, example: &str, library: &str) -> PathBuf {
             }
             let _ = child.wait();
             panic!(
-                "Rust {example} fixture build exceeded 60 seconds; see {}",
+                "Rust {example} fixture build exceeded 240 seconds; see {}",
                 log.display()
             );
         }

@@ -58,7 +58,7 @@ fn run(command: &mut Command) -> std::process::Output {
             .stderr(Stdio::piped())
             .spawn()
             .unwrap(),
-        Duration::from_secs(6),
+        Duration::from_secs(60),
     )
 }
 

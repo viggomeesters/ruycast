@@ -144,6 +144,7 @@ impl Host {
             ("username", "utility-username", "Generate Username"),
             ("passwords", "utility-password-history", "Password History"),
             ("usernames", "utility-username-history", "Username History"),
+            ("credentials", "utility-generate-credentials", "Generate Username + Password"),
         ] {
             let mut command = json!({"id":format!("utility.fixture.{name}"),"title":title,"kind":"builtin","target":target,"aliases":[format!("u{name}")]});
             if name == "set" {
@@ -1072,5 +1073,22 @@ fn paste_text_types_an_older_text_from_history_and_keeps_the_saved_text() {
         assert_eq!(disk["savedText"], "Main Street 1", "typing does not change the saved text");
         let log = fs::read_to_string(host.profile.join("command-log.json")).unwrap_or_default();
         assert!(!log.contains("NL91"), "typed text never reaches the activity log");
+    }
+}
+
+#[test]
+fn generated_credentials_copy_concealed_on_two_lines_and_keep_the_password_history() {
+    let host = Host::new("credentials", true, 600, false, true, false);
+    assert_eq!(host.cli(&["run", "ucredentials"])["ok"], true);
+    let expected = "bluff-blossom-1098\nBean-Beacon-Basil-Barley-Banjo-Bamboo-10";
+    let board = host.probe("utility-board", json!({}));
+    assert_eq!(board["concealed"], true, "{board}");
+    assert_eq!(board["textSHA256"], format!("{:x}", Sha256::digest(expected.as_bytes())));
+    assert!(host.search("username-history", "bluff").as_array().unwrap().is_empty(), "one write per operation");
+    let passwords = host.search("password-history", "");
+    assert_eq!(passwords.as_array().unwrap().len(), 1);
+    for op in ["logs", "analytics.export", "usage"] {
+        let value = host.rpc(json!({"op":op})).to_string();
+        assert!(!value.contains("Bean-Beacon") && !value.contains("bluff-blossom"), "{op}");
     }
 }

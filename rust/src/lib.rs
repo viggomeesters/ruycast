@@ -361,6 +361,10 @@ pub fn validate(value: &Value) -> Result<Config, String> {
                     "utility-username",
                     "utility-password-history",
                     "utility-username-history",
+                    "utility-generate-credentials",
+                    "utility-generate-username",
+                    "utility-generate-password",
+                    "utility-generate-password-characters",
                 ]
                 .contains(&cmd.target.as_str())
                 {

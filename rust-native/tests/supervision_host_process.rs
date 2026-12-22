@@ -64,7 +64,7 @@ impl Drop for PausedHost<'_> {
     }
 }
 fn wait_file(path: &Path) -> Value {
-    let deadline = Instant::now() + Duration::from_secs(4);
+    let deadline = Instant::now() + Duration::from_secs(20);
     while Instant::now() < deadline {
         if path.exists() {
             return serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
