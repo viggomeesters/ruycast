@@ -870,17 +870,8 @@ impl WindowRuntime {
                     .any(|saved| saved.id == c.id)
             }),
         );
-        if self.utility.mode.is_some() {
-            // Utility rows are transient: there is nothing saved to edit, bind,
-            // disable or remove, so those actions would only fail.
-            let saved = self.session.selected().is_some_and(|c| state.configuration.current().commands.iter().any(|s| s.id == c.id));
-            if !saved {
-                view.action_items.retain(|item| !matches!(item.id, "edit" | "rename" | "auto-quit" | "set-alias" | "set-hotkey" | "disable" | "enable" | "remove"));
-            }
-            for item in &mut view.action_items {
-                if matches!(item.id, "edit" | "rename") { item.shortcut = None; }
-            }
-        }
+        let saved = self.session.selected().is_some_and(|c| state.configuration.current().commands.iter().any(|s| s.id == c.id));
+        utility_items(&mut view.action_items, self, saved);
         if self.session.library.is_some() {
             library_items(&mut view.action_items);
         }
@@ -2716,7 +2707,7 @@ fn origin_valid_parts(
 }
 fn origin_valid(state: &SharedState, context: &ExecutionContext) -> bool {
     if let ExecutionOrigin::Clipboard(revision)=context.origin {return state.clipboard.as_ref().is_some_and(|s|s.revision==revision&&s.items.iter().any(|c|format!("clipboard:{}",c.id)==context.command.id));}
-    if matches!(context.origin,ExecutionOrigin::Utility){return context.file==state.configuration.file&&state.utility.command(&command_key(&context.command.id)).is_some_and(|command|execution_identity(command,&context.command));}
+    if matches!(context.origin,ExecutionOrigin::Utility){return context.file==state.configuration.file&&state.utility.command(&command_key(&context.command.id)).is_some_and(|command|execution_identity(command,&context.command)||crate::utilities::type_command(command).is_some_and(|typed|execution_identity(&typed,&context.command)));}
     origin_valid_parts(
         &state.configuration,
         &state.applications,
@@ -3751,6 +3742,8 @@ fn admit_request(
 /// The Library's own menu: Return edits there, so Open answers to ⌘O, and an
 /// application keeps its full form as Edit next to its small editors.
 fn library_items(items: &mut Vec<crate::actions::Item>) {
+    // Text History opens in the launcher, not in the Library.
+    items.retain(|item| item.id != "text-history");
     for item in items.iter_mut() {
         if item.id == "open" { item.shortcut = Some("cmd+o"); }
     }
@@ -6002,6 +5995,8 @@ fn process_inputs(
                             .any(|saved| saved.id == c.id)
                     }),
                 );
+                let saved = window.session.selected().is_some_and(|c| state.configuration.current().commands.iter().any(|s| s.id == c.id));
+                utility_items(&mut items, window, saved);
                 if window.session.library.is_some() {
                     library_items(&mut items);
                 }
@@ -6345,6 +6340,29 @@ fn dispatch(
     result.unwrap_or_else(|error| json!({"ok":false,"error":error}))
 }
 
+/// The ⌘K items of a utility history view, shared by the shown menu and
+/// its keyboard navigation so both list the same items in the same order.
+fn utility_items(items: &mut Vec<crate::actions::Item>, window: &WindowRuntime, saved: bool) {
+    if window.utility.mode.is_none() {
+        return;
+    }
+    // Utility rows are transient: there is nothing saved to edit, bind,
+    // disable or remove, so those actions would only fail.
+    if !saved {
+        items.retain(|item| !matches!(item.id, "edit" | "rename" | "auto-quit" | "set-alias" | "set-hotkey" | "disable" | "enable" | "remove"));
+    }
+    for item in items.iter_mut() {
+        if matches!(item.id, "edit" | "rename") { item.shortcut = None; }
+    }
+    // A Text History row types its text; Return keeps making it the text
+    // Paste Text types.
+    if window.utility.mode.as_deref().and_then(utilities::kind) == Some("text")
+        && window.session.selected().is_some_and(|c| crate::utilities::type_command(c).is_some())
+    {
+        let at = items.iter().position(|i| i.id == "open").map_or(0, |i| i + 1);
+        items.insert(at, crate::actions::Item { id: "type-text", title: "Type Text".into(), shortcut: Some("cmd+return") });
+    }
+}
 fn perform_named(
     state: &mut SharedState,
     window: &mut WindowRuntime,
@@ -6380,7 +6398,11 @@ fn perform_named(
     let library_form = name == "edit"
         && window.session.library.is_some()
         && items.iter().any(|item| item.id == "rename");
-    if !app_wide && !library_form && !items.iter().any(|item| item.id == name) {
+    // Type Text exists only in Text History, which actions::items cannot see.
+    let typing = name == "type-text"
+        && window.session.library.is_none()
+        && window.utility.mode.as_deref().and_then(utilities::kind) == Some("text");
+    if !app_wide && !library_form && !typing && !items.iter().any(|item| item.id == name) {
         return Err("Action is unavailable.".into());
     }
     window.session.actions_open = false;
@@ -6448,6 +6470,29 @@ fn perform_named(
                 return Err("Nothing to copy.".into());
             }
             start_native_copy(state, window, ui, dismissal, command)?;
+            Ok(None)
+        }
+        "text-history" => {
+            if window.session.library.is_some() {
+                return Err("Open Paste Text from the launcher to type from history.".into());
+            }
+            utilities::show(state, window, ui, "text-history", Some(""), Instant::now())?;
+            Ok(None)
+        }
+        "type-text" => {
+            let command = command
+                .as_ref()
+                .and_then(crate::utilities::type_command)
+                .ok_or("No text selected.")?;
+            if ui.latest_dismissal() != dismissal || ui.stop_requested() {
+                return Err("Request expired or was cancelled.".into());
+            }
+            let weak = Arc::downgrade(ui);
+            if state.execution.any(|c| matches!(&c.destination,ExecutionDestination::Native{ui,..} if ui.ptr_eq(&weak))) {
+                return Err("A command is already running in this window.".into());
+            }
+            window.native_source = "launcher";
+            admit_native_command(state, window, ui, dismissal, command)?;
             Ok(None)
         }
         "set-text" => {
@@ -6550,7 +6595,7 @@ fn clipboard_input(state:&mut SharedState,window:&mut WindowRuntime,ui:&Arc<Conn
     match &input.action {
         // Clipboard rows project private payloads as transient commands. They
         // must never enter the saved-command editor or configuration writer.
-        Action::Named{name,..} if matches!(name.as_str(),"set-alias"|"set-hotkey"|"edit"|"rename"|"auto-quit"|"set-text"|"remove"|"enable"|"disable")=>return true,
+        Action::Named{name,..} if matches!(name.as_str(),"set-alias"|"set-hotkey"|"edit"|"rename"|"auto-quit"|"set-text"|"text-history"|"type-text"|"remove"|"enable"|"disable")=>return true,
         Action::Clipboard{operation:op,id,revision,epoch,dismissal}=>{
             let current=state.clipboard.as_ref().map(|s|s.revision);
             if current!=Some(*revision)||*epoch!=window.epoch||*dismissal!=window.dismissal||*dismissal!=ui.latest_dismissal()||window.session.selected().and_then(|c|c.id.strip_prefix("clipboard:")).map(str::to_owned)!=*id{return true}

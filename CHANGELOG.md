@@ -2,6 +2,8 @@
 
 ## 0.9.0 — current development
 
+- Type an older text from Set Text's history. Paste Text's ⌘K menu has Type from History… (⌘Y). In Text History, Type Text (⌘Return) types the selected entry character by character without touching the clipboard, and Return still makes it the text Paste Text types. Long entries show their length.
+
 - See what went wrong over the past weeks. Failures are now kept for 30 days (configurable up to 90 with `ruycast logs retention`) in their own file next to the command log, so busy hotkeys no longer push them out and `ruycast logs --errors` reaches back that far. `ruycast logs summary --since 7d` gives per command the runs, failures, failure rate, first and last failure and the last error, and the analytics dashboard shows the same in a new "Errors this week" block.
 
 - Auto Quit tries again when an app keeps running. After the first quit request it asks again after 1, 5 and 15 minutes, at most five times per idle period, and never while the app shows a dialog, such as "Save changes?". The row then shows "Quit requested" instead of a countdown. It never force-quits.

@@ -1012,3 +1012,65 @@ fn paste_text_menu_adds_and_opens_set_text_when_it_is_missing() {
         assert_eq!(set_text_count(), 1);
     }
 }
+#[test]
+fn paste_text_types_an_older_text_from_history_and_keeps_the_saved_text() {
+    for dark in [false, true] {
+        let host = Host::new(if dark { "type-history-dark" } else { "type-history-light" }, true, 600, dark, true, false);
+        for text in ["NL91 ABNA 0417 1643 00", "Main Street 1"] {
+            assert_eq!(host.execute("utility.fixture.set", Some(text))["ok"], true);
+        }
+        host.show("commands", "upaste");
+        host.key(40, "k", 1 << 20);
+        let end = Instant::now() + Duration::from_secs(6);
+        let menu = loop {
+            let read = host.probe("read", json!({}));
+            if read["actionsVisible"] == true {
+                break read;
+            }
+            assert!(Instant::now() < end, "{read}");
+            std::thread::sleep(Duration::from_millis(10));
+        };
+        let labels = menu["actionLabels"].as_array().unwrap();
+        let index = labels.iter().position(|l| l == "Type from History…").unwrap_or_else(|| panic!("{labels:?}"));
+        assert_eq!(menu["actionShortcuts"][index], "⌘ Y", "{menu}");
+        host.capture(if dark { "paste-text-menu-dark" } else { "paste-text-menu-light" });
+        // ⌘Y opens Text History from Paste Text, with the menu open too.
+        host.key(16, "y", 1 << 20);
+        host.wait(|s| {
+            s["nativeUI"]["utilityMode"] == "utility-text-history"
+                && s["nativeUI"]["rows"] == 2
+                && s["nativeUI"]["revision"] == s["nativeUI"]["appliedRevision"]
+        });
+        host.settled();
+        host.capture(if dark { "type-from-history-dark" } else { "type-from-history-light" });
+        // The older entry, then ⌘Return: Type Text.
+        host.probe("query", json!({"query":"NL91"}));
+        host.settled();
+        let view = host.probe("read", json!({}));
+        assert_eq!(view["rows"], 1, "{view}");
+        host.key(36, "\r", 1 << 20);
+        host.wait(|s| s["snippetRequestsRunning"] == 0 && s["nativeUI"]["visible"] == false);
+        let trace = fs::read_to_string(host.base.join("workspace-trace.jsonl")).unwrap();
+        let posts: Vec<Value> = trace
+            .lines()
+            .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+            .filter(|event| event["phase"] == "snippet-post")
+            .collect();
+        let typed: String = posts
+            .iter()
+            .filter(|e| e["down"] == true)
+            .map(|e| e["text"].as_str().unwrap_or("?").to_owned())
+            .collect();
+        assert_eq!(typed, "NL91 ABNA 0417 1643 00");
+        assert!(posts.iter().all(|e| e["key"] != 9 && e["flags"] == 0), "{posts:?}");
+        assert!(
+            !trace.contains("\"snippet-write\"") && !trace.contains("\"snippet-clear\""),
+            "Type Text must leave the clipboard alone"
+        );
+        let disk: Value =
+            serde_json::from_slice(&fs::read(host.profile.join("utilities.json")).unwrap()).unwrap();
+        assert_eq!(disk["savedText"], "Main Street 1", "typing does not change the saved text");
+        let log = fs::read_to_string(host.profile.join("command-log.json")).unwrap_or_default();
+        assert!(!log.contains("NL91"), "typed text never reaches the activity log");
+    }
+}

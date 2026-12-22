@@ -462,6 +462,8 @@ pub(super) fn start(
                 Ok(value) => value,
                 Err(error) => return crate::paste::Outcome::failure(error, false),
             };
+            // Paste Text and Type Text type; the other utilities copy.
+            let typed_effect = matches!(effect, Effect::Paste(_) | Effect::Type(_));
             let (mut outcome, notice, manual_hide) = match effect {
                 Effect::Saved(notice) => (
                     crate::paste::Outcome {
@@ -472,11 +474,12 @@ pub(super) fn start(
                     true,
                 ),
                 Effect::Paste(text)
+                | Effect::Type(text)
                 | Effect::Copy {
                     text,
                     secret: false,
                 } => {
-                    let copy_only = command.target != "utility-paste-text";
+                    let copy_only = !typed_effect;
                     // Paste Text is for fields that refuse paste: it types.
                     let prepared = if copy_only {
                         crate::paste::Prepared::utility(text, false, true)
