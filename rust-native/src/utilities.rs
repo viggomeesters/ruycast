@@ -263,6 +263,64 @@ impl<S: Storage> Utilities<S> {
                 self.storage.save_passwords(&data)?;
                 Ok(Effect::Copy { text, secret: true })
             }
+            "utility-generate-username"
+            | "utility-generate-password"
+            | "utility-generate-password-characters"
+            | "utility-generate-credentials" => {
+                let mut draw = Draw { storage: &mut self.storage, bytes: vec![] };
+                let username = match target {
+                    "utility-generate-username" | "utility-generate-credentials" => {
+                        Some(readable_username(&mut draw)?)
+                    }
+                    _ => None,
+                };
+                let password = match target {
+                    "utility-generate-password" | "utility-generate-credentials" => {
+                        Some(word_password(&mut draw)?)
+                    }
+                    "utility-generate-password-characters" => Some(character_password(&mut draw)?),
+                    _ => None,
+                };
+                // One operation may write once (Authority): the username
+                // history only for a lone username; with a password, the
+                // Keychain password history alone.
+                let created = self.storage.created();
+                let profile = match (&username, &password) {
+                    (Some(username), None) => {
+                        let mut profile = self.profile()?;
+                        profile.username_history.insert(
+                            0,
+                            Entry { value: username.clone(), created: created.clone() },
+                        );
+                        profile.username_history.truncate(100);
+                        Some(profile)
+                    }
+                    _ => None,
+                };
+                let passwords = match &password {
+                    Some(password) => {
+                        let mut entries = self.passwords()?;
+                        entries.insert(0, Entry { value: password.clone(), created });
+                        entries.truncate(50);
+                        Some(
+                            serde_json::to_vec(&entries)
+                                .map_err(|_| "Could not encode password history.")?,
+                        )
+                    }
+                    None => None,
+                };
+                if let Some(profile) = &profile {
+                    self.save(profile)?;
+                }
+                if let Some(data) = &passwords {
+                    self.storage.save_passwords(data)?;
+                }
+                // Generated values never enter clipboard history, so even a
+                // lone username is a concealed copy.
+                let secret = true;
+                let text = [username, password].into_iter().flatten().collect::<Vec<_>>().join("\n");
+                Ok(Effect::Copy { text, secret })
+            }
             "utility-username" => {
                 let bytes = self.storage.random(4)?;
                 if bytes.len() != 4 {
@@ -374,6 +432,107 @@ fn valid_created(value: &str) -> bool {
             .dateFromString(&objc2_foundation::NSString::from_str(value))
             .is_some()
     })
+}
+/// 256 short, distinct, easy-to-type words: one secure byte picks one.
+const WORDS: [&str; 256] = [
+    "acorn", "amber", "anchor", "apple", "apron", "arch", "arrow", "aspen", "atlas", "autumn",
+    "badge", "bakery", "bamboo", "banjo", "barley", "basil", "beacon", "bean", "beaver",
+    "berry", "birch", "bison", "blossom", "bluff", "bonsai", "border", "breeze", "brick",
+    "bridge", "brook", "bubble", "bucket", "bugle", "butter", "cabin", "cactus", "camel",
+    "candle", "canoe", "canyon", "carbon", "cargo", "carrot", "castle", "cedar", "cello",
+    "cherry", "chess", "cider", "cinder", "citrus", "clover", "cobalt", "cocoa", "comet",
+    "copper", "coral", "cotton", "coyote", "crane", "crater", "cricket", "crystal", "cypress",
+    "daisy", "dawn", "delta", "denim", "desert", "dolphin", "dove", "dragon", "drum", "dune",
+    "eagle", "easel", "echo", "elbow", "ember", "emerald", "falcon", "fable", "feather",
+    "fennel", "fern", "fiddle", "fig", "finch", "fjord", "flame", "flint", "forest", "fossil",
+    "fox", "frost", "galaxy", "garden", "garnet", "gecko", "geyser", "ginger", "glacier",
+    "globe", "gopher", "granite", "grape", "gravel", "grove", "guitar", "hammock", "harbor",
+    "harvest", "hazel", "heron", "hickory", "honey", "horizon", "hornet", "iris", "island",
+    "ivory", "jasmine", "jelly", "juniper", "kayak", "kettle", "kiwi", "koala", "ladder",
+    "lagoon", "lantern", "laurel", "lemon", "lily", "lime", "linen", "lizard", "lobster",
+    "lotus", "lumen", "lynx", "magnet", "mango", "maple", "marble", "meadow", "melon",
+    "meteor", "mint", "mist", "mocha", "moose", "mosaic", "moss", "nectar", "nickel", "nutmeg",
+    "oak", "oasis", "ocean", "olive", "onyx", "orbit", "orchid", "otter", "owl", "paddle",
+    "panda", "papaya", "parrot", "pastel", "peach", "pebble", "pecan", "pepper", "pigeon",
+    "pine", "pixel", "planet", "plum", "polar", "poppy", "prairie", "pumpkin", "quartz",
+    "quill", "rabbit", "radar", "raven", "reef", "ribbon", "river", "robin", "rocket",
+    "saddle", "saffron", "salmon", "satin", "shadow", "shell", "sierra", "silver", "slate",
+    "sparrow", "spruce", "squid", "stone", "summit", "sunset", "swan", "tango", "thistle",
+    "thunder", "tiger", "timber", "topaz", "tulip", "tundra", "turtle", "umber", "valley",
+    "velvet", "violet", "walnut", "walrus", "willow", "window", "winter", "wolf", "yarrow",
+    "zebra", "zephyr", "zinnia", "basin", "bramble", "cashew", "chalk", "cliff", "cloud",
+    "ferry", "glade", "harp", "hedge", "jade", "kelp", "lilac", "lark", "mesa", "nova", "opal",
+    "pearl", "quail", "rain", "sage", "tide", "wren",
+];
+
+/// Readable generators (#2038). Every draw is unbiased: bytes outside the
+/// largest multiple of the range are skipped.
+struct Draw<'a, S: Storage> {
+    storage: &'a mut S,
+    bytes: Vec<u8>,
+}
+impl<S: Storage> Draw<'_, S> {
+    fn byte(&mut self) -> Result<u8> {
+        if self.bytes.is_empty() {
+            // The Keychain-backed storage serves 24-byte requests.
+            self.bytes = self.storage.random(24)?;
+            if self.bytes.len() != 24 {
+                return Err("Could not generate a random value.".into());
+            }
+        }
+        Ok(self.bytes.pop().expect("refilled"))
+    }
+    /// A uniform value in 0..range (range ≤ 256).
+    fn below(&mut self, range: u16) -> Result<u16> {
+        let limit = 256 - 256 % range;
+        loop {
+            let value = u16::from(self.byte()?);
+            if value < limit {
+                return Ok(value % range);
+            }
+        }
+    }
+    fn word(&mut self) -> Result<&'static str> {
+        Ok(WORDS[usize::from(self.byte()?)])
+    }
+    fn digits(&mut self, count: usize) -> Result<String> {
+        (0..count)
+            .map(|_| Ok(char::from(b'0' + self.below(10)? as u8)))
+            .collect()
+    }
+}
+fn capitalized(word: &str) -> String {
+    let mut chars = word.chars();
+    chars
+        .next()
+        .map(|first| first.to_ascii_uppercase().to_string() + chars.as_str())
+        .unwrap_or_default()
+}
+/// cedar-river-4821: 16 bits of words and 13 of digits.
+fn readable_username<S: Storage>(draw: &mut Draw<'_, S>) -> Result<String> {
+    Ok(format!("{}-{}-{}", draw.word()?, draw.word()?, draw.digits(4)?))
+}
+/// Cedar-River-Moss-Atlas-Lumen-Fern-47: six words (48 bits) and two digits,
+/// with capitals, digits and a separator for sites that ask for them.
+fn word_password<S: Storage>(draw: &mut Draw<'_, S>) -> Result<String> {
+    let mut parts = (0..6)
+        .map(|_| draw.word().map(capitalized))
+        .collect::<Result<Vec<_>>>()?;
+    parts.push(draw.digits(2)?);
+    Ok(parts.join("-"))
+}
+/// k7pm-x3rt-9vqd-h2wn: 16 characters from 31 that cannot be confused
+/// (no 0/o, 1/l/i), about 79 bits.
+const CHARACTERS: &[u8; 31] = b"abcdefghjkmnpqrstuvwxyz23456789";
+fn character_password<S: Storage>(draw: &mut Draw<'_, S>) -> Result<String> {
+    let mut groups = vec![];
+    for _ in 0..4 {
+        let group = (0..4)
+            .map(|_| Ok(char::from(CHARACTERS[usize::from(draw.below(31)?)])))
+            .collect::<Result<String>>()?;
+        groups.push(group);
+    }
+    Ok(groups.join("-"))
 }
 fn password(bytes: &[u8]) -> String {
     // Exactly24 secure bytes encode to32 URL-safe characters, without padding.
@@ -546,6 +705,50 @@ mod tests {
         assert!(utilities.execute(&forged.target, None).is_err(), "only text rows type");
         utilities.execute("utility-set-text", Some("Wait…")).unwrap();
         assert_eq!(utilities.commands("text-history", "").unwrap()[0].title, "Wait…");
+    }
+    #[test]
+    fn readable_generators_use_words_or_unambiguous_groups_and_conceal_passwords() {
+        let mut utilities = Utilities::new(Memory::default());
+        let copy = |effect: Effect| match effect {
+            Effect::Copy { text, secret } => (text, secret),
+            _ => panic!("expected a copy"),
+        };
+        let (username, secret) = copy(utilities.execute("utility-generate-username", None).unwrap());
+        assert_eq!(username, "bluff-blossom-1098");
+        assert!(secret, "generated values stay out of clipboard history");
+        let (password, secret) = copy(utilities.execute("utility-generate-password", None).unwrap());
+        assert_eq!(password, "Bluff-Blossom-Bison-Birch-Berry-Beaver-76");
+        assert!(secret);
+        let (characters, secret) =
+            copy(utilities.execute("utility-generate-password-characters", None).unwrap());
+        assert_eq!(characters, "2zyx-wvut-srqp-nmkj");
+        assert!(secret);
+        assert!(!characters.contains(['0', '1', 'o', 'l', 'i']));
+        let (both, secret) = copy(utilities.execute("utility-generate-credentials", None).unwrap());
+        assert!(secret, "a username with its password is concealed too");
+        let lines: Vec<&str> = both.lines().collect();
+        assert_eq!(lines.len(), 2);
+        assert_eq!(lines[0].split('-').count(), 3);
+        assert_eq!(lines[1].split('-').count(), 7);
+        // Both histories keep what was generated; passwords stay out of the profile.
+        let profile: Profile = serde_json::from_slice(utilities.storage.profile.as_ref().unwrap()).unwrap();
+        assert_eq!(profile.username_history.len(), 1, "only the lone username: one write per operation");
+        let stored = serde_json::to_string(&profile.username_history).unwrap();
+        assert!(!stored.contains(&password) && !stored.contains(lines[1]));
+        let passwords: Vec<Entry> =
+            serde_json::from_slice(utilities.storage.passwords.as_ref().unwrap()).unwrap();
+        assert_eq!(passwords.len(), 3);
+        assert!(passwords[0].value == lines[1]);
+        assert!(WORDS.iter().all(|w| w.len() <= 8 && w.chars().all(|c| c.is_ascii_lowercase())));
+        assert_eq!(WORDS.iter().collect::<std::collections::HashSet<_>>().len(), 256);
+        let failing = Memory { fail_random: true, ..Memory::default() };
+        assert!(Utilities::new(failing).execute("utility-generate-credentials", None).is_err());
+        // Credentials never touch the profile, so a broken one does not matter.
+        let broken = Memory { profile: Some(b"broken".to_vec()), ..Memory::default() };
+        let mut broken = Utilities::new(broken);
+        assert!(broken.execute("utility-generate-credentials", None).is_ok());
+        assert_eq!(broken.storage.password_writes, 1);
+        assert!(broken.storage.profile.as_deref() == Some(&b"broken"[..]));
     }
     #[test]
     fn preview_counts_graphemes_and_collapses_whitespace() {
