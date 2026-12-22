@@ -307,6 +307,15 @@ fn import_commands(config: &mut Value, source: &Value, without_hotkeys: bool) ->
 }
 
 #[test]
+fn log_summary_periods_are_days_or_weeks_within_ninety_days() {
+    assert_eq!(since_days("7d").unwrap(), 7);
+    assert_eq!(since_days("30").unwrap(), 30);
+    assert_eq!(since_days("2w").unwrap(), 14);
+    for bad in ["0d", "91d", "13w", "d", "-1d", "7h", "9223372036854775807w"] {
+        assert!(since_days(bad).is_err(), "{bad}");
+    }
+}
+#[test]
 fn imports_quicklinks_and_scripts_without_overwriting_existing_commands() {
     let mut config = default_config();
     let source = json!({"commands":[
@@ -942,7 +951,7 @@ fn execute(args: &[String]) -> Result<Value> {
     match name {
         "--version" | "version" if args.len() == 1 => Ok(json!({"ok":true,"result":{"name":"Ruycast","version":rustcast_core::product_version::CURRENT,"implementation":"rust","component":"cli"}})),
         "--help" | "help" | "-h" => Ok(
-            json!({"ok":true,"commands":["status","performance [summary|reset --confirm]","search-ranking [summary|reset --confirm]","logs [--command ID] [--errors] [--limit N] | path | clear --confirm","analytics [summary|export|pause|resume|retention DAYS|reset --confirm]","monitor","processes [query]","commands","search [query] [--mode MODE]","run ID [--dry-run] [--input JSON_OR_TEXT] [--confirm] [--foreground ORIGINAL_JSON]","snippets list [query]|add JSON|remove ID","quicklinks list [query]|add JSON|remove ID","window LAYOUT","show [commands|clipboard|snippets|quicklinks|files|menus|windows|processes|settings|analytics]","usage","reload","start [--headless]","restart [--headless]","quit","config path|get|init|validate [PATH]|reload", "config directory [ABSOLUTE_PATH]","config set KEY JSON [--expect-sha256 SHA]","config replace @FILE --expect-sha256 SHA","config add JSON_OR_@FILE [--expect-sha256 SHA]","config remove ID [--expect-sha256 SHA]","clipboard list [query]|export [query]|import JSON_OR_@FILE|copy ID|paste ID|delete ID|clear|pause|resume"],"profile":root()?,"configFormat":"Readable JSON, version 1"}),
+            json!({"ok":true,"commands":["status","performance [summary|reset --confirm]","search-ranking [summary|reset --confirm]","logs [--command ID] [--errors] [--limit N] | summary [--since 7d] | retention [DAYS] | path | clear --confirm","analytics [summary|export|pause|resume|retention DAYS|reset --confirm]","monitor","processes [query]","commands","search [query] [--mode MODE]","run ID [--dry-run] [--input JSON_OR_TEXT] [--confirm] [--foreground ORIGINAL_JSON]","snippets list [query]|add JSON|remove ID","quicklinks list [query]|add JSON|remove ID","window LAYOUT","show [commands|clipboard|snippets|quicklinks|files|menus|windows|processes|settings|analytics]","usage","reload","start [--headless]","restart [--headless]","quit","config path|get|init|validate [PATH]|reload", "config directory [ABSOLUTE_PATH]","config set KEY JSON [--expect-sha256 SHA]","config replace @FILE --expect-sha256 SHA","config add JSON_OR_@FILE [--expect-sha256 SHA]","config remove ID [--expect-sha256 SHA]","clipboard list [query]|export [query]|import JSON_OR_@FILE|copy ID|paste ID|delete ID|clear|pause|resume"],"profile":root()?,"configFormat":"Readable JSON, version 1"}),
         ).map(|mut value|{value["commands"].as_array_mut().expect("help command list").extend([
             json!("utilities import JSON_OR_@FILE"),
             json!("config import-commands SOURCE [--dry-run] [--without-hotkeys]"),
@@ -1105,6 +1114,28 @@ fn execute(args: &[String]) -> Result<Value> {
             if args.get(1).map(String::as_str) == Some("path") {
                 return rpc(json!({"op":"logs.path"}));
             }
+            if args.get(1).map(String::as_str) == Some("summary") {
+                let days = match (args.get(2).map(String::as_str), args.get(3), args.len()) {
+                    (None, _, _) => 7,
+                    (Some("--since"), Some(period), 4) => since_days(period)?,
+                    _ => return Err("Use logs summary [--since 1d–90d]".into()),
+                };
+                return rpc(json!({"op":"logs.summary","sinceDays":days}));
+            }
+            if args.get(1).map(String::as_str) == Some("retention") {
+                return match (args.get(2), args.len()) {
+                    (None, _) => rpc(json!({"op":"logs.retention"})),
+                    (Some(days), 3) => {
+                        let days = days
+                            .parse::<i64>()
+                            .ok()
+                            .filter(|n| (30..=90).contains(n))
+                            .ok_or("Use logs retention 30–90")?;
+                        rpc(json!({"op":"logs.retention","failureDays":days}))
+                    }
+                    _ => Err("Use logs retention [30–90]".into()),
+                };
+            }
             if args.get(1).map(String::as_str) == Some("clear") {
                 if args.len() != 3 || args.get(2).map(String::as_str) != Some("--confirm") {
                     return Err("Use logs clear --confirm".into());
@@ -1185,6 +1216,22 @@ fn execute(args: &[String]) -> Result<Value> {
         "status" | "commands" | "usage" | "reload" | "quit" => rpc(json!({"op":name})),
         _ => Err(format!("Unknown command: {name}. Run ruycast --help.")),
     }
+}
+/// "7d", "7" or "2w" as a number of days within 1–90.
+fn since_days(period: &str) -> Result<i64> {
+    let (number, unit) = match period.strip_suffix('d') {
+        Some(n) => (n, 1),
+        None => match period.strip_suffix('w') {
+            Some(n) => (n, 7),
+            None => (period, 1),
+        },
+    };
+    number
+        .parse::<i64>()
+        .ok()
+        .and_then(|n| n.checked_mul(unit))
+        .filter(|n| (1..=90).contains(n))
+        .ok_or_else(|| "Use a period of 1d–90d, such as 7d or 2w.".into())
 }
 fn main() {
     let args = env::args().skip(1).collect::<Vec<_>>();

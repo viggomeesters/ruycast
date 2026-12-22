@@ -6,11 +6,15 @@ Inspect recent failures after an error toast disappears:
 ruycast logs --errors --limit 20
 ruycast logs --command script.my-action --errors
 ruycast logs path
+ruycast logs summary --since 7d
+ruycast logs retention 60
 ```
 
 The Rust runtime records a redacted command identifier, source, start/completion, elapsed time, fixed outcome code and an available script exit status. Failed responses include a `diagnosticID`; matching log entries use `traceID`. The operational log does not persist provider stderr or actionable error excerpts; inspect the current error response when needed.
 
-The owner-only `command-log.json` file lives in your profile. It is bounded to 500 entries, a seven-day window at pruning and a byte budget below 2 MB. Invalid existing data is preserved and reported rather than silently overwritten.
+`ruycast logs summary` lists, per command over the period (1–90 days, default `7d`; `2w` also works), the finished runs, the failures, the failure rate, the first and last failure and the last error. Runs are counted per UTC day, so the first day of the period counts whole.
+
+The owner-only `command-log.json` file lives in your profile. It is bounded to 500 entries, a seven-day window at pruning and a byte budget below 2 MB. Failures are also kept in `command-failures.json` next to it: 30 days by default (`ruycast logs retention 30–90`), at most 500, so frequent successful commands never push a failure out. That file also holds a per-day count of runs and failures per command (no inputs or output) for the same period. `ruycast logs --errors` reads failures from it. `ruycast logs clear --confirm` empties both files.
 
 When a pending recorded native action loses its execution context, the local log uses the `interrupted` code and a bounded `cancellationReason` for an observed scope, supersession, dismissal, configuration or shutdown change. `multiple` means several changes were observed, and `unknown` means no single cause was established. These reasons do not prove whether an external effect occurred. Aggregate analytics uses the existing `interrupted` category; interruption remains a failed outcome in historical success/failure totals.
 
