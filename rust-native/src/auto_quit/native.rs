@@ -27,6 +27,110 @@ unsafe extern "C" {
     fn GetFrontProcess(process: *mut Serial) -> i16;
     fn GetProcessPID(process: *const Serial, pid: *mut i32) -> i32;
 }
+type Ref = *mut c_void;
+#[link(name = "ApplicationServices", kind = "framework")]
+unsafe extern "C" {
+    fn AXUIElementCreateApplication(pid: i32) -> Ref;
+    fn AXUIElementSetMessagingTimeout(element: Ref, seconds: f32) -> i32;
+    fn AXUIElementCopyAttributeValue(element: Ref, attribute: Ref, out: *mut Ref) -> i32;
+}
+#[link(name = "CoreFoundation", kind = "framework")]
+unsafe extern "C" {
+    fn CFRelease(object: Ref);
+    fn CFGetTypeID(object: Ref) -> usize;
+    fn CFArrayGetTypeID() -> usize;
+    fn CFArrayGetCount(array: Ref) -> isize;
+    fn CFArrayGetValueAtIndex(array: Ref, index: isize) -> Ref;
+    fn CFBooleanGetTypeID() -> usize;
+    fn CFBooleanGetValue(value: Ref) -> u8;
+    fn CFEqual(a: Ref, b: Ref) -> u8;
+}
+/// An owned CF value, released on drop.
+struct Owned(Ref);
+impl Drop for Owned {
+    fn drop(&mut self) {
+        if !self.0.is_null() {
+            unsafe { CFRelease(self.0) }
+        }
+    }
+}
+const AX_NO_VALUE: i32 = -25212;
+const AX_ATTRIBUTE_UNSUPPORTED: i32 = -25205;
+/// Ok(None) when the element has no such attribute; Err on any other failure.
+fn ax_value(element: Ref, attribute: &str) -> Result<Option<Owned>, ()> {
+    let name = NSString::from_str(attribute);
+    let mut out: Ref = ptr::null_mut();
+    let status = unsafe {
+        AXUIElementCopyAttributeValue(element, Retained::as_ptr(&name).cast_mut().cast(), &mut out)
+    };
+    match status {
+        0 => Ok(Some(Owned(out))),
+        AX_NO_VALUE | AX_ATTRIBUTE_UNSUPPORTED => Ok(None),
+        _ => {
+            drop(Owned(out));
+            Err(())
+        }
+    }
+}
+fn ax_is(element: Ref, attribute: &str, expected: &[&str]) -> Result<bool, ()> {
+    let Some(value) = ax_value(element, attribute)? else {
+        return Ok(false);
+    };
+    Ok(expected.iter().any(|candidate| {
+        let candidate = NSString::from_str(candidate);
+        unsafe { CFEqual(value.0, Retained::as_ptr(&candidate).cast_mut().cast()) != 0 }
+    }))
+}
+fn ax_true(element: Ref, attribute: &str) -> Result<bool, ()> {
+    let Some(value) = ax_value(element, attribute)? else {
+        return Ok(false);
+    };
+    Ok(unsafe { CFGetTypeID(value.0) } == unsafe { CFBooleanGetTypeID() }
+        && unsafe { CFBooleanGetValue(value.0) } != 0)
+}
+/// True when one of the process's windows is a dialog, a modal window or
+/// carries a sheet: a quit request then would hit a "Save changes?" prompt
+/// or interrupt the user. Any Accessibility failure counts as blocked, so a
+/// retry is only sent when the app is known to be free of dialogs.
+pub(crate) fn shows_dialog(pid: i32) -> bool {
+    let app = Owned(unsafe { AXUIElementCreateApplication(pid) });
+    if app.0.is_null() {
+        return true;
+    }
+    unsafe { AXUIElementSetMessagingTimeout(app.0, 0.5) };
+    let check = || -> Result<bool, ()> {
+        let Some(windows) = ax_value(app.0, "AXWindows")? else {
+            return Ok(false);
+        };
+        if unsafe { CFGetTypeID(windows.0) } != unsafe { CFArrayGetTypeID() } {
+            return Err(());
+        }
+        for index in 0..unsafe { CFArrayGetCount(windows.0) } {
+            let window = unsafe { CFArrayGetValueAtIndex(windows.0, index) };
+            unsafe { AXUIElementSetMessagingTimeout(window, 0.25) };
+            if ax_true(window, "AXModal")?
+                || ax_is(window, "AXSubrole", &["AXDialog", "AXSystemDialog"])?
+            {
+                return Ok(true);
+            }
+            let Some(children) = ax_value(window, "AXChildren")? else {
+                continue;
+            };
+            if unsafe { CFGetTypeID(children.0) } != unsafe { CFArrayGetTypeID() } {
+                continue;
+            }
+            for child in 0..unsafe { CFArrayGetCount(children.0) } {
+                let child = unsafe { CFArrayGetValueAtIndex(children.0, child) };
+                unsafe { AXUIElementSetMessagingTimeout(child, 0.25) };
+                if ax_is(child, "AXRole", &["AXSheet"])? {
+                    return Ok(true);
+                }
+            }
+        }
+        Ok(false)
+    };
+    check().unwrap_or(true)
+}
 fn foreground() -> Option<i32> {
     let mut serial = Serial { high: 0, low: 0 };
     let mut pid = 0;
@@ -281,6 +385,10 @@ impl Adapter for Native {
             recording: Signal::Unknown,
             helpers: Helpers::Unknown,
         })
+    }
+    fn blocked_by_dialog(&mut self, candidate: &Due) -> bool {
+        identity(candidate.process.pid) != Some(candidate.process)
+            || shows_dialog(candidate.process.pid)
     }
     fn request(&mut self, candidate: &Due, expected: &rustcast_core::AutoQuitSettings) -> bool {
         let Some(current) = self.preferences().ok().and_then(|p| {
