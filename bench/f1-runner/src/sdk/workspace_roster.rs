@@ -434,7 +434,7 @@ pub const CALLSITES:&[(&str,&str,&str)]=&[
 ("frozen-current/rust-native/src/workspace_activation.rs","618d66bde54c6723efaa747e6284995269133d9b9796beaf5fb8ed4e8436c768","line 229: center.postNotificationName_object(NSWorkspaceDidActivateApplicationNotification, None)"),
 ("frozen-current/rust-native/src/native_editor.rs","d03e01c63c9aa40e83df686cf6fa32e42bc54c48983c3eebd4d490c9c46cd410","line 406: pub fn remember_focus(&self, panel: &NSWindow) {"),
 ("frozen-current/rust-native/src/native_editor.rs","d03e01c63c9aa40e83df686cf6fa32e42bc54c48983c3eebd4d490c9c46cd410","line 434: pub fn restore_focus(&self, panel: &NSWindow) {"),
-("frozen-current/rust-native/src/native_dashboard.rs","44eadd8b53ea51c8f8617de4db3c5eac18464d0b966b24ec465162f86b3c2485","line 946: pub fn begin_export(&self, owner: &Controller, token: u64, window: &NSWindow, hidden: bool) {"),
+("frozen-current/rust-native/src/native_dashboard.rs","0e2e9ee1040a5db6e88d95593af87128731b11bbd5e3d433eb93ab80f89eace0","line 946: pub fn begin_export(&self, owner: &Controller, token: u64, window: &NSWindow, hidden: bool) {"),
 ("frozen-current/rust-native/src/native_paste.rs","3bba2b24dd7f80b9902ce8816398facca76ba08b05d56bc7e887263f7832501a","line 5: NSApplicationActivationOptions, NSPasteboard, NSRunningApplication, NSWorkspace,"),
 ("frozen-current/rust-native/src/native_paste.rs","3bba2b24dd7f80b9902ce8816398facca76ba08b05d56bc7e887263f7832501a","line 46: app: Option<Retained<NSRunningApplication>>,"),
 ("frozen-current/rust-native/src/native_paste.rs","3bba2b24dd7f80b9902ce8816398facca76ba08b05d56bc7e887263f7832501a","line 57: previous: Option<Retained<NSRunningApplication>>,"),

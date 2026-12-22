@@ -530,6 +530,32 @@ impl Dashboard {
             11.,
         );
         y += 48.;
+        self.text(main, "Errors this week", 26., y, content_width, 16.);
+        y += 30.;
+        if s.week_errors.is_empty() {
+            let text = if s.week_runs > 0 {
+                format!("No failures in {} runs", s.week_runs)
+            } else {
+                "No failures in the last 7 days".into()
+            };
+            self.text(main, &text, 26., y, content_width, 12.);
+            y += 28.;
+        }
+        for row in &s.week_errors {
+            self.text(main, &row.name, 26., y, content_width - 190., 12.);
+            self.text(
+                main,
+                &format!("{} of {} runs failed", row.failures, row.runs),
+                width - 210.,
+                y,
+                184.,
+                11.,
+            );
+            y += 22.;
+            self.text(main, &row.last_error, 26., y, content_width, 12.);
+            y += 34.;
+        }
+        y += 20.;
         self.text(main, "Recent errors", 26., y, content_width, 16.);
         y += 30.;
         if s.errors.is_empty() {

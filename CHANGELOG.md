@@ -2,6 +2,8 @@
 
 ## 0.9.0 — current development
 
+- See what went wrong over the past weeks. Failures are now kept for 30 days (configurable up to 90 with `ruycast logs retention`) in their own file next to the command log, so busy hotkeys no longer push them out and `ruycast logs --errors` reaches back that far. `ruycast logs summary --since 7d` gives per command the runs, failures, failure rate, first and last failure and the last error, and the analytics dashboard shows the same in a new "Errors this week" block.
+
 - Auto Quit tries again when an app keeps running. After the first quit request it asks again after 1, 5 and 15 minutes, at most five times per idle period, and never while the app shows a dialog, such as "Save changes?". The row then shows "Quit requested" instead of a countdown. It never force-quits.
 
 - App titles ignore invisible direction marks. WhatsApp's title starts with a hidden left-to-right mark, so it did not match or sort as "WhatsApp". Search, discovered apps, app rows and Rename now drop such invisible bidi and format characters. Emoji keep their joiners.

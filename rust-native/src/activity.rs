@@ -4,7 +4,7 @@
 use crate::{private_storage, profile::SaveReceipt};
 use serde_json::{json, Value};
 use std::{
-    collections::HashMap,
+    collections::{BTreeMap, HashMap},
     fs::OpenOptions,
     io::Read,
     os::{
@@ -110,10 +110,73 @@ fn valid_interruption_reason(reason: &str) -> bool {
     ["scope", "superseded", "visibility", "dismissed", "configuration", "shutdown", "multiple", "unknown"].contains(&reason)
 }
 
+/// The command log keeps everything for a week, as it always did. Failures
+/// are also kept `failure_days` (30–90) in `command-failures.json`, with a
+/// small per-day count of runs, so a flood of successes never pushes them
+/// out. A separate file keeps the command log readable by older builds.
+const FAILURE_LIMIT: usize = 500;
+const FAILURE_FILE: &str = "command-failures.json";
+pub const FAILURE_DAYS: std::ops::RangeInclusive<i64> = 30..=90;
+/// Per UTC day and command: [finished runs, failures]. Bounded per day.
+const DAILY_COMMANDS: usize = 300;
+type Daily = BTreeMap<String, BTreeMap<String, [i64; 2]>>;
+fn is_failure(entry: &Value) -> bool {
+    entry["success"] == false
+}
+fn entry_time(entry: &Value) -> Option<f64> {
+    entry["date"]
+        .as_str()
+        .and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok())
+        .map(|d| d.timestamp() as f64)
+}
+fn day_key(timestamp: f64) -> String {
+    chrono::DateTime::<chrono::Utc>::from_timestamp(timestamp as i64, 0)
+        .expect("timestamp")
+        .format("%Y-%m-%d")
+        .to_string()
+}
+fn valid_daily(value: &Value) -> Option<Daily> {
+    let daily: Daily = serde_json::from_value(value.clone()).ok()?;
+    let valid = daily.len() <= 400
+        && daily.iter().all(|(day, commands)| {
+            chrono::NaiveDate::parse_from_str(day, "%Y-%m-%d").is_ok()
+                && commands.len() <= DAILY_COMMANDS
+                && commands.iter().all(|(id, [runs, failures])| {
+                    id.len() <= 512 && *failures >= 0 && runs >= failures
+                })
+        });
+    valid.then_some(daily)
+}
+
+fn valid_entries(entries: &[Value]) -> Result<Vec<Value>, String> {
+    entries
+        .iter()
+        .map(|entry| {
+            let entry: LogEntry =
+                serde_json::from_value(entry.clone()).map_err(|_| "Invalid command log")?;
+            if entry.command_id.len() > 512
+                || chrono::DateTime::parse_from_rfc3339(&entry.date).is_err()
+                || entry.message.as_ref().is_some_and(|s| s.len() > 4096)
+                || entry.details.as_ref().is_some_and(|d| d.len() > 6)
+                || entry.affected_file.as_ref().is_some_and(|s| s.len() > 1024)
+                || entry.cancellation_reason.as_ref().is_some_and(|s| !valid_interruption_reason(s))
+            {
+                return Err("Invalid command log".into());
+            }
+            serde_json::to_value(entry).map_err(|e| e.to_string())
+        })
+        .collect()
+}
+
 pub struct Activity {
     root: PathBuf,
     pub counts: HashMap<String, i64>,
     entries: Vec<Value>,
+    failures: Vec<Value>,
+    daily: Daily,
+    failure_days: i64,
+    /// Bumped on every recorded entry, clear or retention change.
+    pub log_revision: u64,
     writable: bool,
     pub storage_error: Option<String>,
     pub usage_revision: u64,
@@ -182,39 +245,44 @@ impl Activity {
             if document["schema"] != 1 || entries.len() > 500 {
                 return Err("Invalid command log".into());
             }
-            entries
-                .iter()
-                .map(|entry| {
-                    let entry: LogEntry =
-                        serde_json::from_value(entry.clone()).map_err(|_| "Invalid command log")?;
-                    if entry.command_id.len() > 512
-                        || chrono::DateTime::parse_from_rfc3339(&entry.date).is_err()
-                        || entry.message.as_ref().is_some_and(|s| s.len() > 4096)
-                        || entry.details.as_ref().is_some_and(|d| d.len() > 6)
-                        || entry.affected_file.as_ref().is_some_and(|s| s.len() > 1024)
-                        || entry.cancellation_reason.as_ref().is_some_and(|s| !valid_interruption_reason(s))
-                    {
-                        return Err("Invalid command log".into());
-                    }
-                    serde_json::to_value(entry).map_err(|e| e.to_string())
-                })
-                .collect()
+            valid_entries(entries)
         };
-        let (entries, writable, storage_error) = match load() {
-            Ok(e) => (e, true, None),
-            Err(_) => (
-                vec![],
-                false,
-                Some(
-                    "Command log could not be read. Use ruycast logs clear --confirm to reset it."
-                        .into(),
-                ),
-            ),
+        let load_failures = |entries: &[Value]| -> Result<(Vec<Value>, Daily, i64), String> {
+            check_log_directory(root)?;
+            let Some(data) = bytes(&root.join(FAILURE_FILE), 2_000_000, true)? else {
+                // First start with this file: the log's own failures seed it.
+                let failures = entries.iter().filter(|e| is_failure(e)).cloned().collect();
+                return Ok((failures, Daily::new(), *FAILURE_DAYS.start()));
+            };
+            let document: Value = serde_json::from_slice(&data).map_err(|e| e.to_string())?;
+            let failures = document["failures"].as_array().ok_or("Invalid failure log")?;
+            let failure_days = document["failureDays"]
+                .as_i64()
+                .filter(|n| FAILURE_DAYS.contains(n))
+                .ok_or("Invalid failure log")?;
+            if document["schema"] != 1 || failures.len() > FAILURE_LIMIT {
+                return Err("Invalid failure log".into());
+            }
+            let daily = valid_daily(&document["daily"]).ok_or("Invalid failure log")?;
+            Ok((valid_entries(failures)?, daily, failure_days))
+        };
+        let unreadable = || {
+            Some("Command log could not be read. Use ruycast logs clear --confirm to reset it.".to_string())
+        };
+        let (entries, failures, daily, failure_days, writable, storage_error) = match load()
+            .and_then(|entries| load_failures(&entries).map(|f| (entries, f)))
+        {
+            Ok((entries, (failures, daily, days))) => (entries, failures, daily, days, true, None),
+            Err(_) => (vec![], vec![], Daily::new(), *FAILURE_DAYS.start(), false, unreadable()),
         };
         let mut activity = Self {
             root: root.to_path_buf(),
             counts,
             entries,
+            failures,
+            daily,
+            failure_days,
+            log_revision: 0,
             writable,
             storage_error,
             usage_revision: 0,
@@ -406,6 +474,12 @@ impl Activity {
             .to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
         let mut entry = json!({"date":date,"traceID":trace,"commandID":id,"source":source,"phase":if finish.is_some(){"command.finish"}else{"command.start"}});
         if let Some((ok, ms, exit)) = finish {
+            let commands = self.daily.entry(day_key(timestamp)).or_default();
+            if commands.len() < DAILY_COMMANDS || commands.contains_key(id) {
+                let counts = commands.entry(id.into()).or_default();
+                counts[0] += 1;
+                counts[1] += i64::from(!ok);
+            }
             entry["success"] = json!(ok);
             entry["durationMS"] = json!(ms);
             entry["code"] = json!(if ok { "success" } else { "execution-failed" });
@@ -421,18 +495,19 @@ impl Activity {
                     .clone(),
             );
         }
+        if is_failure(&entry) {
+            self.failures.push(entry.clone());
+        }
         self.entries.push(entry);
+        self.log_revision = self.log_revision.wrapping_add(1);
         self.prune();
         self.save();
     }
     fn prune(&mut self) {
-        let cutoff = now() - 7. * 86400.;
-        self.entries.retain(|e| {
-            e["date"]
-                .as_str()
-                .and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok())
-                .is_some_and(|d| d.timestamp() as f64 >= cutoff)
-        });
+        let now = now();
+        // The command log itself: unchanged, a week and 500 entries.
+        let cutoff = now - 7. * 86400.;
+        self.entries.retain(|e| entry_time(e).is_some_and(|t| t >= cutoff));
         if self.entries.len() > 500 {
             self.entries.drain(..self.entries.len() - 500);
         }
@@ -444,6 +519,152 @@ impl Activity {
         while cost > 1_500_000 && self.entries.len() > 1 {
             cost -= self.entries.remove(0).to_string().len() + 512;
         }
+        // Failures and daily counts: their own period, count and budget.
+        let failure_cutoff = now - self.failure_days as f64 * 86400.;
+        self.failures
+            .retain(|e| entry_time(e).is_some_and(|t| t >= failure_cutoff));
+        if self.failures.len() > FAILURE_LIMIT {
+            self.failures.drain(..self.failures.len() - FAILURE_LIMIT);
+        }
+        let (first_day, today) = (day_key(failure_cutoff), day_key(now));
+        // A day ahead of the clock (a clock set back) can never expire.
+        self.daily
+            .retain(|day, _| *day >= first_day && *day <= today);
+        while self.daily.len() > 1
+            && serde_json::to_vec_pretty(&self.daily).map_or(0, |v| v.len()) > 300_000
+        {
+            self.daily.pop_first();
+        }
+        let mut cost = self
+            .failures
+            .iter()
+            .map(|e| e.to_string().len() + 512)
+            .sum::<usize>();
+        while cost > 1_200_000 && self.failures.len() > 1 {
+            cost -= self.failures.remove(0).to_string().len() + 512;
+        }
+    }
+    pub fn failure_days(&self) -> i64 {
+        self.failure_days
+    }
+    pub fn set_failure_days(&mut self, days: i64) -> Result<(), String> {
+        if !FAILURE_DAYS.contains(&days) {
+            return Err("Keep failures for 30–90 days.".into());
+        }
+        if !self.writable {
+            return Err(self
+                .storage_error
+                .clone()
+                .unwrap_or_else(|| "Command log could not be read.".into()));
+        }
+        self.failure_days = days;
+        self.log_revision = self.log_revision.wrapping_add(1);
+        self.prune();
+        self.save();
+        self.storage_error.clone().map_or(Ok(()), Err)
+    }
+    /// Per command over the last `days` days (1–90): finished runs, failures,
+    /// failure rate, first and last failure and the last error, most
+    /// failures first. Uses only what the log already keeps.
+    pub fn summary(&self, days: i64) -> Value {
+        let days = days.clamp(1, *FAILURE_DAYS.end());
+        let now = now();
+        let since = now - days as f64 * 86400.;
+        let first_day = day_key(since);
+        #[derive(Default)]
+        struct Row {
+            runs: i64,
+            failures: i64,
+            logged: i64,
+            first: Option<f64>,
+            last: Option<(f64, Value)>,
+        }
+        let mut rows: BTreeMap<String, Row> = BTreeMap::new();
+        for (_, commands) in self.daily.range(first_day..) {
+            for (id, [runs, failures]) in commands {
+                let row = rows.entry(id.clone()).or_default();
+                row.runs += runs;
+                row.failures += failures;
+            }
+        }
+        // Days from before daily counts existed: count the log's own runs.
+        for entry in self.entries.iter().filter(|e| e["phase"] == "command.finish") {
+            let Some(time) = entry_time(entry).filter(|t| *t >= since) else {
+                continue;
+            };
+            if self.daily.contains_key(&day_key(time)) {
+                continue;
+            }
+            if let Some(id) = entry["commandID"].as_str() {
+                rows.entry(id.into()).or_default().runs += 1;
+            }
+        }
+        for entry in &self.failures {
+            let Some(time) = entry_time(entry).filter(|t| *t >= since) else {
+                continue;
+            };
+            let Some(id) = entry["commandID"].as_str() else {
+                continue;
+            };
+            let row = rows.entry(id.into()).or_default();
+            if !self.daily.contains_key(&day_key(time)) {
+                row.logged += 1;
+            }
+            row.first = Some(row.first.map_or(time, |t: f64| t.min(time)));
+            if row.last.as_ref().is_none_or(|(t, _)| time >= *t) {
+                row.last = Some((time, entry.clone()));
+            }
+        }
+        let date = |t: f64| {
+            chrono::DateTime::<chrono::Utc>::from_timestamp(t as i64, 0)
+                .expect("timestamp")
+                .to_rfc3339_opts(chrono::SecondsFormat::Secs, true)
+        };
+        let mut commands: Vec<Value> = rows
+            .into_iter()
+            .map(|(id, row)| {
+                // Days from before daily counts still show their failures.
+                let failures = row.failures + row.logged;
+                let runs = row.runs.max(failures);
+                let rate = if runs == 0 { 0. } else { failures as f64 / runs as f64 };
+                let mut value = json!({
+                    "commandID": id,
+                    "runs": runs,
+                    "failures": failures,
+                    "failureRate": (rate * 1000.).round() / 1000.,
+                });
+                if let Some(first) = row.first {
+                    value["firstFailure"] = json!(date(first));
+                }
+                if let Some((time, entry)) = row.last {
+                    let mut last = json!({"date": date(time), "code": entry["code"]});
+                    for key in ["message", "source", "traceID", "durationMS", "exitStatus"] {
+                        if !entry[key].is_null() {
+                            last[key] = entry[key].clone();
+                        }
+                    }
+                    value["lastFailure"] = last;
+                }
+                value
+            })
+            .collect();
+        commands.sort_by(|a, b| {
+            b["failures"]
+                .as_i64()
+                .cmp(&a["failures"].as_i64())
+                .then_with(|| b["lastFailure"]["date"].as_str().cmp(&a["lastFailure"]["date"].as_str()))
+                .then_with(|| a["commandID"].as_str().cmp(&b["commandID"].as_str()))
+        });
+        let runs: i64 = commands.iter().filter_map(|c| c["runs"].as_i64()).sum();
+        let failures: i64 = commands.iter().filter_map(|c| c["failures"].as_i64()).sum();
+        json!({
+            "sinceDays": days,
+            "since": date(since),
+            "failureDays": self.failure_days,
+            "runs": runs,
+            "failures": failures,
+            "commands": commands,
+        })
     }
     fn save(&mut self) {
         if !self.writable {
@@ -451,14 +672,19 @@ impl Activity {
         }
         let result = (|| -> Result<(), String> {
             check_log_directory(&self.root)?;
-            let data = serde_json::to_vec_pretty(&json!({"schema":1,"entries":self.entries}))
-                .map_err(|e| e.to_string())?;
-            let receipt = SaveReceipt::from_outcome(private_storage::write_outcome(
-                &self.root.join("command-log.json"),
-                &data,
-                true,
-            )?);
-            receipt.warning.map_or(Ok(()), Err)
+            for (file, document) in [
+                ("command-log.json", json!({"schema":1,"entries":self.entries})),
+                (FAILURE_FILE, json!({"schema":1,"failureDays":self.failure_days,"failures":self.failures,"daily":self.daily})),
+            ] {
+                let data = serde_json::to_vec_pretty(&document).map_err(|e| e.to_string())?;
+                let receipt = SaveReceipt::from_outcome(private_storage::write_outcome(
+                    &self.root.join(file),
+                    &data,
+                    true,
+                )?);
+                receipt.warning.map_or(Ok(()), Err)?;
+            }
+            Ok(())
         })();
         self.storage_error = result.err().map(|_| {
             "Command log could not be saved. Check disk space and profile permissions.".into()
@@ -468,7 +694,9 @@ impl Activity {
         self.root.join("command-log.json")
     }
     pub fn entries(&self, request: &Value) -> Vec<Value> {
-        self.entries
+        // Errors come from the failure log, which reaches further back.
+        let source = if request["errorsOnly"] == true { &self.failures } else { &self.entries };
+        source
             .iter()
             .rev()
             .filter(|e| {
@@ -483,6 +711,9 @@ impl Activity {
     }
     pub fn clear(&mut self) {
         self.entries.clear();
+        self.failures.clear();
+        self.daily.clear();
+        self.log_revision = self.log_revision.wrapping_add(1);
         self.writable = true;
         self.save();
     }
@@ -617,7 +848,7 @@ mod tests {
         let mut loaded = Activity::open(&dir.0).unwrap();
         assert!(loaded.storage_error.is_none());
         assert!(loaded.writable);
-        let entries = loaded.entries(&json!({"commandID":"fixture","errorsOnly":true,"limit":500}));
+        let entries = loaded.entries(&json!({"commandID":"fixture","limit":500}));
         assert!(fs::metadata(activity.path()).unwrap().len() <= 1_500_000);
         assert!(entries.len()>1 && entries.len()<500);
         assert_eq!(entries[0]["traceID"], "499");
@@ -706,6 +937,117 @@ mod tests {
             ),
             "~/fixture-[redacted]"
         );
+    }
+    #[test]
+    fn failures_outlive_successes_until_their_retention_and_never_yield_to_a_flood() {
+        let dir = temp();
+        let at = |days: f64| {
+            chrono::DateTime::<chrono::Utc>::from_timestamp((now() - days * 86400.) as i64, 0)
+                .unwrap()
+                .to_rfc3339()
+        };
+        let mut success = entry();
+        success["date"] = json!(at(10.));
+        let mut failure = entry();
+        failure["success"] = json!(false);
+        failure["code"] = json!("action-failed");
+        failure["message"] = json!("Fixture failed");
+        let mut kept = failure.clone();
+        kept["date"] = json!(at(20.));
+        kept["traceID"] = json!("kept");
+        let mut expired = failure.clone();
+        expired["date"] = json!(at(31.));
+        fs::write(
+            dir.0.join("command-log.json"),
+            serde_json::to_vec(&json!({"schema":1,"entries":[expired,success,kept]})).unwrap(),
+        )
+        .unwrap();
+        let mut activity = Activity::open(&dir.0).unwrap();
+        assert!(activity.storage_error.is_none());
+        assert!(activity.entries(&json!({"limit":500})).is_empty(), "the log keeps a week");
+        let entries = activity.entries(&json!({"errorsOnly":true,"limit":500}));
+        assert_eq!(entries.len(), 1, "a 31-day failure expires, a 20-day one stays");
+        assert_eq!(entries[0]["traceID"], "kept");
+        // The command log keeps its original shape, readable by older builds.
+        let log: Value = serde_json::from_slice(&fs::read(activity.path()).unwrap()).unwrap();
+        assert_eq!(log.as_object().unwrap().len(), 2, "{log}");
+        // Old logs have no daily counts: the logged failure still counts.
+        let summary = activity.summary(30);
+        assert_eq!(summary["commands"][0]["failures"], 1);
+        assert_eq!(summary["commands"][0]["runs"], 1);
+        assert_eq!(summary["commands"][0]["lastFailure"]["message"], "Fixture failed");
+        assert!(activity.summary(7)["commands"].as_array().unwrap().is_empty());
+        for index in 0..1200 {
+            activity.record(&format!("s{index}"), "busy", "hotkey", Some((true, 1., None)));
+        }
+        let failures = activity.entries(&json!({"errorsOnly":true,"limit":500}));
+        assert_eq!(failures.len(), 1, "1200 successes leave the failure in place");
+        assert_eq!(activity.entries(&json!({"commandID":"busy","limit":500})).len(), 500);
+        for index in 0..600 {
+            activity.record(&format!("f{index}"), "broken", "cli", Some((false, 1., None)));
+        }
+        let reopened = Activity::open(&dir.0).unwrap();
+        assert!(reopened.storage_error.is_none());
+        let failures = reopened.entries(&json!({"errorsOnly":true,"limit":500}));
+        assert_eq!(failures.len(), 500, "failures have their own limit");
+        assert_eq!(failures[0]["traceID"], "f599");
+        assert!(reopened.entries(&json!({"limit":500})).len() <= 500);
+        assert!(fs::metadata(dir.0.join(FAILURE_FILE)).unwrap().len() <= 2_000_000);
+    }
+    #[test]
+    fn summary_counts_runs_failures_and_the_last_error_per_command() {
+        let dir = temp();
+        let mut activity = Activity::open(&dir.0).unwrap();
+        for ok in [true, true, false, true] {
+            activity.record_response(
+                "t",
+                "link.mail",
+                "hotkey",
+                12.,
+                &json!({"ok":ok,"error":"Mail could not open"}),
+                (&[], &dir.0),
+            );
+        }
+        activity.record("start-only", "link.mail", "hotkey", None);
+        activity.record("ok", "window.left", "hotkey", Some((true, 1., None)));
+        let summary = Activity::open(&dir.0).unwrap().summary(7);
+        assert_eq!(summary["sinceDays"], 7);
+        assert_eq!(summary["failureDays"], 30);
+        assert_eq!(summary["runs"], 5);
+        assert_eq!(summary["failures"], 1);
+        let first = &summary["commands"][0];
+        assert_eq!(first["commandID"], "link.mail");
+        assert_eq!(first["runs"], 4, "start entries are not runs");
+        assert_eq!(first["failures"], 1);
+        assert_eq!(first["failureRate"], 0.25);
+        assert_eq!(first["lastFailure"]["message"], "Mail could not open");
+        assert_eq!(first["lastFailure"]["source"], "hotkey");
+        assert_eq!(first["firstFailure"], first["lastFailure"]["date"]);
+        assert_eq!(summary["commands"][1]["failures"], 0);
+        assert!(summary["commands"][1].get("lastFailure").is_none());
+    }
+    #[test]
+    fn failure_retention_is_configurable_within_30_to_90_days_and_survives_reopen() {
+        let dir = temp();
+        let mut activity = Activity::open(&dir.0).unwrap();
+        assert!(activity.set_failure_days(29).is_err());
+        assert!(activity.set_failure_days(91).is_err());
+        activity.set_failure_days(90).unwrap();
+        let mut old = entry();
+        old["success"] = json!(false);
+        old["date"] = json!(chrono::DateTime::<chrono::Utc>::from_timestamp((now() - 60. * 86400.) as i64, 0).unwrap().to_rfc3339());
+        activity.failures.push(old);
+        activity.save();
+        let mut reopened = Activity::open(&dir.0).unwrap();
+        assert_eq!(reopened.failure_days(), 90);
+        assert_eq!(reopened.entries(&json!({"errorsOnly":true})).len(), 1);
+        reopened.set_failure_days(30).unwrap();
+        assert!(reopened.entries(&json!({"errorsOnly":true})).is_empty());
+        let failures = dir.0.join(FAILURE_FILE);
+        let mut invalid: Value = serde_json::from_slice(&fs::read(&failures).unwrap()).unwrap();
+        invalid["failureDays"] = json!(7);
+        fs::write(&failures, serde_json::to_vec(&invalid).unwrap()).unwrap();
+        assert!(Activity::open(&dir.0).unwrap().storage_error.is_some());
     }
     #[test]
     fn load_prunes_retention_and_whitelists_unknown_payloads() {

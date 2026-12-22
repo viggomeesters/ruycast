@@ -726,7 +726,7 @@ impl WindowRuntime {
             if let Some(token)=self.results.token(){ui.cancel_result(token);self.results.clear();}
         }
         let dashboard = if dashboard_active {
-            Some(self.dashboard.surface(&state.analytics.client(), ||crate::management_commands::catalog(&state.configuration.current().commands).into_iter().chain(state.applications.iter().cloned()).collect(), crate::activity::now(), state.diagnostics.busy(), [state.configuration.revision,state.applications_revision]))
+            Some(self.dashboard.surface(&state.analytics.client(), ||crate::management_commands::catalog(&state.configuration.current().commands).into_iter().chain(state.applications.iter().cloned()).collect(), crate::activity::now(), state.diagnostics.busy(), [state.configuration.revision,state.applications_revision], (state.activity.log_revision,||state.activity.summary(7))))
         } else { None };
         let executing = state.execution.any(|c| matches!(&c.destination,ExecutionDestination::Native{ui:owner,..} if std::ptr::eq(owner.as_ptr(),ui.as_ref())));
         let stamp = (
@@ -6274,6 +6274,23 @@ fn dispatch(
                 json!({"ok":true,"result":state.activity.entries(request),"path":state.activity.path(),"storageError":state.activity.storage_error}),
             ),
             Some("logs.path") => Ok(json!({"ok":true,"result":{"path":state.activity.path()}})),
+            Some("logs.summary") => {
+                let days = request["sinceDays"].as_i64().unwrap_or(7);
+                if !(1..=90).contains(&days) {
+                    return Err("Use a period of 1–90 days.".into());
+                }
+                Ok(json!({"ok":true,"result":state.activity.summary(days),"storageError":state.activity.storage_error}))
+            }
+            Some("logs.retention") => match request["failureDays"].as_i64() {
+                None if request["failureDays"].is_null() => {
+                    Ok(json!({"ok":true,"result":{"failureDays":state.activity.failure_days()}}))
+                }
+                Some(days) => {
+                    state.activity.set_failure_days(days)?;
+                    Ok(json!({"ok":true,"result":{"failureDays":state.activity.failure_days()}}))
+                }
+                None => Err("Keep failures for 30–90 days.".into()),
+            },
             Some("logs.clear") => {
                 if request["confirmed"] != true {
                     return Err("Confirm clearing command logs.".into());

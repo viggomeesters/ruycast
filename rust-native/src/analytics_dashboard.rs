@@ -31,6 +31,14 @@ pub struct ErrorRow {
     pub reason: String,
     pub date: String,
 }
+/// One command in "Errors this week", from the command log summary.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct WeekErrorRow {
+    pub name: String,
+    pub failures: i64,
+    pub runs: i64,
+    pub last_error: String,
+}
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Surface {
     pub token: u64,
@@ -48,6 +56,9 @@ pub struct Surface {
     pub commands: Vec<CommandRow>,
     pub timings: Vec<(String, String)>,
     pub errors: Vec<ErrorRow>,
+    /// Failing commands over the last 7 days, most failures first.
+    pub week_errors: Vec<WeekErrorRow>,
+    pub week_runs: i64,
     pub storage_error: Option<String>,
     pub busy: bool,
     pub confirming_reset: bool,
@@ -81,6 +92,26 @@ mod percentile_tests {
         assert_eq!(milliseconds(&metric), "1459.0 ms");
         metric.samples = (1..=20).map(f64::from).collect();
         assert_eq!(milliseconds(&metric), "19.0 ms");
+    }
+    #[test]
+    fn week_errors_lists_only_failing_commands_by_name_with_their_last_error() {
+        let commands: Vec<Command> = serde_json::from_value(serde_json::json!([
+            {"id":"link.mail","title":"Mail","kind":"url","target":"mailto:"}
+        ]))
+        .unwrap();
+        let summary = serde_json::json!({"runs":9,"commands":[
+            {"commandID":"link.mail","runs":4,"failures":2,"lastFailure":{"message":"Mail could not open","code":"action-failed"}},
+            {"commandID":"gone.command","runs":1,"failures":1,"lastFailure":{"code":"action-failed"}},
+            {"commandID":"window.left","runs":4,"failures":0}
+        ]});
+        let (rows, runs) = week_errors(&summary, &commands);
+        assert_eq!(runs, 9);
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0].name, "Mail");
+        assert_eq!((rows[0].failures, rows[0].runs), (2, 4));
+        assert_eq!(rows[0].last_error, "Mail could not open");
+        assert_eq!(rows[1].name, "gone.command");
+        assert_eq!(rows[1].last_error, reason("action-failed"));
     }
 }
 pub fn title(name: &str) -> &str {
@@ -254,6 +285,8 @@ impl Surface {
                     .map(|(k, v)| (title(k).into(), milliseconds(v)))
                     .collect(),
                 errors,
+                week_errors: vec![],
+                week_runs: 0,
                 storage_error,
                 busy: false,
                 confirming_reset: false,
@@ -292,7 +325,8 @@ pub struct Owner {
     message: String,
     cached: Option<(CacheKey, Arc<Surface>)>,
 }
-type CacheKey = ((u64, u64, u64, Option<String>), i64, [u64; 2], bool);
+/// Analytics version, minute, names revisions, export busy and command-log revision.
+type CacheKey = ((u64, u64, u64, Option<String>), i64, [u64; 2], bool, u64);
 impl Default for Owner {
     fn default() -> Self {
         Self {
@@ -451,6 +485,7 @@ impl Owner {
         now: f64,
         export_busy: bool,
         names_revision: [u64; 2],
+        week: (u64, impl FnOnce() -> serde_json::Value),
     ) -> Arc<Surface> {
         self.poll(client);
         let key = (
@@ -458,6 +493,7 @@ impl Owner {
             (now / 60.).floor() as i64,
             names_revision,
             export_busy,
+            week.0,
         );
         if let Some((old, surface)) = &self.cached {
             if *old == key {
@@ -469,7 +505,9 @@ impl Owner {
         if self.confirming_epoch.is_some_and(|(e, _)| e != epoch) {
             self.confirming_epoch = None;
         }
-        let mut surface = Surface::build(&d, &calendar, &commands(), now, self.token, error);
+        let commands = commands();
+        let mut surface = Surface::build(&d, &calendar, &commands, now, self.token, error);
+        (surface.week_errors, surface.week_runs) = week_errors(&week.1(), &commands);
         surface.busy = self.pending.is_some() || export_busy;
         surface.confirming_reset = self.confirming_epoch.is_some();
         surface.confirmation_token = self.confirming_epoch.map(|(_, serial)| serial);
@@ -478,6 +516,37 @@ impl Owner {
         self.cached = Some((key, surface.clone()));
         surface
     }
+}
+
+/// Rows for "Errors this week" from `Activity::summary(7)`: only commands
+/// that failed, named like the rest of the dashboard.
+pub fn week_errors(summary: &serde_json::Value, commands: &[Command]) -> (Vec<WeekErrorRow>, i64) {
+    let names: HashMap<&str, &str> = commands
+        .iter()
+        .map(|c| (c.id.as_str(), c.title.as_str()))
+        .collect();
+    let rows = summary["commands"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|c| c["failures"].as_i64().unwrap_or(0) > 0)
+        .take(10)
+        .map(|c| {
+            let id = c["commandID"].as_str().unwrap_or("");
+            let last = &c["lastFailure"];
+            WeekErrorRow {
+                name: names.get(id).map_or_else(|| id.to_string(), |n| n.to_string()),
+                failures: c["failures"].as_i64().unwrap_or(0),
+                runs: c["runs"].as_i64().unwrap_or(0),
+                last_error: last["message"]
+                    .as_str()
+                    .map(str::to_owned)
+                    .or_else(|| last["code"].as_str().map(|code| reason(code).to_owned()))
+                    .unwrap_or_default(),
+            }
+        })
+        .collect();
+    (rows, summary["runs"].as_i64().unwrap_or(0))
 }
 
 struct ExportJob {
