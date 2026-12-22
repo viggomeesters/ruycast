@@ -882,7 +882,13 @@ impl CommandFields {
                 main,
                 "title",
                 "Name",
-                command["title"].as_str().unwrap_or(""),
+                // Invisible marks from an app's display name are not shown,
+                // and so a rename saves the title without them (#2034).
+                &if kind == "app" {
+                    rustcast_core::clean_title(command["title"].as_str().unwrap_or(""))
+                } else {
+                    command["title"].as_str().unwrap_or("").to_owned()
+                },
                 &mut y,
             );
         }
@@ -1243,6 +1249,13 @@ impl CommandFields {
                         value.as_object_mut().unwrap().remove(field.key);
                     } else {
                         value[field.key] = json!(text);
+                    }
+                }
+                "title" if value["kind"] == "app" => {
+                    // Keep the stored title when only invisible marks differ.
+                    let stored = value["title"].as_str().unwrap_or("");
+                    if rustcast_core::clean_title(stored) != text {
+                        value["title"] = json!(rustcast_core::clean_title(&text));
                     }
                 }
                 _ => value[field.key] = json!(text),
