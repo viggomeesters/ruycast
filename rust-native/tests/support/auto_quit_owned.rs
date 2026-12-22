@@ -318,6 +318,9 @@ fn product_runtime_quits_only_the_consented_owned_app() {
         fn request(&mut self, due: &Due, p: &AutoQuitSettings) -> bool {
             self.native.request(due, p)
         }
+        fn blocked_by_dialog(&mut self, _: &Due) -> bool {
+            false
+        }
     }
     let root = PathBuf::from(std::env::var_os("RUYCAST_AUTO_QUIT_FIXTURE_DIR").unwrap())
         .join("product-runtime");
@@ -496,6 +499,9 @@ fn final_native_guard_revalidates_foreground_and_lifetime_after_config_read() {
         }
         fn request(&mut self, d: &Due, p: &AutoQuitSettings) -> bool {
             self.native.request(d, p)
+        }
+        fn blocked_by_dialog(&mut self, _: &Due) -> bool {
+            false
         }
     }
     let root = PathBuf::from(std::env::var_os("RUYCAST_AUTO_QUIT_FIXTURE_DIR").unwrap())

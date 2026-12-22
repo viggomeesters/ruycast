@@ -2,6 +2,8 @@
 
 ## 0.9.0 — current development
 
+- Auto Quit tries again when an app keeps running. After the first quit request it asks again after 1, 5 and 15 minutes, at most five times per idle period, and never while the app shows a dialog, such as "Save changes?". The row then shows "Quit requested" instead of a countdown. It never force-quits.
+
 - App titles ignore invisible direction marks. WhatsApp's title starts with a hidden left-to-right mark, so it did not match or sort as "WhatsApp". Search, discovered apps, app rows and Rename now drop such invisible bidi and format characters. Emoji keep their joiners.
 
 - Explain failures more clearly. A script that exits with an error and gives no message of its own now shows the last line it wrote to stderr, such as a Python exception; that text appears only in the launcher, not in CLI output. Moving a window no longer fails when the app keeps its own minimum or maximum size: once the window is in place and stops moving, the move counts as done. Messages about a "development build" name the actual problem instead, and `ruycast search --mode clipboard` searches clipboard history.

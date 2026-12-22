@@ -24,16 +24,25 @@ use std::{
 };
 type Wake = Arc<dyn Fn() + Send + Sync>;
 thread_local! {
-    /// Main-thread Auto Quit countdowns: lowercased bundle → whole minutes left.
+    /// Main-thread Auto Quit countdowns: lowercased bundle → whole minutes
+    /// left, or `REQUESTED_ONCE + n - 1` once Ruycast asked it n times.
     static COUNTDOWN: RefCell<std::collections::HashMap<String, u64>> = RefCell::default();
     static COUNTDOWN_CHANGED: Cell<bool> = const { Cell::new(false) };
 }
+/// Countdown values from here up mean "asked to quit", once and more.
+const REQUESTED_ONCE: u64 = 1 << 32;
 /// Row label for an application that Auto Quit is counting down.
 pub fn countdown(application: &str) -> Option<String> {
     COUNTDOWN.with(|c| {
         c.borrow()
             .get(&application.to_ascii_lowercase())
-            .map(|minutes| format!("Quits in {minutes} min"))
+            .map(|&minutes| match minutes {
+                REQUESTED_ONCE => "Quit requested".to_string(),
+                minutes if minutes > REQUESTED_ONCE => {
+                    format!("Quit requested {}×", minutes - REQUESTED_ONCE + 1)
+                }
+                minutes => format!("Quits in {minutes} min"),
+            })
     })
 }
 /// True once after the shown countdowns changed.
@@ -211,16 +220,21 @@ impl Monitor {
             let _ = self.runtime.tick(&mut self.native);
         }
         let now = Adapter::now(&self.native);
-        publish_countdown(
-            self.runtime
-                .remaining(now)
-                .into_iter()
-                // Past its deadline the app was asked once, or a safeguard held
-                // it: no countdown is left to show.
-                .filter(|(_, left)| !left.is_zero())
-                .map(|(application, left)| (application, left.as_secs().div_ceil(60).max(1)))
-                .collect(),
-        );
+        let mut shown: std::collections::HashMap<String, u64> = self
+            .runtime
+            .remaining(now)
+            .into_iter()
+            // Past its deadline a safeguard held the app: no countdown is
+            // left to show.
+            .filter(|(_, left)| !left.is_zero())
+            .map(|(application, left)| (application, left.as_secs().div_ceil(60).max(1)))
+            .collect();
+        // An app that was asked to quit and is still running says so, so a
+        // "Save changes?" prompt that kept it open is not a mystery.
+        for (application, count) in self.runtime.requested() {
+            shown.insert(application, REQUESTED_ONCE + u64::from(count.max(1)) - 1);
+        }
+        publish_countdown(shown);
         self.arm()
     }
     pub fn stop(&mut self) {
