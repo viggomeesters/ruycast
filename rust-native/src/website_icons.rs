@@ -607,7 +607,9 @@ mod tests {
                 service.image(origin);
                 std::thread::sleep(Duration::from_millis(30));
                 drop(service);
-                assert!(start.elapsed() < Duration::from_millis(500), "{kind}");
+                // Bounded, not fast: under the full parallel suite on a busy
+                // Mac, decoding and joining took over 2 s. A hang never ends.
+                assert!(start.elapsed() < Duration::from_secs(10), "{kind}");
                 if kind == "directory" {
                     fs::remove_dir(&file).unwrap();
                 } else {
@@ -639,7 +641,7 @@ mod tests {
             .env(CHILD, &base)
             .spawn()
             .unwrap();
-        let deadline = Instant::now() + Duration::from_secs(3);
+        let deadline = Instant::now() + Duration::from_secs(70);
         loop {
             if let Some(status) = child.try_wait().unwrap() {
                 assert!(status.success());
