@@ -1080,15 +1080,15 @@ fn paste_text_types_an_older_text_from_history_and_keeps_the_saved_text() {
 fn generated_credentials_copy_concealed_on_two_lines_and_keep_the_password_history() {
     let host = Host::new("credentials", true, 600, false, true, false);
     assert_eq!(host.cli(&["run", "ucredentials"])["ok"], true);
-    let expected = "bluff-blossom-1098\nBean-Beacon-Basil-Barley-Banjo-Bamboo-10";
+    let expected = "LunarGladiator10\nBerry-Beaver-Bean-Beacon-54";
     let board = host.probe("utility-board", json!({}));
     assert_eq!(board["concealed"], true, "{board}");
     assert_eq!(board["textSHA256"], format!("{:x}", Sha256::digest(expected.as_bytes())));
-    assert!(host.search("username-history", "bluff").as_array().unwrap().is_empty(), "one write per operation");
+    assert!(host.search("username-history", "lunar").as_array().unwrap().is_empty(), "one write per operation");
     let passwords = host.search("password-history", "");
     assert_eq!(passwords.as_array().unwrap().len(), 1);
     for op in ["logs", "analytics.export", "usage"] {
         let value = host.rpc(json!({"op":op})).to_string();
-        assert!(!value.contains("Bean-Beacon") && !value.contains("bluff-blossom"), "{op}");
+        assert!(!value.contains("Bean-Beacon") && !value.contains("LunarGladiator"), "{op}");
     }
 }

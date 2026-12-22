@@ -508,14 +508,37 @@ fn capitalized(word: &str) -> String {
         .map(|first| first.to_ascii_uppercase().to_string() + chars.as_str())
         .unwrap_or_default()
 }
-/// cedar-river-4821: 16 bits of words and 13 of digits.
+const GAMER_ADJECTIVES: [&str; 64] = [
+    "Arctic", "Atomic", "Blazing", "Bold", "Brave", "Chaos", "Cosmic", "Crimson", "Cyber",
+    "Dark", "Dire", "Electric", "Epic", "Feral", "Fierce", "Frozen", "Ghost", "Golden", "Grim",
+    "Hyper", "Iron", "Lethal", "Lone", "Lunar", "Mad", "Mega", "Mighty", "Mystic", "Neon",
+    "Night", "Nova", "Phantom", "Pixel", "Primal", "Quantum", "Rapid", "Rebel", "Rogue",
+    "Royal", "Ruthless", "Savage", "Scarlet", "Shadow", "Silent", "Sly", "Sonic", "Spectral",
+    "Steel", "Storm", "Swift", "Thunder", "Titan", "Toxic", "Turbo", "Ultra", "Venom",
+    "Vicious", "Void", "Wicked", "Wild", "Wired", "Xeno", "Zen", "Zero",
+];
+const GAMER_NOUNS: [&str; 64] = [
+    "Archer", "Assassin", "Bandit", "Beast", "Blade", "Bolt", "Brawler", "Cobra", "Comet",
+    "Corsair", "Coyote", "Dagger", "Demon", "Dragon", "Drifter", "Eagle", "Falcon", "Fang",
+    "Fox", "Gamer", "Wraith", "Giant", "Gladiator", "Golem", "Griffin", "Hawk", "Hornet",
+    "Hunter", "Hydra", "Jaguar", "Joker", "Knight", "Kraken", "Lancer", "Legend", "Lion",
+    "Lynx", "Mage", "Mamba", "Maverick", "Monk", "Ninja", "Nomad", "Outlaw", "Panther",
+    "Phoenix", "Pirate", "Raider", "Ranger", "Raven", "Reaper", "Rider", "Rocket", "Ronin",
+    "Samurai", "Shark", "Sniper", "Spartan", "Specter", "Striker", "Tiger", "Viking", "Viper",
+    "Wolf",
+];
+/// ShadowViper42: a gamer tag of letters and digits only, from 64 adjectives,
+/// 64 nouns and two digits (about 19 bits; a name, not a secret).
 fn readable_username<S: Storage>(draw: &mut Draw<'_, S>) -> Result<String> {
-    Ok(format!("{}-{}-{}", draw.word()?, draw.word()?, draw.digits(4)?))
+    let adjective = GAMER_ADJECTIVES[usize::from(draw.below(64)?)];
+    let noun = GAMER_NOUNS[usize::from(draw.below(64)?)];
+    Ok(format!("{adjective}{noun}{}", draw.digits(2)?))
 }
-/// Cedar-River-Moss-Atlas-Lumen-Fern-47: six words (48 bits) and two digits,
-/// with capitals, digits and a separator for sites that ask for them.
+/// Cedar-River-Moss-Atlas-47: four words (32 bits) and two digits, with
+/// capitals, digits and a separator for sites that ask for them. Kept short to
+/// type; the character password is the stronger choice.
 fn word_password<S: Storage>(draw: &mut Draw<'_, S>) -> Result<String> {
-    let mut parts = (0..6)
+    let mut parts = (0..4)
         .map(|_| draw.word().map(capitalized))
         .collect::<Result<Vec<_>>>()?;
     parts.push(draw.digits(2)?);
@@ -714,10 +737,11 @@ mod tests {
             _ => panic!("expected a copy"),
         };
         let (username, secret) = copy(utilities.execute("utility-generate-username", None).unwrap());
-        assert_eq!(username, "bluff-blossom-1098");
+        assert_eq!(username, "LunarGladiator10");
+        assert!(username.chars().all(|c| c.is_ascii_alphanumeric()), "a gamer tag has no separators");
         assert!(secret, "generated values stay out of clipboard history");
         let (password, secret) = copy(utilities.execute("utility-generate-password", None).unwrap());
-        assert_eq!(password, "Bluff-Blossom-Bison-Birch-Berry-Beaver-76");
+        assert_eq!(password, "Bluff-Blossom-Bison-Birch-98");
         assert!(secret);
         let (characters, secret) =
             copy(utilities.execute("utility-generate-password-characters", None).unwrap());
@@ -728,8 +752,8 @@ mod tests {
         assert!(secret, "a username with its password is concealed too");
         let lines: Vec<&str> = both.lines().collect();
         assert_eq!(lines.len(), 2);
-        assert_eq!(lines[0].split('-').count(), 3);
-        assert_eq!(lines[1].split('-').count(), 7);
+        assert!(!lines[0].contains('-'));
+        assert_eq!(lines[1].split('-').count(), 5, "four words and two digits");
         // Both histories keep what was generated; passwords stay out of the profile.
         let profile: Profile = serde_json::from_slice(utilities.storage.profile.as_ref().unwrap()).unwrap();
         assert_eq!(profile.username_history.len(), 1, "only the lone username: one write per operation");
@@ -741,6 +765,11 @@ mod tests {
         assert!(passwords[0].value == lines[1]);
         assert!(WORDS.iter().all(|w| w.len() <= 8 && w.chars().all(|c| c.is_ascii_lowercase())));
         assert_eq!(WORDS.iter().collect::<std::collections::HashSet<_>>().len(), 256);
+        for list in [&GAMER_ADJECTIVES, &GAMER_NOUNS] {
+            assert_eq!(list.iter().collect::<std::collections::HashSet<_>>().len(), 64);
+            assert!(list.iter().all(|w| w.len() <= 9 && w.chars().all(|c| c.is_ascii_alphabetic())));
+        }
+        assert!(GAMER_NOUNS.iter().all(|noun| !GAMER_ADJECTIVES.contains(noun)), "no GhostGhost tags");
         let failing = Memory { fail_random: true, ..Memory::default() };
         assert!(Utilities::new(failing).execute("utility-generate-credentials", None).is_err());
         // Credentials never touch the profile, so a broken one does not matter.
