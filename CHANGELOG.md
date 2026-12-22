@@ -2,6 +2,8 @@
 
 ## 0.9.0 — current development
 
+- App titles ignore invisible direction marks. WhatsApp's title starts with a hidden left-to-right mark, so it did not match or sort as "WhatsApp". Search, discovered apps, app rows and Rename now drop such invisible bidi and format characters. Emoji keep their joiners.
+
 - Explain failures more clearly. A script that exits with an error and gives no message of its own now shows the last line it wrote to stderr, such as a Python exception; that text appears only in the launcher, not in CLI output. Moving a window no longer fails when the app keeps its own minimum or maximum size: once the window is in place and stops moving, the move counts as done. Messages about a "development build" name the actual problem instead, and `ruycast search --mode clipboard` searches clipboard history.
 
 - Open Webcam (aliases `webcam`, `camera`, `open-webcam`) shows a live, mirrored preview of the default camera in a floating window. The first use asks for camera access; when access is off or declined, a dialog says so and offers to open the Camera privacy settings. Without a camera it reports that none was found, and a camera that cannot start is named in the window's title bar. Closing the window or pressing Escape turns the camera off.

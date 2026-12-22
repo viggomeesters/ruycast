@@ -218,8 +218,8 @@ fn metadata(url: &NSURL) -> Option<Command> {
                 .objectForInfoDictionaryKey(&NSString::from_str(key))?
                 .downcast::<NSString>()
                 .ok()
-                .map(|s| s.to_string())
-                .filter(|s| !s.trim().is_empty())
+                .map(|s| rustcast_core::clean_title(&s.to_string()))
+                .filter(|s| !s.is_empty())
         })
         .unwrap_or_else(|| {
             url.URLByDeletingPathExtension()
@@ -502,6 +502,7 @@ mod tests {
             "<key>CFBundleName</key><string>Bundle Name</string>",
         );
         t.bundle("Fallback Ω.app", "dev.fixture.fallback", "");
+        t.bundle("Marked.app","dev.fixture.marked","<key>CFBundleDisplayName</key><string>\u{200e}Marked Name</string>");
         t.bundle("Blank.app","dev.fixture.blank","<key>CFBundleDisplayName</key><string>  </string><key>CFBundleName</key><string>Blank fallback</string>");
         t.bundle(".Invisible.app", "dev.fixture.hidden", "");
         t.bundle(".hidden/Hidden.app", "dev.fixture.hidden-dir", "");
@@ -515,6 +516,7 @@ mod tests {
                 "Blank fallback",
                 "Bundle Name",
                 "Fallback Ω",
+                "Marked Name",
                 "Shown Display"
             ]
         );

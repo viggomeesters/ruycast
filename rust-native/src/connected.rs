@@ -111,7 +111,7 @@ impl View {
             detail: None,
             app: (command.kind == "app").then(|| command.target.clone()),
             keyword: command.keyword.clone(),
-            title: command.title.clone(),
+            title: if command.kind == "app" { rustcast_core::clean_title(&command.title) } else { command.title.clone() },
             kind: command.kind.clone(),
             hotkey: command.hotkey.clone(),
             imported_hotkey: command.imported_hotkey.clone(),

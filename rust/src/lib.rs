@@ -109,6 +109,20 @@ pub struct Config {
     pub auto_quit: BTreeMap<String, AutoQuitSettings>,
     pub commands: Vec<Command>,
 }
+/// A title without invisible direction and format marks. Some apps put a
+/// LEFT-TO-RIGHT MARK in their display name ("\u{200e}WhatsApp"); it is
+/// invisible but breaks search, sorting and duplicate checks. Joiners stay
+/// inside a word (emoji sequences, some scripts) and only go at the edges.
+pub fn clean_title(title: &str) -> String {
+    let dropped = |c: char| {
+        matches!(c,
+            '\u{200B}' | '\u{200E}' | '\u{200F}' | '\u{202A}'..='\u{202E}'
+            | '\u{2060}' | '\u{2066}'..='\u{2069}' | '\u{FEFF}')
+    };
+    let edge = |c: char| c.is_whitespace() || matches!(c, '\u{200C}' | '\u{200D}');
+    let kept: String = title.chars().filter(|c| !dropped(*c)).collect();
+    kept.trim_matches(edge).to_owned()
+}
 pub fn default_config() -> Value {
     serde_json::from_str(include_str!("../../config/default.json")).expect("shipped default config")
 }
@@ -386,32 +400,31 @@ impl SearchIndex {
         let mut result = Self {
             entries: commands
                 .iter()
-                .map(|c| SearchEntry {
+                .map(|c| (c, clean_title(&c.title)))
+                .map(|(c, clean)| SearchEntry {
                     title_order: 0,
-                    words: c
-                        .title
+                    words: clean
                         .to_lowercase()
                         .split(|c: char| !c.is_alphanumeric())
                         .filter(|w| !w.is_empty())
                         .map(str::to_owned)
                         .collect(),
-                    initials: c
-                        .title
+                    initials: clean
                         .to_lowercase()
                         .split(|c: char| !c.is_alphanumeric())
                         .filter_map(|w| w.chars().next())
                         .collect(),
                     id: c.id.to_lowercase(),
-                    title: c.title.to_lowercase(),
+                    title: clean.to_lowercase(),
                     aliases: c
                         .aliases
                         .iter()
                         .chain(c.keyword.iter())
-                        .map(|a| a.to_lowercase())
+                        .map(|a| clean_title(a).to_lowercase())
                         .collect(),
                     haystack: format!(
                         "{} {} {} {} {}",
-                        c.title,
+                        clean,
                         c.id,
                         if c.kind == "snippet" { "" } else { &c.target },
                         c.aliases.join(" "),
@@ -450,7 +463,7 @@ impl SearchIndex {
         self.search_ranked_limited(query, recency, 0)
     }
     fn search_ranked_limited(&self, query: &str, recency: &[f64], limit: usize) -> Vec<usize> {
-        let q = query.trim().to_lowercase();
+        let q = clean_title(query).to_lowercase();
         if q.is_empty() {
             let count = if limit == 0 { self.entries.len() } else { limit.min(self.entries.len()) };
             return (0..count).collect();
@@ -825,6 +838,19 @@ pub unsafe extern "C" fn rustcast_free(ptr: *mut c_char) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn clean_title_drops_invisible_marks_but_keeps_joined_emoji() {
+        assert_eq!(clean_title("\u{200e}WhatsApp"), "WhatsApp");
+        assert_eq!(clean_title(" \u{2066}Notes\u{2069}\u{feff} "), "Notes");
+        assert_eq!(clean_title("\u{200d}Family 👨\u{200d}👩\u{200d}👧\u{200c}"), "Family 👨\u{200d}👩\u{200d}👧");
+        assert_eq!(clean_title("Plain"), "Plain");
+        let app: Command = serde_json::from_value(serde_json::json!({
+            "id":"app.whatsapp","title":"\u{200e}WhatsApp","kind":"app","target":"net.whatsapp.WhatsApp"
+        })).unwrap();
+        let catalog = SearchIndex::new(&[app]);
+        assert_eq!(catalog.search("whatsapp"), vec![0]);
+        assert_eq!(catalog.search("wa"), vec![0]);
+    }
     #[test]
     fn limited_ranked_search_is_exact_prefix_including_ties_and_typos() {
         let titles = ["Command", "Command", "Café", "Álpha test", "Quick Note", "Cot", "Cat", "Cut", "Cart", "Act", "cater", "a" ];
