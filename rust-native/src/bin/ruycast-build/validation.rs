@@ -723,6 +723,13 @@ fn step(
 ) -> Result<serde_json::Value> {
     lease.validate()?;
     let start = Instant::now();
+    // A step that fails before it starts must not leave an older run's logs.
+    for stream in ["stdout", "stderr"] {
+        match fs::remove_file(root.join(DIRECTORY).join(format!("{}.{stream}", entry.name))) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(error(e)),
+            _ => {}
+        }
+    }
     let resolved_policy = if matches!(entry.name.as_str(), "rust-only-policy" | "rust-only-policy-final") {
         let mut step = final_rust_policy_step(root, &receipt.target, copies)?;
         step.name = entry.name.clone(); Some(step)
@@ -2242,6 +2249,8 @@ pub(super) fn verify(root: &Path, lease: &BuildLock) -> Result<serde_json::Value
 }
 #[path = "quick.rs"]
 mod quick;
+#[path = "resume.rs"]
+mod resume;
 /// A quick targeted run: the selected matrix steps and the renders, without
 /// reference bindings, in a separate report that never counts as a gate pass.
 struct Quick {
@@ -2273,7 +2282,7 @@ pub(super) fn run_quick(root: &Path, lease: &BuildLock, base: &str) -> Result<se
     };
     quick::require_green_night(root, &change.merge_base)?;
     eprintln!("check-quick: {} of {} steps for {} changed files", selected.len(), steps.len(), change.files.len());
-    run_selected(root, lease, Some(&Quick {
+    run_selected(root, lease, false, Some(&Quick {
         base: base.into(),
         merge_base: change.merge_base,
         head: change.head,
@@ -2281,11 +2290,19 @@ pub(super) fn run_quick(root: &Path, lease: &BuildLock, base: &str) -> Result<se
         steps: selected,
     }))
 }
-pub(super) fn run(root: &Path, lease: &BuildLock) -> Result<serde_json::Value> {
-    run_selected(root, lease, None)
+pub(super) fn run(root: &Path, lease: &BuildLock, resume: bool) -> Result<serde_json::Value> {
+    run_selected(root, lease, resume, None)
 }
-fn run_selected(root: &Path, lease: &BuildLock, quick: Option<&Quick>) -> Result<serde_json::Value> {
+fn run_selected(root: &Path, lease: &BuildLock, resume: bool, quick: Option<&Quick>) -> Result<serde_json::Value> {
     lease.validate()?;
+    let target = host_target(root)?;
+    let inputs = resume::inputs(root)?;
+    // Read before anything below writes to the output the checkpoint binds.
+    let checkpoint = if resume {
+        Some(resume::load(root, &resume::state(root, &target, inputs.clone())?, resume::now()?, &matrix(&target)?)?)
+    } else {
+        None
+    };
     let receipt_path = root.join(OUTPUT).join("development-build.json");
     regular_file(&receipt_path)?;
     super::disk_budget::require_capacity(
@@ -2333,10 +2350,22 @@ fn run_selected(root: &Path, lease: &BuildLock, quick: Option<&Quick>) -> Result
     let before = sources(root)?;
     let receipt: Receipt = serde_json::from_slice(&regular_bytes(&receipt_path)?).map_err(error)?;
     verify_value(root, &receipt)?;
-    let target = receipt.target.clone();
+    if receipt.target != target {
+        return Err("The build receipt is for another target.".into());
+    }
     let cli = artifact_paths(&target)?[1].0.clone();
     let cli_hash = digest(&root.join(&cli))?;
-    let mut copies = BTreeMap::new();
+    let (failures, passed, mut copies) = match checkpoint {
+        Some(checkpoint) => (checkpoint.failures, checkpoint.steps, checkpoint.copies),
+        None => (vec![], BTreeMap::new(), BTreeMap::new()),
+    };
+    if quick.is_none() {
+        resume::discard(root)?;
+    }
+    let mut progress = resume::Run { inputs, failures, passed, keep: quick.is_none() };
+    if resume {
+        eprintln!("check-native: resuming after {} passed steps", progress.passed.len());
+    }
     compatibility_copy(root, &cli, ".build/rust/release/ruycast", &mut copies)?;
     compatibility_copy(root, &cli, "rust/target/debug/ruycast", &mut copies)?;
     let mut steps = vec![];
@@ -2345,7 +2374,17 @@ fn run_selected(root: &Path, lease: &BuildLock, quick: Option<&Quick>) -> Result
         if quick.is_some_and(|quick| !quick.steps.contains(&command.name)) {
             continue;
         }
-        steps.push(step(root, lease, &fixture, short_tmp.path(), &command, &receipt, &mut copies)?);
+        if let Some(result) = progress.passed.get(&command.name) {
+            steps.push(result.clone());
+            continue;
+        }
+        match step(root, lease, &fixture, short_tmp.path(), &command, &receipt, &mut copies) {
+            Ok(result) => {
+                progress.passed.insert(command.name.clone(), result.clone());
+                steps.push(result);
+            }
+            Err(message) => return Err(progress.stop(root, &target, vec![(command.name.clone(), message)], &copies)),
+        }
     }
     for theme in ["light", "dark"] {
         for width in ["600", "760"] {
@@ -2368,28 +2407,32 @@ fn run_selected(root: &Path, lease: &BuildLock, quick: Option<&Quick>) -> Result
                 ],
                 copies: vec![],
             };
-            steps.push(step(root, lease, &fixture, short_tmp.path(), &command, &receipt, &mut copies)?);
-            let value: serde_json::Value =
-                serde_json::from_slice(&regular_bytes(&directory.join(format!("{name}.stdout")))?)
-                    .map_err(error)?;
-            if value["ok"] != true
-                || value["windowShown"] != false
-                || value["externalExecution"] != false
-            {
-                return Err("Native render violated hidden/no-execution contract.".into());
+            let rendered = step(root, lease, &fixture, short_tmp.path(), &command, &receipt, &mut copies).and_then(|result| {
+                let value: serde_json::Value =
+                    serde_json::from_slice(&regular_bytes(&directory.join(format!("{name}.stdout")))?)
+                        .map_err(error)?;
+                if value["ok"] != true
+                    || value["windowShown"] != false
+                    || value["externalExecution"] != false
+                {
+                    return Err("Native render violated hidden/no-execution contract.".into());
+                }
+                Ok(result)
+            });
+            match rendered {
+                Ok(result) => steps.push(result),
+                Err(message) => return Err(progress.stop(root, &target, vec![(name, message)], &copies)),
             }
             renders.insert(name.clone(),serde_json::json!({"imageSHA256":digest(&directory.join(format!("{name}.png")))?,"resultSHA256":digest(&directory.join(format!("{name}.stdout")))?}));
         }
     }
-    steps.push(step(
-        root,
-        lease,
-        &fixture,
-        short_tmp.path(),
-        &final_rust_policy_step(root, &receipt.target, &copies)?,
-        &receipt,
-        &mut copies,
-    )?);
+    let last = final_rust_policy_step(root, &receipt.target, &copies)
+        .and_then(|last| step(root, lease, &fixture, short_tmp.path(), &last, &receipt, &mut copies));
+    match last {
+        Ok(result) => steps.push(result),
+        Err(message) => return Err(progress.stop(root, &target, vec![("rust-only-policy-final".into(), message)], &copies)),
+    }
+    progress.unchanged(root)?;
     if sources(root)? != before || digest(&root.join(&cli))? != cli_hash {
         return Err("Source or CLI changed during verification; no pass published.".into());
     }
@@ -2400,6 +2443,9 @@ fn run_selected(root: &Path, lease: &BuildLock, quick: Option<&Quick>) -> Result
         return Ok(serde_json::json!({"gate":"quick","passed":true,"head":quick.head,"steps":steps.len(),"report":report,"productionAccepted":false}));
     }
     let mut value = serde_json::json!({"ok":true,"schema":"ruycast.native-verification.v2","scope":"Rust development validation; complete product and delivery acceptance remain separate","sources":before,"steps":steps,"renders":renders,"pureCoreOracle":pure_core_oracle,"testCompatibilityCopies":copies,"productionAccepted":false});
+    if !progress.failures.is_empty() {
+        value["resumedAfter"] = serde_json::to_value(&progress.failures).map_err(error)?;
+    }
     let mut binaries = BTreeMap::new();
     for alias in copies.keys() {
         binaries.insert(alias.clone(), digest(&root.join(alias))?);
@@ -2462,9 +2508,11 @@ fn run_selected(root: &Path, lease: &BuildLock, quick: Option<&Quick>) -> Result
         &serde_json::to_vec_pretty(&value).map_err(error)?,
         true,
     )?;
-    Ok(
-        serde_json::json!({"ok":true,"steps":value["steps"].as_array().ok_or("Missing steps.")?.len(),"report":report,"productionAccepted":false}),
-    )
+    let mut result = serde_json::json!({"ok":true,"steps":value["steps"].as_array().ok_or("Missing steps.")?.len(),"report":report,"productionAccepted":false});
+    if !progress.failures.is_empty() {
+        result["resumedAfter"] = progress.failures.iter().map(|failure| failure.step.as_str()).collect();
+    }
+    Ok(result)
 }
 
 #[cfg(test)]

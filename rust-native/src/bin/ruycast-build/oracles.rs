@@ -1472,7 +1472,7 @@ fn settings_sources(id: &str) -> &'static [(&'static str, &'static [u8], &'stati
             ("rust-native/src/applications.rs", include_bytes!("../../applications.rs"), "0f74b6b23eaa100ee8641ea2be127082ce6442f1a749d2af5e8e1ed9b66bdc36"),
             ("rust-native/src/snippet_clipboard.rs", include_bytes!("../../snippet_clipboard.rs"), "679f57b5149bfa885e6710396a9d1d749b6981459b4e9cbd8bcef41f96b37911"),
             ("rust-native/src/benchmark_host/rpc.rs", include_bytes!("../../benchmark_host/rpc.rs"), "1faf3f1955d922d30dc409fddb6ab499931c3ae3918b651f32cec21c97d206f9"),
-            ("rust-native/src/bin/ruycast-build/validation.rs", include_bytes!("validation.rs"), "68b39d9f4d0d1fa80cb76e9004a99e286095afa6d51fb994d05f5985543e2c45"),
+            ("rust-native/src/bin/ruycast-build/validation.rs", include_bytes!("validation.rs"), "13b31ec6c1cb017fb509df580ac63ed48d5e91377253bf81713691324e318fbd"),
             ("rust/src/bin/ruycast.rs", include_bytes!("../../../../rust/src/bin/ruycast.rs"), "2d1a37a966139b05082855c11dc8cb693c60e0ff8f37d5bce3a4d092a4c3637b"),
             ("rust/src/private_storage.rs", include_bytes!("../../../../rust/src/private_storage.rs"), "cefa77c11c4cd3543dc547f0696854d4e4601550fc701440803b74f4a8287092"),
             ("config/default.json", include_bytes!("../../../../config/default.json"), "a13a90a2ccfd5c92cc39dba19e3792a55c04700c26118721636ad036eb7ebd7c"),
@@ -1788,7 +1788,7 @@ fn settings_mapping_state(gate: &SettingsGate) -> &'static str {
     }
 }
 fn root_git_mapping_state(source: &[u8]) -> &'static str {
-    if format!("{:x}", Sha256::digest(source)) == "1cb422ffc007d7c756c124d1c8a1397a759c6e21311d12d6a7068f175d0137ea" {
+    if format!("{:x}", Sha256::digest(source)) == "09a157111e710f199a22625af88620e75687a0101f62b13380048023dda5f235" {
         "source-qualified-root-bound-whitespace-check"
     } else {
         "requires-source-requalification"

@@ -275,7 +275,7 @@ fn qualify_pipeline_under_lease_with_gate(
 /// Run consumers only after the caller has passed the fail-closed pipeline gate.
 fn run_qualified_pipeline_consumers(root: &Path, kind: &str, lease: &BuildLock) -> Result<()> {
     build_under_lease(root, "release", lease)?;
-    validation::run(root, lease)?;
+    validation::run(root, lease, false)?;
     if kind == "check" {
         root_git_diff(root, lease)?;
     }
@@ -565,7 +565,7 @@ pub(super) fn run(mut args: Vec<String>) -> Result<serde_json::Value> {
         "native-check" => {
             no_args(&tail)?;
             let lease = BuildLock::acquire(&root)?;
-            validation::run(&root, &lease)
+            validation::run(&root, &lease, false)
         }
         "package" => {
             let mut tail = tail;

@@ -73,7 +73,7 @@ pub(super) struct Change {
     pub(super) files: BTreeSet<String>,
 }
 
-fn git(root: &Path, args: &[&str]) -> Result<Vec<u8>> {
+pub(super) fn git(root: &Path, args: &[&str]) -> Result<Vec<u8>> {
     let output = Command::new("git")
         .arg("-C")
         .arg(root)
