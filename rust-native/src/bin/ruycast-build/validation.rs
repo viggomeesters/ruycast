@@ -531,7 +531,9 @@ fn sanitized(
         .env(
             "RUYCAST_NATIVE_EVIDENCE_DIR",
             root.join(DIRECTORY).join("native-profile"),
-        );
+        )
+        // Incremental state took 6 GB and mostly speeds up edits, not a gate.
+        .env("CARGO_INCREMENTAL", "0");
     lease.apply_to_child(command)
 }
 fn supervision_fault_environment(root: &Path, target: &str, command: &mut Command) -> Result<()> {
