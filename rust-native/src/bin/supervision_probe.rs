@@ -22,10 +22,13 @@ fn main() {
         .first()
         .is_some_and(|arg| arg == "__supervision-heartbeat")
     {
-        assert_eq!(args.len(), 3);
+        assert!(matches!(args.len(), 3 | 4));
         let index: usize = args[2].to_str().unwrap().parse().unwrap();
         assert!(index < 15);
-        heartbeat(tree_home(PathBuf::from(&args[1])), index);
+        // An optional lifetime lets deadline tests outlive their deadline.
+        let life = args.get(3).map_or(1200, |value| value.to_str().unwrap().parse().unwrap());
+        assert!((100..=60_000).contains(&life));
+        heartbeat(tree_home(PathBuf::from(&args[1])), index, life);
         return;
     }
     if args
@@ -117,10 +120,10 @@ fn tree_leader(home: PathBuf) {
     std::thread::sleep(Duration::from_secs(3));
 }
 
-fn heartbeat(home: PathBuf, index: usize) {
+fn heartbeat(home: PathBuf, index: usize, life: u64) {
     let path = home.join(index.to_string());
     let temporary = path.with_extension("tmp");
-    let deadline = Instant::now() + Duration::from_millis(1200);
+    let deadline = Instant::now() + Duration::from_millis(life);
     while Instant::now() < deadline {
         let mut time = libc::timespec {
             tv_sec: 0,
