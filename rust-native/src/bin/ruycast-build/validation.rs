@@ -2290,6 +2290,9 @@ pub(super) fn run_quick(root: &Path, lease: &BuildLock, base: &str) -> Result<se
         steps: selected,
     }))
 }
+fn steps_of(report: &serde_json::Value) -> Vec<String> {
+    report["steps"].as_array().into_iter().flatten().filter_map(|step| step["name"].as_str().map(str::to_owned)).collect()
+}
 pub(super) fn run(root: &Path, lease: &BuildLock, resume: bool) -> Result<serde_json::Value> {
     run_selected(root, lease, resume, None)
 }
@@ -2440,6 +2443,7 @@ fn run_selected(root: &Path, lease: &BuildLock, resume: bool, quick: Option<&Qui
         let value = serde_json::json!({"gate":"quick","passed":true,"schema":"ruycast.quick-check.v1","scope":"Quick targeted check; not a full gate pass","base":quick.base,"mergeBase":quick.merge_base,"head":quick.head,"changed":quick.changed,"sources":before,"steps":steps,"renders":renders,"productionAccepted":false});
         lease.validate()?;
         ruycast_native::private_storage::write(&report, &serde_json::to_vec_pretty(&value).map_err(error)?, true)?;
+        super::night::record(Ok(progress.inputs.repository), true, progress.passed.into_keys().collect(), None);
         return Ok(serde_json::json!({"gate":"quick","passed":true,"head":quick.head,"steps":steps.len(),"report":report,"productionAccepted":false}));
     }
     let mut value = serde_json::json!({"ok":true,"schema":"ruycast.native-verification.v2","scope":"Rust development validation; complete product and delivery acceptance remain separate","sources":before,"steps":steps,"renders":renders,"pureCoreOracle":pure_core_oracle,"testCompatibilityCopies":copies,"productionAccepted":false});
@@ -2508,6 +2512,7 @@ fn run_selected(root: &Path, lease: &BuildLock, resume: bool, quick: Option<&Qui
         &serde_json::to_vec_pretty(&value).map_err(error)?,
         true,
     )?;
+    super::night::record(Ok(progress.inputs.repository.clone()), true, steps_of(&value), None);
     let mut result = serde_json::json!({"ok":true,"steps":value["steps"].as_array().ok_or("Missing steps.")?.len(),"report":report,"productionAccepted":false});
     if !progress.failures.is_empty() {
         result["resumedAfter"] = progress.failures.iter().map(|failure| failure.step.as_str()).collect();
