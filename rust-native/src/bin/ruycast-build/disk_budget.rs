@@ -201,6 +201,38 @@ fn profile_directories(target_root: &Path) -> Result<Vec<PathBuf>> {
     Ok(profiles)
 }
 
+/// The latest change to any file or directory below `path`, in Unix seconds.
+fn last_change(path: &Path) -> Result<i64> {
+    let meta = fs::symlink_metadata(path).map_err(error)?;
+    let mut latest = meta.mtime().max(meta.ctime());
+    if meta.is_dir() {
+        for entry in fs::read_dir(path).map_err(error)? {
+            latest = latest.max(last_change(&entry.map_err(error)?.path())?);
+        }
+    }
+    Ok(latest)
+}
+
+/// Whether any allowlisted Cargo cache exists, and if so whether none of them
+/// changed in the last `seconds`.
+pub fn unused_for(root: &Path, seconds: i64, now: i64) -> Result<bool> {
+    let mut latest = None;
+    for relative in CACHE_ROOTS {
+        let Some(target_root) = checked_dir(root, Path::new(relative))? else {
+            continue;
+        };
+        for profile in profile_directories(&target_root)? {
+            for name in CACHE_DIRECTORIES {
+                let candidate = profile.join(name);
+                if fs::symlink_metadata(&candidate).is_ok() {
+                    latest = latest.max(Some(last_change(&candidate)?));
+                }
+            }
+        }
+    }
+    Ok(latest.is_some_and(|latest| now.saturating_sub(latest) > seconds))
+}
+
 pub fn clean(root: &Path, lease: &BuildLock) -> Result<serde_json::Value> {
     lease.validate()?;
     let before = available_bytes(root)?;
@@ -362,9 +394,13 @@ mod tests {
             let lock_inode = fs::metadata(root.join(".build/artifacts.lock"))
                 .unwrap()
                 .ino();
+            let changed = last_change(&root.join("rust-native/target/debug/deps")).unwrap();
+            assert!(!unused_for(&root, 60, changed + 60).unwrap());
+            assert!(unused_for(&root, 60, changed + 3600).unwrap());
             let result = clean(&root, &lease).unwrap();
             assert_eq!(result["removedLogicalBytes"], 35);
             assert_eq!(result["leaseHeld"], true);
+            assert!(!unused_for(&root, 0, i64::MAX).unwrap(), "nothing is left to clean");
             assert!(!release_root
                 .join("core/aarch64-apple-darwin/release/deps")
                 .exists());

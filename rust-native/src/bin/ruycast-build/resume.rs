@@ -269,6 +269,10 @@ impl Run {
         failed: Vec<(String, String)>,
         copies: &BTreeMap<String, serde_json::Value>,
     ) -> String {
+        for (step, _) in &failed {
+            let stdout = root.join(DIRECTORY).join(format!("{step}.stdout"));
+            super::super::night::record(repository(root), false, vec![step.clone()], Some(&stdout));
+        }
         let messages = failed.iter().map(|(_, message)| message.as_str()).collect::<Vec<_>>().join(" ");
         let kept = now().and_then(|epoch| {
             self.failures.extend(failed.into_iter().map(|(step, message)| Failure { step, message, epoch }));
