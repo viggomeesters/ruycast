@@ -2238,7 +2238,51 @@ pub(super) fn verify(root: &Path, lease: &BuildLock) -> Result<serde_json::Value
     lease.validate()?;
     Ok(value)
 }
+#[path = "quick.rs"]
+mod quick;
+/// A quick targeted run: the selected matrix steps and the renders, without
+/// reference bindings, in a separate report that never counts as a gate pass.
+struct Quick {
+    base: String,
+    merge_base: String,
+    head: String,
+    changed: std::collections::BTreeSet<String>,
+    steps: std::collections::BTreeSet<String>,
+}
+/// `check-quick`: run the steps that cover the files changed since `base`.
+pub(super) fn run_quick(root: &Path, lease: &BuildLock, base: &str) -> Result<serde_json::Value> {
+    let stale = root.join(DIRECTORY).join("quick-report.json");
+    if fs::symlink_metadata(&stale).is_ok_and(|meta| meta.is_file()) {
+        fs::remove_file(&stale).map_err(error)?;
+    }
+    oracles::require_compiled_source_root(root)?;
+    super::public_source::pins(root, true)?;
+    let target = host_target(root)?;
+    let steps = matrix(&target)?;
+    let (change, plan) = quick::plan(root, base, &steps)?;
+    let selected = match plan {
+        quick::Plan::Full(reason) => {
+            return Err(format!(
+                "This change needs the full gate (check-native): {reason}. Changed: {}",
+                change.files.into_iter().collect::<Vec<_>>().join(", ")
+            ))
+        }
+        quick::Plan::Quick(selected) => selected,
+    };
+    quick::require_green_night(root, &change.merge_base)?;
+    eprintln!("check-quick: {} of {} steps for {} changed files", selected.len(), steps.len(), change.files.len());
+    run_selected(root, lease, Some(&Quick {
+        base: base.into(),
+        merge_base: change.merge_base,
+        head: change.head,
+        changed: change.files,
+        steps: selected,
+    }))
+}
 pub(super) fn run(root: &Path, lease: &BuildLock) -> Result<serde_json::Value> {
+    run_selected(root, lease, None)
+}
+fn run_selected(root: &Path, lease: &BuildLock, quick: Option<&Quick>) -> Result<serde_json::Value> {
     lease.validate()?;
     let receipt_path = root.join(OUTPUT).join("development-build.json");
     regular_file(&receipt_path)?;
@@ -2275,7 +2319,7 @@ pub(super) fn run(root: &Path, lease: &BuildLock) -> Result<serde_json::Value> {
         }
         Err(e) => return Err(error(e)),
     }
-    let report = directory.join("report.json");
+    let report = directory.join(if quick.is_some() { "quick-report.json" } else { "report.json" });
     match fs::symlink_metadata(&report) {
         Ok(meta) if meta.is_file() && !meta.file_type().is_symlink() => {
             fs::remove_file(&report).map_err(error)?
@@ -2296,6 +2340,9 @@ pub(super) fn run(root: &Path, lease: &BuildLock) -> Result<serde_json::Value> {
     let mut steps = vec![];
     let mut renders = BTreeMap::new();
     for command in matrix(&target)? {
+        if quick.is_some_and(|quick| !quick.steps.contains(&command.name)) {
+            continue;
+        }
         steps.push(step(root, lease, &fixture, short_tmp.path(), &command, &receipt, &mut copies)?);
     }
     for theme in ["light", "dark"] {
@@ -2343,6 +2390,12 @@ pub(super) fn run(root: &Path, lease: &BuildLock) -> Result<serde_json::Value> {
     )?);
     if sources(root)? != before || digest(&root.join(&cli))? != cli_hash {
         return Err("Source or CLI changed during verification; no pass published.".into());
+    }
+    if let Some(quick) = quick {
+        let value = serde_json::json!({"gate":"quick","passed":true,"schema":"ruycast.quick-check.v1","scope":"Quick targeted check; not a full gate pass","base":quick.base,"mergeBase":quick.merge_base,"head":quick.head,"changed":quick.changed,"sources":before,"steps":steps,"renders":renders,"productionAccepted":false});
+        lease.validate()?;
+        ruycast_native::private_storage::write(&report, &serde_json::to_vec_pretty(&value).map_err(error)?, true)?;
+        return Ok(serde_json::json!({"gate":"quick","passed":true,"head":quick.head,"steps":steps.len(),"report":report,"productionAccepted":false}));
     }
     let mut value = serde_json::json!({"ok":true,"schema":"ruycast.native-verification.v2","scope":"Rust development validation; complete product and delivery acceptance remain separate","sources":before,"steps":steps,"renders":renders,"pureCoreOracle":pure_core_oracle,"testCompatibilityCopies":copies,"productionAccepted":false});
     let mut binaries = BTreeMap::new();

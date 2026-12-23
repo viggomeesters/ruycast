@@ -122,7 +122,7 @@ fn bind_policy(root: &Path, allowlist: std::collections::BTreeSet<String>) -> Re
 const ORACLES: &str = "rust-native/src/bin/ruycast-build/oracles.rs";
 /// One `("path", include_bytes!(..), "sha256")` pin in the oracle tables,
 /// with the byte range of its 64-character digest.
-fn oracle_pins(text: &str) -> Result<Vec<(String, std::ops::Range<usize>)>> {
+pub(super) fn oracle_pins(text: &str) -> Result<Vec<(String, std::ops::Range<usize>)>> {
     let bytes = text.as_bytes();
     let space = |mut at: usize, forward: bool| {
         while (forward && at < bytes.len() && bytes[at].is_ascii_whitespace())
