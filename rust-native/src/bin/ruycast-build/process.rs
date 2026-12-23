@@ -214,6 +214,14 @@ struct Capture {
     err_limit: usize,
     retain_out: bool,
 }
+/// One spawn at a time. macOS creates a pipe first and marks it close-on-exec
+/// afterwards, so a child started in between would keep another child's pipe
+/// open and make a finished step look like it still runs.
+fn spawn(command: &mut Command) -> Result<Child, String> {
+    static SPAWN: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _one = SPAWN.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    command.spawn().map_err(|e| e.to_string())
+}
 fn capture_stream(
     mut command: Command,
     timeout: Duration,
@@ -239,7 +247,7 @@ fn capture_stream(
         .stderr(Stdio::piped())
         .process_group(0);
     let mut child = Owned {
-        child: command.spawn().map_err(|e| e.to_string())?,
+        child: spawn(&mut command)?,
         group_retired: false,
     };
     let mut stdout = Pipe::new(
