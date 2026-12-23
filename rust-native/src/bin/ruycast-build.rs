@@ -69,7 +69,7 @@ type Result<T> = std::result::Result<T, String>;
 const SCHEMA: &str = "ruycast.rust-development-build.v4";
 const OUTPUT: &str = ".build/full-rust-release";
 static BUILD_EXIT: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(1);
-const USAGE: &str = "ruycast-build build|verify --repo ABSOLUTE_REPOSITORY [--configuration debug|release]\nruycast-build version|fingerprint|validation-plan|disk-status --repo ABSOLUTE_REPOSITORY\nruycast-build clean-build-caches --repo ABSOLUTE_REPOSITORY\nruycast-build stage --repo ABSOLUTE_REPOSITORY --build POSITIVE_NUMBER\nruycast-build verify-candidate --repo ABSOLUTE_REPOSITORY --candidate ABSOLUTE_DIRECTORY\nruycast-build check-native|pure-core-oracle|verify-pure-core-oracle --repo ABSOLUTE_REPOSITORY\nruycast-build gate-inventory --repo ABSOLUTE_REPOSITORY --pipeline check|settings\nruycast-build pins --repo ABSOLUTE_REPOSITORY [--check]\nruycast-build check-quick --repo ABSOLUTE_REPOSITORY [--base REF]\nruycast-build sample-performance --pid PID --probe PATH --out PATH --label LABEL [--seconds 600]\nruycast-build benchmark-host --host PATH --cli PATH --probe PATH --out PATH [--cold-starts 30] [--samples 1000] [--active-seconds 600] [--idle-seconds 600]\nruycast-build compat ENTRY --repo ABSOLUTE_REPOSITORY -- [compatibility arguments]\nruycast-build notary-result --file PATH\nruycast-build release-receipt --candidate PATH --public-commit HASH --signature TEXT";
+const USAGE: &str = "ruycast-build build|verify --repo ABSOLUTE_REPOSITORY [--configuration debug|release]\nruycast-build version|fingerprint|validation-plan|disk-status --repo ABSOLUTE_REPOSITORY\nruycast-build clean-build-caches --repo ABSOLUTE_REPOSITORY\nruycast-build stage --repo ABSOLUTE_REPOSITORY --build POSITIVE_NUMBER\nruycast-build verify-candidate --repo ABSOLUTE_REPOSITORY --candidate ABSOLUTE_DIRECTORY\nruycast-build check-native --repo ABSOLUTE_REPOSITORY [--resume]\nruycast-build pure-core-oracle|verify-pure-core-oracle --repo ABSOLUTE_REPOSITORY\nruycast-build gate-inventory --repo ABSOLUTE_REPOSITORY --pipeline check|settings\nruycast-build pins --repo ABSOLUTE_REPOSITORY [--check]\nruycast-build check-quick --repo ABSOLUTE_REPOSITORY [--base REF]\nruycast-build sample-performance --pid PID --probe PATH --out PATH --label LABEL [--seconds 600]\nruycast-build benchmark-host --host PATH --cli PATH --probe PATH --out PATH [--cold-starts 30] [--samples 1000] [--active-seconds 600] [--idle-seconds 600]\nruycast-build compat ENTRY --repo ABSOLUTE_REPOSITORY -- [compatibility arguments]\nruycast-build notary-result --file PATH\nruycast-build release-receipt --candidate PATH --public-commit HASH --signature TEXT";
 
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -622,9 +622,9 @@ fn run_with_args(mut args: Vec<String>) -> Result<()> {
         println!("{value}");
         return Ok(());
     }
-    if args.len() == 3
-        && args[1] == "--repo"
-        && matches!(args[0].as_str(), "validation-plan" | "check-native")
+    if args.get(1).is_some_and(|value| value == "--repo")
+        && ((args.len() == 3 && matches!(args[0].as_str(), "validation-plan" | "check-native"))
+            || (args.len() == 4 && args[0] == "check-native" && args[3] == "--resume"))
     {
         if !Path::new(&args[2]).is_absolute() {
             return Err("Choose an absolute repository path.".into());
@@ -634,7 +634,7 @@ fn run_with_args(mut args: Vec<String>) -> Result<()> {
             validation::plan(&host_target(&root)?)?
         } else {
             let lock = BuildLock::acquire(&root)?;
-            validation::run(&root, &lock)?
+            validation::run(&root, &lock, args.len() == 4)?
         };
         println!("{value}");
         return Ok(());
