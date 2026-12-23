@@ -250,7 +250,7 @@ mod tests {
                 .arg(&binary)
                 .current_dir(&fixture.0);
             let compiled =
-                process::capture(compiler, std::time::Duration::from_secs(60), 1024 * 1024)
+                process::capture(compiler, std::time::Duration::from_secs(120), 1024 * 1024)
                     .unwrap();
             assert!(
                 compiled.status.success(),
@@ -258,9 +258,11 @@ mod tests {
                 String::from_utf8_lossy(&compiled.stderr)
             );
             assert_eq!(read(&fixture.0).unwrap(), value);
+            // A freshly compiled binary's first launch can take seconds on a
+            // busy Mac while the system scans it.
             let ran = process::capture(
                 Command::new(&binary),
-                std::time::Duration::from_secs(2),
+                std::time::Duration::from_secs(20),
                 65536,
             )
             .unwrap();

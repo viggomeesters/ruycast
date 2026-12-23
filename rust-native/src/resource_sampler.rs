@@ -606,6 +606,8 @@ mod tests {
     }
     use std::sync::atomic::{AtomicUsize, Ordering};
     static RELEASED: AtomicUsize = AtomicUsize::new(0);
+    /// Tests that count `RELEASED` hold this, so parallel tests cannot skew it.
+    static OWNED_IO: std::sync::Mutex<()> = std::sync::Mutex::new(());
     extern "C" {
         fn CFNumberCreate(allocator: Ptr, kind: isize, value: *const c_void) -> Ptr;
         fn CFDictionaryCreate(
@@ -769,6 +771,7 @@ mod tests {
     }
     #[test]
     fn native_collector_uses_complete_local_sdk_table_and_rejects_malformed_counts() {
+        let _owned = OWNED_IO.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         let before = RELEASED.load(Ordering::Acquire);
         let raw = collect(&owned_io());
         let s = raw.snapshot;
@@ -837,6 +840,7 @@ mod tests {
     }
     #[test]
     fn vm_revision_prefix_must_contain_every_read_field() {
+        let _owned = OWNED_IO.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         unsafe fn prefix<const N: u32>(_: u32, out: Ptr, count: &mut u32) -> i32 {
             let vm = out.cast::<libc::vm_statistics64>();
             unsafe {
