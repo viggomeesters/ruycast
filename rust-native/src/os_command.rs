@@ -177,7 +177,7 @@ mod tests {
             "--nocapture", "--test-threads=1", "--skip", "owned-file-nonzero"];
         let live = Arc::new(AtomicBool::new(true));
         let check = live.clone();
-        let request = Ticket { deadline: Instant::now() + Duration::from_secs(1),
+        let request = Ticket { deadline: Instant::now() + Duration::from_secs(8),
             live: Arc::new(move || check.load(Ordering::Acquire)) };
         let mut collected = Vec::new();
         let result = file_query(binary.to_str().unwrap(), &args, &request, |bytes| {
@@ -190,28 +190,31 @@ mod tests {
         assert!(!live.load(Ordering::Acquire), "Fixture must supply output before cancellation.");
         assert_eq!(result.unwrap_err(), crate::system_search::CANCELLED);
 
-        let request = ticket(40);
+        // Room for a busy Mac to start the fixture before the time runs out.
+        let request = ticket(1500);
+        let expiry = request.deadline + Duration::from_millis(20);
         let mut observed = false;
         let result = file_query(binary.to_str().unwrap(), &args, &request, |_| {
             observed = true;
             // Actual elapsed caller time, not a private collection-stop flag.
-            std::thread::sleep(Duration::from_millis(60));
+            std::thread::sleep(expiry.saturating_duration_since(Instant::now()));
             false
         });
         assert!(observed);
         assert_eq!(result.unwrap_err(), crate::system_search::CANCELLED);
 
-        assert_eq!(stream(binary.to_str().unwrap(), &args, &ticket(1000),
+        assert_eq!(stream(binary.to_str().unwrap(), &args, &ticket(8000),
             1_048_576, true, |_| false).unwrap_err(), "The system query failed.");
 
         let args = ["--exact", "os_command::tests::owned_file_query_fixture", "--ignored",
             "--nocapture", "--test-threads=1", "--skip", "owned-file-stdout-eof"];
         let start = Instant::now();
         let mut collected = Vec::new();
-        file_query(binary.to_str().unwrap(), &args, &ticket(1000), |bytes| {
+        file_query(binary.to_str().unwrap(), &args, &ticket(8000), |bytes| {
             collected.extend_from_slice(bytes); false
         }).unwrap();
-        assert!(start.elapsed() < Duration::from_secs(1));
+        // Sooner than the collector's own 3 s limit, so end of output ended it.
+        assert!(start.elapsed() < Duration::from_millis(2500));
         assert!(collected.windows(b"/owned/first\0".len()).any(|w|w==b"/owned/first\0"));
     }
     #[test]

@@ -699,6 +699,123 @@ const PARALLEL_UNIT_STEPS: [&str; 3] = ["unit", "lib-test-tools", "bins-test-too
 fn test_threads(name: &str) -> &'static str {
     if PARALLEL_UNIT_STEPS.contains(&name) { "--test-threads=4" } else { "--test-threads=1" }
 }
+/// Process steps that ran side by side in repeated trials without affecting
+/// each other. They load only what earlier steps built and bind nothing; a
+/// step that needs its own environment or artifact stays out. They are one
+/// unbroken part of the matrix, so a quick check never joins other pairs.
+const SIDE_BY_SIDE: &[&str] = &[
+    "utility-process",
+    "applications-discovery-process",
+    "actions-process",
+    "direct-edit-process",
+    "editor-process",
+    "creation-process",
+    "library-process",
+    "library-checkbox-process",
+    "library-drafts-process",
+    "library-navigation-process",
+    "inline-process",
+    "inline-basic-process",
+    "inline-composition-process",
+    "inline-transition-process",
+    "inline-focus-process",
+    "input-process-rust",
+    "execution-basic-process",
+    "execution-native-process",
+    "script-result-process",
+    "script-result-native-process",
+    "capture-process",
+    "capture-bytes-process",
+    "capture-cli-process",
+    "rich-process-rust",
+];
+const LANES: usize = 3;
+fn side_by_side(name: &str) -> bool {
+    SIDE_BY_SIDE.contains(&name)
+}
+fn remove_logs(root: &Path, step: &str) -> Result<()> {
+    for stream in ["stdout", "stderr"] {
+        match fs::remove_file(root.join(DIRECTORY).join(format!("{step}.{stream}"))) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(error(e)),
+            _ => {}
+        }
+    }
+    Ok(())
+}
+fn test_target(step: &Step) -> Result<&str> {
+    let index = step.arguments.iter().position(|argument| argument == "--test").ok_or("A side-by-side step names no test.")?;
+    step.arguments.get(index + 1).map(String::as_str).ok_or_else(|| "A side-by-side step names no test.".into())
+}
+/// The test executables in Cargo's JSON build messages.
+fn test_executables(messages: &[u8]) -> BTreeMap<String, String> {
+    String::from_utf8_lossy(messages)
+        .lines()
+        .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
+        .filter(|message| message["reason"] == "compiler-artifact" && message["profile"]["test"] == true)
+        .filter_map(|message| Some((message["target"]["name"].as_str()?.to_owned(), message["executable"].as_str()?.to_owned())))
+        .collect()
+}
+/// Builds a group with one Cargo call and returns its steps as direct runs of
+/// the test executables. Every `cargo test` puts the host and probe binaries
+/// in place again, so none may run while another step uses them.
+fn build_group(root: &Path, lease: &BuildLock, fixture: &Path, short_tmp: &Path, group: &[&Step]) -> Result<Vec<Step>> {
+    // A build failure must not be explained by an older run's step logs.
+    for step in group {
+        remove_logs(root, &step.name)?;
+    }
+    let common: Vec<&String> = group[0].arguments.iter().take_while(|argument| *argument != "--").collect();
+    let own = test_target(group[0])?;
+    let mut command = Command::new(common[0]);
+    command.args(common[1..].iter().filter(|argument| **argument != "--test" && argument.as_str() != own));
+    for step in group {
+        command.args(["--test", test_target(step)?]);
+    }
+    command.args(["--no-run", "--message-format=json-render-diagnostics"]).current_dir(root);
+    sanitized(&mut command, root, lease, fixture, short_tmp)?;
+    let logs = |stream: &str| log(&root.join(DIRECTORY).join(format!("side-by-side-build.{stream}")));
+    let captured = process::capture_logged(command, Duration::from_secs(720), 64 * 1024 * 1024, Some((logs("stdout")?, logs("stderr")?)))
+        .map_err(|error| format!("The side-by-side tests did not build, see {DIRECTORY}/side-by-side-build.stderr. {error}"))?;
+    if !captured.status.success() {
+        return Err(format!("The side-by-side tests did not build ({}); inspect {DIRECTORY}/side-by-side-build.stderr.", captured.status));
+    }
+    let executables = test_executables(&captured.stdout);
+    group
+        .iter()
+        .map(|step| {
+            let executable = executables.get(test_target(step)?).ok_or_else(|| format!("Cargo built no executable for {}.", step.name))?;
+            Ok(Step { name: step.name.clone(), arguments: vec![executable.clone(), "--test-threads=1".into()], copies: vec![] })
+        })
+        .collect()
+}
+/// Runs the group on `LANES` threads and returns the results in group order.
+/// After a failure the running steps finish, but no new step starts.
+fn run_side_by_side(
+    group: &[Step],
+    run: impl Fn(&Step) -> Result<serde_json::Value> + Sync,
+) -> Vec<(String, Result<serde_json::Value>)> {
+    use std::sync::{atomic::{AtomicBool, AtomicUsize, Ordering}, Mutex};
+    let next = AtomicUsize::new(0);
+    let failed = AtomicBool::new(false);
+    let results = Mutex::new(vec![]);
+    std::thread::scope(|scope| {
+        for _ in 0..LANES.min(group.len()) {
+            scope.spawn(|| {
+                while !failed.load(Ordering::Acquire) {
+                    let index = next.fetch_add(1, Ordering::AcqRel);
+                    let Some(entry) = group.get(index) else { return };
+                    let result = run(entry);
+                    if result.is_err() {
+                        failed.store(true, Ordering::Release);
+                    }
+                    results.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).push((index, entry.name.clone(), result));
+                }
+            });
+        }
+    });
+    let mut results = results.into_inner().unwrap_or_else(|poisoned| poisoned.into_inner());
+    results.sort_by_key(|(index, _, _)| *index);
+    results.into_iter().map(|(_, name, result)| (name, result)).collect()
+}
 fn step_timeout(name: &str) -> Duration {
     // The unit entry runs every default Rust test binary serially. Some tests
     // also compile a fresh fixture tool under their own shorter deadlines.
@@ -724,12 +841,7 @@ fn step(
     lease.validate()?;
     let start = Instant::now();
     // A step that fails before it starts must not leave an older run's logs.
-    for stream in ["stdout", "stderr"] {
-        match fs::remove_file(root.join(DIRECTORY).join(format!("{}.{stream}", entry.name))) {
-            Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(error(e)),
-            _ => {}
-        }
-    }
+    remove_logs(root, &entry.name)?;
     let resolved_policy = if matches!(entry.name.as_str(), "rust-only-policy" | "rust-only-policy-final") {
         let mut step = final_rust_policy_step(root, &receipt.target, copies)?;
         step.name = entry.name.clone(); Some(step)
@@ -738,6 +850,10 @@ fn step(
     let mut command = Command::new(&entry.arguments[0]);
     command.args(&entry.arguments[1..]).current_dir(root);
     sanitized(&mut command, root, lease, fixture, short_tmp)?;
+    if side_by_side(&entry.name) && entry.arguments[0] != "cargo" {
+        // What `cargo test` gives a test at run time.
+        command.current_dir(root.join("rust-native")).env("CARGO_MANIFEST_DIR", root.join("rust-native"));
+    }
     let initial_policy = if matches!(entry.name.as_str(), "rust-only-policy" | "rust-only-policy-final") {
         let inputs = rust_policy_inputs(root, &receipt.target, copies)?;
         if entry.arguments != [inputs["artifact"].as_str().unwrap(), "--root", "."] || !entry.copies.is_empty() {
@@ -2373,21 +2489,43 @@ fn run_selected(root: &Path, lease: &BuildLock, resume: bool, quick: Option<&Qui
     compatibility_copy(root, &cli, "rust/target/debug/ruycast", &mut copies)?;
     let mut steps = vec![];
     let mut renders = BTreeMap::new();
-    for command in matrix(&target)? {
-        if quick.is_some_and(|quick| !quick.steps.contains(&command.name)) {
-            continue;
-        }
-        if let Some(result) = progress.passed.get(&command.name) {
-            steps.push(result.clone());
-            continue;
-        }
-        match step(root, lease, &fixture, short_tmp.path(), &command, &receipt, &mut copies) {
-            Ok(result) => {
-                progress.passed.insert(command.name.clone(), result.clone());
-                steps.push(result);
+    let selected: Vec<Step> = matrix(&target)?
+        .into_iter()
+        .filter(|command| quick.is_none_or(|quick| quick.steps.contains(&command.name)))
+        .collect();
+    let open: Vec<&Step> = selected.iter().filter(|command| !progress.passed.contains_key(&command.name)).collect();
+    for group in open.chunk_by(|a, b| side_by_side(&a.name) && side_by_side(&b.name)) {
+        let results = if let [command] = group {
+            vec![(command.name.clone(), step(root, lease, &fixture, short_tmp.path(), command, &receipt, &mut copies))]
+        } else {
+            let built = match build_group(root, lease, &fixture, short_tmp.path(), group) {
+                Ok(built) => built,
+                Err(message) => return Err(progress.stop(root, &target, vec![(group[0].name.clone(), message)], &copies)),
+            };
+            run_side_by_side(&built, |command| {
+                let mut bound = BTreeMap::new();
+                let result = step(root, lease, &fixture, short_tmp.path(), command, &receipt, &mut bound)?;
+                if !bound.is_empty() {
+                    return Err(format!("{} binds an artifact, so it cannot run beside other steps.", command.name));
+                }
+                Ok(result)
+            })
+        };
+        let mut failed = vec![];
+        for (name, result) in results {
+            match result {
+                Ok(result) => {
+                    progress.passed.insert(name, result);
+                }
+                Err(message) => failed.push((name, message)),
             }
-            Err(message) => return Err(progress.stop(root, &target, vec![(command.name.clone(), message)], &copies)),
         }
+        if !failed.is_empty() {
+            return Err(progress.stop(root, &target, failed, &copies));
+        }
+    }
+    for command in &selected {
+        steps.push(progress.passed.get(&command.name).ok_or("A selected step has no result.")?.clone());
     }
     for theme in ["light", "dark"] {
         for width in ["600", "760"] {
@@ -2554,6 +2692,59 @@ mod tests {
                 "{name} must use the shared serial test-thread setting exactly once"
             );
         }
+    }
+    #[test]
+    fn steps_side_by_side_are_plain_tests_without_their_own_setup() {
+        let steps = matrix("aarch64-apple-darwin").unwrap();
+        let source = include_str!("validation.rs");
+        let production = &source[..source.find("#[cfg(test)]\nmod tests").unwrap()];
+        let first = steps.iter().position(|step| side_by_side(&step.name)).unwrap();
+        let part: Vec<&str> = steps[first..first + SIDE_BY_SIDE.len()].iter().map(|step| step.name.as_str()).collect();
+        assert_eq!(part, SIDE_BY_SIDE, "one unbroken part of the matrix, in its order");
+        // The group is built with the first step's arguments and run with one
+        // fixed test argument, so nothing but the test name may differ.
+        let plain = |step: &Step| {
+            let target = test_target(step).unwrap();
+            step.arguments.iter().map(|argument| if argument == target { "TARGET" } else { argument }.to_owned()).collect::<Vec<_>>()
+        };
+        let common = plain(&steps[first]);
+        assert!(common.ends_with(&["--".into(), "--test-threads=1".into()]), "{common:?}");
+        for name in SIDE_BY_SIDE {
+            let step = steps.iter().find(|step| step.name == *name).unwrap();
+            assert!(step.copies.is_empty() && step.arguments[1] == "test", "{name}");
+            assert_eq!(plain(step), common, "{name}");
+            assert!(step.arguments.windows(2).any(|pair| pair == ["--features", "test-tools"]), "{name} must not relink the host without test-tools");
+            assert_eq!(step.arguments.iter().filter(|argument| *argument == "--test").count(), 1, "{name}");
+            // Any other mention gives the step its own environment or limit.
+            assert_eq!(production.matches(&format!("{name:?}")).count(), 1, "{name} has its own setup");
+        }
+    }
+    #[test]
+    fn cargo_messages_name_each_test_executable() {
+        let messages = [
+            serde_json::json!({"reason":"compiler-artifact","target":{"name":"input_process"},"profile":{"test":true},"executable":"/t/input"}),
+            serde_json::json!({"reason":"compiler-artifact","target":{"name":"ruycast-native"},"profile":{"test":false},"executable":"/t/host"}),
+            serde_json::json!({"reason":"build-finished","success":true}),
+        ]
+        .map(|message| message.to_string())
+        .join("\n");
+        assert_eq!(test_executables(messages.as_bytes()), BTreeMap::from([("input_process".to_owned(), "/t/input".to_owned())]));
+    }
+    #[test]
+    fn a_group_reports_in_order_and_starts_nothing_after_a_failure() {
+        let steps: Vec<Step> = (0..9).map(|index| Step { name: index.to_string(), arguments: vec![], copies: vec![] }).collect();
+        let passed = run_side_by_side(&steps, |step| Ok(step.name.clone().into()));
+        assert_eq!(passed.iter().map(|(name, _)| name.as_str()).collect::<Vec<_>>(), ["0", "1", "2", "3", "4", "5", "6", "7", "8"]);
+        let barrier = std::sync::Barrier::new(LANES);
+        let failed = run_side_by_side(&steps, |step| {
+            // Only the first three meet, so a late lane fails instead of hanging.
+            if ["0", "1", "2"].contains(&step.name.as_str()) { barrier.wait(); }
+            if step.name == "1" { return Err("failed".into()); }
+            std::thread::sleep(Duration::from_secs(2));
+            Ok(step.name.clone().into())
+        });
+        assert_eq!(failed.len(), LANES, "the running steps finish and no new step starts");
+        assert!(failed[1].1.is_err() && failed[0].1.is_ok() && failed[2].1.is_ok());
     }
     #[test]
     fn full_unit_step_gets_a_bounded_suite_timeout() {
