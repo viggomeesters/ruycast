@@ -219,7 +219,7 @@ temporal-contract-3|c|test --manifest-path rust-native/Cargo.toml --bin ruycast-
 temporal-contract-4|c|test --manifest-path rust-native/Cargo.toml --bin ruycast-build --locked compat::temporal_contract_tests::settings_writer_and_performance_authority_refusal_keep_the_pipeline_lease -- --ignored --exact
 temporal-contract-5|c|test --manifest-path rust-native/Cargo.toml --bin ruycast-build --locked compat::temporal_contract_tests::shared_pipeline_lease_survives_successful_consumer_and_final_return -- --ignored --exact
 lib-test-tools|c|test --manifest-path rust-native/Cargo.toml --features test-tools --lib --locked
-bins-test-tools|c|test --manifest-path rust-native/Cargo.toml --features test-tools --bins --locked
+bins-test-tools|c|test --manifest-path rust-native/Cargo.toml --features test-tools --bin analytics-probe --bin benchmark-host-fixture --bin caps-probe --bin foundation-probe --bin hid-probe --bin hid-state-probe --bin keyboard-probe --bin keyword-capture-probe --bin keyword-native-probe --bin keyword-probe --bin macos-effects-probe --bin manager-probe --bin native-snippet-choice-probe --bin parity-ast --bin perf-probe --bin private-results-fixture --bin rust-only-policy --bin ruycast-native --bin ruycast-source --bin script-probe --bin snippet-choice-probe --bin snippet-probe --bin supervision-io-fixture --bin supervision-probe --bin system-search-probe --bin template-probe --bin work-failure-fixture --bin workspace-probe --locked
 auto-quit-process|c|test --manifest-path rust-native/Cargo.toml --features test-tools --test auto_quit_process --locked
 clipboard-poll-benchmark-process|c|test --manifest-path rust-native/Cargo.toml --features test-tools --test clipboard_poll_benchmark_process --locked
 keyword-board-process|c|test --manifest-path rust-native/Cargo.toml --features test-tools --test keyword_board --locked
@@ -343,10 +343,14 @@ fn matrix(target: &str) -> Result<Vec<Step>> {
                     if !args.iter().any(|value| value == "--") {
                         args.push("--".into());
                     }
-                    args.push("--test-threads=1".into());
+                    args.push(test_threads(fields[0]).into());
                 }
                 for pair in args.windows(2) {
+                    // `bins-test-tools` names binaries only to choose what it
+                    // tests; their artifacts keep the bindings of the steps
+                    // that built them.
                     if pair[0] == "--bin" && fields[0] != "cli-contract-process"
+                        && fields[0] != "bins-test-tools"
                         && !fields[0].starts_with("temporal-contract-") {
                         copies.push((
                             format!(
@@ -686,6 +690,12 @@ fn check_rust_policy_pair(root: &Path, target: &str, steps: &[serde_json::Value]
         return Err("Rust policy lost its canonical initial and snapshot copy bindings.".into());
     }
     Ok(())
+}
+/// Plain unit suites run on four threads; process steps share the screen,
+/// keyboard and fixtures, so they stay serial.
+const PARALLEL_UNIT_STEPS: [&str; 3] = ["unit", "lib-test-tools", "bins-test-tools"];
+fn test_threads(name: &str) -> &'static str {
+    if PARALLEL_UNIT_STEPS.contains(&name) { "--test-threads=4" } else { "--test-threads=1" }
 }
 fn step_timeout(name: &str) -> Duration {
     // The unit entry runs every default Rust test binary serially. Some tests
@@ -2496,9 +2506,68 @@ mod tests {
             assert!(MATRIX.contains(&format!("--features test-tools --test {target} ")), "{target} has no validation step");
         }
         assert!(targets.len() > 70, "expected the test-tools integration targets, found {}", targets.len());
-        for (name, scope) in [("lib-test-tools", "--lib"), ("bins-test-tools", "--bins")] {
-            assert!(MATRIX.contains(&format!("{name}|c|test --manifest-path rust-native/Cargo.toml --features test-tools {scope} --locked\n")), "{name} must run unfiltered");
+        assert!(MATRIX.contains("lib-test-tools|c|test --manifest-path rust-native/Cargo.toml --features test-tools --lib --locked\n"), "lib-test-tools must run unfiltered");
+    }
+    #[test]
+    fn bins_test_tools_runs_every_binary_with_test_tools_code() {
+        // `unit` runs every binary's tests. `bins-test-tools` runs them again
+        // with the feature, except the build tool and the installer: they have
+        // no test-tools code, so a second run would only repeat `unit`.
+        const ONCE: [&str; 2] = ["ruycast-build", "ruycast-install"];
+        let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
+        let cargo = fs::read_to_string(manifest.join("Cargo.toml")).unwrap();
+        let mut bins = std::collections::BTreeSet::from(["ruycast-native".to_owned()]);
+        let mut declared_paths = std::collections::BTreeSet::new();
+        for section in cargo.split("\n[").filter(|section| section.starts_with("[bin]]")) {
+            let value = |key: &str| {
+                section.lines().find_map(|line| {
+                    let (name, value) = line.split_once('=')?;
+                    (name.trim() == key).then(|| value.trim().trim_matches('"').to_owned())
+                })
+            };
+            bins.insert(value("name").unwrap());
+            if let Some(path) = value("path") {
+                declared_paths.insert(path);
+            }
         }
+        for entry in fs::read_dir(manifest.join("src/bin")).unwrap() {
+            let path = entry.unwrap().path();
+            let name = path.file_name().unwrap().to_str().unwrap().to_owned();
+            if let Some(stem) = name.strip_suffix(".rs") {
+                if !declared_paths.contains(&format!("src/bin/{name}")) {
+                    bins.insert(stem.to_owned());
+                }
+            } else if path.join("main.rs").is_file() && !declared_paths.contains(&format!("src/bin/{name}/main.rs")) {
+                bins.insert(name);
+            }
+        }
+        assert!(!cargo.contains("autobins"), "update this derivation for autobins settings");
+        assert!(bins.len() > 25 && ONCE.iter().all(|name| bins.contains(*name)), "{bins:?}");
+        fn tree(path: &Path, out: &mut Vec<PathBuf>) {
+            if path.is_dir() {
+                for entry in fs::read_dir(path).unwrap() {
+                    tree(&entry.unwrap().path(), out);
+                }
+            } else if path.extension().is_some_and(|ext| ext == "rs") {
+                out.push(path.to_path_buf());
+            }
+        }
+        for name in ONCE {
+            let mut sources = vec![manifest.join(format!("src/bin/{name}.rs"))];
+            tree(&manifest.join(format!("src/bin/{name}")), &mut sources);
+            // ruycast-build also compiles the source tool's policy module.
+            tree(&manifest.join("src/bin/ruycast-source"), &mut sources);
+            for source in sources {
+                let text: String = fs::read_to_string(&source).unwrap().chars().filter(|c| !c.is_whitespace()).collect();
+                let gate = format!("feature={:?}", "test-tools");
+                assert!(!text.contains(&gate), "{} has test-tools code; run {name} in bins-test-tools again", source.display());
+            }
+            bins.remove(name);
+        }
+        let step = matrix("aarch64-apple-darwin").unwrap().into_iter().find(|step| step.name == "bins-test-tools").unwrap();
+        assert!(step.copies.is_empty(), "bins-test-tools must not rebind binary aliases");
+        let listed = bins.iter().map(|name| format!("--bin {name}")).collect::<Vec<_>>().join(" ");
+        assert!(MATRIX.contains(&format!("bins-test-tools|c|test --manifest-path rust-native/Cargo.toml --features test-tools {listed} --locked\n")), "bins-test-tools must list {listed}");
     }
     #[test]
     fn provider_steps_name_their_release_examples_and_owned_parents() {
@@ -3860,7 +3929,8 @@ mod tests {
                 assert!(step.arguments.contains(&"--offline".into()));
                 if step.arguments[1] == "test" {
                     assert_eq!(step.arguments.iter().filter(|arg| *arg == "--").count(), 1);
-                    assert_eq!(step.arguments.last().unwrap(), "--test-threads=1");
+                    let threads = if PARALLEL_UNIT_STEPS.contains(&step.name.as_str()) { "--test-threads=4" } else { "--test-threads=1" };
+                    assert_eq!(step.arguments.last().unwrap(), threads, "{}", step.name);
                 }
             }
         }
