@@ -517,7 +517,9 @@ fn composition_keeps_escape_until_committed() {
     assert_dead(pid);
 }
 fn wait_marker(path: &Path, expected: &str) {
-    let deadline = Instant::now() + Duration::from_secs(3);
+    // A busy Mac can take seconds to start the fixture script; a correct
+    // marker still returns at once.
+    let deadline = Instant::now() + Duration::from_secs(20);
     loop {
         if fs::read_to_string(path).as_deref().ok() == Some(expected) {
             return;

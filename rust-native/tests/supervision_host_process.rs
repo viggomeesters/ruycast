@@ -76,7 +76,29 @@ fn wait_file(path: &Path) -> Value {
 fn heartbeat_host(timeout: Value) -> ManagedHost {
     heartbeat_hosts(timeout, 1)
 }
+/// The lifetime tests give the script 2 s to start, also on a busy Mac, and
+/// let it beat for 30 s, so only the supervisor can stop it in time.
+const DEADLINE: f64 = 2.0;
+fn deadline_host() -> ManagedHost {
+    heartbeat_hosts_living(json!(DEADLINE), 1, Some(30_000))
+}
+/// Waits until the script process is gone; false when it outlives `limit`.
+fn wait_gone(pid: libc::pid_t, limit: Duration) -> bool {
+    let until = Instant::now() + limit;
+    while Instant::now() < until {
+        if unsafe { libc::kill(pid, 0) } == -1
+            && std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH)
+        {
+            return true;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    false
+}
 fn heartbeat_hosts(timeout: Value, count: usize) -> ManagedHost {
+    heartbeat_hosts_living(timeout, count, None)
+}
+fn heartbeat_hosts_living(timeout: Value, count: usize, life: Option<u64>) -> ManagedHost {
     assert!((1..=15).contains(&count));
     let mut host = ManagedHost(Host::new(Config::current(), false));
     fs::write(
@@ -86,7 +108,11 @@ fn heartbeat_hosts(timeout: Value, count: usize) -> ManagedHost {
     .unwrap();
     let mut config = default_config();
     for index in 0..count {
-        let command = json!({"id":format!("script.life{index}"),"title":format!("Lifecycle fixture{index}"),"kind":"script","target":env!("CARGO_BIN_EXE_supervision-probe"),"arguments":["__supervision-heartbeat",host.base,index.to_string()],"timeout":timeout});
+        let mut arguments = json!(["__supervision-heartbeat", host.base, index.to_string()]);
+        if let Some(life) = life {
+            arguments.as_array_mut().unwrap().push(json!(life.to_string()));
+        }
+        let command = json!({"id":format!("script.life{index}"),"title":format!("Lifecycle fixture{index}"),"kind":"script","target":env!("CARGO_BIN_EXE_supervision-probe"),"arguments":arguments,"timeout":timeout});
         config["commands"].as_array_mut().unwrap().push(command);
     }
     host.replace(&config, None);
@@ -99,7 +125,7 @@ fn host_sigkill_keeps_supervisor_timeout_and_cancellation_alive() {
     let _scenario = HOST_SCENARIOS
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
-    let mut host = heartbeat_host(json!(0.2));
+    let mut host = deadline_host();
     let mut stream = host.connect(Duration::from_secs(3));
     stream
         .write_all(b"{\"op\":\"execute\",\"id\":\"script.life0\"}\n")
@@ -107,22 +133,20 @@ fn host_sigkill_keeps_supervisor_timeout_and_cancellation_alive() {
     let initial = wait_file(&host.base.join("0"));
     let old_pid = host.process.as_ref().unwrap().id();
     assert_ne!(initial["helper"].as_u64().unwrap(), u64::from(old_pid));
+    let pid = libc::pid_t::try_from(initial["pid"].as_i64().unwrap()).unwrap();
+    assert!(pid > 0);
+    assert_eq!(unsafe { libc::kill(pid, 0) }, 0, "script alive when the host dies");
     host.process.as_mut().unwrap().kill().unwrap();
     host.stop(false);
     host.start();
     let new_pid = host.process.as_ref().unwrap().id();
     assert_ne!(new_pid, old_pid);
-    std::thread::sleep(Duration::from_millis(500));
+    // The host's death closes the supervisor's lifeline, which cancels the
+    // script at once; the 2 s deadline must not be what ends it.
+    assert!(wait_gone(pid, Duration::from_secs(12)), "the supervisor did not stop the script");
     let last: Value = serde_json::from_slice(&fs::read(host.base.join("0")).unwrap()).unwrap();
     let heartbeat_delta = last["time"].as_f64().unwrap() - initial["time"].as_f64().unwrap();
-    assert!(heartbeat_delta < 0.25);
-    let pid = libc::pid_t::try_from(initial["pid"].as_i64().unwrap()).unwrap();
-    assert!(pid > 0);
-    assert_eq!(unsafe { libc::kill(pid, 0) }, -1);
-    assert_eq!(
-        std::io::Error::last_os_error().raw_os_error(),
-        Some(libc::ESRCH)
-    );
+    assert!(heartbeat_delta < DEADLINE / 2.0, "cancelled by the deadline, not the lifeline: {heartbeat_delta}");
     if let Some(folder) = std::env::var_os("RUYCAST_NATIVE_EVIDENCE_DIR") {
         let folder = std::path::PathBuf::from(folder);
         fs::create_dir_all(&folder).unwrap();
@@ -224,24 +248,21 @@ fn stopped_host_cannot_stop_its_independent_script_deadline() {
     let _scenario = HOST_SCENARIOS
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
-    let host = heartbeat_host(json!(0.2));
+    let host = deadline_host();
     let mut stream = host.connect(Duration::from_secs(3));
     stream
         .write_all(b"{\"op\":\"execute\",\"id\":\"script.life0\"}\n")
         .unwrap();
     let initial = wait_file(&host.base.join("0"));
     let paused = PausedHost::new(&host);
-    std::thread::sleep(Duration::from_millis(500));
-    let last: Value = serde_json::from_slice(&fs::read(host.base.join("0")).unwrap()).unwrap();
-    let heartbeat_delta = last["time"].as_f64().unwrap() - initial["time"].as_f64().unwrap();
-    assert!(heartbeat_delta < 0.3);
     let pid = libc::pid_t::try_from(initial["pid"].as_i64().unwrap()).unwrap();
     assert!(pid > 0);
-    assert_eq!(unsafe { libc::kill(pid, 0) }, -1);
-    assert_eq!(
-        std::io::Error::last_os_error().raw_os_error(),
-        Some(libc::ESRCH)
-    );
+    assert_eq!(unsafe { libc::kill(pid, 0) }, 0, "script alive when the host stops");
+    // The host stays stopped while the supervisor's own deadline ends the script.
+    assert!(wait_gone(pid, Duration::from_secs(12)), "deadline did not stop the script");
+    let last: Value = serde_json::from_slice(&fs::read(host.base.join("0")).unwrap()).unwrap();
+    let heartbeat_delta = last["time"].as_f64().unwrap() - initial["time"].as_f64().unwrap();
+    assert!(heartbeat_delta < DEADLINE + 0.5, "{heartbeat_delta}");
     paused.resume();
     let mut line = String::new();
     BufReader::new(&mut stream).read_line(&mut line).unwrap();
