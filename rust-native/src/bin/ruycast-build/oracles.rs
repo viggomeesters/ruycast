@@ -846,6 +846,15 @@ const SETTINGS_ORACLE_SHA256: &str = "cb2b26a91a94e7537d1db308b272945ea700294610
 const FEEDBACK_ORACLE_SHA256: &str = "03e96e9101f7a9045606962dbf23d3f1082f5e8adfa1ffaea84e37cd26ffadde";
 const SYSTEM_CHECKS_ORACLE_SHA256: &str = "c70cc5149a16a43102cc8a853bfb5a38bc6a9b3b542b4f6b7388339f1737ffa4";
 const SNIPPET_EDITING_ORACLE_SHA256: &str = "adfae471c755454375ff7af2b1c99108ab08bd4a9c2a50556809e2dad5f0b99e";
+/// The native steps of every settings gate whose bound sources include one of
+/// `changed`, for the quick targeted check.
+pub(super) fn steps_covering(changed: &std::collections::BTreeSet<String>) -> std::collections::BTreeSet<&'static str> {
+    SETTINGS
+        .iter()
+        .filter(|gate| settings_sources(gate.id).iter().any(|(path, _, _)| changed.contains(*path)))
+        .flat_map(|gate| gate.required_native_steps.iter().copied())
+        .collect()
+}
 fn settings_sources(id: &str) -> &'static [(&'static str, &'static [u8], &'static str)] {
     match id {
         "--check-polish" => &[
@@ -1463,7 +1472,7 @@ fn settings_sources(id: &str) -> &'static [(&'static str, &'static [u8], &'stati
             ("rust-native/src/applications.rs", include_bytes!("../../applications.rs"), "0f74b6b23eaa100ee8641ea2be127082ce6442f1a749d2af5e8e1ed9b66bdc36"),
             ("rust-native/src/snippet_clipboard.rs", include_bytes!("../../snippet_clipboard.rs"), "679f57b5149bfa885e6710396a9d1d749b6981459b4e9cbd8bcef41f96b37911"),
             ("rust-native/src/benchmark_host/rpc.rs", include_bytes!("../../benchmark_host/rpc.rs"), "1faf3f1955d922d30dc409fddb6ab499931c3ae3918b651f32cec21c97d206f9"),
-            ("rust-native/src/bin/ruycast-build/validation.rs", include_bytes!("validation.rs"), "7afb7666f50c0da54a5d6723393867f095c13481e9a781aa6dc9e7203ea5e698"),
+            ("rust-native/src/bin/ruycast-build/validation.rs", include_bytes!("validation.rs"), "3263c7ac43c8045a74437599ade403f463a2c944c4fff3a3378b7455f072fa5c"),
             ("rust/src/bin/ruycast.rs", include_bytes!("../../../../rust/src/bin/ruycast.rs"), "2d1a37a966139b05082855c11dc8cb693c60e0ff8f37d5bce3a4d092a4c3637b"),
             ("rust/src/private_storage.rs", include_bytes!("../../../../rust/src/private_storage.rs"), "cefa77c11c4cd3543dc547f0696854d4e4601550fc701440803b74f4a8287092"),
             ("config/default.json", include_bytes!("../../../../config/default.json"), "a13a90a2ccfd5c92cc39dba19e3792a55c04700c26118721636ad036eb7ebd7c"),
