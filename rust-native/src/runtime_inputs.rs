@@ -41,12 +41,14 @@ fn retire_cancelled(state: &mut SharedState, window: &mut WindowRuntime, ui: &Ar
     }
     if let Some((intent, visible)) = window.execution_effect {
         if ui.latest_intent() != intent {
-            window.execution_effect = None;
+            // Keys that do not count yet leave the message where it is.
+            let waits = window.session.waits();
+            window.execution_effect = waits.then_some((ui.latest_intent(), visible));
             window.session.visible = visible;
             // A failure Return can still copy keeps its message on screen.
             // Once it no longer applies the report is gone for good, so moving
             // back to the failed row runs it again.
-            if window.copyable_failure().is_none() {
+            if !waits && window.copyable_failure().is_none() {
                 window.message.clear();
                 window.failure_report = None;
             }
@@ -114,8 +116,13 @@ fn apply_query(state: &mut SharedState, window: &mut WindowRuntime, ui: &Arc<Con
         window.input_intent = ui.latest_intent();
         window.query_intent = Some(received);
         if window.results.token() == Some(token) && !ui.result_cancelled(token) {
+            let joined = !window.session.waits() || window.session.join(received);
             if let Err(error) = window.results.query(token, &query) {
                 window.message = error;
+            }
+            if !joined {
+                // These letters may have been meant for another app.
+                window.results.unselect();
             }
         }
     } else if window.results.token().is_none() {
@@ -181,6 +188,21 @@ fn process_input(state: &mut SharedState, window: &mut WindowRuntime, ui: &Arc<C
         window.field_preparation.cancel();
         if window.message == "Loading…" {
             window.message.clear();
+        }
+    }
+    if window.session.waits() {
+        // In a result or a form that a link led to nothing runs either.
+        let runs = match &input.action {
+            Action::Result { name, .. } => match name.as_str() {
+                "close" => false,
+                "up" | "down" | "select" => !window.session.join(input.received),
+                _ => true,
+            },
+            action => matches!(action, Action::SubmitTemplate { .. } | Action::SubmitInput { .. } | Action::InputControl { .. } | Action::InputMenu { .. } | Action::SaveEditor { .. }),
+        };
+        if runs {
+            window.session.ignore(input.received);
+            return;
         }
     }
     if let Action::Result {

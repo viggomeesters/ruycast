@@ -296,5 +296,8 @@ pub(in crate::runtime) fn cli_monitor(state:&mut SharedState,request:crate::cont
     }
 }
 pub(in crate::runtime) fn cli_open_builtin(state:&mut SharedState,window:&mut WindowRuntime,ui:Option<&Arc<Connection>>,request:crate::control::Envelope)->Result<(),crate::control::Envelope>{
-    builtins::cli(state,window,ui,request)
+    let outside=request.value["outside"]==true;let before=window.shown();
+    let opened=builtins::cli(state,window,ui,request);
+    if outside&&window.shown()!=before{window.arrive();}
+    opened
 }

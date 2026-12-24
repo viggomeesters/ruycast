@@ -115,7 +115,7 @@ define_class!(
         #[unsafe(method(sendEvent:))]
         fn send(&self, event: &NSEvent) {
             let owner = self.ivars().owner.borrow().as_ref().and_then(Weak::load);
-            if !owner.is_some_and(|owner| owner.hold_key(event)) {
+            if !owner.is_some_and(|owner| owner.guest_event(event) || owner.hold_key(event)) {
                 unsafe { let _: () = msg_send![super(self), sendEvent: event]; }
             }
         }

@@ -60,7 +60,16 @@ fn whole(state: &SharedState, window: &WindowRuntime) -> Vec<Item> {
         Some(submenu) => {
             let command = window.session.selected().filter(|command| !window.open_with.pending() && window.open_with.is_for(command));
             command.map_or_else(Vec::new, |command| {
-                action_menu::app_items(submenu, &window.open_with.apps, window.open_with.current.as_deref(), command.application_id.as_deref())
+                let chosen = command.application_id.as_deref();
+                let mut items = action_menu::app_items(submenu, &window.open_with.apps, window.open_with.current.as_deref(), chosen);
+                // It can be on this Mac without being offered for this link.
+                let is_chosen = |id: &str| chosen.is_some_and(|chosen| chosen.eq_ignore_ascii_case(id));
+                if submenu == Submenu::AlwaysOpenWith && !window.open_with.apps.iter().any(|app| is_chosen(&app.id)) {
+                    if let Some((app, item)) = state.app_choices.0.iter().find(|app| is_chosen(&app.id)).zip(items.first_mut()) {
+                        item.title = app.label.clone();
+                    }
+                }
+                items
             })
         }
     }
@@ -93,9 +102,20 @@ pub(super) fn fill(view: &mut View, state: &SharedState, window: &WindowRuntime)
 }
 /// Remembers which item is highlighted, before it is on screen.
 pub(super) fn highlight(state: &SharedState, window: &mut WindowRuntime) {
-    if window.session.actions_open && window.editing.menu.selected.is_none() {
-        window.editing.menu.selected = shown(state, window).first().map(Item::name);
+    let menu = &window.editing.menu;
+    if !window.session.actions_open || menu.selected.is_some() || menu.submenu.is_some() && window.open_with.pending() {
+        return;
     }
+    let items = shown(state, window);
+    let saved = window.session.selected().and_then(|command| command.application_id.as_deref());
+    window.editing.menu.selected = if menu.submenu == Some(Submenu::AlwaysOpenWith) && menu.query.is_empty() {
+        // The Return that opened this list may be a double one. It only finds
+        // what is saved already, or nothing: an empty name is no item.
+        let own = items.iter().find(|item| saved.is_some_and(|id| item.value.as_deref().is_some_and(|app| app.eq_ignore_ascii_case(id))));
+        Some(own.map(Item::name).unwrap_or_default())
+    } else {
+        items.first().map(Item::name)
+    };
 }
 pub(super) fn type_text(window: &mut WindowRuntime, page: u64, text: &str) {
     if window.editing.menu.page == page && window.editing.menu.query != text {
@@ -215,6 +235,9 @@ pub(super) fn chosen_app(window: &WindowRuntime, command: &rustcast_core::Comman
 /// Saves the app on the quicklink; an empty name means the macOS default.
 pub(super) fn always_open_with(state: &mut SharedState, window: &mut WindowRuntime, ui: &Arc<Connection>, deadline: Instant, app: &str) -> Result<(), String> {
     let command = window.session.selected().filter(|command| window.open_with.is_for(command)).cloned().ok_or("Selection changed. Try again.")?;
+    if command.application_id.as_deref().unwrap_or_default().eq_ignore_ascii_case(app) {
+        return Ok(());
+    }
     if !app.is_empty() && !window.open_with.offers(app) {
         return Err("This app is no longer available. Choose another app.".into());
     }

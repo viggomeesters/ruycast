@@ -417,15 +417,19 @@ fn command_items(context: &Context<'_>) -> Vec<Item> {
 }
 
 /// The apps in a submenu. `current` opens the target now and comes first;
-/// `chosen` was saved on the command.
+/// `chosen` was saved on the command, and stays on top when it is gone.
 pub fn app_items(menu: Submenu, apps: &[crate::open_with::App], current: Option<&str>, chosen: Option<&str>) -> Vec<Item> {
     let mut items: Vec<_> = apps.iter().map(|app| {
         let now = current.is_some_and(|id| id.eq_ignore_ascii_case(&app.id));
         let title = if now { format!("{} (Default)", app.name) } else { app.name.clone() };
         Item { value: Some(app.id.clone()), ..Item::new(menu.choice(), title, None, if now { Group::Primary } else { Group::Open }) }
     }).collect();
-    // Last, so that a second Return does not throw the saved app away.
-    if menu == Submenu::AlwaysOpenWith && chosen.is_some() {
+    let Some(chosen) = chosen.filter(|_| menu == Submenu::AlwaysOpenWith) else { return items };
+    if !apps.iter().any(|app| app.id.eq_ignore_ascii_case(chosen)) {
+        // Still what is saved, though macOS does not offer it for this.
+        items.insert(0, Item { value: Some(chosen.into()), ..Item::new(menu.choice(), format!("{chosen} (Not Installed)"), None, Group::Primary) });
+    }
+    {
         items.push(Item { value: Some(String::new()), ..Item::new(menu.choice(), "macOS Default", None, Group::Configure) });
     }
     items
@@ -669,6 +673,10 @@ mod tests {
         assert_eq!(app_items(Submenu::AlwaysOpenWith, &apps, None, None).len(), 2);
         assert!(app_items(Submenu::OpenWith, &apps, None, None).iter().all(|item| !item.title.contains("Default")), "no app is called the default when none is known");
         assert_eq!(app_items(Submenu::AlwaysOpenWith, &apps, Some("dev.one"), Some("dev.one")).last().unwrap().name(), "always-open-with-app:");
+        // One that macOS does not list stays on top, so it is what Return finds.
+        let gone = app_items(Submenu::AlwaysOpenWith, &apps, Some("dev.gone"), Some("dev.gone"));
+        assert_eq!((gone.len(), gone[0].name().as_str(), gone[0].title.as_str()), (4, "always-open-with-app:dev.gone", "dev.gone (Not Installed)"));
+        assert_eq!(app_items(Submenu::OpenWith, &apps, Some("dev.gone"), Some("dev.gone")).len(), 2);
     }
     #[test]
     fn return_never_runs_another_item_when_the_highlighted_one_is_gone() {

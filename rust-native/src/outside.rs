@@ -69,7 +69,11 @@ pub fn values(command: &Command, inputs: &[Input], given: &Value) -> Result<Valu
             return Err(format!("{} may not start with a dash when it comes from outside.", input.name));
         }
     }
-    Ok(Value::Object(inputs.iter().map(|input| input.name.clone()).zip(filled.into_iter().map(Value::from)).collect()))
+    let values = Value::Object(inputs.iter().map(|input| input.name.clone()).zip(filled.into_iter().map(Value::from)).collect());
+    if let Some(name) = crate::script_arguments::dashed(command, inputs, &values) {
+        return Err(format!("{name} may not start with a dash when it comes from outside."));
+    }
+    Ok(values)
 }
 /// The text of a snippet for a caller that asked for it, without pasting.
 pub fn snippet_text(command: &Command, values: &Value) -> Result<String, String> {
@@ -359,6 +363,23 @@ mod tests {
         let script = command(json!({"kind":"script","target":"/bin/x","inputPrompt":"Text","arguments":["{input}"]}));
         assert_eq!(values(&script, &inputs(&script).unwrap(), &json!({"input":"a"})).unwrap(), json!({"input":"a"}));
         assert!(values(&script, &inputs(&script).unwrap(), &json!({"input":"--delete"})).unwrap_err().contains("dash"));
+        for (argument, given, refused) in [
+            (r#"{argument name="Who" | trim}"#, " --delete", true),
+            (r#"{argument name="Who" | trim}"#, " me", false),
+            (r#"{argument name="Who" | trim}rest"#, " -", true),
+            (r#"{argument name="Note" optional}{argument name="Who" | trim}"#, " -x", true),
+            (r#"--to={argument name="Who" | trim}"#, " -x", false),
+            (r#"{argument name="Note" optional}-rest"#, "", false),
+            (r#"{argument name="Tone" options="a, -l"}"#, "-l", false),
+        ] {
+            let script = command(json!({"kind":"script","target":"/bin/x","arguments":[argument]}));
+            let inputs = inputs(&script).unwrap();
+            let name = if given.is_empty() { &inputs[0].name } else { &inputs.last().unwrap().name };
+            let result = values(&script, &inputs, &json!({(name.clone()):given}));
+            assert_eq!(result.is_err(), refused, "{argument}: {result:?}");
+        }
+        let trimmed = command(json!({"kind":"script","target":"/bin/x","inputPrompt":"Text","arguments":["{input | trim}"]}));
+        assert!(values(&trimmed, &inputs(&trimmed).unwrap(), &json!({"input":" -rf"})).unwrap_err().contains("dash"));
         let dashed = [Input { name: "Flags".into(), dash: true, ..Default::default() }, Input { name: "Mode".into(), options: vec!["-l".into()], ..Default::default() }];
         assert!(values(&script, &dashed, &json!({"Flags":"-x","Mode":"-l"})).is_ok());
         assert_eq!(snippet_text(&command(json!({"kind":"snippet","target":"Hi {argument name=\"Who\"}"})), &json!({"Who":"you"})).unwrap(), "Hi you");

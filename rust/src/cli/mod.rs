@@ -103,6 +103,12 @@ mod offline_tests {
         }
         assert!(profile.refused(&["config", "set", "calculater", "false"]).contains("Did you mean calculator?"));
         assert!(profile.refused(&["config", "set", "calculator", "\"yes\""]).contains("boolean"));
+        // Text that is no JSON is wrong usage; a file that is not there is not.
+        for (arguments, code) in [(["config", "set", "theme", "dark"], 2), (["config", "set", "theme", "@/none"], 1), (["config", "set", "theme", "\"blue\""], 1)] {
+            let (found, reply) = profile.run(&arguments);
+            assert_eq!(found, Some(code), "{arguments:?}: {reply}");
+        }
+        assert_eq!(profile.run(&["config", "add", "{no"]).0, Some(2));
     }
     #[test]
     fn a_permission_that_would_never_work_is_refused() {

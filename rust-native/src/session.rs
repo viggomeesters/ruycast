@@ -37,7 +37,7 @@ impl LauncherScope {
 pub struct Extras {
     pub calculator: bool,
     pub fallbacks: Vec<Command>,
-    /// First words, as `command_key` writes them, with which nothing is offered.
+    /// Names, as `command_key` writes them, behind which nothing is offered.
     pub passwords: std::collections::HashSet<String>,
     /// The favorites, when an empty search shows something at all.
     pub home: Option<Vec<String>>,
@@ -78,7 +78,7 @@ pub struct Session {
     guest: Option<Guest>,
 }
 /// Shown until somebody takes part.
-pub const LINK_NOTICE: &str = "Opened by a link. Type or choose a row to go on.";
+pub const LINK_NOTICE: &str = "Opened by a link or assistant. Type or choose a row to go on.";
 /// Text that a link put in the search field. Until the person at the keyboard
 /// takes part no row is chosen, because the next Return may be meant for the
 /// app that had the keyboard a moment ago.
@@ -98,6 +98,11 @@ impl Session {
         if let Some(query) = query {
             self.set_query(query);
         }
+    }
+    /// The same for what a run from outside shows, whatever is in the field.
+    pub fn wait(&mut self, now: std::time::Instant) {
+        self.guest = Some(Guest { since: now, joined: false, text: self.foreign_text() });
+        self.selection = None;
     }
     /// A sign of the user. False while it may still belong to another app.
     pub fn join(&mut self, now: std::time::Instant) -> bool {
@@ -298,10 +303,20 @@ impl Session {
             self.named = self.answer.is_some()
                 && self.results.first().is_some_and(|&index| self.catalog.is_exact(&self.query, index));
         }
-        let private = self.query.split_whitespace().next().is_some_and(|name| self.extras.passwords.contains(&crate::runtime::command_key(name)));
+        let private = !self.extras.passwords.is_empty() && self.is_private();
         if self.answer.is_none() && !private && !self.foreign_text() && self.catalog.matches_poorly(&self.query, &self.results) {
             self.offers = self.extras.fallbacks.iter().map(|c| crate::fallback::row(c, &self.query)).collect();
         }
+    }
+    /// The text starts with the name of a command that asks for a password.
+    /// Names can hold spaces, and what is typed any number of them.
+    fn is_private(&self) -> bool {
+        let words = |text: &str| crate::runtime::command_key(text).split_whitespace().map(str::to_owned).collect::<Vec<_>>();
+        let typed = words(&self.query);
+        self.extras.passwords.iter().any(|name| {
+            let name = words(name);
+            !name.is_empty() && typed.starts_with(&name)
+        })
     }
     fn first_row(&self) -> Option<usize> {
         let waiting = !self.sources_done && self.answer.is_none() && self.found_count() == 0;

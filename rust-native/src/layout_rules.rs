@@ -98,12 +98,16 @@ pub fn contrast(a: [f64; 3], b: [f64; 3]) -> f64 {
 
 /// Less than one pixel on a Mac without Retina.
 const HALF: f64 = 0.5;
-/// Whether two texts in one row of a list are on one line and still stand on
-/// different baselines. What is centered beside two lines is on neither.
+/// Whether two controls are on one line and their texts still stand on
+/// different baselines: in a row of a list, a label beside its field, the
+/// arguments in the search row, a setting beside its button, and the bar at the
+/// bottom. What is centered beside two lines is on neither, and a text of more
+/// lines stands beside nothing.
 fn uneven(a: &Value, b: &Value) -> bool {
     let stands = |part: &Value| part["baseline"].as_f64();
     let Some((one, other)) = stands(a).zip(stands(b)) else { return false };
-    !a["row"].is_null() && a["row"] == b["row"]
+    let single = |part: &Value| part["lines"].as_u64().is_none_or(|lines| lines == 1);
+    a["row"] == b["row"] && (!a["row"].is_null() || a["within"] == b["within"] && a["overlay"] == b["overlay"] && single(a) && single(b))
         && Frame::of(&a["ink"]).shares_line(Frame::of(&b["ink"]))
         && (one - other).abs() > HALF
 }
@@ -274,6 +278,22 @@ mod tests {
         ] {
             let broken = broken(vec![title.clone(), other], &[]);
             assert!(broken.len() == wrong && broken.iter().all(|text| text.contains("baseline")), "{broken:?}");
+        }
+    }
+    #[test]
+    fn a_label_a_field_and_a_button_on_one_line_share_a_baseline() {
+        let on = |kind, name, x, y, stands: f64| with(with(part(kind, name, [x, y, 80., 24.]), "baseline", json!(stands)), "row", Value::Null);
+        let label = on("text", "Name", 10., 100., 108.);
+        for (other, wrong) in [
+            (on("input", "Name field", 100., 100., 108.), 0),
+            (on("input", "Name field", 100., 100., 109.), 1),
+            (on("button", "Choose…", 200., 101., 109.), 1),
+            (with(on("text", "Two lines of help", 200., 101., 109.), "lines", json!(2)), 0),
+            (with(on("button", "In a menu", 200., 101., 109.), "overlay", json!("submenu")), 0),
+            (with(on("button", "In a list", 200., 101., 109.), "within", json!([1])), 0),
+            (on("button", "Next line", 10., 60., 68.), 0),
+        ] {
+            assert_eq!(broken(vec![label.clone(), other], &[]).len(), wrong);
         }
     }
     #[test]

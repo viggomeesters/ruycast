@@ -70,6 +70,12 @@ fn quiet(h: &Bridge) {
     std::thread::sleep(Duration::from_millis(150));
     h.wait(|s| s["scriptsRunning"] == 0);
 }
+/// The first key that is certainly for the launcher.
+fn take_part(h: &Bridge) {
+    std::thread::sleep(Duration::from_millis(1100));
+    key(h, 125, 0, "\u{f701}", false);
+    h.settled(|_| true);
+}
 fn save(h: &Bridge, change: impl FnOnce(&mut Value)) {
     let mut config = config(h);
     change(&mut config);
@@ -515,6 +521,17 @@ fn an_assistant_sees_and_runs_only_what_is_allowed() {
     writeln!(client.input, "{}", json!({"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":client.serial}})).unwrap();
     until("the question outlived its caller", || outside(&h, json!({})).is_null());
     assert_eq!(ran(&h), ["x", "x"]);
+    // A view that an assistant opens waits for the person too.
+    assert_eq!(h.cli(&["mcp", "allow", "builtin.snippets"])["ok"], true);
+    let mut call = std::os::unix::net::UnixStream::connect(h.profile.join("control.sock")).unwrap();
+    writeln!(call, "{}", json!({"op":"mcp.call","id":"builtin.snippets","values":{}})).unwrap();
+    answer(&h, true);
+    let mut reply = String::new();
+    BufReader::new(call).read_line(&mut reply).unwrap();
+    assert!(reply.contains(r#""ok":true"#), "{reply}");
+    let shown = view(&h, |v| text_contains(v, "Search snippets") || text_contains(v, "Snippets"));
+    assert!(shown["selectedId"].is_null() && text_contains(&shown, "Opened by a link"), "{shown}");
+    key(&h, 53, 0, "", false);
     let found = client.ask("tools/call", json!({"name":"ruycast_search","arguments":{"query":"private"}})).to_string();
     assert!(found.contains("snippet.private") && !found.contains("PRIVATE TEXT"), "{found}");
     drop(client.input);
@@ -594,6 +611,147 @@ fn a_script_in_the_configuration_asks_like_one_in_the_folder() {
     }
     let tools = h.rpc(&json!({"op":"mcp.tools"}))["result"]["tools"].clone();
     assert_eq!(tools.as_array().unwrap().iter().map(|tool| &tool["id"]).collect::<Vec<_>>(), [&json!("own.tool")], "{tools}");
+}
+
+/// `sh -c` that writes down its argument and then does as it is told.
+fn teller(h: &Bridge, id: &str, does: &str) -> Value {
+    json!({"id":id,"title":format!("Title {id}"),"kind":"script","target":"/bin/sh","arguments":["-c", format!("printf '%s\\n' \"{id} $1\" >> {:?}; {does}", h.base.join("ran")), "sh", "{input}"]})
+}
+const LISTS: &str = r#"case "$1" in second*) printf '{"ok":true}' ;; *) printf '{"ok":true,"choices":{"title":"Pick","placeholder":"","items":[{"id":"1","title":"One","subtitle":"","value":"%s"},{"id":"2","title":"Two","subtitle":"","value":"%s"}]}}' "${1:+second }one" "${1:+second }two" ;; esac"#;
+#[test]
+fn what_a_link_started_waits_for_the_person_in_every_shape() {
+    let mut h = Bridge::new(Config::current(), false);
+    let mut value = default_config();
+    value["commands"].as_array_mut().unwrap().extend([
+        teller(&h, "own.pick", LISTS),
+        teller(&h, "own.report", r#"printf '{"ok":true,"detail":"A long report"}'"#),
+        teller(&h, "own.breaks", "exit 3"),
+    ]);
+    h.replace(&value, None);
+    h.start();
+    h.settled(|_| true);
+    for id in ["own.pick", "own.report", "own.breaks", "builtin.snippets"] {
+        assert_eq!(h.cli(&["links", "allow", id])["ok"], true);
+    }
+    // Keys that were meant for the app with the link, also a second later.
+    let ignored = |runs: usize| {
+        for wait in [0, 1100] {
+            std::thread::sleep(Duration::from_millis(wait));
+            for flags in [0, CMD] { key(&h, 36, flags, "\r", false); }
+            key(&h, 40, CMD, "k", false);
+            std::thread::sleep(Duration::from_millis(150));
+            quiet(&h);
+            let now = probe(&h, "read");
+            assert!(ran(&h).len() == runs && now["actionsVisible"] == false, "after {wait}: {:?} {now}", ran(&h));
+        }
+    };
+    let list = |chosen: Value| view(&h, |v| v["scriptResult"]["rows"].as_array().is_some_and(|rows| rows.len() == 2) && v["scriptResult"]["busy"] == false && v["scriptResult"]["selection"] == chosen);
+    outside(&h, json!({"link":"ruycast://run/own.pick"}));
+    let shown = list(Value::Null);
+    assert!(text_contains(&shown, "Opened by a link"), "{shown}");
+    ignored(1);
+    // An arrow in the first second may still be for the other app.
+    outside(&h, json!({"link":"ruycast://run/own.pick"}));
+    until("the list did not come again", || ran(&h).len() == 2);
+    list(Value::Null);
+    key(&h, 125, 0, "\u{f701}", false);
+    quiet(&h);
+    list(Value::Null);
+    take_part(&h);
+    list(json!(0));
+    key(&h, 36, 0, "\r", false);
+    until("the choice did not run", || ran(&h).len() == 3);
+    // The list that follows is from the link as well.
+    list(Value::Null);
+    ignored(3);
+    take_part(&h);
+    key(&h, 125, 0, "\u{f701}", false);
+    list(json!(1));
+    key(&h, 36, 0, "\r", false);
+    until("the second choice did not run", || ran(&h).len() == 4);
+    assert_eq!(ran(&h), ["own.pick ", "own.pick ", "own.pick one", "own.pick second two"]);
+    quiet(&h);
+    outside(&h, json!({"link":"ruycast://run/own.report"}));
+    view(&h, |v| text_contains(v, "A long report"));
+    ignored(5);
+    key(&h, 53, 0, "", false);
+    // Something that opens at once.
+    std::thread::sleep(Duration::from_secs(8));
+    outside(&h, json!({"link":"ruycast://run/builtin.snippets"}));
+    let shown = view(&h, |v| text_contains(v, "Opened by a link"));
+    assert!(shown["selectedId"].is_null(), "{shown}");
+    // A failure while the launcher is open does not get its Return either.
+    show(&h, "Title own.breaks");
+    outside(&h, json!({"link":"ruycast://run/own.breaks"}));
+    view(&h, |v| text_contains(v, "Script exited with status 3"));
+    ignored(6);
+    assert!(text_contains(&probe(&h, "read"), "Script exited with status 3"));
+}
+#[test]
+fn a_configured_script_goes_on_with_the_values_it_began_with() {
+    let mut h = Bridge::new(Config::current(), false);
+    let log = h.base.join("ran");
+    let does = format!(r#"IFS= read -r token; printf '%s\n' "$token|$1|$2" >> {log:?}; set -- "$2"; {LISTS}"#);
+    let mut value = default_config();
+    let script = |prompt: Option<&str>| {
+        let mut command = json!({"id":"own.steps","title":"Own steps","kind":"script","target":"/bin/sh","arguments":["-c", does, "sh", "{argument name=\"Who\" | uppercase}", "{input}", "{argument name=\"Token\" type=\"password\"}"]});
+        if let Some(prompt) = prompt { command["inputPrompt"] = json!(prompt); }
+        command
+    };
+    value["commands"].as_array_mut().unwrap().push(script(None));
+    h.replace(&value, None);
+    h.start();
+    h.settled(|_| true);
+    let choose = |rows: usize| {
+        view(&h, |v| v["scriptResult"]["rows"].as_array().is_some_and(|all| all.len() == 2) && v["scriptResult"]["busy"] == false && v["scriptResult"]["selection"] == 0);
+        assert_eq!(ran(&h).len(), rows);
+        key(&h, 36, 0, "\r", false);
+        until("the choice did not run", || ran(&h).len() == rows + 1);
+    };
+    show(&h, "Own steps");
+    key(&h, 36, 0, "\r", false);
+    view(&h, |v| v["arguments"]["visible"] == true && v["arguments"]["enabled"] == true);
+    h.probe("argument-type", json!({"index":0,"text":"ada"}));
+    h.probe("argument-type", json!({"index":1,"text":"own-secret-key"}));
+    key(&h, 36, 0, "\r", false);
+    until("the script did not run", || ran(&h).len() == 1);
+    choose(1);
+    // Reload starts again without a choice.
+    view(&h, |v| v["scriptResult"]["busy"] == false && v["scriptResult"]["rows"].as_array().is_some_and(|all| all.len() == 2));
+    key(&h, 15, CMD, "r", false);
+    until("reload did not run", || ran(&h).len() == 3);
+    choose(3);
+    assert_eq!(ran(&h), ["own-secret-key|ADA|", "own-secret-key|ADA|one", "own-secret-key|ADA|", "own-secret-key|ADA|one"]);
+    quiet(&h);
+    for file in fs::read_dir(&h.profile).unwrap().flatten().filter(|file| file.path().is_file()) {
+        let bytes = fs::read(file.path()).unwrap();
+        assert!(!String::from_utf8_lossy(&bytes).contains("own-secret-key"), "{:?} holds the password", file.file_name());
+    }
+    assert!(!h.rpc(&json!({"op":"logs"})).to_string().contains("own-secret-key"));
+}
+#[test]
+fn return_waits_until_every_source_has_answered() {
+    let mut h = Bridge::new(Config::current(), false);
+    h.env.insert("RUYCAST_NATIVE_TEST_SYSTEM_SEARCH".into(), "owned".into());
+    let mut value = default_config();
+    let mut fall = teller(&h, "own.fall", "true");
+    fall["inputPrompt"] = json!("Text");
+    value["commands"].as_array_mut().unwrap().push(fall);
+    value["fallbacks"] = json!(["own.fall"]);
+    h.replace(&value, None);
+    h.start();
+    h.settled(|_| true);
+    assert_eq!(h.rpc(&json!({"op":"system.fixture","action":"delay","milliseconds":1500}))["ok"], true);
+    assert_eq!(h.rpc(&json!({"op":"show","query":"nothing like it"}))["ok"], true);
+    let early = view(&h, |v| v["input"] == "nothing like it" && v["rows"].as_u64() > Some(0));
+    assert!(early["selectedId"].is_null(), "{early}");
+    key(&h, 36, 0, "\r", false);
+    std::thread::sleep(Duration::from_millis(200));
+    assert!(ran(&h).is_empty(), "a Return before the last answer");
+    view(&h, |v| v["selectedId"] == "system.fallback:own.fall");
+    assert!(ran(&h).is_empty(), "the early Return is not kept");
+    key(&h, 36, 0, "\r", false);
+    until("the fallback did not run", || ran(&h) == ["own.fall nothing like it"]);
 }
 
 #[test]
@@ -709,7 +867,18 @@ fn a_password_argument_is_only_typed_in_ruycast_and_never_shown_in_the_question(
     outside(&h, json!({"link":"ruycast://run/scripts/mark.sh?Name=Ada"}));
     let shown = view(&h, |v| v["arguments"]["visible"] == true && v["arguments"]["enabled"] == true);
     assert_eq!((&shown["arguments"]["values"], &shown["arguments"]["focus"]), (&json!(["Ada", ""]), &json!(1)));
+    // Letters on their way to the other app are no password, and its Return
+    // does not run this, not even after a second.
+    key(&h, 1, 0, "s", false);
+    assert_eq!(probe(&h, "read")["arguments"]["values"][1], "");
     h.probe("argument-type", json!({"index":1,"text":"own-secret-key"}));
+    for wait in [0, 1100] {
+        std::thread::sleep(Duration::from_millis(wait));
+        for flags in [0, CMD] { key(&h, 36, flags, "\r", false); }
+        std::thread::sleep(Duration::from_millis(150));
+        assert!(outside(&h, json!({})).is_null() && ran(&h).len() == 4, "after {wait}");
+    }
+    take_part(&h);
     key(&h, 36, 0, "\r", false);
     let asked = question(&h)["detail"].as_str().unwrap().to_owned();
     assert!(asked.contains("outside Ruycast") && asked.contains("Name: \"Ada\"") && !asked.contains("own-secret-key"), "{asked}");

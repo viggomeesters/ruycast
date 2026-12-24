@@ -211,8 +211,16 @@ struct Done {
     current_configuration: bool,
     current_origin: bool,
 }
-/// Shows the outcome, as far as the window still is where the run began.
 fn show_outcome(state: &SharedState, palette: &mut WindowRuntime, management: &mut WindowRuntime, done: Done) {
+    let outside = done.context.outside;
+    let before = palette.shown();
+    present_outcome(state, palette, management, done);
+    if outside && palette.shown() != before {
+        palette.arrive();
+    }
+}
+/// Shows the outcome, as far as the window still is where the run began.
+fn present_outcome(state: &SharedState, palette: &mut WindowRuntime, management: &mut WindowRuntime, done: Done) {
     let Done { context, mut response, mut interpreted, capture, success, script, snippet, snippet_live, current_configuration, current_origin } = done;
     let ExecutionDestination::Native {
         source,
@@ -377,6 +385,7 @@ fn show_outcome(state: &SharedState, palette: &mut WindowRuntime, management: &m
             warning.as_deref(),
         ) {
             Ok(true) => {
+                window.results.keep(context.values, context.outside);
                 window.session.visible = true;
                 window.message.clear();
                 window.execution_effect = None;

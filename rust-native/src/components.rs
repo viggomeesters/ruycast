@@ -811,8 +811,8 @@ pub fn set_hint(field: &NSTextField, hint: &str) {
 
 // Fields ---------------------------------------------------------------------
 
-/// Where a one-line field draws its text; the same for a rectangle that
-/// already is that line.
+/// Where a one-line field draws its text, on the baseline of a label and a
+/// button beside it; the same for a rectangle that already is that line.
 fn line_rect(bounds: NSRect) -> NSRect {
     let height = Type::Body.line() + 1.;
     if bounds.size.height <= height {
@@ -820,7 +820,7 @@ fn line_rect(bounds: NSRect) -> NSRect {
     }
     rect(
         bounds.origin.x + space::S - 2.,
-        bounds.origin.y + ((bounds.size.height - height) / 2.).round(),
+        bounds.origin.y + ((bounds.size.height - height) / 2.).round() + 1.,
         (bounds.size.width - 2. * space::S + 4.).max(0.),
         height,
     )
@@ -985,6 +985,26 @@ pub fn refill(label: &NSTextField, value: &str, tone: Role, room: f64) {
     let own = label.frame().size;
     label.setFrameSize(NSSize::new(own.width.ceil().min(room.max(0.)), own.height));
     label.setToolTip((own.width > room).then_some(&*text));
+}
+/// Where the title of a button stands that draws it in this role, centered.
+fn title_baseline(button: &NSButton, role: Type) -> f64 {
+    let own = styled(&button.title().to_string(), role, Role::Ink).size().height;
+    ((button.bounds().size.height - own) / 2.).round() + NSLayoutManager::new().defaultBaselineOffsetForFont(&font(role))
+}
+/// Where the one line of text of a control stands, from the top of it: of a
+/// label, a field or a button with a title.
+pub fn control_baseline(view: &NSView) -> Option<f64> {
+    if let Some(button) = view.downcast_ref::<NSButton>() {
+        // One that draws its title smaller or larger says so with its font.
+        let size = button.font().map_or(Type::Body.size(), |font| font.pointSize());
+        let role = [Type::Secondary, Type::Heading].into_iter().find(|role| role.size() == size).unwrap_or(Type::Body);
+        return (button.title().length() > 0).then(|| title_baseline(button, role));
+    }
+    let field = view.downcast_ref::<NSTextField>()?;
+    let cell: Option<Retained<NSCell>> = field.cell();
+    // Ours centers its text, which AppKit does not know.
+    let own = cell.filter(|cell| cell.downcast_ref::<FieldCell>().is_some() || cell.downcast_ref::<SecretCell>().is_some());
+    Some(own.map_or_else(|| field.firstBaselineOffsetFromTop(), |_| line_rect(field.bounds()).origin.y + NSLayoutManager::new().defaultBaselineOffsetForFont(&font(Type::Body))))
 }
 /// Where the first text in a view stands, from the top of that view.
 fn baseline(view: &NSView) -> Option<f64> {

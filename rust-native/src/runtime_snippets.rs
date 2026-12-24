@@ -157,6 +157,8 @@ pub(super) fn start_snippet(
     let source = destination.source();
     let history_operation=matches!(origin,ExecutionOrigin::Clipboard(_)|ExecutionOrigin::Copy(_));
     let context = ExecutionContext {
+        outside: state.outside.guest,
+        values: Value::Null,
         diagnostic_id: None,
         capture_result: None,
         initial_result: None,

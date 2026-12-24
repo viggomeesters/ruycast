@@ -594,7 +594,7 @@ impl Surface {
         let line = top - space::M - size::CONTROL;
         self.card.setFrame(rect(space::GUTTER, line - note - space::M, column, size::CONTROL + note + 2. * space::M));
         // This view counts up from the bottom, so the extra point goes below.
-        parts::place_label(&self.field_label, left, line + 1., grid.label);
+        parts::place_label(&self.field_label, left, line, grid.label);
         let field = self.simple_field();
         let x = field.origin.x;
         // Beside a removed row they stay in the clip of the list.

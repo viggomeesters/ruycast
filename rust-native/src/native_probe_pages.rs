@@ -14,7 +14,7 @@ pub(super) fn probe(controller: &Controller, connection: &std::sync::Arc<ruycast
             use ruycast_native::outside::{alert, Question, Reason};
             let word = |name: &str| request[name].as_str().map(str::to_owned).ok_or("Missing question");
             let button = [Reason::Approve, Reason::Confirm].map(Reason::button).into_iter().find(|button| request["button"] == *button).ok_or("Unknown button")?;
-            let (alert, _) = alert(controller.mtm(), &Question { title: word("title")?, detail: word("detail")?, button });
+            let (alert, run) = alert(controller.mtm(), &Question { title: word("title")?, detail: word("detail")?, button });
             let window = alert.window();
             window.setAppearance(state.panel.appearance().as_deref());
             let content = window.contentView().ok_or("The question is empty")?;
@@ -22,7 +22,9 @@ pub(super) fn probe(controller: &Controller, connection: &std::sync::Arc<ruycast
             let output = state.probe_output.borrow().as_ref().ok_or("Own question output unavailable")?.with_file_name("native-question-probe.png");
             snapshot_view(&content, &output)?;
             let layout = ruycast_native::layout_parts::read(&content, None);
-            return Ok(serde_json::json!({"ok":true,"result":{"layout":layout,"windowShown":window.isVisible()}}));
+            // Space presses the button with the focus.
+            let space = window.firstResponder().and_then(|first| first.downcast::<NSButton>().ok()).map(|button| button.title().to_string());
+            return Ok(serde_json::json!({"ok":true,"result":{"layout":layout,"windowShown":window.isVisible(),"spacePresses":space,"runEnabled":run.isEnabled()}}));
         }
         Some("notice-read") | Some("notice-screenshot") => {
             let output = if request["action"] == "notice-screenshot" {

@@ -42,6 +42,9 @@ pub(super) fn row_scope(model: &Model) -> RowScope {
 fn message(model: &Model, data: &SurfaceData) -> (String, Tone) {
     let text = model.message().to_owned();
     if text.is_empty() {
+        if model.waits() {
+            return (ruycast_native::session::LINK_NOTICE.into(), Tone::Plain);
+        }
         let input = data.editor.as_ref().filter(|editor| editor.run_inline);
         if input.is_some_and(|editor| editor.input_disabled) {
             return ("This command is disabled".into(), Tone::Plain);
@@ -221,7 +224,7 @@ impl Controller {
         let editing = state.session.borrow().surface().editor.is_some_and(|editor| !editor.run_inline);
         let back = chrome.name_scope(title.as_deref().filter(|_| !editing), window.width);
         let parts = launcher_layout::parts(window.width, window.height, back, after);
-        state.surface.arguments.place(crate::native_arguments::frame(parts.search));
+        state.surface.arguments.place(crate::native_arguments::frame(parts.search, parts.back));
         let bare = window.height <= size::SEARCH_BAR || editing;
         state.notice.setFrame(notice_frame(state, window.width));
         if state.placed.replace(Some((parts, bare))) == Some((parts, bare)) {
@@ -347,6 +350,32 @@ impl Controller {
         if self.ivars().held_timer.borrow().is_none() {
             self.release_keys();
         }
+    }
+    /// What a link led to waits for the person: the next key or click may be
+    /// meant for the app that had the keyboard a moment ago. True when this one
+    /// goes no further. Return and shortcuts never count as taking part, Escape
+    /// always closes. The search field tells the runtime itself what is typed.
+    pub(crate) fn guest_event(&self, event: &NSEvent) -> bool {
+        use ruycast_native::connected::Action;
+        let connection = match &*self.ivars().session.borrow() {
+            Model::Live { connection, .. } => connection.clone(),
+            Model::Fixture(_) => return false,
+        };
+        let shown = connection.view();
+        let Some(since) = shown.waits.filter(|_| shown.visible) else { return false };
+        let early = since.elapsed() < ruycast_native::session::GUEST_WAIT;
+        let takes_part = match event.r#type() {
+            NSEventType::LeftMouseDown | NSEventType::RightMouseDown => true,
+            NSEventType::KeyDown if event.keyCode() != 53 && (shown.editor.is_some() || shown.script_result.is_some()) => {
+                let command = NSEventModifierFlags::Command | NSEventModifierFlags::Control;
+                ![36, 76].contains(&event.keyCode()) && !event.modifierFlags().intersects(command)
+            }
+            _ => return false,
+        };
+        if takes_part || early {
+            connection.action(Action::Join);
+        }
+        early || !takes_part
     }
     /// True when the key waits for the next list of the menu.
     pub(crate) fn hold_key(&self, event: &NSEvent) -> bool {

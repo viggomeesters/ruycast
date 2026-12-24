@@ -36,6 +36,8 @@ pub(super) struct ActionRecord {
     pub(super) trace: String,
     pub(super) id: String,
     pub(super) logged_id: String,
+    /// See `ExecutionContext::outside`.
+    pub(super) outside: bool,
     pub(super) started: Instant,
     pub(super) shortcut: bool,
     pub(super) source: &'static str,
@@ -85,6 +87,7 @@ pub(super) fn record_start(
         trace,
         id: id.clone(),
         logged_id,
+        outside: state.outside.guest,
         started: Instant::now(),
         shortcut: os::apple_shortcuts::recognizes(c) || c.kind=="window" || (c.kind=="builtin"&&!ephemeral(c)),
         source,
@@ -453,6 +456,14 @@ pub(in crate::runtime) fn poll_native(state: &mut SharedState, w: &mut WindowRun
     }
 }
 fn finish_native(state: &mut SharedState, w: &mut WindowRuntime, ui: &Arc<Connection>) {
+    let outside = w.system.action.as_ref().and_then(|action| action.record.as_ref()).is_some_and(|record| record.outside);
+    let before = w.shown();
+    finish_action(state, w, ui);
+    if outside && w.shown() != before {
+        w.arrive();
+    }
+}
+fn finish_action(state: &mut SharedState, w: &mut WindowRuntime, ui: &Arc<Connection>) {
     let Some(action) = &w.system.action else {
         return;
     };

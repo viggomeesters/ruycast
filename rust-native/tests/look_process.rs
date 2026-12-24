@@ -230,7 +230,7 @@ impl Tour {
                 thread::sleep(Duration::from_millis(15));
             };
             let shown = self.host.probe("question-screenshot", asked);
-            assert_eq!(shown["windowShown"], false);
+            assert_eq!((&shown["windowShown"], &shown["spacePresses"], &shown["runEnabled"]), (&json!(false), &json!("Cancel"), &json!(false)));
             self.judge_with(screen, &shown["layout"], "native-question-probe.png", &expected);
             self.send(json!({"op":"outside.fixture","allowed":false}));
             let deadline = Instant::now() + Duration::from_secs(4);

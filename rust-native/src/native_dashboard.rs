@@ -357,7 +357,9 @@ impl Dashboard {
         root.addSubview(&number);
         root.addSubview(&more);
         if let Some(control) = control {
-            control.setFrameOrigin(NSPoint::new(width - space::L - control.frame().size.width, space::L));
+            let line = space::M + number.firstBaselineOffsetFromTop();
+            let y = ui::control_baseline(control).map_or(space::L, |own| line - own);
+            control.setFrameOrigin(NSPoint::new(width - space::L - control.frame().size.width, y));
             root.addSubview(control);
         }
         root

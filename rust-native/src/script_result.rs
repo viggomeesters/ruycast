@@ -860,17 +860,13 @@ impl ChoiceSession {
             false
         }
     }
+    /// Nothing is chosen until the user moves, types or clicks.
+    pub fn unselect(&mut self) {
+        self.selection = None;
+    }
     pub fn move_selection(&mut self, delta: isize) {
-        self.selection = if self.filtered.is_empty() {
-            None
-        } else {
-            Some(
-                self.selection
-                    .unwrap_or(0)
-                    .saturating_add_signed(delta)
-                    .min(self.filtered.len() - 1),
-            )
-        };
+        let last = self.filtered.len().checked_sub(1);
+        self.selection = last.map(|last| self.selection.map_or(0, |at| at.saturating_add_signed(delta)).min(last));
     }
     pub fn value(&self, token: u64, id: &str) -> Option<&str> {
         (token == self.token)

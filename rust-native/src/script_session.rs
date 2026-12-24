@@ -3,7 +3,7 @@
 //! tied to the original session, including when a provider reuses choice IDs.
 use crate::script_result::{ChoiceSession, Interpreted};
 use rustcast_core::Command;
-use serde_json::{json, Value};
+use serde_json::Value;
 use std::path::{Path, PathBuf};
 
 #[derive(Clone, Debug, PartialEq, serde::Serialize)]
@@ -34,6 +34,7 @@ pub struct Origin {
     ticket: u64,
     command: Command,
     file: PathBuf,
+    outside: bool,
 }
 impl Origin {
     pub fn expected_envelope(&self) -> bool {
@@ -41,6 +42,10 @@ impl Origin {
     }
     pub fn token(&self) -> u64 {
         self.token
+    }
+    /// A link started the first run of this result.
+    pub fn outside(&self) -> bool {
+        self.outside
     }
     pub fn command(&self) -> &Command {
         &self.command
@@ -68,6 +73,10 @@ struct Session {
     revision: u64,
     pending: Option<u64>,
     detail_visible: bool,
+    /// What the first run asked for. A next step runs with the same values,
+    /// passwords included; they leave with this result.
+    values: Value,
+    outside: bool,
 }
 #[derive(Default)]
 pub struct Owner {
@@ -222,8 +231,25 @@ impl Owner {
             revision: 0,
             detail_visible,
             pending: None,
+            values: Value::Null,
+            outside: false,
         });
         Ok(true)
+    }
+    /// Remembers how the run began that opened this result.
+    pub fn keep(&mut self, values: Value, outside: bool) {
+        if let Some(s) = &mut self.active {
+            (s.values, s.outside) = (values, outside);
+        }
+    }
+    /// Takes the choice away that a new list begins with.
+    pub fn unselect(&mut self) {
+        if let Some(s) = &mut self.active {
+            if let Some(choices) = &mut s.choices {
+                choices.unselect();
+            }
+            s.revision = s.revision.checked_add(1).expect("script selection revision exhausted");
+        }
     }
     pub fn back(&mut self, token: u64) -> bool {
         if self.active.as_ref().is_some_and(|s| s.token == token) {
@@ -336,13 +362,10 @@ impl Owner {
         } else {
             None
         };
-        let prepared = crate::execution::prepare_result(current, input)?;
-        let values = input
-            .map(|i| json!({"input":i}))
-            .unwrap_or_else(|| json!({}));
+        let (prepared, values) = crate::execution::prepare_result(current, input, &s.values)?;
         let command = s.command.clone();
         let file = s.file.clone();
-        let revision = s.revision;
+        let (revision, outside) = (s.revision, s.outside);
         let ticket = next(&mut self.serial);
         Ok(Request {
             origin: Origin {
@@ -350,6 +373,7 @@ impl Owner {
                 ticket,
                 command,
                 file,
+                outside,
             },
             revision,
             prepared,
@@ -408,6 +432,7 @@ impl Owner {
             return Ok(Completion::Stale);
         };
         s.pending = None;
+        let (values, outside) = (s.values.clone(), s.outside);
         s.revision = s
             .revision
             .checked_add(1)
@@ -419,6 +444,7 @@ impl Owner {
             result.choices = None;
             if result.detail.is_some() {
                 self.present(&origin.command, &origin.file, result, warning)?;
+                self.keep(values, outside);
                 return Ok(Completion::Replaced);
             }
             let notice = result_error(&result.response, warning);
@@ -439,6 +465,7 @@ impl Owner {
             });
         }
         self.present(&origin.command, &origin.file, result, warning)?;
+        self.keep(values, outside);
         Ok(Completion::Replaced)
     }
 }
@@ -455,6 +482,7 @@ fn result_error(response: &Value, warning: Option<&str>) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
     use crate::script_result::{interpret, Audience};
     fn command() -> Command {
         serde_json::from_value(json!({"id":"fixture","title":"Fixture","kind":"script",
@@ -877,7 +905,7 @@ fn main() {
             marker.to_string_lossy().into(),
             phase.to_string_lossy().into(),
         ];
-        let initial = crate::execution::prepare_result(&c, None).unwrap();
+        let initial = crate::execution::prepare_result(&c, None, &Value::Null).unwrap().0;
         let mut o = Owner::default();
         assert!(o
             .present(&c, &file, run(&initial, &home, false), None)

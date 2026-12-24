@@ -129,22 +129,29 @@ impl Reader<'_> {
         } else if let Some(button) = view.downcast_ref::<NSButton>() {
             let title = button.title().to_string();
             let name = if title.is_empty() { label() } else { title };
-            self.add("button", name, frame, frame, &place, json!({}));
+            self.add("button", name, frame, frame, &place, json!({"baseline":self.stands(view)}));
         } else if let Some(field) = view.downcast_ref::<NSTextField>() {
             let text = field.stringValue().to_string();
             if field.isEditable() {
-                self.add("input", label(), frame, frame, &place, json!({}));
+                self.add("input", label(), frame, frame, &place, json!({"baseline":self.stands(view)}));
             } else if !text.is_empty() {
                 let (ink, fit) = ink(field);
                 let ink = self.frame(view, ink);
-                let stands = self.root.convertPoint_fromView(NSPoint::new(0., field.firstBaselineOffsetFromTop()), Some(view)).y;
-                let mut more = json!({"clipped":fit == Fit::Cut,"shortened":fit == Fit::Shortened,"baseline":stands});
+                // Below its first line a text has nothing to stand beside.
+                let one = field.font().is_none_or(|font| ink.height < 1.6 * (font.ascender() - font.descender()));
+                let mut more = json!({"clipped":fit == Fit::Cut,"shortened":fit == Fit::Shortened,"baseline":self.stands(view),"lines":if one { 1 } else { 2 }});
                 self.contrast(&mut more, view, field.textColor(), ink);
                 self.add("text", text, frame, ink, &place, more);
             }
         } else {
             self.children(view, &place);
         }
+    }
+    fn stands(&self, view: &NSView) -> Option<f64> {
+        let own = crate::components::control_baseline(view)?;
+        // A text field and a button measure from their top, whichever way up.
+        let top = if view.isFlipped() { own } else { view.bounds().size.height - own };
+        Some(self.root.convertPoint_fromView(NSPoint::new(0., top), Some(view)).y)
     }
     fn contrast(&self, part: &mut Value, view: &NSView, color: Option<Retained<NSColor>>, ink: Frame) {
         let measured = color.and_then(|color| {

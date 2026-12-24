@@ -368,7 +368,7 @@ ruycast quicklinks add '{"id":"quicklink.web-search","title":"Search the Web","k
 | Copy File, Copy Path | ⌥⌘C, ⇧⌘C | Puts the file, or its path as text, on the clipboard |
 | Move to Trash | ⌃X | Can be undone for a minute |
 
-Open With… also works for quicklinks and saved folders. **Always Open With…** (⇧⌘O) saves the app on a command of your own, as `applicationID`; choose macOS Default there to undo it. `ruycast run ID --app com.apple.Safari` opens something once in that app.
+Open With… also works for quicklinks and saved folders. **Always Open With…** (⇧⌘O) saves the app on a command of your own, as `applicationID`; choose macOS Default there to undo it. The list opens on the app that is saved, also when it is no longer installed, and on nothing when none is saved, so a second Return changes nothing. `ruycast run ID --app com.apple.Safari` opens something once in that app.
 
 ### Quicklinks from the browser
 
@@ -410,7 +410,7 @@ URL quicklinks support `{query}`, `{argument}`, named `{Place}` and `{argument n
 
 ### Arguments
 
-Quicklinks, snippets, the `arguments` of a script and [scripts in the script folder](OUTSIDE.md) ask for values in the same way. Up to three short ones are filled in after the name of the command in the search row: Tab goes to the next, Shift-Tab back, Return runs the command or goes to the first value that is still missing, Escape goes back. ⌘Return opens the form, which also comes by itself for more or longer values. A command name with a space behind it starts filling in at once. Text behind a command that asks for a password first is not used: the field starts empty, and nothing offers to search for that text.
+Quicklinks, snippets, the `arguments` of a script and [scripts in the script folder](OUTSIDE.md) ask for values in the same way. Up to three short ones are filled in after the name of the command in the search row: Tab goes to the next, Shift-Tab back, Return runs the command or goes to the first value that is still missing, Escape goes back. ⌘Return opens the form, which also comes by itself for more or longer values. A command name with a space behind it starts filling in at once; a name can have spaces of its own, and a shorter one then waits until the longer one cannot follow any more. Text behind a command that asks for a password first is not used: the field starts empty, and nothing offers to search for that text.
 
 | In a quicklink, snippet or script argument | In a script header | Meaning |
 |---|---|---|
@@ -531,7 +531,7 @@ Script commands whose `inputPrompt` includes the existing `YYYY-MM-DD` hint acce
 
 ### Interactive script choices
 
-A script adapter can return `{"ok":true,"choices":{"title":"Choose","placeholder":"Search…","items":[{"id":"one","title":"Example","subtitle":"Group","value":"pinned-value"}]}}`. Ruycast opens a searchable keyboard list. Enter runs the same command with the selected opaque value as `{input}`; Escape leaves without running a selection. Failed selections keep the list and offer Reload. Scripts own validation and must reject stale context before changing data. A failed response can include `detail` to retain its report alongside the error.
+A script adapter can return `{"ok":true,"choices":{"title":"Choose","placeholder":"Search…","items":[{"id":"one","title":"Example","subtitle":"Group","value":"pinned-value"}]}}`. Ruycast opens a searchable keyboard list. Enter runs the same command with the selected opaque value as `{input}`, and with the values that you gave for its other [arguments](#arguments); passwords among them are only kept in memory until the result closes; Escape leaves without running a selection. Failed selections keep the list and offer Reload. Scripts own validation and must reject stale context before changing data. A failed response can include `detail` to retain its report alongside the error.
 
 This works for every script, without configuration. Two older conventions make the reading stricter and remain for saved configurations: a script with an argument ending in `personal_bridge.py` must return such an object, and a command whose ID starts with `capture.` must return a JSON object, where a `daily_error` text reports a saved item with a failed follow-up. `capture.quick-note` also opens the returned `note_path` in Obsidian.
 

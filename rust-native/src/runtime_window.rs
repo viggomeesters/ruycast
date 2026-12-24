@@ -19,7 +19,7 @@ pub(super) type Stamp = (
         bool,
         (u64, bool, u64, Option<u64>),
     ),
-    (Option<crate::connected::PassiveNotice>, Option<Arc<crate::analytics_dashboard::Surface>>, Option<(u64,u64,u64)>, bool, Option<String>, Option<String>, Option<crate::settings_surface::ClipboardStatus>, u64, u64, bool, [bool; 3]),
+    (Option<crate::connected::PassiveNotice>, Option<Arc<crate::analytics_dashboard::Surface>>, Option<(u64,u64,u64)>, bool, Option<String>, Option<String>, Option<crate::settings_surface::ClipboardStatus>, u64, u64, bool, [bool; 3], Option<Instant>),
 );
 impl WindowRuntime {
     /// The failure report Return copies: only while the launcher still shows
@@ -321,7 +321,7 @@ impl WindowRuntime {
                 executing,
                 self.results.stamp(),
             ),
-            (self.passive_notice.clone(), dashboard.clone(), self.dashboard_request, state.config_busy(), state.analytics.client().storage_error(), state.keyboard.as_ref().and_then(|k|k.error()),clipboard_status.clone(),self.session.navigation_revision, state.system.monitor.revision, state.healthy(false,None), [pending, self.session.waits(), state.welcome.holds()]),
+            (self.passive_notice.clone(), dashboard.clone(), self.dashboard_request, state.config_busy(), state.analytics.client().storage_error(), state.keyboard.as_ref().and_then(|k|k.error()),clipboard_status.clone(),self.session.navigation_revision, state.system.monitor.revision, state.healthy(false,None), [pending, self.session.waits(), state.welcome.holds()], self.session.waits_since()),
         );
         if self.stamp.as_ref() == Some(&stamp) {
             return;
@@ -502,6 +502,21 @@ impl WindowRuntime {
         }
         self.last_view = Some(view.clone());
         ui.publish(view);
+    }
+    /// What somebody at the screen would see change when a command ends.
+    pub(super) fn shown(&self) -> (bool, u64, String, (u64, bool, u64, Option<u64>)) {
+        (self.session.visible, self.show_serial, self.message.clone(), self.results.stamp())
+    }
+    /// A run from outside shows something here. Nothing in it is chosen or runs
+    /// until the person at the keyboard takes part; see `Session::receive`.
+    pub(super) fn arrive(&mut self) {
+        if !self.session.visible {
+            return;
+        }
+        self.session.wait(Instant::now());
+        self.results.unselect();
+        self.session.actions_open = false;
+        self.stamp = None;
     }
     /// Fills in what a link asked for, in the view that is open now.
     pub(super) fn receive(&mut self, query: &str, now: Instant, ui: &Connection) {

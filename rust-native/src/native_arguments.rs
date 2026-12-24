@@ -463,7 +463,7 @@ impl Strip {
         Ok(())
     }
 }
-/// The room of the fields in the search row.
-pub fn frame([x, y, width, height]: [f64; 4]) -> NSRect {
-    rect(x, (y + (height - size::CONTROL) / 2.).round(), width, size::CONTROL)
+/// The room of the fields in the search row, level with the scope name.
+pub fn frame([x, _, width, _]: [f64; 4], [_, y, _, height]: [f64; 4]) -> NSRect {
+    rect(x, y, width, height)
 }

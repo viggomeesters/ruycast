@@ -398,6 +398,10 @@ impl Model {
             connection.action(Action::LauncherBack);
         }
     }
+    /// What a link led to waits for the user to take part.
+    pub fn waits(&self) -> bool {
+        matches!(self, Self::Live { view, .. } if view.waits.is_some())
+    }
     /// The name of the scope around the search field.
     pub fn scope_title(&self) -> Option<String> {
         use ruycast_native::system_search::Scope;

@@ -1644,6 +1644,12 @@ fn force_quit(theme: &str) {
     host.wait_probe("read", |v| v["formVisible"] == false);
     assert_eq!(effects(&host), json!([]));
     ask();
+    // Return is for the button with the focus.
+    host.ok(json!({"op":"native.test","action":"form-focus","name":"Cancel"}));
+    key(36, 0, "\r");
+    host.wait_probe("read", |v| v["formVisible"] == false);
+    assert_eq!(effects(&host), json!([]));
+    ask();
     ruycast_native::layout_rules::check(&host.probe("launcher-layout-read")["result"], &["Force quit this process?", "Owned Process 2", "Unsaved changes", "Cancel", "Force Quit"]);
     host.capture_palette(&format!("force-quit-{theme}"));
     key(36, 0, "\r");

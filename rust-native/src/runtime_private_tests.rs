@@ -1193,6 +1193,8 @@ fn private_finished(
         id: 1,
         run: None,
         context: ExecutionContext {
+            outside: false,
+            values: Value::Null,
             diagnostic_id: None,
             capture_result: None,
             initial_result,
