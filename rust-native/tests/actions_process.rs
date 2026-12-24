@@ -941,19 +941,28 @@ fn undo_brings_back_a_command_whose_name_was_typed() {
     h.wait(|_| config(&h) == before);
 }
 #[test]
-fn undo_does_not_take_part_in_what_a_link_opened() {
+fn undo_does_nothing_while_what_a_link_opened_waits() {
     let h = files(&["own-report-680.png"]);
+    let file = h.base.join("own-report-680.png");
     write(&h, "own-report");
     view(&h, |v| v["rows"] == 1 && v["selectedId"].is_string());
     k(&h, 7, CTRL, "x");
     view(&h, |v| v["rows"] == 0);
     assert_eq!(h.rpc(&json!({"op":"outside.fixture","link":"ruycast://search?query=finder"}))["ok"], true);
     view(&h, |v| v["input"] == "finder" && text_contains(v, "Opened by a link"));
+    for wait in [0, 1100] {
+        std::thread::sleep(std::time::Duration::from_millis(wait));
+        k(&h, 6, CMD, "z");
+        h.settled(|_| true);
+        k(&h, 36, 0, "\r");
+        std::thread::sleep(std::time::Duration::from_millis(150));
+        h.settled(|_| true);
+        let shown = view(&h, |v| text_contains(v, "Opened by a link"));
+        assert!(shown["selectedId"].is_null() && shown["input"] == "finder" && !file.exists(), "{shown}");
+    }
     std::thread::sleep(std::time::Duration::from_millis(1100));
+    k(&h, 125, 0, "\u{f701}");
+    view(&h, |v| v["selectedId"].is_string());
     k(&h, 6, CMD, "z");
-    h.settled(|_| true);
-    k(&h, 36, 0, "\r");
-    h.settled(|_| true);
-    let shown = view(&h, |v| text_contains(v, "Opened by a link"));
-    assert!(shown["selectedId"].is_null() && shown["input"] == "finder", "{shown}");
+    h.wait(|_| file.exists());
 }
