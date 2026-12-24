@@ -84,5 +84,5 @@ fn direct_native_check_refuses_missing_sources_without_running_external_tools() 
     assert!(output.stdout.is_empty());
     let error = String::from_utf8(output.stderr).unwrap();
     assert!(error.contains("No such file or directory"), "{error}");
-    assert!(!fixture.0.join("rust-native/target/verification").exists());
+    assert!(!fixture.0.join("rust-native/.build/verification").exists());
 }

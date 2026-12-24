@@ -15,7 +15,7 @@ impl Fixture {
             .unwrap_or_else(|| {
                 std::env::var_os("CARGO_TARGET_DIR")
                     .map(PathBuf::from)
-                    .unwrap_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target"))
+                    .unwrap_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(".build"))
                     .join("source-fixtures")
             });
         fs::create_dir_all(&parent).unwrap();

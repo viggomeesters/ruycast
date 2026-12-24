@@ -59,7 +59,7 @@ fn cli() -> &'static Path {
             assert!(path.is_absolute() && path.is_file());
             return path;
         }
-        let target = native().join("target/remaining-cli");
+        let target = native().join(".build/remaining-cli");
         let output = Command::new("cargo")
             .args(["build", "--locked", "--bin", "ruycast", "--manifest-path"])
             .arg(native().parent().unwrap().join("rust/Cargo.toml"))
@@ -112,7 +112,7 @@ impl Host {
         static NEXT: AtomicU64 = AtomicU64::new(0);
         let parent = std::env::var_os("RUYCAST_NATIVE_TEST_FIXTURE_DIR")
             .map(PathBuf::from)
-            .unwrap_or_else(|| native().join("target"));
+            .unwrap_or_else(|| native().join(".build"));
         fs::create_dir_all(&parent).unwrap();
         let base = parent.join(format!(
             "mac-{}-{}",
@@ -233,7 +233,7 @@ impl Host {
     fn capture(&self, name: &str) -> Value {
         let result = self.probe("monitor-screenshot");
         check_layouts(&result["result"]);
-        let out = native().join("target/remaining-macos-evidence");
+        let out = native().join(".build/remaining-macos-evidence");
         fs::create_dir_all(&out).unwrap();
         fs::copy(
             self.profile.join("native-monitor-probe.png"),
@@ -249,7 +249,7 @@ impl Host {
     }
     fn capture_palette(&self, name: &str) -> Value {
         let read = self.probe("screenshot");
-        let out = native().join("target/remaining-macos-evidence");
+        let out = native().join(".build/remaining-macos-evidence");
         fs::create_dir_all(&out).unwrap();
         fs::copy(
             self.profile.join("native-probe.png"),
@@ -276,7 +276,7 @@ impl Drop for Host {
             std::thread::sleep(Duration::from_millis(10));
         }
         let _ = self.child.wait();
-        let out = native().join("target/remaining-macos-evidence");
+        let out = native().join(".build/remaining-macos-evidence");
         let _ = fs::create_dir_all(&out);
         let _ = fs::copy(
             self.base.join("host.stderr"),
@@ -332,7 +332,7 @@ fn hidden_startup_cli_routes_are_owned_before_the_first_show() {
         host.ok(json!({"op":"status"}))["result"]["nativeUI"]["visible"],
         false
     );
-    let out = native().join("target/repair-evidence");
+    let out = native().join(".build/repair-evidence");
     fs::create_dir_all(&out).unwrap();
     fs::write(out.join("pre-show-startup.json"),serde_json::to_vec_pretty(&json!({"before":before,"placed":placed,"restored":restored,"probe":probe,"read":read,"realDesktopEffects":false})).unwrap()).unwrap();
 }
@@ -503,7 +503,7 @@ fn native_monitor_six_tabs_light_dark_minimum_wide_and_no_ordering() {
         for state in ["loading", "error", "long", "no-battery", "memory-unavailable"] {
             let read =
                 host.ok(json!({"op":"native.test","action":"monitor-render-state","state":state}));
-            let out = native().join("target/remaining-macos-evidence");
+            let out = native().join(".build/remaining-macos-evidence");
             let name = format!("monitor-{theme}-{state}");
             check_layouts(&read["result"]);
             fs::copy(
@@ -776,7 +776,7 @@ fn native_clipboard_two_color_image_file_pixels_and_idle_text_are_preserved_in_b
         assert_eq!(second["result"]["windowShown"], false, "{second}");
         assert_eq!(second["result"]["windowKey"], false, "{second}");
         let after = fs::read(host.profile.join("native-probe.png")).unwrap();
-        let out = native().join("target/remaining-macos-evidence");
+        let out = native().join(".build/remaining-macos-evidence");
         fs::create_dir_all(&out).unwrap();
         for (name, bytes, read) in [("before", &before, &first), ("after", &after, &second)] {
             fs::write(out.join(format!("rich-{theme}-idle-{name}.png")), bytes).unwrap();
@@ -837,7 +837,7 @@ fn native_clipboard_two_color_image_file_pixels_and_idle_text_are_preserved_in_b
                 colored > 300,
                 "Rendered owned {name} pixels absent in {theme}: {colored}"
             );
-            let out = native().join("target/remaining-macos-evidence");
+            let out = native().join(".build/remaining-macos-evidence");
             fs::create_dir_all(&out).unwrap();
             fs::write(out.join(format!("rich-{theme}-{name}.png")), bytes).unwrap();
             fs::write(
@@ -932,7 +932,7 @@ fn native_file_open_uses_owned_workspace_and_cli_menu_run_requires_original_iden
 #[test]
 fn direct_native_sdk_geometry_and_workspace_effects_have_complete_owned_substitutes() {
     let host = Host::new(false, "light");
-    let system = native().join("target/remaining-system-sdk.dylib");
+    let system = native().join(".build/remaining-system-sdk.dylib");
     let executable = Path::new(env!("CARGO_BIN_EXE_macos-effects-probe"));
     let artifact = std::env::var_os("RUYCAST_TEST_SYSTEM_SDK")
         .map(PathBuf::from)
@@ -977,7 +977,7 @@ fn direct_native_sdk_geometry_and_workspace_effects_have_complete_owned_substitu
         let result: Value = serde_json::from_slice(&output.stdout).unwrap();
         assert_eq!(result["ok"], true);
         assert_eq!(result["realDesktopEffects"], false);
-        let out = native().join("target/remaining-macos-evidence");
+        let out = native().join(".build/remaining-macos-evidence");
         fs::create_dir_all(&out).unwrap();
         fs::write(
             out.join(format!("native-sdk-{mode}.json")),
@@ -1410,7 +1410,7 @@ fn scoped_launcher_native_results_execute_and_reset_without_settings_navigation(
             .join("\n");
         fs::write(
             native()
-                .join("target/remaining-macos-evidence")
+                .join(".build/remaining-macos-evidence")
                 .join(format!("navigation-{mode}-copy.txt")),
             copy,
         )

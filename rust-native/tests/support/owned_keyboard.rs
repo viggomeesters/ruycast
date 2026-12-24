@@ -343,8 +343,10 @@ fn build_owned_keyboard_fixture() -> OwnedKeyboardFixture {
         std::iter::once(cache.clone()).chain(owned.directory.ancestors().map(|p| p.join(".cargo")))
     {
         for file in ["config", "config.toml"] {
+            // The one of this repository only names the output folder.
+            let own = base != cache && fs::read(base.join(file)).is_ok_and(|bytes| bytes == include_bytes!("../../../.cargo/config.toml"));
             assert!(
-                !base.join(file).exists(),
+                own || !base.join(file).exists(),
                 "unqualified Cargo configuration: {}",
                 base.display()
             );

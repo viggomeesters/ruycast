@@ -2,7 +2,7 @@
 //! artifact copies are freshly hash-bound test inputs, never delivery inputs.
 use super::*;
 use std::time::{Duration, Instant};
-const DIRECTORY: &str = "rust-native/target/verification";
+const DIRECTORY: &str = "rust-native/.build/verification";
 fn check_host_sdk_paths<'a>(paths: impl Iterator<Item = &'a String>) -> Result<()> {
     let expected = ["GeneralKeyboard", "NativeKeyboard"]
         .map(|name| format!("{DIRECTORY}/native-profile/host-sdks/{name}.dylib"))
@@ -273,7 +273,7 @@ fn provider_environment(
         return Ok(None);
     };
     artifact_paths(target)?;
-    command.env("CARGO_TARGET_DIR", root.join("rust-native/target/validation-build").join(target));
+    command.env("CARGO_TARGET_DIR", root.join("rust-native/.build/validation-build").join(target));
     let Some(variable) = variable else { return Ok(None) };
     let parent = fixture.join(format!("pv-{name}"));
     {
@@ -338,7 +338,7 @@ fn matrix(target: &str) -> Result<Vec<Step>> {
                         "--target".into(),
                         target.into(),
                         "--target-dir".into(),
-                        "rust-native/target/validation-build".into(),
+                        "rust-native/.build/validation-build".into(),
                         "--offline".into(),
                     ],
                 );
@@ -357,10 +357,10 @@ fn matrix(target: &str) -> Result<Vec<Step>> {
                         && !fields[0].starts_with("temporal-contract-") {
                         copies.push((
                             format!(
-                                "rust-native/target/validation-build/{target}/debug/{}",
+                                "rust-native/.build/validation-build/{target}/debug/{}",
                                 pair[1]
                             ),
-                            format!("rust-native/target/debug/{}", pair[1]),
+                            format!("rust-native/.build/debug/{}", pair[1]),
                         ));
                     }
                 }
@@ -373,32 +373,32 @@ fn matrix(target: &str) -> Result<Vec<Step>> {
                 }
                 let (build_root, alias, configuration, tools) = match spec[1] {
                     "default" => (
-                        "rust-native/target/validation-build",
-                        "rust-native/target",
+                        "rust-native/.build/validation-build",
+                        "rust-native/.build",
                         "debug",
                         false,
                     ),
                     "tools" => (
-                        "rust-native/target/validation-build",
-                        "rust-native/target",
+                        "rust-native/.build/validation-build",
+                        "rust-native/.build",
                         "debug",
                         true,
                     ),
                     "headless" => (
-                        "rust-native/target/validation-headless",
-                        "rust-native/target/headless-tools",
+                        "rust-native/.build/validation-headless",
+                        "rust-native/.build/headless-tools",
                         "debug",
                         true,
                     ),
                     "native" => (
-                        "rust-native/target/validation-native",
-                        "rust-native/target/native-tools",
+                        "rust-native/.build/validation-native",
+                        "rust-native/.build/native-tools",
                         "debug",
                         true,
                     ),
                     "release" => (
-                        "rust-native/target/validation-release",
-                        "rust-native/target",
+                        "rust-native/.build/validation-release",
+                        "rust-native/.build",
                         "release",
                         false,
                     ),
@@ -541,7 +541,7 @@ fn sanitized(
 }
 fn supervision_fault_environment(root: &Path, target: &str, command: &mut Command) -> Result<()> {
     artifact_paths(target)?;
-    let artifact = root.join("rust-native/target/validation-build").join(target).join("debug/examples/libsupervision_fault_shim.dylib");
+    let artifact = root.join("rust-native/.build/validation-build").join(target).join("debug/examples/libsupervision_fault_shim.dylib");
     owned_path(root, &artifact)?;
     regular_bytes(&artifact)?;
     command.env("RUYCAST_TEST_SUPERVISION_SHIM", artifact);
@@ -550,7 +550,7 @@ fn supervision_fault_environment(root: &Path, target: &str, command: &mut Comman
 fn hid_sdk_environment(root: &Path, target: &str, command: &mut Command) -> Result<()> {
     artifact_paths(target)?;
     for (variable, filename) in [("RUYCAST_TEST_HID_SHIM", "libhid_fixture.dylib"), ("RUYCAST_TEST_HID_PARTIAL", "libhid_missing_post.dylib")] {
-        let artifact = root.join("rust-native/target/validation-build").join(target).join("debug/examples").join(filename);
+        let artifact = root.join("rust-native/.build/validation-build").join(target).join("debug/examples").join(filename);
         owned_path(root, &artifact)?;
         regular_bytes(&artifact)?;
         command.env(variable, artifact);
@@ -559,7 +559,7 @@ fn hid_sdk_environment(root: &Path, target: &str, command: &mut Command) -> Resu
 }
 fn workspace_fixture_environment(root: &Path, target: &str, command: &mut Command) -> Result<()> {
     artifact_paths(target)?;
-    let artifact = root.join("rust-native/target/validation-build").join(target)
+    let artifact = root.join("rust-native/.build/validation-build").join(target)
         .join("release/examples/libworkspace_fixture.dylib");
     owned_path(root, &artifact)?;
     regular_bytes(&artifact)?;
@@ -568,7 +568,7 @@ fn workspace_fixture_environment(root: &Path, target: &str, command: &mut Comman
 }
 fn clipboard_history_environment(root: &Path, target: &str, command: &mut Command) -> Result<()> {
     artifact_paths(target)?;
-    let artifact = root.join("rust-native/target/validation-build").join(target).join("debug/examples/libclipboard_history_fixture.dylib");
+    let artifact = root.join("rust-native/.build/validation-build").join(target).join("debug/examples/libclipboard_history_fixture.dylib");
     owned_path(root, &artifact)?;
     regular_bytes(&artifact)?;
     command.env("RUYCAST_TEST_HISTORY_SDK", artifact);
@@ -587,21 +587,21 @@ fn clipboard_history_process_environment(
 }
 fn clipboard_history_compatibility_sdk(root: &Path, target: &str, copies: &mut BTreeMap<String, serde_json::Value>) -> Result<()> {
     artifact_paths(target)?;
-    let source = format!("rust-native/target/validation-build/{target}/debug/examples/libclipboard_history_fixture.dylib");
-    compatibility_copy(root, &source, "rust-native/target/clipboard-history-effects.dylib", copies)
+    let source = format!("rust-native/.build/validation-build/{target}/debug/examples/libclipboard_history_fixture.dylib");
+    compatibility_copy(root, &source, "rust-native/.build/clipboard-history-effects.dylib", copies)
 }
 fn snippet_effects_environment(root: &Path, target: &str, command: &mut Command) -> Result<()> {
     artifact_paths(target)?;
-    let artifact = root.join("rust-native/target/validation-build").join(target).join("debug/examples/libsnippet_effects_fixture.dylib");
+    let artifact = root.join("rust-native/.build/validation-build").join(target).join("debug/examples/libsnippet_effects_fixture.dylib");
     owned_path(root, &artifact)?;
     regular_bytes(&artifact)?;
     command.env("RUYCAST_TEST_SNIPPET_EFFECTS_SDK", artifact);
     Ok(())
 }
-const RUST_POLICY_ALIAS: &str = "rust-native/target/debug/rust-only-policy";
+const RUST_POLICY_ALIAS: &str = "rust-native/.build/debug/rust-only-policy";
 fn rust_policy_source(target: &str) -> Result<String> {
     artifact_paths(target)?;
-    Ok(format!("rust-native/target/validation-build/{target}/debug/rust-only-policy"))
+    Ok(format!("rust-native/.build/validation-build/{target}/debug/rust-only-policy"))
 }
 fn final_rust_policy_step(root: &Path, target: &str, copies: &BTreeMap<String, serde_json::Value>) -> Result<Step> {
     let inputs = rust_policy_inputs(root, target, copies)?;
@@ -1037,7 +1037,7 @@ fn benchmark_environment(
     let contract = cli_contract_environment(root, receipt, fixture, command)?;
     artifact_paths(&receipt.target)?;
     let tools = root
-        .join("rust-native/target/validation-build")
+        .join("rust-native/.build/validation-build")
         .join(&receipt.target)
         .join("debug");
     let driver = tools.join("ruycast-build");
@@ -1076,7 +1076,7 @@ fn check_benchmark_inputs(
     check_cli_contract_inputs(root, receipt, &inputs["contract"])?;
     artifact_paths(&receipt.target)?;
     let tools = root
-        .join("rust-native/target/validation-build")
+        .join("rust-native/.build/validation-build")
         .join(&receipt.target)
         .join("debug");
     for (name, key, hash_key) in [
@@ -1165,8 +1165,8 @@ fn cli_contract_socket_budget(fixture:&Path)->Result<()> {
 fn cli_contract_paths(root:&Path,target:&str)->Result<[(PathBuf,&'static str);3]> {
     Ok([
         (root.join(&artifact_paths(target)?[1].0),"RUYCAST_CLI_PARITY_BINARY"),
-        (root.join("rust-native/target/validation-build").join(target).join("debug/private-results-fixture"),"RUYCAST_CLI_PARITY_HOST"),
-        (root.join("rust-native/target/validation-native").join(target).join("debug/ruycast-native"),"RUYCAST_CLI_PARITY_NATIVE"),
+        (root.join("rust-native/.build/validation-build").join(target).join("debug/private-results-fixture"),"RUYCAST_CLI_PARITY_HOST"),
+        (root.join("rust-native/.build/validation-native").join(target).join("debug/ruycast-native"),"RUYCAST_CLI_PARITY_NATIVE"),
     ])
 }
 fn cli_contract_inputs(root:&Path,receipt:&Receipt,fixture:&Path)->Result<serde_json::Value> {
@@ -1236,10 +1236,10 @@ fn example_ui_inputs(root: &Path, target: &str, evidence: &Path, uses_fixture: b
     for name in EXAMPLE_UI_SOURCES { sources.insert(*name, digest(&root.join(name))?); }
     let mut artifacts = BTreeMap::new();
     let mut paths = vec![
-        root.join("rust-native/target/validation-native").join(target).join("debug/ruycast-native"),
-        root.join("rust-native/target/clipboard-history-effects.dylib"),
+        root.join("rust-native/.build/validation-native").join(target).join("debug/ruycast-native"),
+        root.join("rust-native/.build/clipboard-history-effects.dylib"),
     ];
-    if uses_fixture { paths.push(root.join("rust-native/target/validation-build").join(target).join("debug/private-results-fixture")); }
+    if uses_fixture { paths.push(root.join("rust-native/.build/validation-build").join(target).join("debug/private-results-fixture")); }
     if uses_keyboard {
         paths.push(keyboard_fixture(root)?.0);
         paths.push(root.join(DIRECTORY).join("native-profile/host-sdks/NativeKeyboard.json"));
@@ -1271,12 +1271,12 @@ fn example_ui_environment(root: &Path, entry: &Step, fixture: &Path, command: &m
     let uses_fixture = matches!(entry.name.as_str(), "task-date-process" | "polish-original-process");
     let uses_keyboard = entry.name == "item-binding-original-process";
     let inputs = example_ui_inputs(root, target, &evidence, uses_fixture, uses_keyboard)?;
-    let native = root.join("rust-native/target/validation-native").join(target).join("debug/ruycast-native");
+    let native = root.join("rust-native/.build/validation-native").join(target).join("debug/ruycast-native");
     command.env("RUYCAST_NATIVE_TEST_FIXTURE_DIR", fixture).env("TMPDIR", fixture)
         .env("RUYCAST_UI_VALIDATION_HOST", &native).env("RUYCAST_UI_VALIDATION_HOST_SHA", digest(&native)?)
         .env("RUYCAST_UI_VALIDATION_EVIDENCE", &frames);
     if uses_fixture {
-        let binary = root.join("rust-native/target/validation-build").join(target).join("debug/private-results-fixture");
+        let binary = root.join("rust-native/.build/validation-build").join(target).join("debug/private-results-fixture");
         command.env("RUYCAST_UI_VALIDATION_FIXTURE", &binary).env("RUYCAST_UI_VALIDATION_FIXTURE_SHA", digest(&binary)?);
     }
     if uses_keyboard {
@@ -1330,12 +1330,17 @@ fn check_system_ui_directory(binding: &SystemUiDirectoryBinding) -> Result<()> {
     }
     Ok(())
 }
+/// The one configuration that may lie above a fixture: it only names the
+/// output folder, and every fixture build names its own.
+const CARGO_CONFIG: &[u8] = include_bytes!("../../../../.cargo/config.toml");
 fn check_system_ui_cargo_config(cargo_home: &Path, fixture: &Path) -> Result<()> {
     for base in std::iter::once(cargo_home.to_owned())
         .chain(fixture.ancestors().map(|path| path.join(".cargo")))
     {
         for file in ["config", "config.toml"] {
-            if base.join(file).exists() {
+            let path = base.join(file);
+            let own = base != cargo_home && fs::read(&path).is_ok_and(|bytes| bytes == CARGO_CONFIG);
+            if fs::symlink_metadata(&path).is_ok() && !own {
                 return Err(format!(
                     "Unqualified Cargo configuration: {}",
                     base.display()
@@ -1444,7 +1449,7 @@ fn system_ui_builder_context(
     };
     let cargo_home = system_ui_directory_binding(&cargo_home)?;
     let target_dir =
-        system_ui_directory_binding(&root.join("rust-native/target/validation-build"))?;
+        system_ui_directory_binding(&root.join("rust-native/.build/validation-build"))?;
     // Stat and hash both tools before invoking either one. A linked or replaced
     // binary therefore cannot be run and only rejected after the fact.
     let (cargo_path, cargo_sha) = system_ui_tool_path(&toolchain, "cargo")?;
@@ -1507,7 +1512,7 @@ fn check_system_ui_builder_context(
     check_system_ui_directory(&context.toolchain)?;
     check_system_ui_directory(&context.cargo_home)?;
     check_system_ui_directory(&context.target_dir)?;
-    if context.target_dir.path != root.join("rust-native/target/validation-build")
+    if context.target_dir.path != root.join("rust-native/.build/validation-build")
         || context.cargo.path != context.toolchain.path.join("cargo")
         || context.rustc.path != context.toolchain.path.join("rustc")
         || context.cargo.version
@@ -1610,7 +1615,7 @@ fn system_ui_environment_with_context(
         .find(|pair| pair[0] == "--target-dir")
         .map(|pair| pair[1].as_str())
         .ok_or("Missing system UI Cargo target directory.")?;
-    if target_dir != "rust-native/target/validation-build" {
+    if target_dir != "rust-native/.build/validation-build" {
         return Err("Unexpected system UI Cargo target directory.".into());
     }
     let native = root
@@ -1706,7 +1711,7 @@ fn check_system_ui_inputs(
     }
     let (sdk, _) = keyboard_fixture(root)?;
     for path in [
-        root.join("rust-native/target/validation-build")
+        root.join("rust-native/.build/validation-build")
             .join(target)
             .join("debug/ruycast-native"),
         root.join(DIRECTORY)
@@ -1985,7 +1990,7 @@ fn check_host_sdk_sources(root: &Path, binding: &serde_json::Value) -> Result<()
     }
     Ok(())
 }
-const NORMAL_HOST_ALIAS: &str = "rust-native/target/verification/normal-host/ruycast-native";
+const NORMAL_HOST_ALIAS: &str = "rust-native/.build/verification/normal-host/ruycast-native";
 fn normal_host_negative(entry: &Step) -> bool {
     matches!(entry.name.as_str(), "bridge-process")
 }
@@ -2138,8 +2143,8 @@ fn check_keyboard_reference_binding(root: &Path, value: &serde_json::Value) -> R
         return Err("Keyboard reference lost its fixed historical Swift provenance.".into());
     }
     let artifacts = value["artifacts"].as_object().ok_or("Missing keyboard artifacts.")?;
-    let complete = artifacts.keys().filter(|path| path.starts_with("rust-native/target/runtime-proof-artifacts/keyboard-complete-")).count();
-    let partial = artifacts.keys().filter(|path| path.starts_with("rust-native/target/runtime-proof-artifacts/keyboard-partial-")).count();
+    let complete = artifacts.keys().filter(|path| path.starts_with("rust-native/.build/runtime-proof-artifacts/keyboard-complete-")).count();
+    let partial = artifacts.keys().filter(|path| path.starts_with("rust-native/.build/runtime-proof-artifacts/keyboard-partial-")).count();
     if artifacts.len() != 2 || complete != 1 || partial != 1 {
         return Err("Keyboard reference requires both complete and partial fixture artifacts.".into());
     }
@@ -2448,7 +2453,7 @@ fn run_selected(root: &Path, lease: &BuildLock, start: Start, quick: Option<&Qui
         eprintln!("check-native: resuming after {} passed steps", progress.passed.len());
     }
     compatibility_copy(root, &cli, ".build/rust/release/ruycast", &mut copies)?;
-    compatibility_copy(root, &cli, "rust/target/debug/ruycast", &mut copies)?;
+    compatibility_copy(root, &cli, "rust/.build/debug/ruycast", &mut copies)?;
     let mut steps = vec![];
     let mut renders = BTreeMap::new();
     let selected: Vec<Step> = matrix(&target)?
@@ -2502,7 +2507,7 @@ fn run_selected(root: &Path, lease: &BuildLock, start: Start, quick: Option<&Qui
             let command = Step {
                 name: name.clone(),
                 arguments: vec![
-                    root.join("rust-native/target/release/ruycast-native")
+                    root.join("rust-native/.build/release/ruycast-native")
                         .to_str()
                         .ok_or("Invalid native host path.")?
                         .into(),
@@ -2852,7 +2857,7 @@ mod tests {
         let mut command = Command::new("true");
         let parent = provider_environment(root, "aarch64-apple-darwin", "workspace-provider", root, &mut command).unwrap().unwrap();
         let envs: BTreeMap<_, _> = command.get_envs().map(|(key, value)| (key.to_owned(), value.map(ToOwned::to_owned))).collect();
-        assert_eq!(envs[std::ffi::OsStr::new("CARGO_TARGET_DIR")].as_deref(), Some(root.join("rust-native/target/validation-build/aarch64-apple-darwin").as_os_str()));
+        assert_eq!(envs[std::ffi::OsStr::new("CARGO_TARGET_DIR")].as_deref(), Some(root.join("rust-native/.build/validation-build/aarch64-apple-darwin").as_os_str()));
         assert_eq!(envs[std::ffi::OsStr::new("RUYCAST_WORKSPACE_TEST_PARENT")].as_deref(), Some(parent.0.as_os_str()));
         use std::os::unix::fs::PermissionsExt;
         assert_eq!(fs::metadata(&parent.0).unwrap().permissions().mode() & 0o777, 0o700);
@@ -2887,7 +2892,7 @@ mod tests {
         let target = "aarch64-apple-darwin";
         let mut command = Command::new("cargo");
         assert!(supervision_fault_environment(root, target, &mut command).is_err());
-        let artifact = root.join("rust-native/target/validation-build").join(target).join("debug/examples/libsupervision_fault_shim.dylib");
+        let artifact = root.join("rust-native/.build/validation-build").join(target).join("debug/examples/libsupervision_fault_shim.dylib");
         fs::create_dir_all(artifact.parent().unwrap()).unwrap();
         fs::write(&artifact, b"owned nonexecutable SDK fixture").unwrap();
         supervision_fault_environment(root, target, &mut command).unwrap();
@@ -2903,7 +2908,7 @@ mod tests {
         let target = "aarch64-apple-darwin";
         let mut command = Command::new("cargo");
         assert!(hid_sdk_environment(root, target, &mut command).is_err());
-        let examples = root.join("rust-native/target/validation-build").join(target).join("debug/examples");
+        let examples = root.join("rust-native/.build/validation-build").join(target).join("debug/examples");
         fs::create_dir_all(&examples).unwrap();
         let complete = examples.join("libhid_fixture.dylib");
         let partial = examples.join("libhid_missing_post.dylib");
@@ -2925,7 +2930,7 @@ mod tests {
         let target = "aarch64-apple-darwin";
         let mut command = Command::new("cargo");
         assert!(clipboard_history_environment(root, target, &mut command).is_err());
-        let artifact = root.join("rust-native/target/validation-build").join(target).join("debug/examples/libclipboard_history_fixture.dylib");
+        let artifact = root.join("rust-native/.build/validation-build").join(target).join("debug/examples/libclipboard_history_fixture.dylib");
         fs::create_dir_all(artifact.parent().unwrap()).unwrap();
         fs::write(&artifact, b"owned nonexecutable SDK fixture").unwrap();
         clipboard_history_environment(root, target, &mut command).unwrap();
@@ -2939,7 +2944,7 @@ mod tests {
         let fixture = super::super::tests::Fixture::new();
         let root = &fixture.0;
         let target = "aarch64-apple-darwin";
-        let artifact = root.join("rust-native/target/validation-build")
+        let artifact = root.join("rust-native/.build/validation-build")
             .join(target).join("debug/examples/libclipboard_history_fixture.dylib");
         fs::create_dir_all(artifact.parent().unwrap()).unwrap();
         fs::write(&artifact, b"owned nonexecutable SDK fixture").unwrap();
@@ -2957,14 +2962,14 @@ mod tests {
     fn clipboard_history_compatibility_sdk_binds_the_live_ui_alias() {
         let fixture = super::super::tests::Fixture::new(); let root = &fixture.0;
         let target = "aarch64-apple-darwin";
-        let source = format!("rust-native/target/validation-build/{target}/debug/examples/libclipboard_history_fixture.dylib");
-        assert!(include_str!("../../../examples/ui_completion.rs").contains("rust-native/target/clipboard-history-effects.dylib"));
+        let source = format!("rust-native/.build/validation-build/{target}/debug/examples/libclipboard_history_fixture.dylib");
+        assert!(include_str!("../../../examples/ui_completion.rs").contains("rust-native/.build/clipboard-history-effects.dylib"));
         assert!(clipboard_history_compatibility_sdk(root, target, &mut BTreeMap::new()).is_err());
         let artifact = root.join(&source); fs::create_dir_all(artifact.parent().unwrap()).unwrap();
         fs::write(&artifact, b"owned SDK fixture").unwrap();
         let mut copies = BTreeMap::new();
         clipboard_history_compatibility_sdk(root, target, &mut copies).unwrap();
-        let alias = "rust-native/target/clipboard-history-effects.dylib";
+        let alias = "rust-native/.build/clipboard-history-effects.dylib";
         assert_eq!(digest(&root.join(alias)).unwrap(), digest(&artifact).unwrap());
         assert_eq!(copies[alias]["source"], source);
         assert_eq!(copies[alias]["sha256"], digest(&artifact).unwrap());
@@ -2979,7 +2984,7 @@ mod tests {
         let target = "aarch64-apple-darwin";
         let mut command = Command::new("cargo");
         assert!(snippet_effects_environment(root, target, &mut command).is_err());
-        let artifact = root.join("rust-native/target/validation-build").join(target).join("debug/examples/libsnippet_effects_fixture.dylib");
+        let artifact = root.join("rust-native/.build/validation-build").join(target).join("debug/examples/libsnippet_effects_fixture.dylib");
         fs::create_dir_all(artifact.parent().unwrap()).unwrap();
         fs::write(&artifact, b"owned nonexecutable SDK fixture").unwrap();
         snippet_effects_environment(root, target, &mut command).unwrap();
@@ -3086,8 +3091,8 @@ mod tests {
         }
         let mut artifacts = BTreeMap::new();
         for name in [
-            "rust-native/target/runtime-proof-artifacts/keyboard-complete-fixture",
-            "rust-native/target/runtime-proof-artifacts/keyboard-partial-fixture",
+            "rust-native/.build/runtime-proof-artifacts/keyboard-complete-fixture",
+            "rust-native/.build/runtime-proof-artifacts/keyboard-partial-fixture",
         ] {
             let path = root.join(name);
             fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -3123,7 +3128,7 @@ mod tests {
         assert!(check_keyboard_reference_binding(root, &changed_history).is_err());
         let mut missing_artifact = binding.clone();
         missing_artifact["artifacts"].as_object_mut().unwrap().remove(
-            "rust-native/target/runtime-proof-artifacts/keyboard-partial-fixture",
+            "rust-native/.build/runtime-proof-artifacts/keyboard-partial-fixture",
         );
         assert!(check_keyboard_reference_binding(root, &missing_artifact).is_err());
         let source = root.join(KEYBOARD_REFERENCE_SOURCES[0]);
@@ -3131,7 +3136,7 @@ mod tests {
         assert!(check_keyboard_reference_binding(root, &binding).is_err());
         fs::write(&source, b"owned Rust fixture source").unwrap();
         fs::write(
-            root.join("rust-native/target/runtime-proof-artifacts/keyboard-complete-fixture"),
+            root.join("rust-native/.build/runtime-proof-artifacts/keyboard-complete-fixture"),
             b"changed artifact",
         )
         .unwrap();
@@ -3179,14 +3184,14 @@ mod tests {
     fn host_sdk_roster_requires_the_general_recorder_and_refuses_substitutes_or_extras() {
         assert_eq!(plan("aarch64-apple-darwin").unwrap()["requiredNativeSDKs"], 2);
         let paths = ["GeneralKeyboard", "NativeKeyboard"]
-            .map(|name| format!("rust-native/target/verification/native-profile/host-sdks/{name}.dylib"));
+            .map(|name| format!("rust-native/.build/verification/native-profile/host-sdks/{name}.dylib"));
         assert!(check_host_sdk_paths(paths.iter()).is_ok());
         assert!(check_host_sdk_paths(paths[1..].iter()).is_err());
         let mut substitute = paths.to_vec();
-        substitute[0] = "rust-native/target/verification/native-profile/host-sdks/Unrelated.dylib".into();
+        substitute[0] = "rust-native/.build/verification/native-profile/host-sdks/Unrelated.dylib".into();
         assert!(check_host_sdk_paths(substitute.iter()).is_err());
         let mut extra = paths.to_vec();
-        extra.push("rust-native/target/verification/native-profile/host-sdks/Extra.dylib".into());
+        extra.push("rust-native/.build/verification/native-profile/host-sdks/Extra.dylib".into());
         assert!(check_host_sdk_paths(extra.iter()).is_err());
         let escaped = paths.map(|path| path.replace("native-profile/host-sdks/", "native-profile/host-sdks/../"));
         assert!(check_host_sdk_paths(escaped.iter()).is_err());
@@ -3260,9 +3265,9 @@ mod tests {
         }
         let sdk=sdk_dir.join("NativeKeyboard.dylib");fs::write(&sdk,b"owned nonexecutable keyboard fixture").unwrap();
         fs::write(sdk_dir.join("NativeKeyboard.json"),serde_json::to_vec(&serde_json::json!({"sources":keyboard_sources,"artifact":sdk,"sha256":digest(&sdk).unwrap()})).unwrap()).unwrap();
-        let native = root.join("rust-native/target/validation-native/aarch64-apple-darwin/debug/ruycast-native");
-        let child = root.join("rust-native/target/validation-build/aarch64-apple-darwin/debug/private-results-fixture");
-        let shim = root.join("rust-native/target/clipboard-history-effects.dylib");
+        let native = root.join("rust-native/.build/validation-native/aarch64-apple-darwin/debug/ruycast-native");
+        let child = root.join("rust-native/.build/validation-build/aarch64-apple-darwin/debug/private-results-fixture");
+        let shim = root.join("rust-native/.build/clipboard-history-effects.dylib");
         for file in [&native, &child, &shim] {
             fs::create_dir_all(file.parent().unwrap()).unwrap();
             fs::write(file, b"owned nonexecutable input, never a loader grant").unwrap();
@@ -3358,7 +3363,7 @@ mod tests {
             .find(|s| s.name == "system-search-sdk")
             .unwrap();
         let native = root
-            .join("rust-native/target/validation-build/aarch64-apple-darwin/debug/ruycast-native");
+            .join("rust-native/.build/validation-build/aarch64-apple-darwin/debug/ruycast-native");
         fs::create_dir_all(native.parent().unwrap()).unwrap();
         fs::write(&native, b"owned nonexecutable host fixture").unwrap();
         let parent = root.join(".u-owned-fixture");
@@ -3397,7 +3402,7 @@ mod tests {
             toolchain: system_ui_directory_binding(&toolchain_path).unwrap(),
             cargo_home: system_ui_directory_binding(&cargo_home_path).unwrap(),
             target_dir: system_ui_directory_binding(
-                &root.join("rust-native/target/validation-build"),
+                &root.join("rust-native/.build/validation-build"),
             )
             .unwrap(),
             cargo: SystemUiToolBinding {
@@ -3478,7 +3483,7 @@ mod tests {
         assert_eq!(
             env["RUYCAST_FIXTURE_TARGET_DIR"],
             Some(
-                root.join("rust-native/target/validation-build")
+                root.join("rust-native/.build/validation-build")
                     .to_string_lossy()
                     .into_owned()
             )
@@ -3689,7 +3694,7 @@ mod tests {
         fs::write(fixture.0.join(source), b"owned verified CLI fixture bytes").unwrap();
         let expected = digest(&fixture.0.join(source)).unwrap();
         let mut copies = BTreeMap::new();
-        for alias in [".build/rust/release/ruycast", "rust/target/debug/ruycast"] {
+        for alias in [".build/rust/release/ruycast", "rust/.build/debug/ruycast"] {
             let path = fixture.0.join(alias);
             fs::create_dir_all(path.parent().unwrap()).unwrap();
             fs::write(&path, b"stale owned CLI fixture").unwrap();
@@ -3704,13 +3709,13 @@ mod tests {
         assert_eq!(copies.len(), 2);
         assert_eq!(digest(&fixture.0.join(source)).unwrap(), expected);
         fs::write(
-            fixture.0.join("rust/target/debug/ruycast"),
+            fixture.0.join("rust/.build/debug/ruycast"),
             b"late owned write",
         )
         .unwrap();
         assert_ne!(
-            digest(&fixture.0.join("rust/target/debug/ruycast")).unwrap(),
-            copies["rust/target/debug/ruycast"]["sha256"]
+            digest(&fixture.0.join("rust/.build/debug/ruycast")).unwrap(),
+            copies["rust/.build/debug/ruycast"]["sha256"]
                 .as_str()
                 .unwrap()
         );
@@ -3745,7 +3750,7 @@ mod tests {
             "the bridge runner must replace any ambient host override with its owned alias"
         );
         check_normal_host_inputs(&fixture.0, &receipt, &inputs).unwrap();
-        let shared_tools_alias = fixture.0.join("rust-native/target/debug/ruycast-native");
+        let shared_tools_alias = fixture.0.join("rust-native/.build/debug/ruycast-native");
         fs::create_dir_all(shared_tools_alias.parent().unwrap()).unwrap();
         fs::write(&shared_tools_alias, b"later test-tools build").unwrap();
         check_normal_host_inputs(&fixture.0, &receipt, &inputs).unwrap();
@@ -3802,7 +3807,7 @@ mod tests {
     #[test]
     fn rust_policy_snapshot_executes_the_actual_cli_after_mutable_rebuilds() {
         let binary = std::env::var_os("RUYCAST_TEST_POLICY_CLI").map(PathBuf::from)
-            .unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("target/debug/rust-only-policy"));
+            .unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join(".build/debug/rust-only-policy"));
         assert!(binary.is_absolute() && binary.is_file(), "Build the actual Rust policy CLI first");
         let fixture = super::super::tests::Fixture::new(); let root = &fixture.0;
         let target="aarch64-apple-darwin"; let source=rust_policy_source(target).unwrap();

@@ -21,7 +21,7 @@ struct Fixture(PathBuf);
 impl Fixture {
     fn new() -> Self {
         static NEXT: AtomicU64 = AtomicU64::new(0);
-        let parent = Path::new(env!("CARGO_MANIFEST_DIR")).join("target/rust-only-policy-fixtures");
+        let parent = Path::new(env!("CARGO_MANIFEST_DIR")).join(".build/rust-only-policy-fixtures");
         fs::create_dir_all(&parent).unwrap();
         let root = parent.join(format!(
             "rust-policy-{}-{}",
@@ -279,6 +279,8 @@ fn only_real_known_build_outputs_are_skipped() {
         ".build",
         ".claude/worktrees",
         ".dist",
+        "rust/.build",
+        "rust-native/.build",
         "rust/target",
         "rust-native/target",
     ] {

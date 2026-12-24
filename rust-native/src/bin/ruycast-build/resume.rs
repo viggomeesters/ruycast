@@ -12,13 +12,13 @@ const MAX_AGE_SECONDS: u64 = 12 * 3600;
 /// Directories whose top-level files the later steps load.
 const ARTIFACT_DIRECTORIES: &[&str] = &["debug", "debug/examples", "release", "release/examples"];
 const TARGET_ROOTS: &[&str] = &[
-    "rust-native/target",
-    "rust-native/target/headless-tools",
-    "rust-native/target/native-tools",
-    "rust-native/target/validation-build",
-    "rust-native/target/validation-headless",
-    "rust-native/target/validation-native",
-    "rust-native/target/validation-release",
+    "rust-native/.build",
+    "rust-native/.build/headless-tools",
+    "rust-native/.build/native-tools",
+    "rust-native/.build/validation-build",
+    "rust-native/.build/validation-headless",
+    "rust-native/.build/validation-native",
+    "rust-native/.build/validation-release",
 ];
 
 /// Everything a run reads that it must not see change, taken before its first

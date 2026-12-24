@@ -60,6 +60,52 @@ fn portable_models_have_no_platform_or_runtime_dependency() {
     }
 }
 
+/// Spotlight indexes every folder that is not hidden, so all output stays in
+/// one that is. Only what cleans up or skips an older folder may name it.
+#[test]
+fn build_output_stays_in_hidden_folders() {
+    let root = repository();
+    for folder in ["", "rust", "rust-native"] {
+        let output = std::process::Command::new("cargo")
+            .args(["metadata", "--no-deps", "--offline", "--locked", "--format-version", "1", "--manifest-path"])
+            .arg(root.join("rust-native/Cargo.toml"))
+            .current_dir(root.join(folder))
+            .env_remove("CARGO_TARGET_DIR")
+            .env_remove("CARGO_BUILD_TARGET_DIR")
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+        let metadata: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(metadata["target_directory"], json!(root.join("rust-native/.build")), "from {folder:?}");
+    }
+    fn files(folder: &std::path::Path, found: &mut Vec<PathBuf>) {
+        for entry in fs::read_dir(folder).unwrap().flatten() {
+            let (path, name) = (entry.path(), entry.file_name());
+            let kind = entry.file_type().unwrap();
+            if kind.is_dir() && ![".build", ".dist", ".git", "target", "worktrees"].iter().any(|skipped| name == *skipped) {
+                files(&path, found);
+            } else if kind.is_file() && path.extension().is_some_and(|ending| ["rs", "md", "toml"].iter().any(|known| ending == *known)) {
+                found.push(path);
+            }
+        }
+    }
+    let mut found = vec![];
+    files(&root, &mut found);
+    assert!(found.len() > 300, "{}", found.len());
+    let old = "target";
+    let named = [format!("rust-native/{old}"), format!("rust/{old}")];
+    // A folder of a fixture may have that name; the crate's own may not.
+    let joined = [format!("join(\"{old}\")"), format!("join(\"{old}/")];
+    let cleans = ["rust-native/src/bin/ruycast-build/disk_budget.rs", "rust-native/src/bin/ruycast-build/oracles.rs", "rust-native/src/bin/rust_only_policy.rs", "rust-native/tests/rust_only_policy.rs"];
+    let fixtures = ["rust-native/src/control.rs", "rust-native/tests/system_search_sdk.rs", "rust/src/private_storage.rs"];
+    for path in found {
+        let name = path.strip_prefix(&root).unwrap().to_str().unwrap().to_owned();
+        let text = fs::read_to_string(&path).unwrap();
+        assert!(cleans.contains(&name.as_str()) || !named.iter().any(|old| text.contains(old)), "{name} names the old output folder");
+        assert!(fixtures.contains(&name.as_str()) || !joined.iter().any(|old| text.contains(old)), "{name} writes to the old output folder");
+    }
+}
+
 struct Fixture(PathBuf);
 impl Fixture {
     fn new() -> Self {

@@ -552,7 +552,7 @@ fn test_native_preferences_save_is_revision_guarded_and_validated() {
     h.wait(|s| s["managementUI"]["tab"] == "clipboard");
     thread::sleep(Duration::from_millis(50));
     let view = settings_probe(&h, "screenshot", json!({}));
-    let output = runtime_host::root().join("rust-native/target/clipboard-evidence");
+    let output = runtime_host::root().join("rust-native/.build/clipboard-evidence");
     fs::create_dir_all(&output).unwrap();
     fs::copy(
         h.profile.join("native-settings-probe.png"),
@@ -668,7 +668,7 @@ fn capture(h: &Bridge, name: &str) -> Value {
     for field in ["windowShown", "windowKey", "windowMain"] {
         assert_eq!(value[field], false);
     }
-    let output = runtime_host::root().join("rust-native/target/clipboard-evidence");
+    let output = runtime_host::root().join("rust-native/.build/clipboard-evidence");
     fs::create_dir_all(&output).unwrap();
     fs::copy(
         h.profile.join("native-probe.png"),
@@ -868,7 +868,7 @@ fn pins_filters_edits_undo_and_text_in_images_in_the_real_view() {
         assert_eq!(items(&h).as_array().unwrap().len(), 1);
         let notice = h.probe("notice-screenshot", json!({}));
         assert_eq!((&notice["undo"], notice["text"].as_str()), (&json!(true), Some("4 items deleted. 1 pinned item stays.")));
-        let output = runtime_host::root().join("rust-native/target/clipboard-evidence");
+        let output = runtime_host::root().join("rust-native/.build/clipboard-evidence");
         fs::copy(h.profile.join("native-notice-probe.png"), output.join(format!("view-notice-{width}-{theme}.png"))).unwrap();
         h.probe("key-event", json!({"code":6,"chars":"z","flags":1048576}));
         assert_eq!(until(&h, |items| items.as_array().unwrap().len() == 5), before);

@@ -64,7 +64,9 @@ fn policy_input_tree(root: &Path, path: &Path, values: &mut BTreeMap<String, Pol
     let metadata = fs::symlink_metadata(path).map_err(error)?;
     if (name == ".git" && (metadata.is_dir() || metadata.is_file()))
         || (metadata.is_dir()
-            && matches!(name, ".build" | ".claude/worktrees" | ".dist" | "rust/target" | "rust-native/target"))
+            && matches!(name, ".build" | ".claude/worktrees" | ".dist" | "rust/.build" | "rust-native/.build"
+                // Left by an older version until clean-build-caches removes it.
+                | "rust/target" | "rust-native/target"))
     {
         return Ok(());
     }
@@ -278,7 +280,7 @@ pub(super) fn qualify_hid_reference(
     binaries: &serde_json::Value,
     raw: &[u8],
 ) -> Result<serde_json::Value> {
-    const ALIAS: &str = "rust-native/target/debug/hid-state-probe";
+    const ALIAS: &str = "rust-native/.build/debug/hid-state-probe";
     hid_state_goldens::parse(&regular_bytes(&root.join(hid_state_goldens::PATH))?)?;
     let mut value: serde_json::Value = serde_json::from_slice(raw).map_err(error)?;
     if value["schema"] != "ruycast.hid-state-golden-binding.v1"
@@ -5796,7 +5798,7 @@ mod tests {
         )
         .unwrap();
         fs::copy(Path::new(env!("CARGO_MANIFEST_DIR")).join("src/bin/rust_only_policy.rs"),root.join("rust-native/src/bin/rust_only_policy.rs")).unwrap();
-        let binary=std::env::var_os("RUYCAST_TEST_POLICY_CLI").map(PathBuf::from).unwrap_or_else(||Path::new(env!("CARGO_MANIFEST_DIR")).join("target/debug/rust-only-policy"));
+        let binary=std::env::var_os("RUYCAST_TEST_POLICY_CLI").map(PathBuf::from).unwrap_or_else(||Path::new(env!("CARGO_MANIFEST_DIR")).join(".build/debug/rust-only-policy"));
         assert!(binary.is_absolute()&&binary.is_file());
         let destination=root.join(".build/oracle-policy/aarch64-apple-darwin/debug/rust-only-policy");
         fs::create_dir_all(destination.parent().unwrap()).unwrap();fs::copy(binary,destination).unwrap();fixture
@@ -5940,16 +5942,16 @@ mod tests {
             assert_eq!(values[&format!("{name}/helper.rs")].sha256,Some(digest(&path).unwrap()));
         }
         let crate_root=root.join("rust-native");
-        fs::create_dir_all(crate_root.join("target")).unwrap();
+        fs::create_dir_all(crate_root.join(".build")).unwrap();
         fs::write(crate_root.join("Cargo.toml"),b"# owned crate metadata").unwrap();
         let ds_store=root.join("scripts/.DS_Store");
         fs::write(&ds_store,b"owned ignored metadata").unwrap();
         let before=core_policy_footprint(root).unwrap();
-        fs::write(crate_root.join("target/owned.py"),b"// owned generated output").unwrap();
+        fs::write(crate_root.join(".build/owned.py"),b"// owned generated output").unwrap();
         assert!(before == core_policy_footprint(root).unwrap());
-        fs::remove_dir_all(crate_root.join("target")).unwrap();
+        fs::remove_dir_all(crate_root.join(".build")).unwrap();
         assert!(before == core_policy_footprint(root).unwrap());
-        fs::create_dir(crate_root.join("target")).unwrap();
+        fs::create_dir(crate_root.join(".build")).unwrap();
         assert!(before == core_policy_footprint(root).unwrap());
         fs::write(&ds_store,b"#! unexpected interpreter").unwrap();
         assert!(before != core_policy_footprint(root).unwrap());
@@ -5958,7 +5960,7 @@ mod tests {
         fs::create_dir_all(nested.parent().unwrap()).unwrap();
         fs::write(&nested,b"// owned nested source").unwrap();
         assert!(core_policy_footprint(root).unwrap().contains_key("scripts/target/helper.rs"));
-        symlink(crate_root.join("target"),root.join("scripts/linked-output")).unwrap();
+        symlink(crate_root.join(".build"),root.join("scripts/linked-output")).unwrap();
         assert!(core_policy_footprint(root).is_err());
         fs::remove_file(root.join("scripts/linked-output")).unwrap();
         fs::remove_dir_all(root.join("rust-native/scripts")).unwrap();
@@ -6993,8 +6995,8 @@ mod tests {
             )
             .unwrap();
         }
-        let alias = "rust-native/target/debug/hid-state-probe";
-        let probe = "rust-native/target/owned-hid-probe";
+        let alias = "rust-native/.build/debug/hid-state-probe";
+        let probe = "rust-native/.build/owned-hid-probe";
         for name in [alias, probe] {
             fs::create_dir_all(root.join(name).parent().unwrap()).unwrap();
             fs::write(root.join(name), b"owned producer and identical probe copy").unwrap();

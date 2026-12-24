@@ -55,7 +55,7 @@ fn show_mode(h: &Bridge, mode: &str) -> Value {
 fn capture(h: &Bridge, name: &str) -> Value {
     h.probe("screenshot", json!({}));
     let out = actions::native_bridge::runtime_host::root()
-        .join("rust-native/target/system-search-evidence");
+        .join("rust-native/.build/system-search-evidence");
     fs::create_dir_all(&out).unwrap();
     fs::copy(
         h.profile.join("native-probe.png"),

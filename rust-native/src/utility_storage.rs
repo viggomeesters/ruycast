@@ -635,7 +635,7 @@ mod tests {
         fn new() -> Self {
             static NEXT: AtomicU64 = AtomicU64::new(0);
             let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-                .join("target/utility-storage-fixtures")
+                .join(".build/utility-storage-fixtures")
                 .join(format!(
                     "{}-{}",
                     std::process::id(),

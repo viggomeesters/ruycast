@@ -1309,7 +1309,7 @@ mod tests {
     fn temp() -> Temp {
         let p = std::env::var_os("RUYCAST_NATIVE_TEST_FIXTURE_DIR")
             .map(PathBuf::from)
-            .unwrap_or_else(|| std::env::current_dir().unwrap().join("target"))
+            .unwrap_or_else(|| std::env::current_dir().unwrap().join(".build"))
             .join(format!(
                 "clipboard-unit-{}-{}-{}",
                 std::process::id(),

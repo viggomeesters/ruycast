@@ -181,7 +181,7 @@ fn frozen_swift_utilities_and_codable_match_rust_on_owned_cases() {
             executable
         } else {
             let copy = root.join(format!(
-                "rust-native/target/utility-oracle-rust-{}",
+                "rust-native/.build/utility-oracle-rust-{}",
                 std::process::id()
             ));
             assert!(!copy.exists());

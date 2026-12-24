@@ -601,7 +601,7 @@ fn shortcut_uuid_parser_overrides_and_execution_tuple_are_exact() {
 #[test]
 fn owned_shortcut_children_drain_both_pipes_and_never_wait_for_inherited_eof() {
     let parent=std::env::var_os("RUYCAST_NATIVE_TEST_FIXTURE_DIR").map(std::path::PathBuf::from)
-        .unwrap_or_else(||std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("target"));
+        .unwrap_or_else(||std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(".build"));
     let directory=parent.join(format!("shortcut-child-{}",std::process::id()));
     std::fs::create_dir(&directory).unwrap();
     struct Cleanup(std::path::PathBuf);
@@ -717,7 +717,7 @@ fn generated_uuid_and_builtin_bindings_persist_without_resurrecting_deleted_save
     };
     static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("target")
+        .join(".build")
         .join(format!(
             "owned-system-bindings-{}-{}",
             std::process::id(),

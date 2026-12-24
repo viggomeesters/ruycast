@@ -1143,7 +1143,7 @@ mod tests {
     fn root() -> Temp {
         let id = autoreleasepool(|_| objc2_foundation::NSUUID::UUID().UUIDString().to_string());
         let p = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("target/analytics-tests")
+            .join(".build/analytics-tests")
             .join(id);
         crate::private_storage::secure_directory(&p).unwrap();
         Temp(p)

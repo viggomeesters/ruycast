@@ -718,7 +718,7 @@ mod tests {
         fs::write(&runner, b"fixture").unwrap();
         fs::set_permissions(&runner, fs::Permissions::from_mode(0o700)).unwrap();
         assert_eq!(
-            discover_from(&root.join("rust-native/target/debug/host")).unwrap(),
+            discover_from(&root.join("rust-native/.build/debug/host")).unwrap(),
             runner
         );
         let shared_host = root.join(".build/shared/release/ruycast-native");
@@ -740,12 +740,12 @@ mod tests {
         assert!(discover_from(Path::new("/not-a-checkout/host")).is_err());
         assert!(discover_from(&root.join("Fixture.app/Contents/MacOS/host")).is_err()); // no checkout fallback
         fs::set_permissions(&runner, fs::Permissions::from_mode(0o777)).unwrap();
-        assert!(discover_from(&root.join("rust-native/target/debug/host")).is_err());
+        assert!(discover_from(&root.join("rust-native/.build/debug/host")).is_err());
         fs::set_permissions(&runner, fs::Permissions::from_mode(0o4700)).unwrap();
-        assert!(discover_from(&root.join("rust-native/target/debug/host")).is_err());
+        assert!(discover_from(&root.join("rust-native/.build/debug/host")).is_err());
         fs::remove_file(&runner).unwrap();
         std::os::unix::fs::symlink("/usr/bin/true", &runner).unwrap();
-        assert!(discover_from(&root.join("rust-native/target/debug/host")).is_err());
+        assert!(discover_from(&root.join("rust-native/.build/debug/host")).is_err());
     }
     #[test]
     fn response_shape_is_bounded_and_cannot_claim_false_success() {

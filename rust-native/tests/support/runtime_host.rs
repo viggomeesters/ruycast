@@ -81,7 +81,7 @@ fn publish_artifact_snapshot(root: &Path, label: &str, bytes: &[u8], digest: &st
                 .bytes()
                 .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
     );
-    let parent = root.join("rust-native/target/runtime-proof-artifacts");
+    let parent = root.join("rust-native/.build/runtime-proof-artifacts");
     fs::create_dir_all(&parent).unwrap();
     let target = parent.join(format!("{label}-{digest}"));
     if !target.exists() {

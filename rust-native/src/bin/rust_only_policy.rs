@@ -22,11 +22,14 @@ const TOOLING: [&str; 6] = [
     "rust-native/tests",
     "rust-native/scripts",
 ];
-const OUTPUT_DIRS: [&str; 5] = [
+const OUTPUT_DIRS: [&str; 7] = [
     ".build",
     // Other branches checked out for work; each is checked in its own right.
     ".claude/worktrees",
     ".dist",
+    "rust/.build",
+    "rust-native/.build",
+    // Left by an older version until clean-build-caches removes it.
     "rust/target",
     "rust-native/target",
 ];
@@ -378,7 +381,7 @@ fn data_file(path: &Path, name: &str, scope: &str) -> bool {
         }
         _ => {
             METADATA.contains(&name)
-                || ["PUBLIC-SOURCE.json", "rust-toolchain.toml"].contains(&name)
+                || ["PUBLIC-SOURCE.json", "rust-toolchain.toml", ".cargo/config.toml"].contains(&name)
                 || (path.parent() == Some(Path::new("")) && extension == "md")
                 || (path.starts_with(".github") && extension == "md")
                 || (path.starts_with("assets") && ["png", "svg", "icns"].contains(&extension))

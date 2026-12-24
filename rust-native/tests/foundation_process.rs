@@ -61,7 +61,7 @@ fn fixture(
 ) -> Fixture {
     let parent = std::env::var_os("RUYCAST_NATIVE_TEST_FIXTURE_DIR")
         .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target"));
+        .unwrap_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(".build"));
     assert!(parent.is_absolute());
     fs::create_dir_all(&parent).unwrap();
     static NEXT: AtomicU64 = AtomicU64::new(0);

@@ -30,13 +30,13 @@ fn core_cli() -> PathBuf {
             assert!(path.is_absolute() && path.is_file(), "RUYCAST_TEST_CLI must name the built core CLI");
             path
         }
-        None => root().parent().unwrap().join("rust/target/debug/ruycast"),
+        None => root().parent().unwrap().join("rust/.build/debug/ruycast"),
     }
 }
 fn build_fixtures() -> &'static (PathBuf, PathBuf) {
     static BUILT: OnceLock<(PathBuf, PathBuf)> = OnceLock::new();
     BUILT.get_or_init(|| {
-        let out = root().join("target/utility-evidence");
+        let out = root().join(".build/utility-evidence");
         fs::create_dir_all(&out).unwrap();
         let security = out.join("utility-security.dylib");
         let result = Command::new("rustc")
@@ -164,7 +164,7 @@ impl Host {
         } else {
             effects.display().to_string()
         };
-        let out = root().join("target/utility-evidence").join(suffix);
+        let out = root().join(".build/utility-evidence").join(suffix);
         fs::create_dir(&out).unwrap();
         let mut source_hashes = serde_json::Map::new();
         for relative in [
@@ -204,7 +204,7 @@ impl Host {
                 )),
             );
         }
-        fs::write(root().join("target/utility-evidence/last-run.json"),json!({"processId":std::process::id(),"nativeBinary":binary,"nativeBinarySHA256":format!("{:x}",Sha256::digest(fs::read(binary).unwrap())),"securitySHA256":format!("{:x}",Sha256::digest(fs::read(sec).unwrap())),"effectsSHA256":format!("{:x}",Sha256::digest(fs::read(effects).unwrap())),"sources":source_hashes}).to_string()).unwrap();
+        fs::write(root().join(".build/utility-evidence/last-run.json"),json!({"processId":std::process::id(),"nativeBinary":binary,"nativeBinarySHA256":format!("{:x}",Sha256::digest(fs::read(binary).unwrap())),"securitySHA256":format!("{:x}",Sha256::digest(fs::read(sec).unwrap())),"effectsSHA256":format!("{:x}",Sha256::digest(fs::read(effects).unwrap())),"sources":source_hashes}).to_string()).unwrap();
         let mut command = Command::new(binary);
         command
             .arg(if gui {

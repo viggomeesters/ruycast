@@ -1339,7 +1339,7 @@ mod tests {
             let parent = std::env::var_os("RUYCAST_NATIVE_TEST_FIXTURE_DIR")
                 .map(PathBuf::from)
                 .unwrap_or_else(|| {
-                    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target/profile-fixtures")
+                    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(".build/profile-fixtures")
                 });
             assert!(
                 parent.is_absolute(),

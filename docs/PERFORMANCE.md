@@ -84,11 +84,11 @@ Check the disk budget before a producer build. The Rust passive sampler observes
 
 ```sh
 cargo build --locked --manifest-path rust-native/Cargo.toml --features test-tools --release --bin perf-probe
-rust-native/target/release/perf-probe --self-check
+rust-native/.build/release/perf-probe --self-check
 cargo run --quiet --locked --offline --manifest-path rust-native/Cargo.toml \
   --target-dir .build/delivery-tools --bin ruycast-build -- sample-performance \
   --pid PID --seconds 60 \
-  --probe "$PWD/rust-native/target/release/perf-probe" \
+  --probe "$PWD/rust-native/.build/release/perf-probe" \
   --out "$PWD/.build/performance/passive-short.json" --label local-host-short
 ```
 
@@ -99,7 +99,7 @@ cargo run --quiet --locked --offline --manifest-path rust-native/Cargo.toml \
   --target-dir .build/delivery-tools --bin ruycast-build -- benchmark-host \
   --host "$PWD/.build/full-rust-release/native/aarch64-apple-darwin/release/ruycast-native" \
   --cli "$PWD/.build/full-rust-release/core/aarch64-apple-darwin/release/ruycast" \
-  --probe "$PWD/rust-native/target/release/perf-probe" \
+  --probe "$PWD/rust-native/.build/release/perf-probe" \
   --active-seconds 60 --idle-seconds 60 --cold-starts 3 --samples 20 \
   --out "$PWD/.build/performance/benchmark-short.json"
 ```

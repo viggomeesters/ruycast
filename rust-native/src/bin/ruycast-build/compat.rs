@@ -176,7 +176,7 @@ fn verify_pipeline(root: &Path, kind: &str, lease: &BuildLock) -> Result<serde_j
         kind,
         || verification_sources(root),
         || digest(&root.join(OUTPUT).join("development-build.json")),
-        || digest(&root.join("rust-native/target/verification/report.json")),
+        || digest(&root.join("rust-native/.build/verification/report.json")),
     )?;
     verify_under_lease(root, "release", lease)?;
     validation::verify(root, lease)?;
@@ -218,7 +218,7 @@ fn publish_pipeline_receipt(root: &Path, kind: &str, lease: &BuildLock, path: &P
         status: "passed".into(),
         sources: before,
         build_receipt_sha256: digest(&root.join(OUTPUT).join("development-build.json"))?,
-        native_report_sha256: digest(&root.join("rust-native/target/verification/report.json"))?,
+        native_report_sha256: digest(&root.join("rust-native/.build/verification/report.json"))?,
         production_accepted: false,
     };
     lease.validate()?;
@@ -557,7 +557,7 @@ mod tests {
         fs::write(fixture.0.join("scripts/hold.sh"), b"owned script input").unwrap();
         fs::write(fixture.0.join("docs/README.md"), b"owned documentation input").unwrap();
         let build_path = fixture.0.join(OUTPUT).join("development-build.json");
-        let report_path = fixture.0.join("rust-native/target/verification/report.json");
+        let report_path = fixture.0.join("rust-native/.build/verification/report.json");
         fs::create_dir_all(build_path.parent().unwrap()).unwrap();
         fs::create_dir_all(report_path.parent().unwrap()).unwrap();
         fs::write(&build_path, b"synthetic build-receipt binding").unwrap();
@@ -689,7 +689,7 @@ fn main() {{
         assert!(fixture.0.join("producer-entered").is_file());
         assert_eq!(fs::read(fixture.0.join("compiler-invocations")).unwrap(), b"compiler\n");
         assert!(!fixture.0.join("later-consumer-entered").exists());
-        assert!(!fixture.0.join("rust-native/target/verification/report.json").exists());
+        assert!(!fixture.0.join("rust-native/.build/verification/report.json").exists());
         assert!(fs::read_to_string(fixture.0.join("actual-build-error")).unwrap().contains("Rust release build failed"));
         let contender = process::capture(child("contender"), Duration::from_secs(8), 1024 * 1024).unwrap();
         assert!(contender.status.success(), "{}", String::from_utf8_lossy(&contender.stderr));
@@ -763,7 +763,7 @@ fn main() {{
             fs::write(fixture.0.join(name), b"owned verification input").unwrap();
         }
         let build = fixture.0.join(OUTPUT).join("development-build.json");
-        let report = fixture.0.join("rust-native/target/verification/report.json");
+        let report = fixture.0.join("rust-native/.build/verification/report.json");
         for (path, bytes) in [(&build, b"owned fixture build binding; no product authority".as_slice()),
                               (&report, b"owned fixture report binding; no native matrix pass".as_slice())] {
             fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -1119,7 +1119,7 @@ mod temporal_contract_tests {
         let kind=match mode {"settings"=>"settings","lease-tail"=>"lease-tail",_=>"check"};
         let pass=receipts.join(format!("{kind}.json"));
         if mode!="lease-tail" {fs::write(&pass,b"previous passed fixture receipt").unwrap();}
-        let report=root.join("rust-native/target/verification/report.json");fs::create_dir_all(report.parent().unwrap()).unwrap();
+        let report=root.join("rust-native/.build/verification/report.json");fs::create_dir_all(report.parent().unwrap()).unwrap();
         // Plain owned Hold result, explicitly not a native matrix report. Its
         // bytes are bound by the real production receipt writer below.
         fs::write(&report,b"owned disposable final-consumer report; no native acceptance\n").unwrap();

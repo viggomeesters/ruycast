@@ -51,7 +51,7 @@ impl Host {
         let binary = env!("CARGO_BIN_EXE_ruycast-native");
         let cli = std::env::var_os("RUYCAST_RICH_PASTE_CLI")
             .map(PathBuf::from)
-            .unwrap_or_else(|| root.join("../rust/target/debug/ruycast"));
+            .unwrap_or_else(|| root.join("../rust/.build/debug/ruycast"));
         assert!(cli.is_file(), "build the existing Rust CLI first");
         let mut host = Self {
             base,

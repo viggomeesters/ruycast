@@ -32,7 +32,7 @@ fn ui_validation_file(root: &Path, kind: &str) -> Option<PathBuf> {
     };
     let path = PathBuf::from(value);
     assert!(path.is_absolute(), "UI validation artifact must be absolute");
-    let prefix = root.join("rust-native/target").join(tree);
+    let prefix = root.join("rust-native/.build").join(tree);
     let parts = path.strip_prefix(&prefix).expect("UI validation artifact escaped its role target").components().collect::<Vec<_>>();
     assert!(parts.len()==3 && matches!(parts[0],std::path::Component::Normal(target) if target=="aarch64-apple-darwin"||target=="x86_64-apple-darwin") && parts[1].as_os_str()=="debug" && parts[2].as_os_str()==leaf, "UI validation target/artifact identity differs");
     let metadata = fs::symlink_metadata(&path).expect("UI validation artifact missing");
@@ -51,7 +51,7 @@ fn ui_validation_output(root: &Path) -> Option<PathBuf> {
     }
     let path = PathBuf::from(value.expect("UI validation evidence directory required"));
     assert!(path.is_absolute(),"UI validation evidence must be absolute");
-    let prefix = root.join("rust-native/target/verification");
+    let prefix = root.join("rust-native/.build/verification");
     let parts=path.strip_prefix(prefix).expect("UI validation evidence escaped verification").components().collect::<Vec<_>>();
     assert!(parts.len()==2 && matches!(parts[0],std::path::Component::Normal(stage) if stage.to_str().is_some_and(|s|!s.is_empty()&&s.len()<=128&&s.bytes().all(|b|b.is_ascii_alphanumeric()||matches!(b,b'-'|b'_'|b'.')))) && parts[1].as_os_str()=="frames","UI validation evidence stage differs");
     for directory in [path.parent().unwrap(),path.as_path()] {
@@ -66,7 +66,7 @@ fn ui_validation_date_fixture(root: &Path) -> PathBuf {
         Some(path) => {assert!(std::env::var_os("RUYCAST_UI_VALIDATION_HOST").is_some(),"UI validation fixture requires Host pair");path},
         None => {
             assert!(std::env::var_os("RUYCAST_UI_VALIDATION_HOST").is_none(),"Date matrix requires its matching validation fixture");
-            root.join("rust-native/target/native-tools/debug/private-results-fixture")
+            root.join("rust-native/.build/native-tools/debug/private-results-fixture")
         }
     }
 }
@@ -197,9 +197,9 @@ impl Host {
             assert_eq!(format!("{:x}", Sha256::digest(fs::read(&path).unwrap())), "89be1d2f376ec8f8ae122fdedaf00e1a4b1f2736a1f1a11c4c4542342f1a2d93", "Date fixture host changed");
             path
         } else {
-            root.join("rust-native/target/native-tools/debug/ruycast-native")
+            root.join("rust-native/.build/native-tools/debug/ruycast-native")
         };
-        let out = ui_validation_output(root).unwrap_or_else(||root.join("rust-native/target/ui-evidence"));
+        let out = ui_validation_output(root).unwrap_or_else(||root.join("rust-native/.build/ui-evidence"));
         fs::create_dir_all(&out).unwrap();
         let mut command = Command::new(&binary);
         command
@@ -215,7 +215,7 @@ impl Host {
             )
             .env(
                 "DYLD_INSERT_LIBRARIES",
-                root.join("rust-native/target/clipboard-history-effects.dylib"),
+                root.join("rust-native/.build/clipboard-history-effects.dylib"),
             )
             .env("RUYCAST_WORKSPACE_FIXTURE_HOME", &base)
             .env("RUYCAST_NATIVE_TEST_CLIPBOARD", "named")
@@ -241,7 +241,7 @@ impl Host {
             use std::os::unix::fs::MetadataExt;
             let sdk=PathBuf::from(std::env::var_os("RUYCAST_TEST_KEYBOARD_SDK").expect("Qualified owned keyboard fixture required"));
             let sha=std::env::var("RUYCAST_TEST_KEYBOARD_SHA").expect("Owned keyboard fixture hash required");
-            assert_eq!(sdk,root.join("rust-native/target/verification/native-profile/host-sdks/NativeKeyboard.dylib"));
+            assert_eq!(sdk,root.join("rust-native/.build/verification/native-profile/host-sdks/NativeKeyboard.dylib"));
             let metadata=fs::symlink_metadata(&sdk).unwrap();
             assert!(metadata.is_file()&&metadata.uid()==unsafe{libc::geteuid()}&&metadata.nlink()==1);
             assert_eq!(fs::canonicalize(&sdk).unwrap(),sdk);
@@ -2098,7 +2098,7 @@ fn snippet_links(root: &Path) {
         results.push(json!({"theme":theme,"nativeLinkCreateEditCancel":true,"logicalRuler":true,"undoRedo":true,"staleSourceRefused":true,"oldControlsRetired":true,"parentSaveAndCancel":true,"nativeRender":true}));
     }
     let evidence = ui_validation_output(root)
-        .unwrap_or_else(|| root.join("rust-native/target/ui-evidence"));
+        .unwrap_or_else(|| root.join("rust-native/.build/ui-evidence"));
     let mut copy = std::collections::BTreeSet::new();
     for entry in fs::read_dir(&evidence).unwrap() {
         let path = entry.unwrap().path();
@@ -3113,7 +3113,7 @@ fn polish_original(root: &Path) {
         assert!(!h.profile.join("control.sock").exists());
         fs::write(h.out.join(format!("polish-quit-{theme}.json")),serde_json::to_vec_pretty(&quit).unwrap()).unwrap();
     }
-    fs::write(ui_validation_output(root).unwrap_or_else(||root.join("rust-native/target/ui-evidence")).join("polish-original-receipts.json"),serde_json::to_vec_pretty(&receipts).unwrap()).unwrap();
+    fs::write(ui_validation_output(root).unwrap_or_else(||root.join("rust-native/.build/ui-evidence")).join("polish-original-receipts.json"),serde_json::to_vec_pretty(&receipts).unwrap()).unwrap();
     println!("{}",json!({"ok":true,"polishOriginal":true,"themes":4,"contextThemes":2,"captures":captures,"filledCaptureFrames":4,"doubleSubmitOnce":true,"clipboardClear":true,"geometry":true,"normalQuit":true,"healthIconQualified":false,"physicalInput":false,"visibleWindowOpened":false}));
 }
 
