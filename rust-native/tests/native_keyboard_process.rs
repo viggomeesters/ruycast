@@ -72,6 +72,16 @@ fn native_callback_toggles_launcher_and_two_queued_presses_preserve_toggle_order
 }
 
 #[test]
+fn the_clipboard_shortcut_counts_as_a_use_of_clipboard_history() {
+    let h = normal();
+    assert_eq!(emit(&h, 9, 6144, json!({})), json!([0]));
+    h.settled(|s| s["nativeUI"]["visible"] == true);
+    let analytics = h.rpc(&json!({"op":"analytics"}));
+    let row = &analytics["result"]["commands"][ruycast_native::analytics::command_key("clipboard")];
+    assert_eq!((&row["sources"], &row["successes"]), (&json!({"hotkey":1}), &json!(1)), "{analytics}");
+    assert_eq!(analytics["insights"]["startedWith"][0]["name"], "Shortcut");
+}
+#[test]
 fn item_callback_uses_exact_command_not_selected_row_and_logs_hotkey_without_showing_palette() {
     let mut h = host(&[], false, true, true, None);
     let marker = marker_path(&h, "own-action");

@@ -83,13 +83,15 @@ pub(crate) struct RecordState {
     menu_generation: Cell<u64>,
 }
 define_class!(
-    #[unsafe(super=NSButton)]
+    #[unsafe(super=ruycast_native::components::FocusButton)]
     #[thread_kind=MainThreadOnly]
     #[ivars=RecordState]
     pub(crate) struct RecordButton;
     impl RecordButton {
         #[unsafe(method(acceptsFirstResponder))]
         fn accepts(&self)->bool{true}
+        #[unsafe(method(drawRect:))]
+        fn draw(&self,_:NSRect){ruycast_native::components::draw_button(self,ruycast_native::components::Emphasis::Normal,"");}
         #[unsafe(method_id(menuForEvent:))]
         fn menu_for_event(&self,_event:&NSEvent)->Option<Retained<NSMenu>>{self.context_menu()}
         #[unsafe(method(resignFirstResponder))]
@@ -113,7 +115,8 @@ define_class!(
 impl RecordButton {
     pub fn settings(main:MainThreadMarker)->Retained<Self>{
         let b=Self::alloc(main).set_ivars(RecordState{owner:RefCell::new(None),lease:RefCell::new(None),beginning:Cell::new(false),token:Cell::new(0),recording:Cell::new(false),parse:RefCell::new(Recorder::default()),value:RefCell::new(None),separate:Cell::new(true),menu_generation:Cell::new(1)});
-        unsafe{msg_send![super(b),initWithFrame:rect(0.,0.,190.,30.)]}
+        let b:Retained<Self>=unsafe{msg_send![super(b),initWithFrame:rect(0.,0.,190.,30.)]};
+        b.setBordered(false);b
     }
     pub fn bind_settings(&self,owner:&Controller){self.bind_owner(owner);}
     pub fn cleanup_settings(&self){self.stop();self.clear_owner();unsafe{self.setTarget(None);self.setAction(None);}}
@@ -552,6 +555,7 @@ impl Surface {
             });
             msg_send![super(b),initWithFrame:rect(18.,230.+top_offset,230.,34.)]
         };
+        record.setBordered(false);
         form.addSubview(&record);
         let cancel = button(main, "Cancel", rect(18., 24., 90., 32.));
         form.addSubview(&cancel);
@@ -563,7 +567,7 @@ impl Surface {
             .scroll
             .setFrame(rect(18., 76., width - 84., 238. + top_offset));
         command.scroll.setHidden(true);
-        let actions_button = button(main, "Actions ⌘K", rect(width - 148., 12., 124., 26.));
+        let actions_button = button(main, "Actions ⌘K", rect(width - 144., 6., 124., 30.));
         actions_button.setBordered(false);
         view.addSubview(&menu);
         view.addSubview(&form);
@@ -628,7 +632,7 @@ impl Surface {
             rect(width - 148., 17., 124., 22.)
         });
         self.actions_button.setFont(Some(&NSFont::systemFontOfSize(if management { 13. } else { 11. })));
-        self.actions_button.setAlignment(if management { NSTextAlignment::Center } else { NSTextAlignment::Right });
+        self.actions_button.setAlignment(NSTextAlignment::Right);
         let mut menu = self.menu.frame();
         menu.origin.x = width - menu.size.width - 16.;
         self.menu.setFrame(menu);

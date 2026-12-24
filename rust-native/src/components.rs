@@ -8,7 +8,7 @@ use objc2::runtime::AnyObject;
 use objc2::{define_class, msg_send, AnyThread, DefinedClass, MainThreadMarker, MainThreadOnly};
 use objc2_app_kit::*;
 use objc2_foundation::{
-    NSAttributedString, NSDictionary, NSPoint, NSRect, NSSize, NSString,
+    NSAttributedString, NSDictionary, NSObjectProtocol, NSPoint, NSRect, NSSize, NSString,
 };
 use std::cell::{Cell, RefCell};
 use std::ptr::NonNull;
@@ -346,6 +346,51 @@ fn focused(view: &NSView) -> bool {
         window.isKeyWindow() && window.firstResponder().is_some_and(|first| std::ptr::eq(Retained::as_ptr(&first).cast::<NSView>(), view))
     })
 }
+/// A click acts without taking the keyboard, so that typing goes on where it
+/// was; Tab and code still give a control the focus.
+fn takes_focus() -> bool {
+    let clicked = NSApplication::sharedApplication(MainThreadMarker::new().expect("AppKit runs on the main thread")).currentEvent();
+    clicked.is_none_or(|event| event.r#type() != NSEventType::LeftMouseDown)
+}
+define_class!(
+    // SAFETY: only answers focus questions; no Drop implementation.
+    /// The base of every button that draws itself: its focus ring appears and
+    /// goes with the keyboard focus.
+    #[unsafe(super = NSButton)]
+    #[thread_kind = MainThreadOnly]
+    #[ivars = ()]
+    pub struct FocusButton;
+    unsafe impl NSObjectProtocol for FocusButton {}
+    unsafe impl NSAccessibility for FocusButton {}
+    unsafe impl NSAccessibilityElementProtocol for FocusButton {}
+    unsafe impl NSAccessibilityButton for FocusButton {}
+    impl FocusButton {
+        #[unsafe(method(acceptsFirstResponder))]
+        fn accepts(&self) -> bool { self.isEnabled() && takes_focus() }
+        #[unsafe(method(becomeFirstResponder))]
+        fn become_first(&self) -> bool { redraw(self); unsafe { msg_send![super(self), becomeFirstResponder] } }
+        #[unsafe(method(resignFirstResponder))]
+        fn resign_first(&self) -> bool { redraw(self); unsafe { msg_send![super(self), resignFirstResponder] } }
+    }
+);
+define_class!(
+    // SAFETY: only answers focus questions; no Drop implementation.
+    /// The same for popups.
+    #[unsafe(super = NSPopUpButton)]
+    #[thread_kind = MainThreadOnly]
+    #[ivars = ()]
+    pub struct FocusPopup;
+    unsafe impl NSObjectProtocol for FocusPopup {}
+    unsafe impl NSAccessibility for FocusPopup {}
+    impl FocusPopup {
+        #[unsafe(method(acceptsFirstResponder))]
+        fn accepts(&self) -> bool { self.isEnabled() && takes_focus() }
+        #[unsafe(method(becomeFirstResponder))]
+        fn become_first(&self) -> bool { redraw(self); unsafe { msg_send![super(self), becomeFirstResponder] } }
+        #[unsafe(method(resignFirstResponder))]
+        fn resign_first(&self) -> bool { redraw(self); unsafe { msg_send![super(self), resignFirstResponder] } }
+    }
+);
 fn focus_ring(bounds: NSRect, corner: f64) {
     let path = NSBezierPath::bezierPathWithRoundedRect_xRadius_yRadius(
         rect(bounds.origin.x + 1., bounds.origin.y + 1., (bounds.size.width - 2.).max(0.), (bounds.size.height - 2.).max(0.)),
@@ -358,17 +403,11 @@ fn focus_ring(bounds: NSRect, corner: f64) {
 }
 define_class!(
     // SAFETY: a button that only draws itself; no Drop implementation.
-    #[unsafe(super = NSButton)]
+    #[unsafe(super = FocusButton)]
     #[thread_kind = MainThreadOnly]
     #[ivars = ButtonState]
     pub struct PushButton;
     impl PushButton {
-        #[unsafe(method(acceptsFirstResponder))]
-        fn accepts(&self) -> bool { self.isEnabled() }
-        #[unsafe(method(becomeFirstResponder))]
-        fn become_first(&self) -> bool { redraw(self); unsafe { msg_send![super(self), becomeFirstResponder] } }
-        #[unsafe(method(resignFirstResponder))]
-        fn resign_first(&self) -> bool { redraw(self); unsafe { msg_send![super(self), resignFirstResponder] } }
         #[unsafe(method(drawRect:))]
         fn draw(&self, _: NSRect) { draw_button(self, self.ivars().emphasis.get(), &self.ivars().keys.borrow()); }
     }
@@ -395,14 +434,355 @@ impl PushButton {
     }
     /// The width that shows the whole title and shortcut.
     pub fn fitting_width(&self) -> f64 {
-        let keys = self.ivars().keys.borrow();
-        let hint = if keys.is_empty() { 0. } else { styled(&keys, Type::Secondary, Role::Ink).size().width + space::S };
-        (styled(&self.title().to_string(), Type::Body, Role::Ink).size().width + hint + 2. * space::M).ceil()
+        button_width(&self.title().to_string(), &self.ivars().keys.borrow())
     }
+}
+/// The width at which `draw_button` shows the whole title and shortcut.
+pub fn button_width(title: &str, keys: &str) -> f64 {
+    let hint = if keys.is_empty() { 0. } else { styled(keys, Type::Secondary, Role::Ink).size().width + space::S };
+    (styled(title, Type::Body, Role::Ink).size().width + hint + 2. * space::M).ceil()
+}
+
+// Choices --------------------------------------------------------------------
+
+/// Draws any checkbox-type `NSButton` as a switch at its right edge. On is a
+/// full track: the accent stays with focus and the primary button.
+pub fn draw_switch(button: &NSButton) {
+    let bounds = button.bounds();
+    let on = button.state() == NSControlStateValueOn;
+    let (width, height) = (size::SWITCH.min(bounds.size.width), size::CAP.min(bounds.size.height));
+    let track = rect(
+        bounds.origin.x + bounds.size.width - width,
+        bounds.origin.y + ((bounds.size.height - height) / 2.).round(),
+        width,
+        height,
+    );
+    let dim = !button.isEnabled();
+    let fill = match (on, dim) {
+        (true, false) => Role::Ink,
+        (true, true) => Role::Muted,
+        _ => Role::Fill,
+    };
+    let half = height / 2.;
+    paint(track, Paint { fill: Some(fill), line: (!on).then_some(Role::Line), radius: half });
+    let gap = space::XS / 2.;
+    let side = height - 2. * gap;
+    let x = if on { track.origin.x + width - side - gap } else { track.origin.x + gap };
+    let knob = rect(x, track.origin.y + gap, side, side);
+    paint(knob, Paint { fill: Some(if on { Role::Window } else { Role::Muted }), line: None, radius: side / 2. });
+    if focused(button) {
+        focus_ring(rect(track.origin.x - 2., track.origin.y - 2., width + 4., height + 4.), half + 2.);
+    }
+}
+/// Draws a button inside a table cell: only its text, from the left edge.
+/// `hint` is for a value that is not set yet.
+pub fn draw_cell_button(button: &NSButton, hint: bool) {
+    let bounds = button.bounds();
+    if button.isHighlighted() {
+        paint(bounds, Paint { fill: Some(Role::Fill), line: None, radius: radius::CONTROL });
+    }
+    let title = styled(&button.title().to_string(), Type::Secondary, if hint || !button.isEnabled() { Role::Muted } else { Role::Ink });
+    let height = title.size().height;
+    title.drawWithRect_options(
+        rect(0., ((bounds.size.height - height) / 2.).round(), bounds.size.width, height),
+        NSStringDrawingOptions::UsesLineFragmentOrigin | NSStringDrawingOptions::TruncatesLastVisibleLine,
+    );
+    if focused(button) {
+        focus_ring(bounds, radius::CONTROL);
+    }
+}
+/// Draws a button in the list at the side of a window: its icon in a square of
+/// fixed size, so that all titles start at the same place, and its value on
+/// the right.
+pub fn draw_side_button(button: &NSButton, icon: &str, value: &str, on: bool) {
+    let bounds = button.bounds();
+    if on {
+        draw_selection(bounds);
+    }
+    let middle = |height: f64| ((bounds.size.height - height) / 2.).round();
+    if let Some(icon) = symbol(icon, Type::Body.size(), Role::Muted) {
+        let own = icon.size();
+        draw_image(&icon, rect(space::S + ((size::ICON - own.width) / 2.).round(), middle(own.height), own.width, own.height));
+    }
+    let title = styled(&button.title().to_string(), Type::Body, Role::Ink);
+    title.drawAtPoint(NSPoint::new(space::S + size::ICON + space::S, middle(title.size().height)));
+    let value = styled(value, Type::Secondary, Role::Muted);
+    value.drawAtPoint(NSPoint::new(bounds.size.width - space::M - value.size().width, middle(value.size().height)));
+    if focused(button) {
+        focus_ring(bounds, radius::ROW);
+    }
+}
+/// Draws any `NSPopUpButton` in the shared style from its `drawRect:`.
+pub fn draw_popup(popup: &NSPopUpButton) {
+    let bounds = popup.bounds();
+    let tone = if popup.isEnabled() { Role::Ink } else { Role::Muted };
+    let fill = if popup.isHighlighted() { Role::Selected } else { Role::Fill };
+    paint(bounds, Paint { fill: Some(fill), line: None, radius: radius::CONTROL });
+    let name = if popup.pullsDown() { "chevron.down" } else { "chevron.up.chevron.down" };
+    let arrow = symbol(name, Type::Caption.size(), Role::Muted);
+    let own = arrow.as_ref().map_or(NSSize::new(0., 0.), |image| image.size());
+    let middle = |height: f64| ((bounds.size.height - height) / 2.).round();
+    let right = bounds.size.width - space::S - own.width;
+    if let Some(arrow) = arrow {
+        draw_image(&arrow, rect(right, middle(own.height), own.width, own.height));
+    }
+    let title = popup.titleOfSelectedItem().filter(|_| !popup.pullsDown()).unwrap_or_else(|| popup.itemTitleAtIndex(0));
+    let title = styled(&title.to_string(), Type::Body, tone);
+    let height = title.size().height;
+    title.drawWithRect_options(
+        rect(space::M, middle(height), (right - space::M - space::XS).max(0.), height),
+        NSStringDrawingOptions::UsesLineFragmentOrigin | NSStringDrawingOptions::TruncatesLastVisibleLine,
+    );
+    if focused(popup) {
+        focus_ring(bounds, radius::CONTROL);
+    }
+}
+fn draw_image(image: &NSImage, frame: NSRect) {
+    // SAFETY: a nil hint dictionary and an empty source rectangle are allowed.
+    unsafe {
+        image.drawInRect_fromRect_operation_fraction_respectFlipped_hints(frame, rect(0., 0., 0., 0.), NSCompositingOperation::SourceOver, 1., true, None);
+    }
+}
+/// A system symbol in one of the text sizes and colors.
+pub fn symbol(name: &str, points: f64, tone: Role) -> Option<Retained<NSImage>> {
+    let image = NSImage::imageWithSystemSymbolName_accessibilityDescription(&NSString::from_str(name), None)?;
+    let size = NSImageSymbolConfiguration::configurationWithPointSize_weight(points, unsafe { NSFontWeightMedium });
+    let color = NSImageSymbolConfiguration::configurationWithHierarchicalColor(&color(tone));
+    image.imageWithSymbolConfiguration(&size.configurationByApplyingConfiguration(&color))
+}
+define_class!(
+    // SAFETY: a popup that only draws itself; no Drop implementation.
+    #[unsafe(super = FocusPopup)]
+    #[thread_kind = MainThreadOnly]
+    #[ivars = ()]
+    pub struct Popup;
+    impl Popup {
+        #[unsafe(method(drawRect:))]
+        fn draw(&self, _: NSRect) { draw_popup(self); }
+    }
+);
+impl Popup {
+    /// `menu` shows its first title and the rest as actions; otherwise the
+    /// popup shows the chosen title.
+    pub fn new(main: MainThreadMarker, label: &str, titles: &[&str], menu: bool) -> Retained<Self> {
+        let popup = Self::alloc(main).set_ivars(());
+        let popup: Retained<Self> = unsafe { msg_send![super(popup), initWithFrame: rect(0., 0., 120., size::CONTROL), pullsDown: menu] };
+        popup.setBordered(false);
+        popup.setFocusRingType(NSFocusRingType::None);
+        for title in titles {
+            popup.addItemWithTitle(&NSString::from_str(title));
+        }
+        popup.setAccessibilityLabel(Some(&NSString::from_str(label)));
+        popup
+    }
+}
+define_class!(
+    // SAFETY: a button that only draws itself; no Drop implementation.
+    #[unsafe(super = FocusButton)]
+    #[thread_kind = MainThreadOnly]
+    #[ivars = ()]
+    struct Tab;
+    impl Tab {
+        #[unsafe(method(drawRect:))]
+        fn draw(&self, _: NSRect) {
+            let bounds = self.bounds();
+            let on = self.state() == NSControlStateValueOn;
+            if on || self.isHighlighted() {
+                paint(bounds, Paint { fill: Some(if on { Role::Selected } else { Role::Fill }), line: None, radius: radius::CONTROL });
+            }
+            let title = styled(&self.title().to_string(), if on { Type::BodyStrong } else { Type::Body }, if on { Role::Ink } else { Role::Muted });
+            let own = title.size();
+            title.drawAtPoint(NSPoint::new(((bounds.size.width - own.width) / 2.).round(), ((bounds.size.height - own.height) / 2.).round()));
+            if focused(self) {
+                focus_ring(bounds, radius::CONTROL);
+            }
+        }
+    }
+);
+/// The pages of a window, on one line from the left gutter.
+pub struct TabBar {
+    pub view: Retained<Shape>,
+    pub tabs: Vec<Retained<NSButton>>,
+    line: Retained<Shape>,
+}
+impl TabBar {
+    pub fn new(main: MainThreadMarker, titles: &[&str], width: f64) -> Self {
+        let view = Shape::group(main, rect(0., 0., width, size::TAB_BAR));
+        view.setAccessibilityElement(true);
+        // SAFETY: AppKit's constant roles.
+        view.setAccessibilityRole(Some(unsafe { NSAccessibilityTabGroupRole }));
+        view.setAccessibilityLabel(Some(&NSString::from_str("Settings pages")));
+        // The text of the first tab, not its shape, is on the left edge.
+        let mut x = space::GUTTER - space::M;
+        let tabs = titles
+            .iter()
+            .enumerate()
+            .map(|(index, title)| {
+                let tab = Tab::alloc(main).set_ivars(());
+                let own = (styled(title, Type::BodyStrong, Role::Ink).size().width + 2. * space::M).ceil();
+                let tab: Retained<Tab> = unsafe { msg_send![super(tab), initWithFrame: rect(x, ((size::TAB_BAR - size::CONTROL) / 2.).round(), own, size::CONTROL)] };
+                x += own + space::XS;
+                tab.setButtonType(NSButtonType::PushOnPushOff);
+                tab.setBordered(false);
+                tab.setFocusRingType(NSFocusRingType::None);
+                tab.setTitle(&NSString::from_str(title));
+                tab.setAccessibilityLabel(Some(&NSString::from_str(title)));
+                tab.setToolTip(Some(&NSString::from_str(&format!("{title}  ⌘{}", index + 1))));
+                tab.setAccessibilityRole(Some(unsafe { NSAccessibilityRadioButtonRole }));
+                tab.setTag(index as isize);
+                view.addSubview(&tab);
+                tab.into_super().into_super()
+            })
+            .collect();
+        let line = divider(main, 0., size::TAB_BAR - size::HAIRLINE, width);
+        view.addSubview(&line);
+        Self { view, tabs, line }
+    }
+    pub fn select(&self, index: Option<usize>) {
+        for (i, tab) in self.tabs.iter().enumerate() {
+            let on = index == Some(i);
+            tab.setState(if on { NSControlStateValueOn } else { NSControlStateValueOff });
+            // SAFETY: a radio button's value is a number.
+            unsafe { tab.setAccessibilityValue(Some(&objc2_foundation::NSNumber::numberWithBool(on))) };
+            redraw(tab);
+        }
+    }
+    pub fn layout(&self, width: f64) {
+        self.view.setFrameSize(NSSize::new(width, size::TAB_BAR));
+        self.line.setFrame(rect(0., size::TAB_BAR - size::HAIRLINE, width, size::HAIRLINE));
+    }
+}
+
+// Grouped settings -----------------------------------------------------------
+
+/// The name of a group on a page, above its card.
+pub fn group_heading(main: MainThreadMarker, title: &str) -> Retained<NSTextField> {
+    text(main, title, Type::Heading, Role::Ink)
+}
+/// A name with an optional explanation below it, and its control on the
+/// right. The control keeps its own size.
+pub fn form_row(main: MainThreadMarker, title: &str, help: &str, control: Option<&NSView>, width: f64) -> Retained<Shape> {
+    let taken = control.map_or(0., |view| view.frame().size.width + space::L);
+    let room = (width - 2. * space::L - taken).max(0.);
+    let name = text(main, title, Type::Body, Role::Ink);
+    let line = name.frame().size;
+    name.setFrameSize(NSSize::new(line.width.ceil().min(room), line.height));
+    let more = (!help.is_empty()).then(|| paragraph(main, help, Type::Secondary, Role::Muted, room + 4.));
+    let extra = more.as_ref().map_or(0., |more| more.frame().size.height + space::XS / 2.);
+    let height = (line.height + extra + 2. * space::M).max(size::CONTROL + 2. * space::S).max(size::ROW).ceil();
+    let row = Shape::group(main, rect(0., 0., width, height));
+    let top = ((height - line.height - extra) / 2.).round();
+    name.setFrameOrigin(NSPoint::new(space::L, top));
+    row.addSubview(&name);
+    if let Some(more) = more {
+        more.setFrameOrigin(NSPoint::new(space::L, top + line.height + space::XS / 2.));
+        more.setFrameSize(NSSize::new(room, more.frame().size.height));
+        row.addSubview(&more);
+    }
+    if let Some(control) = control {
+        center(control, width - space::L - control.frame().size.width, height);
+        row.addSubview(control);
+    }
+    row
+}
+/// Rows that belong together, in one shape with a line between them.
+pub fn card(main: MainThreadMarker, rows: &[Retained<Shape>], x: f64, y: f64, width: f64) -> Retained<Shape> {
+    let height = rows.iter().map(|row| row.frame().size.height).sum();
+    let card = Shape::new(main, rect(x, y, width, height), Paint { fill: Some(Role::Raised), line: Some(Role::Line), radius: radius::MENU });
+    let mut y = 0.;
+    for (index, row) in rows.iter().enumerate() {
+        row.setFrameOrigin(NSPoint::new(0., y));
+        card.addSubview(row);
+        if index > 0 {
+            card.addSubview(&divider(main, space::L, y, width - 2. * space::L));
+        }
+        y += row.frame().size.height;
+    }
+    card
+}
+/// Between the columns of a table, and from its edge to the text.
+pub const TABLE_GAP: f64 = space::M;
+pub const TABLE_INSET: f64 = space::S;
+/// The names above the columns of a table, with a line below them. A view of
+/// its own: AppKit draws a changed table header differently, which cannot be
+/// checked without showing a window.
+pub struct ColumnNames {
+    pub view: Retained<Shape>,
+    labels: Vec<Retained<NSTextField>>,
+    line: Retained<Shape>,
+}
+impl ColumnNames {
+    pub const HEIGHT: f64 = Type::Caption.line() + space::S + space::XS / 2.;
+    /// The labels, for a table that has no header of its own to announce.
+    pub fn describe(&self, table: &NSTableView) {
+        let labels: Vec<&AnyObject> = self.labels.iter().map(|label| &***label as &AnyObject).collect();
+        self.view.setAccessibilityLabel(Some(&NSString::from_str("Columns")));
+        // SAFETY: both take accessible elements, which views are.
+        unsafe {
+            let _: () = msg_send![table, setAccessibilityHeader: &*self.view];
+            let _: () = msg_send![table, setAccessibilityColumnHeaderUIElements: &*objc2_foundation::NSArray::from_slice(&labels)];
+        }
+    }
+    pub fn new(main: MainThreadMarker, names: &[&str]) -> Self {
+        let view = Shape::group(main, rect(0., 0., 0., Self::HEIGHT));
+        let labels: Vec<_> = names.iter().map(|name| text(main, name, Type::Caption, Role::Muted)).collect();
+        for label in &labels {
+            view.addSubview(label);
+        }
+        let line = divider(main, 0., Self::HEIGHT - size::HAIRLINE, 0.);
+        view.addSubview(&line);
+        Self { view, labels, line }
+    }
+    /// Puts every name above its column; the last one ends with its column.
+    pub fn layout(&self, table: &NSTableView, width: f64) {
+        self.view.setFrameSize(NSSize::new(width, Self::HEIGHT));
+        self.line.setFrame(rect(0., Self::HEIGHT - size::HAIRLINE, width, size::HAIRLINE));
+        for (index, label) in self.labels.iter().enumerate() {
+            let column = table.rectOfColumn(index as isize);
+            let own = label.frame().size;
+            // A label draws its text two points in. The first column has the
+            // inset of its selection, the others half a gap.
+            let x = match index {
+                0 => TABLE_INSET - 2.,
+                _ if index + 1 == self.labels.len() => column.size.width - own.width - TABLE_GAP / 2. + 2.,
+                _ => TABLE_GAP / 2. - 2.,
+            };
+            center(label, column.origin.x + x, Self::HEIGHT);
+        }
+    }
+}
+/// Gives a table the shared look, without a header, bezel or grid.
+pub fn dress_table(table: &NSTableView) {
+    table.setHeaderView(None);
+    table.setCornerView(None);
+    table.setStyle(NSTableViewStyle::Plain);
+    table.setIntercellSpacing(NSSize::new(TABLE_GAP, 0.));
+    table.setGridStyleMask(NSTableViewGridLineStyle::GridNone);
+}
+/// Changes the hint of a field that `dress_field` gave its look.
+pub fn set_hint(field: &NSTextField, hint: &str) {
+    if field.placeholderAttributedString().is_none_or(|old| old.string().to_string() != hint) {
+        field.setPlaceholderAttributedString(Some(&styled(hint, Type::Body, Role::Muted)));
+    }
+    field.setAccessibilityLabel(Some(&NSString::from_str(hint)));
 }
 
 // Fields ---------------------------------------------------------------------
 
+/// Where a one-line field draws its text; the same for a rectangle that
+/// already is that line.
+fn line_rect(bounds: NSRect) -> NSRect {
+    let height = Type::Body.line() + 1.;
+    if bounds.size.height <= height {
+        return bounds;
+    }
+    rect(
+        bounds.origin.x + space::S - 2.,
+        bounds.origin.y + ((bounds.size.height - height) / 2.).round(),
+        (bounds.size.width - 2. * space::S + 4.).max(0.),
+        height,
+    )
+}
 define_class!(
     // SAFETY: a cell that only changes where and on what its text is drawn.
     #[unsafe(super = NSTextFieldCell)]
@@ -411,14 +791,17 @@ define_class!(
     struct FieldCell;
     impl FieldCell {
         #[unsafe(method(drawingRectForBounds:))]
-        fn drawing(&self, bounds: NSRect) -> NSRect {
-            let height = (Type::Body.line() + 1.).min(bounds.size.height);
-            rect(
-                bounds.origin.x + space::S - 2.,
-                bounds.origin.y + ((bounds.size.height - height) / 2.).round(),
-                (bounds.size.width - 2. * space::S + 4.).max(0.),
-                height,
-            )
+        fn drawing(&self, bounds: NSRect) -> NSRect { line_rect(bounds) }
+        // AppKit asks for this one when a field changes while it is edited.
+        #[unsafe(method(titleRectForBounds:))]
+        fn title(&self, bounds: NSRect) -> NSRect { line_rect(bounds) }
+        #[unsafe(method(editWithFrame:inView:editor:delegate:event:))]
+        fn edit(&self, frame: NSRect, view: &NSView, editor: &NSText, delegate: Option<&AnyObject>, event: Option<&NSEvent>) {
+            unsafe { msg_send![super(self), editWithFrame: line_rect(frame), inView: view, editor: editor, delegate: delegate, event: event] }
+        }
+        #[unsafe(method(selectWithFrame:inView:editor:delegate:start:length:))]
+        fn select(&self, frame: NSRect, view: &NSView, editor: &NSText, delegate: Option<&AnyObject>, start: isize, length: isize) {
+            unsafe { msg_send![super(self), selectWithFrame: line_rect(frame), inView: view, editor: editor, delegate: delegate, start: start, length: length] }
         }
         #[unsafe(method(drawWithFrame:inView:))]
         fn draw(&self, frame: NSRect, view: &NSView) {
@@ -637,6 +1020,19 @@ impl ActionBar {
         self.feedback.setFrameSize(NSSize::new((right - space::GUTTER - space::M).clamp(0., own.width.ceil()), own.height));
         center(&self.feedback, space::GUTTER, size::ACTION_BAR);
     }
+}
+/// The height of a bar that shows all of a message, on as many lines as needed.
+pub fn message_height(message: &str, width: f64) -> f64 {
+    let room = NSSize::new((width - 4.).max(1.), 10_000.);
+    let text = styled(message, Type::Secondary, Role::Muted);
+    let style = NSMutableParagraphStyle::new();
+    style.setLineBreakMode(NSLineBreakMode::ByWordWrapping);
+    let wrapped = objc2_foundation::NSMutableAttributedString::from_attributed_nsstring(&text);
+    let all = objc2_foundation::NSRange::new(0, wrapped.length());
+    // SAFETY: a paragraph style is the value of this attribute.
+    unsafe { wrapped.addAttribute_value_range(NSParagraphStyleAttributeName, &style, all) };
+    let need = wrapped.boundingRectWithSize_options(room, NSStringDrawingOptions::UsesLineFragmentOrigin).size.height.ceil();
+    (need + 2. * space::M).max(size::ACTION_BAR)
 }
 /// What a list shows when it has nothing: why, what to do, and a way to do it.
 pub fn empty_state(main: MainThreadMarker, symbol: &str, title: &str, hint: &str, action: Option<&PushButton>, frame: NSRect) -> Retained<Shape> {

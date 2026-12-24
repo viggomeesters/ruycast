@@ -8,6 +8,8 @@ use objc2_foundation::{
     NSDateFormatter, NSDateFormatterStyle, NSISO8601DateFormatter, NSNotification, NSObject,
     NSObjectProtocol, NSPoint, NSRect, NSSize, NSString,
 };
+use ruycast_native::components as ui;
+use ruycast_native::theme::{space, Type};
 use ruycast_native::monitor::{Operation, Surface, Tab};
 use std::{
     cell::{Cell, RefCell},
@@ -16,55 +18,13 @@ use std::{
 fn rect(x: f64, y: f64, w: f64, h: f64) -> NSRect {
     NSRect::new(NSPoint::new(x, y), NSSize::new(w, h))
 }
-#[derive(Clone, Copy)]
-struct Theme {
-    background: [f64; 3],
-    ink: [f64; 3],
-    muted: [f64; 3],
-    accent: [f64; 3],
-}
-impl Theme {
-    fn new(dark: bool, graphite: bool) -> Self {
-        Self {
-            background: if graphite {
-                [0.15; 3]
-            } else if dark {
-                [0.10, 0.12, 0.17]
-            } else {
-                [0.98, 0.97, 0.94]
-            },
-            ink: if dark {
-                [0.96, 0.95, 0.91]
-            } else {
-                [0.18, 0.20, 0.25]
-            },
-            muted: if dark {
-                [0.68, 0.71, 0.77]
-            } else {
-                [0.42, 0.44, 0.48]
-            },
-            accent: if dark {
-                [1., 0.66, 0.35]
-            } else {
-                [0.64, 0.30, 0.08]
-            },
-        }
-    }
-}
-fn color(rgb: [f64; 3]) -> Retained<NSColor> {
-    NSColor::colorWithSRGBRed_green_blue_alpha(rgb[0], rgb[1], rgb[2], 1.)
-}
-define_class!(#[unsafe(super=NSView)]#[thread_kind=MainThreadOnly]#[ivars=Cell<Theme>]struct Background;
-    impl Background{#[unsafe(method(isFlipped))]fn flipped(&self)->bool{true}#[unsafe(method(drawRect:))]fn draw(&self,_:NSRect){color(self.ivars().get().background).setFill();NSRectFill(self.bounds());}}
-);
 struct GraphData {
     points: Vec<(f64, f64)>,
-    accent: [f64; 3],
     disk: Option<f64>,
 }
 define_class!(#[unsafe(super=NSView)]#[thread_kind=MainThreadOnly]#[ivars=RefCell<GraphData>]struct Graph;
-    impl Graph{#[unsafe(method(drawRect:))]fn draw(&self,_:NSRect){let data=self.ivars().borrow();let bounds=self.bounds();let path=NSBezierPath::bezierPath();color(data.accent).setStroke();path.setLineWidth(2.);
-        if let Some(value)=data.disk{color(data.accent).setFill();NSRectFill(rect(0.,bounds.size.height/2.-3.,bounds.size.width*value.clamp(0.,1.),6.));return;}
+    impl Graph{#[unsafe(method(drawRect:))]fn draw(&self,_:NSRect){let data=self.ivars().borrow();let bounds=self.bounds();let path=NSBezierPath::bezierPath();ui::color(ui::Role::Ink).setStroke();path.setLineWidth(2.);
+        if let Some(value)=data.disk{let y=bounds.size.height/2.-3.;ui::color(ui::Role::Fill).setFill();NSRectFillUsingOperation(rect(0.,y,bounds.size.width,6.),NSCompositingOperation::SourceOver);ui::color(ui::Role::Ink).setFill();NSRectFill(rect(0.,y,bounds.size.width*value.clamp(0.,1.),6.));return;}
         let Some(first)=data.points.first()else{return;};let min_x=first.0;let max_x=data.points.last().map(|p|p.0).unwrap_or(min_x);let max_y=data.points.iter().map(|p|p.1).fold(1f64,f64::max);
         for (index,(time,value)) in data.points.iter().enumerate(){let x=if max_x>min_x{(time-min_x)/(max_x-min_x)*(bounds.size.width-4.)+2.}else{2.};let y=2.+value.max(0.)/max_y*(bounds.size.height-4.);if index==0{path.moveToPoint(NSPoint::new(x,y));}else{path.lineToPoint(NSPoint::new(x,y));}}path.stroke();}}
 );
@@ -93,12 +53,15 @@ struct Binding {
     token: u64,
     operation: Operation,
     selected: bool,
-    theme: Theme,
+    value: String,
 }
-define_class!(#[unsafe(super=NSButton)]#[thread_kind=MainThreadOnly]#[ivars=RefCell<Option<Binding>>]struct Button;
+define_class!(#[unsafe(super=ui::FocusButton)]#[thread_kind=MainThreadOnly]#[ivars=RefCell<Option<Binding>>]struct Button;
     impl Button{#[unsafe(method(invoke:))]fn invoke(&self,_:Option<&NSObject>){let binding=self.ivars().borrow().as_ref().map(|b|(b.owner.clone(),b.token,b.operation));if let Some((owner,token,operation))=binding{if let Some(owner)=owner.load(){owner.monitor_control(token,operation);}}}
-        #[unsafe(method(drawRect:))]fn draw(&self,dirty:NSRect){if let Some(binding)=self.ivars().borrow().as_ref().filter(|b|b.selected){let c=binding.theme.ink;NSColor::colorWithSRGBRed_green_blue_alpha(c[0],c[1],c[2],0.08).setFill();NSBezierPath::bezierPathWithRoundedRect_xRadius_yRadius(self.bounds(),8.,8.).fill();}
-            unsafe{let _:()=msg_send![super(self),drawRect:dirty];}}
+        #[unsafe(method(drawRect:))]fn draw(&self,_:NSRect){
+            match self.ivars().borrow().as_ref() {
+                Some(Binding{operation:Operation::Tab(tab),selected,value,..})=>ui::draw_side_button(self,icon(*tab),value,*selected),
+                _=>ui::draw_button(self,ui::Emphasis::Normal,""),
+            }}
     }
 );
 struct DelegateState {
@@ -141,37 +104,46 @@ define_class!(
 pub struct Monitor {
     main: MainThreadMarker,
     window: Retained<Window>,
-    root: Retained<Background>,
-    document: Retained<Background>,
+    root: Retained<ui::Shape>,
+    document: Retained<ui::Shape>,
     scroll: Retained<NSScrollView>,
     delegate: Retained<Delegate>,
     heading: Retained<NSTextField>,
     time: Retained<NSTextField>,
     footer: Retained<NSTextField>,
     buttons: Vec<Retained<Button>>,
-    badges: Vec<Retained<NSTextField>>,
     labels: RefCell<Vec<Retained<NSTextField>>>,
     graph: Retained<Graph>,
     surface: RefCell<Option<Arc<Surface>>>,
     serial: Cell<u64>,
-    graphite: Cell<bool>,
     tab: Cell<Tab>,
     hidden: bool,
 }
-fn label(main: MainThreadMarker, text: &str, size: f64) -> Retained<NSTextField> {
+fn label(main: MainThreadMarker, text: &str, role: Type) -> Retained<NSTextField> {
     let field = NSTextField::labelWithString(&NSString::from_str(text), main);
-    field.setFont(Some(&NSFont::systemFontOfSize(size)));
+    field.setFont(Some(&ui::font(role)));
     field.setSelectable(true);
     field.setAccessibilityLabel(Some(&NSString::from_str(text)));
     field
 }
-fn background(main: MainThreadMarker, frame: NSRect, theme: Theme) -> Retained<Background> {
-    let view = Background::alloc(main).set_ivars(Cell::new(theme));
-    unsafe { msg_send![super(view),initWithFrame:frame] }
+fn background(main: MainThreadMarker, frame: NSRect) -> Retained<ui::Shape> {
+    ui::Shape::new(main, frame, ui::Paint { fill: Some(ui::Role::Window), line: None, radius: 0. })
+}
+fn icon(tab: Tab) -> &'static str {
+    match tab {
+        Tab::System => "info.circle",
+        Tab::Cpu => "cpu",
+        Tab::Memory => "memorychip",
+        Tab::Disk => "internaldrive",
+        Tab::Power => "battery.100",
+        Tab::Network => "network",
+    }
+}
+fn tone(muted: bool) -> Retained<NSColor> {
+    ui::color(if muted { ui::Role::Muted } else { ui::Role::Ink })
 }
 impl Monitor {
     pub fn new(owner: &Controller, main: MainThreadMarker, hidden: bool) -> Self {
-        let theme = Theme::new(false, false);
         let window = Window::alloc(main).set_ivars(WindowState {
             allowed: !hidden,
             blocked: Cell::new(0),
@@ -184,7 +156,7 @@ impl Monitor {
         unsafe {
             window.setReleasedWhenClosed(false);
         }
-        let root = background(main, rect(0., 0., 900., 640.), theme);
+        let root = background(main, rect(0., 0., 900., 640.));
         window.setContentView(Some(&root));
         let delegate = Delegate::alloc(main).set_ivars(DelegateState {
             owner: Weak::new(owner),
@@ -192,18 +164,18 @@ impl Monitor {
         });
         let delegate: Retained<Delegate> = unsafe { msg_send![super(delegate), init] };
         window.setDelegate(Some(ProtocolObject::from_ref(&*delegate)));
-        let heading = label(main, "System Monitor", 17.);
+        let heading = label(main, "System Monitor", Type::Title);
         root.addSubview(&heading);
-        let time = label(main, "", 11.);
+        let time = label(main, "", Type::Secondary);
         root.addSubview(&time);
-        let footer = label(main, "Ruycast", 11.);
+        let footer = label(main, "Ruycast", Type::Secondary);
         root.addSubview(&footer);
         let scroll = NSScrollView::new(main);
         scroll.setHasVerticalScroller(true);
         scroll.setAutohidesScrollers(true);
         scroll.setDrawsBackground(false);
         scroll.setBorderType(NSBorderType::NoBorder);
-        let document = background(main, rect(0., 0., 600., 700.), theme);
+        let document = background(main, rect(0., 0., 600., 700.));
         scroll.setDocumentView(Some(&document));
         root.addSubview(&scroll);
         let mut buttons = vec![];
@@ -219,26 +191,9 @@ impl Monitor {
             let button: Retained<Button> =
                 unsafe { msg_send![super(button),initWithFrame:rect(0.,0.,200.,30.)] };
             button.setTitle(&NSString::from_str(title));
-            button.setBezelStyle(NSBezelStyle::Push);
+            button.setBordered(false);
+            button.setFocusRingType(NSFocusRingType::None);
             button.setAccessibilityLabel(Some(&NSString::from_str(title)));
-            if let Operation::Tab(tab) = operation {
-                let icon = match tab {
-                    Tab::System => "info.circle",
-                    Tab::Cpu => "cpu",
-                    Tab::Memory => "memorychip",
-                    Tab::Disk => "internaldrive",
-                    Tab::Power => "battery.100",
-                    Tab::Network => "network",
-                };
-                button.setImage(
-                    NSImage::imageWithSystemSymbolName_accessibilityDescription(
-                        &NSString::from_str(icon),
-                        None,
-                    )
-                    .as_deref(),
-                );
-                button.setImagePosition(NSCellImagePosition::ImageLeft);
-            }
             unsafe {
                 button.setTarget(Some(&*button));
                 button.setAction(Some(sel!(invoke:)));
@@ -248,23 +203,13 @@ impl Monitor {
                 token: 0,
                 operation,
                 selected: false,
-                theme,
+                value: String::new(),
             });
             root.addSubview(&button);
             buttons.push(button);
         }
-        let badges = (0..6)
-            .map(|_| {
-                let field = label(main, "", 11.);
-                field.setSelectable(false);
-                field.setAlignment(NSTextAlignment::Right);
-                root.addSubview(&field);
-                field
-            })
-            .collect();
         let graph = Graph::alloc(main).set_ivars(RefCell::new(GraphData {
             points: vec![],
-            accent: theme.accent,
             disk: None,
         }));
         let graph: Retained<Graph> =
@@ -283,18 +228,15 @@ impl Monitor {
             time,
             footer,
             buttons,
-            badges,
             labels: Default::default(),
             graph,
             surface: Default::default(),
             serial: Cell::new(0),
-            graphite: Cell::new(false),
             tab: Cell::new(Tab::System),
             hidden,
         }
     }
     pub fn apply(&self, owner: &Controller, surface: Arc<Surface>, theme: Option<&str>) {
-        self.graphite.set(theme == Some("graphite"));
         let appearance = match theme {
             Some("dark" | "graphite") => {
                 NSAppearance::appearanceNamed(&NSString::from_str("NSAppearanceNameDarkAqua"))
@@ -333,23 +275,13 @@ impl Monitor {
         };
         let bounds = self.root.bounds();
         let (width, height) = (bounds.size.width, bounds.size.height);
-        let dark = self
-            .window
-            .effectiveAppearance()
-            .name()
-            .to_string()
-            .to_lowercase()
-            .contains("dark");
-        let theme = Theme::new(dark, self.graphite.get());
-        self.root.ivars().set(theme);
-        self.document.ivars().set(theme);
         self.root.setNeedsDisplay(true);
         self.document.setNeedsDisplay(true);
         self.heading.setFrame(rect(20., 17., 300., 28.));
-        self.heading.setTextColor(Some(&color(theme.ink)));
+        self.heading.setTextColor(Some(&tone(false)));
         self.time.setFrame(rect(width - 300., 23., 276., 18.));
         self.time.setAlignment(NSTextAlignment::Right);
-        self.time.setTextColor(Some(&color(theme.muted)));
+        self.time.setTextColor(Some(&tone(true)));
         let time = surface
             .snapshot
             .as_ref()
@@ -365,7 +297,7 @@ impl Monitor {
             .unwrap_or_default();
         self.time.setStringValue(&NSString::from_str(&time));
         self.footer.setFrame(rect(20., height - 35., 120., 18.));
-        self.footer.setTextColor(Some(&color(theme.muted)));
+        self.footer.setTextColor(Some(&tone(true)));
         for (index, button) in self.buttons.iter().enumerate() {
             button.setFrame(if index == 6 {
                 rect(width - 215., height - 44., 195., 30.)
@@ -373,13 +305,11 @@ impl Monitor {
                 rect(14., 81. + index as f64 * 44., 212., 35.)
             });
             if index < 6 {
-                button.setBordered(false);
                 button.setAlignment(NSTextAlignment::Left);
-                button.setFont(Some(&NSFont::systemFontOfSize(13.)));
-                button.setContentTintColor(Some(&color(theme.ink)));
+                button.setFont(Some(&ui::font(Type::Body)));
+                button.setContentTintColor(Some(&tone(false)));
                 if let Some(binding) = button.ivars().borrow_mut().as_mut() {
                     binding.selected = Tab::ALL[index] == surface.tab;
-                    binding.theme = theme;
                 }
                 NSView::setNeedsDisplay(button, true);
                 button.setState(if Tab::ALL[index] == surface.tab {
@@ -421,16 +351,12 @@ impl Monitor {
                         _ => String::new(),
                     })
                     .unwrap_or_default();
-                let badge = &self.badges[index];
-                badge.setStringValue(&NSString::from_str(&value));
-                badge.setAccessibilityLabel(Some(&NSString::from_str(&format!(
-                    "{} {}",
-                    Tab::ALL[index].title(),
-                    value
-                ))));
-                badge.setTextColor(Some(&color(theme.muted)));
-                badge.setFrame(rect(173., 90. + index as f64 * 44., 43., 18.));
-                badge.setHidden(value.is_empty());
+                let spoken = NSString::from_str(&value);
+                // SAFETY: the value of a button may be a string.
+                unsafe { button.setAccessibilityValue((!value.is_empty()).then_some(&*spoken as &objc2::runtime::AnyObject)) };
+                if let Some(binding) = button.ivars().borrow_mut().as_mut() {
+                    binding.value = value;
+                }
             }
         }
         self.scroll
@@ -442,24 +368,24 @@ impl Monitor {
         } else {
             0.
         };
-        let mut fields = vec![(surface.tab.title().to_string(), 23., false)];
+        let mut fields = vec![(surface.tab.title().to_string(), Type::Title, false)];
         let mut metric = None;
         let mut rows = vec![];
         if !surface.error.is_empty() {
-            fields.push((surface.error.clone(), 13., false));
+            fields.push((surface.error.clone(), Type::Body, false));
         } else if let Some(snapshot) = &surface.snapshot {
             metric = ruycast_native::monitor::metric(snapshot, surface.tab);
             rows = ruycast_native::monitor::rows(snapshot, surface.tab);
         } else {
-            fields.push(("Loading…".into(), 13., true));
+            fields.push(("Loading…".into(), Type::Body, true));
         }
         if let Some((value, name)) = &metric {
-            fields.push((value.clone(), 32., false));
-            fields.push((name.to_string(), 11., true));
+            fields.push((value.clone(), Type::Figure, false));
+            fields.push((name.to_string(), Type::Secondary, true));
         }
         let mut labels = self.labels.borrow_mut();
         while labels.len() < fields.len() + rows.len() * 2 {
-            let field = label(self.main, "", 13.);
+            let field = label(self.main, "", Type::Body);
             self.document.addSubview(&field);
             labels.push(field);
         }
@@ -468,21 +394,21 @@ impl Monitor {
         }
         let mut y = 14.;
         let mut index = 0;
-        for (text, size, muted) in fields {
+        for (text, role, muted) in fields {
             let field = &labels[index];
             field.setHidden(false);
             field.setStringValue(&NSString::from_str(&text));
             field.setAccessibilityLabel(Some(&NSString::from_str(&text)));
-            field.setFont(Some(&NSFont::systemFontOfSize(size)));
+            field.setFont(Some(&ui::font(role)));
             field.setAlignment(NSTextAlignment::Left);
-            field.setTextColor(Some(&color(if muted { theme.muted } else { theme.ink })));
+            field.setTextColor(Some(&tone(muted)));
             field.setFrame(rect(
                 10.,
                 y,
                 document_width - 20.,
-                if size >= 23. { 44. } else { 24. },
+                role.line(),
             ));
-            y += if size >= 23. { 48. } else { 28. };
+            y += role.line() + space::S;
             index += 1;
         }
         let graph_visible = surface.error.is_empty()
@@ -510,7 +436,6 @@ impl Monitor {
                 });
             *self.graph.ivars().borrow_mut() = GraphData {
                 points,
-                accent: theme.accent,
                 disk,
             };
             self.graph.setFrame(rect(
@@ -539,8 +464,8 @@ impl Monitor {
                 field.setHidden(false);
                 field.setStringValue(&NSString::from_str(&text));
                 field.setAccessibilityLabel(Some(&NSString::from_str(&text)));
-                field.setTextColor(Some(&color(if muted { theme.muted } else { theme.ink })));
-                field.setFont(Some(&NSFont::systemFontOfSize(13.)));
+                field.setTextColor(Some(&tone(muted)));
+                field.setFont(Some(&ui::font(Type::Body)));
                 field.setUsesSingleLineMode(false);
                 field.setMaximumNumberOfLines(0);
                 field.setLineBreakMode(NSLineBreakMode::ByWordWrapping);
@@ -683,6 +608,10 @@ impl Monitor {
         std::fs::write(path, unsafe { bytes.as_bytes_unchecked() }).map_err(|e| e.to_string())
     }
     #[cfg(feature = "test-tools")]
+    fn values(&self) -> Vec<String> {
+        self.buttons.iter().filter_map(|b| b.ivars().borrow().as_ref().map(|b| b.value.clone())).filter(|v| !v.is_empty()).collect()
+    }
+    #[cfg(feature = "test-tools")]
     pub fn probe(&self) -> serde_json::Value {
         let mut text = self
             .labels
@@ -697,12 +626,7 @@ impl Monitor {
                 .map(|f| f.stringValue().to_string()),
         );
         text.extend(self.buttons.iter().map(|b| b.title().to_string()));
-        text.extend(
-            self.badges
-                .iter()
-                .filter(|f| !f.isHidden())
-                .map(|f| f.stringValue().to_string()),
-        );
+        text.extend(self.values());
         let mut ax = self
             .labels
             .borrow()
@@ -715,12 +639,7 @@ impl Monitor {
                 .iter()
                 .filter_map(|b| NSAccessibility::accessibilityLabel(&***b).map(|s| s.to_string())),
         );
-        ax.extend(
-            self.badges
-                .iter()
-                .filter(|f| !f.isHidden())
-                .filter_map(|f| f.accessibilityLabel().map(|s| s.to_string())),
-        );
-        serde_json::json!({"windowShown":self.window.isVisible(),"windowKey":self.window.isKeyWindow(),"windowMain":self.window.isMainWindow(),"orderingAllowed":self.window.ivars().allowed,"blockedOrders":self.window.ivars().blocked.get(),"width":self.root.bounds().size.width,"height":self.root.bounds().size.height,"appearance":self.window.effectiveAppearance().name().to_string(),"tab":self.surface.borrow().as_ref().map(|s|s.tab.title()),"token":self.surface.borrow().as_ref().map(|s|s.token),"shown":self.surface.borrow().as_ref().map(|s|s.shown),"active":self.surface.borrow().as_ref().map(|s|s.active),"history":self.surface.borrow().as_ref().map(|s|s.history.len()),"screenText":text,"accessibilityText":ax,"graphAccessibility":(!self.graph.isHidden()).then(||self.graph.accessibilityLabel().map(|s|s.to_string()))})
+        ax.extend(self.values());
+        serde_json::json!({"layouts":[crate::native_settings::page_layout(&self.root),crate::native_settings::page_layout(&self.document)],"windowShown":self.window.isVisible(),"windowKey":self.window.isKeyWindow(),"windowMain":self.window.isMainWindow(),"orderingAllowed":self.window.ivars().allowed,"blockedOrders":self.window.ivars().blocked.get(),"width":self.root.bounds().size.width,"height":self.root.bounds().size.height,"appearance":self.window.effectiveAppearance().name().to_string(),"tab":self.surface.borrow().as_ref().map(|s|s.tab.title()),"token":self.surface.borrow().as_ref().map(|s|s.token),"shown":self.surface.borrow().as_ref().map(|s|s.shown),"active":self.surface.borrow().as_ref().map(|s|s.active),"history":self.surface.borrow().as_ref().map(|s|s.history.len()),"screenText":text,"accessibilityText":ax,"graphAccessibility":(!self.graph.isHidden()).then(||self.graph.accessibilityLabel().map(|s|s.to_string()))})
     }
 }

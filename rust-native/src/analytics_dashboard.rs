@@ -5,6 +5,7 @@ use objc2::{rc::autoreleasepool, AllocAnyThread};
 use objc2_foundation::{
     NSCalendarOptions, NSCalendarUnit, NSDate, NSDateFormatter, NSLocale, NSString,
 };
+use crate::insights::{Day, Report};
 use rustcast_core::Command;
 use serde::Serialize;
 use std::collections::HashMap;
@@ -59,6 +60,10 @@ pub struct Surface {
     /// Failing commands over the last 7 days, most failures first.
     pub week_errors: Vec<WeekErrorRow>,
     pub week_runs: i64,
+    pub insights: Report,
+    /// Uses per day for the chart, today last; at least two weeks.
+    pub trend: Vec<Point>,
+    pub started: String,
     pub storage_error: Option<String>,
     pub busy: bool,
     pub confirming_reset: bool,
@@ -92,6 +97,29 @@ mod percentile_tests {
         assert_eq!(milliseconds(&metric), "1459.0 ms");
         metric.samples = (1..=20).map(f64::from).collect();
         assert_eq!(milliseconds(&metric), "19.0 ms");
+    }
+    #[test]
+    fn a_longer_retention_does_not_turn_removed_days_into_days_without_use() {
+        let now = 1_800_000_000.;
+        let mut document = Document::new(now - 60. * 86_400.);
+        document.retention_days = 30;
+        let day = |offset: f64| chrono::DateTime::from_timestamp((now - offset * 86_400.) as i64, 0).unwrap().date_naive().to_string();
+        for offset in 0..9 {
+            document.days.insert(day(f64::from(offset)), crate::analytics::Day { uses: 2, successes: 2, failures: 0 });
+        }
+        let (report, trend) = insights(&document, &Calendar::default(), &[], &[], now);
+        assert_eq!((report.week.uses, report.week.previous), (14, None));
+        assert!(trend.iter().rev().skip(10).all(|day| day.uses.is_none()));
+        for offset in 9..20 {
+            document.days.insert(day(f64::from(offset)), crate::analytics::Day { uses: 1, successes: 1, failures: 0 });
+        }
+        let report = |document: &Document| insights(document, &Calendar::default(), &[], &[], now).0.week;
+        assert!(report(&document).previous.is_some());
+        document.pauses = vec![crate::analytics::Pause { from: now - 4. * 86_400., to: Some(now - 4. * 86_400. + 60.) }];
+        assert!(report(&document).paused && report(&document).previous.is_none());
+        document.pauses.clear();
+        document.started_at = now - 13. * 86_400.;
+        assert_eq!(report(&document).previous, None, "the first day is not a whole day");
     }
     #[test]
     fn week_errors_lists_only_failing_commands_by_name_with_their_last_error() {
@@ -287,6 +315,9 @@ impl Surface {
                 errors,
                 week_errors: vec![],
                 week_runs: 0,
+                insights: Report::default(),
+                trend: vec![],
+                started: format(document.started_at, "MMM d, yyyy"),
                 storage_error,
                 busy: false,
                 confirming_reset: false,
@@ -297,7 +328,7 @@ impl Surface {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum Operation {
     Refresh,
     ExportPathUnavailable,
@@ -307,6 +338,53 @@ pub enum Operation {
     CancelReset { confirmation: u64 },
     Reset { confirmation: u64 },
     Export(std::path::PathBuf),
+    /// Opens the shortcut editor for a suggested command.
+    Shortcut { id: String },
+    /// Shows the enabled commands without any recorded use.
+    ShowUnused,
+}
+
+const DAYS_SHOWN: i64 = 14;
+/// The figures for the user and the days they are based on.
+pub fn insights(document: &Document, calendar: &Calendar, saved: &[Command], all: &[Command], now: f64) -> (Report, Vec<Point>) {
+    let trend: Vec<(Point, Day)> = autoreleasepool(|_| {
+        let c = calendar.native();
+        let formatter = |pattern: &str, locale: &NSLocale| {
+            let formatter = NSDateFormatter::new();
+            formatter.setCalendar(Some(&c));
+            formatter.setTimeZone(Some(&c.timeZone()));
+            formatter.setLocale(Some(locale));
+            formatter.setDateFormat(Some(&NSString::from_str(pattern)));
+            formatter
+        };
+        let posix = NSLocale::initWithLocaleIdentifier(NSLocale::alloc(), &NSString::from_str("en_US_POSIX"));
+        let (key, label, spoken) = (formatter("yyyy-MM-dd", &posix), formatter("MMM d", &posix), formatter("EEEE, MMMM d", &posix));
+        let today = c.startOfDayForDate(&NSDate::dateWithTimeIntervalSince1970(now));
+        let started = c.startOfDayForDate(&NSDate::dateWithTimeIntervalSince1970(document.started_at)).timeIntervalSince1970();
+        // Days that an earlier, shorter retention removed are not days without
+        // use, so nothing before the first day that is left counts as recorded.
+        let first = document.days.keys().next();
+        (0..document.retention_days.max(DAYS_SHOWN))
+            .rev()
+            .filter_map(|offset| Some((offset, c.dateByAddingUnit_value_toDate_options(NSCalendarUnit::Day, -(offset as isize), &today, NSCalendarOptions::empty())?)))
+            .filter(|(offset, date)| *offset < DAYS_SHOWN || date.timeIntervalSince1970() >= started)
+            .map(|(offset, date)| {
+                let (at, name) = (date.timeIntervalSince1970(), key.stringFromDate(&date).to_string());
+                let next = c.dateByAddingUnit_value_toDate_options(NSCalendarUnit::Day, 1, &date, NSCalendarOptions::empty()).map_or(now, |next| next.timeIntervalSince1970());
+                let recorded = offset < document.retention_days && at >= started && first.is_some_and(|first| name >= *first);
+                let uses = recorded.then(|| document.days.get(&name).map_or(0, |day| day.uses));
+                let point = Point {
+                    date: at,
+                    label: if offset == 0 { "Today".into() } else { label.stringFromDate(&date).to_string() },
+                    accessibility: spoken.stringFromDate(&date).to_string(),
+                    uses,
+                };
+                (point, Day { uses, whole: at >= document.started_at, paused: document.paused_between(at, next.min(now)) })
+            })
+            .collect::<Vec<_>>()
+    });
+    let (trend, days): (Vec<_>, Vec<_>) = trend.into_iter().unzip();
+    (Report::build(document, &days, saved, all, now), trend)
 }
 
 use std::{
@@ -464,7 +542,7 @@ impl Owner {
                 client.reset();
                 self.flush(client);
             }
-            Operation::CancelReset { .. } | Operation::Export(_) => {}
+            Operation::CancelReset { .. } | Operation::Export(_) | Operation::Shortcut { .. } | Operation::ShowUnused => {}
         }
         Ok(())
     }
@@ -481,7 +559,7 @@ impl Owner {
     pub fn surface(
         &mut self,
         client: &crate::analytics::Client,
-        commands: impl FnOnce() -> Vec<Command>,
+        commands: impl FnOnce() -> (Vec<Command>, usize),
         now: f64,
         export_busy: bool,
         names_revision: [u64; 2],
@@ -505,8 +583,9 @@ impl Owner {
         if self.confirming_epoch.is_some_and(|(e, _)| e != epoch) {
             self.confirming_epoch = None;
         }
-        let commands = commands();
+        let (commands, saved) = commands();
         let mut surface = Surface::build(&d, &calendar, &commands, now, self.token, error);
+        (surface.insights, surface.trend) = insights(&d, &calendar, &commands[..saved], &commands, now);
         (surface.week_errors, surface.week_runs) = week_errors(&week.1(), &commands);
         surface.busy = self.pending.is_some() || export_busy;
         surface.confirming_reset = self.confirming_epoch.is_some();

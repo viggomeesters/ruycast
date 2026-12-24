@@ -4,7 +4,10 @@ use objc2::rc::{Retained, Weak};
 use objc2::{define_class, msg_send, sel, DefinedClass, MainThreadMarker, MainThreadOnly};
 use objc2_app_kit::*;
 use objc2_foundation::{NSObject, NSPoint, NSRect, NSSize, NSString};
+use objc2::Message;
+use ruycast_native::components as ui;
 use ruycast_native::settings_surface::Surface;
+use ruycast_native::theme::{size, space, Type};
 use std::{
     cell::{Cell, RefCell},
     sync::Arc,
@@ -33,48 +36,120 @@ struct Binding {
     key: String,
     value: serde_json::Value,
 }
+impl Binding {
+    fn new(owner: &Controller, s: &Surface, key: &str, value: serde_json::Value) -> Self {
+        Self { owner: Weak::new(owner), revision: s.revision, epoch: s.epoch, dismissal: s.dismissal, key: key.into(), value }
+    }
+}
+struct ButtonState {
+    binding: RefCell<Option<Binding>>,
+    toggle: bool,
+}
 define_class!(
-    #[unsafe(super=NSButton)] #[thread_kind=MainThreadOnly] #[ivars=RefCell<Option<Binding>>]
+    #[unsafe(super=ui::FocusButton)] #[thread_kind=MainThreadOnly] #[ivars=ButtonState]
     struct SettingButton;
     impl SettingButton {
-        #[unsafe(method(acceptsFirstResponder))]fn accepts(&self)->bool{true}
+        #[unsafe(method(drawRect:))]fn draw(&self,_:NSRect){if self.ivars().toggle{ui::draw_switch(self)}else{ui::draw_button(self,ui::Emphasis::Normal,"")}}
         #[unsafe(method(invoke:))] fn invoke(&self,_:Option<&NSObject>){
-            let b=self.ivars().borrow().as_ref().map(|b|(b.owner.clone(),b.revision,b.epoch,b.dismissal,b.key.clone(),b.value.clone()));
+            // The saved value stays in view until the page shows a new one.
+            if self.ivars().toggle{self.setState(if self.state()==NSControlStateValueOn{NSControlStateValueOff}else{NSControlStateValueOn});}
+            let b=self.ivars().binding.borrow().as_ref().map(|b|(b.owner.clone(),b.revision,b.epoch,b.dismissal,b.key.clone(),b.value.clone()));
             if let Some((owner,revision,epoch,dismissal,key,value))=b {if let Some(owner)=owner.load(){owner.settings_control_bound(revision,epoch,dismissal,&key,value);}}
         }
     }
 );
-struct PopupBinding {
-    owner: Weak<Controller>,
-    revision: u64,
-    epoch: u64,
-    dismissal: u64,
+struct ChoiceState {
+    binding: RefCell<Option<Binding>>,
+    shown: usize,
 }
 define_class!(
-    #[unsafe(super=NSPopUpButton)] #[thread_kind=MainThreadOnly] #[ivars=RefCell<Option<PopupBinding>>]
-    struct ThemePopup;
-    impl ThemePopup {
+    /// One of a few values; the binding's value is the list of them.
+    #[unsafe(super=ui::FocusPopup)] #[thread_kind=MainThreadOnly] #[ivars=ChoiceState]
+    struct ChoicePopup;
+    impl ChoicePopup {
+        #[unsafe(method(drawRect:))]fn draw(&self,_:NSRect){ui::draw_popup(self);}
         #[unsafe(method(invoke:))] fn invoke(&self,_:Option<&NSObject>){
-            let b=self.ivars().borrow().as_ref().map(|b|(b.owner.clone(),b.revision,b.epoch,b.dismissal));
-            if let Some((owner,revision,epoch,dismissal))=b {if let Some(owner)=owner.load(){let index=self.indexOfSelectedItem() as usize;if let Some(value)=["system","light","dark","graphite"].get(index){owner.settings_control_bound(revision,epoch,dismissal,"theme",serde_json::json!(value));}}}
+            let index=self.indexOfSelectedItem() as usize;
+            // The saved value stays in view until the page shows a new one.
+            self.selectItemAtIndex(self.ivars().shown as isize);
+            let b=self.ivars().binding.borrow().as_ref().map(|b|(b.owner.clone(),b.revision,b.epoch,b.dismissal,b.key.clone(),b.value.get(index).cloned()));
+            if let Some((owner,revision,epoch,dismissal,key,Some(value)))=b {if let Some(owner)=owner.load(){owner.settings_control_bound(revision,epoch,dismissal,&key,value);}}
         }
     }
 );
-define_class!(
-    #[unsafe(super=NSView)] #[thread_kind=MainThreadOnly] #[ivars=Cell<bool>]
-    struct Document;
-    impl Document {
-        #[unsafe(method(isFlipped))] fn flipped(&self)->bool{true}
-        #[unsafe(method(drawRect:))] fn draw(&self,dirty:NSRect){color(palette(self,self.ivars().get()).background).setFill();NSRectFill(dirty);}
+/// The area of a settings page: below the tab bar, above the bar at the bottom.
+/// The bar is only there when it has something to say.
+pub(crate) fn page_frame(window: NSSize, message: &str) -> NSRect {
+    let bar = if message.is_empty() { 0. } else { bar_height(message, window.width) };
+    rect(0., bar, window.width, (window.height - size::TAB_BAR - bar).max(1.))
+}
+/// Tall enough for all of a message.
+pub(crate) fn bar_height(message: &str, width: f64) -> f64 {
+    ui::message_height(message, width - 2. * space::GUTTER)
+}
+/// Every control in turn, and from the last one to the first.
+pub(crate) fn key_loop(views: &[Retained<NSView>]) {
+    for (index, view) in views.iter().enumerate() {
+        // SAFETY: a view keeps no strong reference to the next one, and AppKit
+        // clears the link when that view goes away.
+        unsafe { view.setNextKeyView(Some(&views[(index + 1) % views.len()])) };
     }
-);
+}
+/// The column that every page shares.
+pub(crate) fn column(width: f64) -> f64 {
+    (width - 2. * space::GUTTER).clamp(1., size::PAGE_WIDTH)
+}
+/// A hidden scrolling page with an empty document.
+pub(crate) fn page(main: MainThreadMarker, parent: &NSView, width: f64, height: f64) -> (Retained<NSScrollView>, Retained<ui::Shape>) {
+    let scroll = NSScrollView::initWithFrame(NSScrollView::alloc(main), page_frame(NSSize::new(width, height), ""));
+    scroll.setHasVerticalScroller(true);
+    scroll.setAutohidesScrollers(true);
+    scroll.setDrawsBackground(true);
+    scroll.setBackgroundColor(&ui::color(ui::Role::Window));
+    scroll.setHidden(true);
+    let document = ui::Shape::new(main, rect(0., 0., width, height), ui::Paint { fill: Some(ui::Role::Window), line: None, radius: 0. });
+    scroll.setDocumentView(Some(&document));
+    parent.addSubview(&scroll);
+    (scroll, document)
+}
+/// Puts groups of rows below each other in the page's column.
+pub(crate) struct Groups<'a> {
+    main: MainThreadMarker,
+    document: &'a ui::Shape,
+    pub width: f64,
+    pub y: f64,
+    pub views: Vec<Retained<NSView>>,
+}
+impl<'a> Groups<'a> {
+    pub fn new(main: MainThreadMarker, document: &'a ui::Shape, window: f64) -> Self {
+        Self { main, document, width: column(window), y: space::XL, views: vec![] }
+    }
+    pub fn add(&mut self, view: &NSView, gap: f64) {
+        view.setFrameOrigin(NSPoint::new(space::GUTTER, self.y));
+        self.document.addSubview(view);
+        self.views.push(view.retain());
+        self.y += view.frame().size.height + gap;
+    }
+    pub fn heading(&mut self, title: &str) {
+        self.add(&ui::group_heading(self.main, title), space::S);
+    }
+    pub fn row(&self, title: &str, help: &str, control: Option<&NSView>) -> Retained<ui::Shape> {
+        ui::form_row(self.main, title, help, control, self.width)
+    }
+    pub fn card(&mut self, rows: &[Retained<ui::Shape>]) {
+        self.add(&ui::card(self.main, rows, 0., 0., self.width), space::XL);
+    }
+}
+const MOVE_UP: &str = "Move Up ";
+const RECORDER: f64 = 190.;
+const POPUP: f64 = 130.;
 pub struct Settings {
     pub scroll: Retained<NSScrollView>,
-    document: Retained<Document>,
+    document: Retained<ui::Shape>,
     current: RefCell<Option<Arc<Surface>>>,
     buttons: RefCell<Vec<Retained<SettingButton>>>,
-    popup: RefCell<Option<Retained<ThemePopup>>>,
-    fields: RefCell<Vec<Retained<NSTextField>>>,
+    popups: RefCell<Vec<Retained<ChoicePopup>>>,
+    views: RefCell<Vec<Retained<NSView>>>,
     pub records: [Retained<RecordButton>; 2],
     selected: Cell<Option<usize>>,
     serial: Cell<u64>,
@@ -86,38 +161,22 @@ pub struct Settings {
     stale: RefCell<Option<Retained<SettingButton>>>,
     observed_permissions: Cell<(bool, bool)>,
     opened: RefCell<Vec<String>>,
+    /// Where the keyboard was before the controls were turned off.
+    restore_focus: RefCell<Option<String>>,
     width: Cell<f64>,
     palette: Cell<ruycast_native::settings_surface::Palette>,
-    feedback: RefCell<Option<Retained<NSTextField>>>,
 }
 impl Settings {
     pub fn new(main: MainThreadMarker, parent: &NSView, width: f64, height: f64) -> Self {
-        let scroll = NSScrollView::initWithFrame(
-            NSScrollView::alloc(main),
-            rect(0., 0., width, height - 58.),
-        );
-        scroll.setHasVerticalScroller(true);
-        scroll.setDrawsBackground(true);
-        scroll.setBackgroundColor(&NSColor::windowBackgroundColor());
-        scroll.setHidden(true);
-        let document: Retained<Document> = unsafe {
-            let v = Document::alloc(main).set_ivars(Cell::new(false));
-            msg_send![super(v),initWithFrame:rect(0.,0.,width,700.)]
-        };
-        scroll.setDocumentView(Some(&document));
-        parent.addSubview(&scroll);
+        let (scroll, document) = page(main, parent, width, height);
         let records = [RecordButton::settings(main), RecordButton::settings(main)];
-        for r in &records {
-            r.setHidden(true);
-            document.addSubview(r);
-        }
         Self {
             scroll,
             document,
             current: RefCell::new(None),
             buttons: RefCell::new(vec![]),
-            popup: RefCell::new(None),
-            fields: RefCell::new(vec![]),
+            popups: RefCell::new(vec![]),
+            views: RefCell::new(vec![]),
             records,
             selected: Cell::new(None),
             serial: Cell::new(1),
@@ -129,36 +188,35 @@ impl Settings {
             stale: RefCell::new(None),
             observed_permissions: Cell::new((false, false)),
             opened: RefCell::new(vec![]),
+            restore_focus: RefCell::default(),
             width: Cell::new(width),
             palette: Cell::new(palette(parent, false)),
-            feedback: RefCell::new(None),
         }
     }
     fn clear(&self) {
         self.stop_recording();
         self.retire_dialog();
         for b in self.buttons.take() {
-            b.ivars().borrow_mut().take();
+            b.ivars().binding.borrow_mut().take();
             unsafe {
                 b.setTarget(None);
                 b.setAction(None);
             }
             b.removeFromSuperview();
         }
-        if let Some(p) = self.popup.take() {
-            p.ivars().borrow_mut().take();
+        for p in self.popups.take() {
+            p.ivars().binding.borrow_mut().take();
             unsafe {
                 p.setTarget(None);
                 p.setAction(None);
             }
             p.removeFromSuperview();
         }
-        self.feedback.borrow_mut().take();
-        for f in self.fields.take() {
-            f.removeFromSuperview();
-        }
         for r in &self.records {
-            r.setHidden(true);
+            r.removeFromSuperview();
+        }
+        for view in self.views.take() {
+            view.removeFromSuperview();
         }
     }
     pub fn cleanup(&self) {
@@ -168,82 +226,210 @@ impl Settings {
             r.cleanup_settings();
         }
     }
-    #[allow(clippy::too_many_arguments)] // Native label content and explicit frame.
-    fn text(&self, main: MainThreadMarker, value: &str, x: f64, y: f64, w: f64, h: f64, size: f64) {
-        let f = NSTextField::wrappingLabelWithString(&NSString::from_str(value), main);
-        f.setFrame(rect(x, y, w, h));
-        f.setFont(Some(&NSFont::systemFontOfSize(size)));
-        f.setTextColor(Some(&color(if size < 13. {
-            self.palette.get().muted
-        } else {
-            self.palette.get().ink
-        })));
-        f.setAccessibilityLabel(Some(&NSString::from_str(value)));
-        self.document.addSubview(&f);
-        self.fields.borrow_mut().push(f);
-    }
-    #[allow(clippy::too_many_arguments)] // Binding, accessibility label and explicit frame.
-    fn button(
-        &self,
-        owner: &Controller,
-        s: &Surface,
-        key: &str,
-        title: &str,
-        value: serde_json::Value,
-        x: f64,
-        y: f64,
-        w: f64,
-        toggle: Option<bool>,
-    ) {
-        let b = SettingButton::alloc(owner.mtm()).set_ivars(RefCell::new(Some(Binding {
-            owner: Weak::new(owner),
-            revision: s.revision,
-            epoch: s.epoch,
-            dismissal: s.dismissal,
-            key: key.into(),
-            value,
-        })));
-        let b: Retained<SettingButton> =
-            unsafe { msg_send![super(b),initWithFrame:rect(x,y,w,30.)] };
+    fn control(&self, owner: &Controller, s: &Surface, key: &str, label: &str, value: serde_json::Value, on: Option<bool>) -> Retained<SettingButton> {
+        let b = SettingButton::alloc(owner.mtm()).set_ivars(ButtonState {
+            binding: RefCell::new(Some(Binding::new(owner, s, key, value))),
+            toggle: on.is_some(),
+        });
+        let b: Retained<SettingButton> = unsafe { msg_send![super(b),initWithFrame:rect(0.,0.,size::SWITCH,size::CONTROL)] };
+        b.setBordered(false);
+        b.setFocusRingType(NSFocusRingType::None);
         b.setAccessibilityElement(true);
-        b.setAccessibilityRole(Some(unsafe {
-            if toggle.is_some() {
-                NSAccessibilityCheckBoxRole
-            } else {
-                NSAccessibilityButtonRole
-            }
-        }));
-        b.setTitle(&NSString::from_str(if toggle.is_some() {
-            ""
-        } else {
-            title
-        }));
-        b.setAccessibilityLabel(Some(&NSString::from_str(title)));
+        b.setAccessibilityRole(Some(unsafe { if on.is_some() { NSAccessibilityCheckBoxRole } else { NSAccessibilityButtonRole } }));
+        b.setTitle(&NSString::from_str(if on.is_some() { "" } else { label }));
+        b.setAccessibilityLabel(Some(&NSString::from_str(label)));
         b.setEnabled(!s.busy);
-        if let Some(value) = toggle {
+        if let Some(value) = on {
             b.setButtonType(NSButtonType::Switch);
             unsafe {
                 b.setAccessibilityValue(Some(&objc2_foundation::NSNumber::numberWithBool(value)));
             }
-            b.setState(if value {
-                NSControlStateValueOn
-            } else {
-                NSControlStateValueOff
-            });
+            b.setState(if value { NSControlStateValueOn } else { NSControlStateValueOff });
+        } else {
+            b.setFrameSize(NSSize::new(ui::button_width(label, ""), size::CONTROL));
         }
         unsafe {
             b.setTarget(Some(&*b));
             b.setAction(Some(sel!(invoke:)));
         }
-        self.document.addSubview(&b);
-        self.buttons.borrow_mut().push(b);
+        self.buttons.borrow_mut().push(b.clone());
+        b
+    }
+    fn action(&self, owner: &Controller, s: &Surface, key: &str, title: &str) -> Retained<SettingButton> {
+        self.control(owner, s, key, title, serde_json::Value::Null, None)
+    }
+    fn toggle(&self, owner: &Controller, s: &Surface, key: &str, label: &str, default: bool) -> Retained<SettingButton> {
+        let on = s.configuration[key].as_bool().unwrap_or(default);
+        self.control(owner, s, key, label, serde_json::json!(!on), Some(on))
+    }
+    /// Without a chosen value it is a menu, whose first title is its name.
+    #[allow(clippy::too_many_arguments)] // The values and their titles, and which one is chosen.
+    fn choice(&self, owner: &Controller, s: &Surface, key: &str, label: &str, values: Vec<serde_json::Value>, titles: &[String], chosen: Option<usize>) -> Retained<ChoicePopup> {
+        let p = ChoicePopup::alloc(owner.mtm()).set_ivars(ChoiceState { binding: RefCell::new(Some(Binding::new(owner, s, key, values.into()))), shown: chosen.unwrap_or(0) });
+        let p: Retained<ChoicePopup> = unsafe { msg_send![super(p),initWithFrame:rect(0.,0.,POPUP,size::CONTROL), pullsDown:chosen.is_none()] };
+        p.setBordered(false);
+        p.setFocusRingType(NSFocusRingType::None);
+        for title in titles {
+            p.addItemWithTitle(&NSString::from_str(title));
+        }
+        if let Some(chosen) = chosen {
+            p.selectItemAtIndex(chosen as isize);
+        }
+        p.setAccessibilityElement(true);
+        p.setAccessibilityRole(Some(unsafe { NSAccessibilityPopUpButtonRole }));
+        p.setAccessibilityLabel(Some(&NSString::from_str(label)));
+        p.setEnabled(!s.busy);
+        unsafe {
+            p.setTarget(Some(&*p));
+            p.setAction(Some(sel!(invoke:)));
+        }
+        self.popups.borrow_mut().push(p.clone());
+        p
+    }
+    fn recorder_row(&self, owner: &Controller, s: &Surface, page: &Groups<'_>, index: usize) -> Retained<ui::Shape> {
+        let (label, help, key) = [
+            ("Open Launcher", "Press it again to close the launcher.", "launcherHotkey"),
+            ("Clipboard History", "Search and paste what you copied before.", "clipboardHotkey"),
+        ][index];
+        let r = &self.records[index];
+        r.bind_settings(owner);
+        r.setFrameSize(NSSize::new(RECORDER, size::CONTROL));
+        r.setEnabled(!s.busy);
+        r.configure(s.configuration[key].as_str().map(str::to_owned));
+        r.ivars().separate.set(separate(s));
+        unsafe {
+            r.setTag(index as isize);
+            r.setTarget(Some(owner));
+            r.setAction(Some(sel!(recordSetting:)));
+        }
+        page.row(label, help, Some(r))
+    }
+    fn general(&self, owner: &Controller, s: &Surface, page: &mut Groups<'_>, permission: (bool, bool)) {
+        // Tests know the first four and the theme by their order.
+        let hyper = self.toggle(owner, s, "hyperKeyEnabled", "Caps Lock as Hyper", false);
+        let sides = self.toggle(owner, s, "separateCommandKeys", "Separate Left and Right Command", true);
+        let menu = self.toggle(owner, s, "menuBarVisible", "Menu Bar Icon", true);
+        let expansion = self.toggle(owner, s, "snippetExpansionEnabled", "Expand Snippets While Typing", false);
+        let calculator = self.toggle(owner, s, "calculator", "Answers While You Type", true);
+        let themes = ["System", "Light", "Dark", "Graphite"].map(str::to_owned);
+        let values: Vec<_> = themes.iter().map(|title| serde_json::json!(title.to_lowercase())).collect();
+        let chosen = values.iter().position(|value| *value == s.configuration["theme"]).unwrap_or(0);
+        let theme = self.choice(owner, s, "theme", "Theme", values, &themes, Some(chosen));
+        let mut missing = vec![];
+        // These explicit actions are safe even when permission is already granted.
+        if !permission.0 {
+            let allow = self.action(owner, s, "accessibility", "Allow Accessibility…");
+            missing.push(page.row("Accessibility", "Needed to move windows, paste and expand snippets.", Some(&allow)));
+        }
+        if !permission.1 && (s.configuration["hyperKeyEnabled"] == true || s.configuration["snippetExpansionEnabled"] == true || separate(s)) {
+            let allow = self.action(owner, s, "input-monitoring", "Allow Input Monitoring…");
+            missing.push(page.row("Input Monitoring", "Needed for the keyboard features you turned on.", Some(&allow)));
+        }
+        if !missing.is_empty() {
+            page.heading("Permissions to Allow");
+            page.card(&missing);
+        }
+        page.heading("Shortcuts");
+        page.card(&[self.recorder_row(owner, s, page, 0), self.recorder_row(owner, s, page, 1)]);
+        page.heading("Keyboard");
+        page.card(&[
+            page.row("Caps Lock as Hyper", "Hold Caps Lock instead of Control, Option, Shift and Command together.", Some(&hyper)),
+            page.row(
+                "Separate Left and Right Command",
+                if separate(s) {
+                    "Record L⌘ or R⌘ shortcuts to launch apps independently."
+                } else {
+                    "L⌘ and R⌘ shortcuts are paused. New shortcuts use either Command key."
+                },
+                Some(&sides),
+            ),
+            page.row("Expand Snippets While Typing", "Type the keyword of a snippet in any app to insert its text.", Some(&expansion)),
+        ]);
+        self.search(owner, s, page, &calculator);
+        page.heading("Appearance");
+        page.card(&[page.row("Theme", "", Some(&theme)), page.row("Menu Bar Icon", "", Some(&menu))]);
+        page.heading("More Commands");
+        let rows: Vec<_> = ruycast_native::optional_commands::ALL
+            .iter()
+            .map(|item| {
+                let on = item.enabled(&s.configuration);
+                let value = serde_json::json!({"target":item.target,"enabled":!on});
+                page.row(item.title, item.help, Some(&self.control(owner, s, "optionalCommand", item.title, value, Some(on))))
+            })
+            .collect();
+        page.card(&rows);
+    }
+    fn search(&self, owner: &Controller, s: &Surface, page: &mut Groups<'_>, calculator: &SettingButton) {
+        use ruycast_native::fallback::WEB_SEARCH;
+        page.heading("Search");
+        page.card(&[page.row("Answers While You Type", "Sums, units, dates and time zones, worked out on this Mac.", Some(calculator))]);
+        page.heading("When Nothing Matches");
+        page.add(
+            &ui::paragraph(owner.mtm(), "Offer these commands with the text you typed, in this order. Nothing is sent until you press Return.", Type::Secondary, ui::Role::Muted, page.width),
+            space::S,
+        );
+        let (chosen, rest) = &s.fallbacks;
+        let mut rows = vec![];
+        for choice in chosen {
+            let on = self.control(owner, s, "fallbacks", &choice.title, serde_json::json!(choice.toggled), Some(true));
+            let both = ui::Shape::group(owner.mtm(), rect(0., 0., size::SWITCH, size::CONTROL));
+            if let Some(raised) = &choice.raised {
+                let up = self.control(owner, s, "fallbacks", "Move Up", serde_json::json!(raised), None);
+                up.setAccessibilityLabel(Some(&NSString::from_str(&format!("{MOVE_UP}{}", choice.title))));
+                let width = up.frame().size.width + space::M;
+                both.setFrameSize(NSSize::new(width + size::SWITCH, size::CONTROL));
+                on.setFrameOrigin(NSPoint::new(width, 0.));
+                both.addSubview(&up);
+            }
+            both.addSubview(&on);
+            rows.push(page.row(&choice.title, "", Some(&both)));
+        }
+        // The shipped web search always has its switch; the rest is in a menu.
+        if let Some(web) = rest.iter().find(|choice| choice.id == WEB_SEARCH) {
+            rows.push(page.row(&web.title, "", Some(&self.control(owner, s, "fallbacks", &web.title, serde_json::json!(web.toggled), Some(false)))));
+        }
+        let more: Vec<_> = rest.iter().filter(|choice| choice.id != WEB_SEARCH).collect();
+        if !more.is_empty() {
+            let titles: Vec<_> = std::iter::once("Add Command".to_owned()).chain(more.iter().map(|choice| choice.title.clone())).collect();
+            let values = std::iter::once(serde_json::Value::Null).chain(more.iter().map(|choice| serde_json::json!(choice.toggled))).collect();
+            let add = self.choice(owner, s, "fallbacks", "Add Command", values, &titles, None);
+            rows.push(page.row("Another Command", "A quicklink or script that takes one text, or Search Files.", Some(&add)));
+        }
+        if !rows.is_empty() {
+            page.card(&rows);
+        }
+    }
+    fn advanced(&self, owner: &Controller, s: &Surface, page: &mut Groups<'_>) {
+        let open = self.action(owner, s, "open-config", "Open Configuration…");
+        let choose = self.action(owner, s, "choose-folder", "Choose Folder…");
+        let reload = self.action(owner, s, "reload", "Reload Configuration");
+        let access = self.action(owner, s, "accessibility", "Accessibility…");
+        page.heading("Configuration");
+        page.card(&[
+            page.row("Configuration File", "Every setting and command, as a text file.", Some(&open)),
+            page.row("Configuration Folder", &s.directory, Some(&choose)),
+            page.row("Reload", "Changes to the file are also picked up by themselves.", Some(&reload)),
+        ]);
+        page.heading("Permissions");
+        page.card(&[page.row("Accessibility", "Needed to move windows, paste and expand snippets.", Some(&access))]);
+        page.heading("Command Log");
+        let mut days = vec![30, 60, 90];
+        if !days.contains(&s.failure_days) {
+            days.insert(0, s.failure_days);
+        }
+        let titles: Vec<_> = days.iter().map(|days| format!("{days} days")).collect();
+        let chosen = days.iter().position(|days| *days == s.failure_days).unwrap_or(0);
+        let keep = self.choice(owner, s, "failure-days", "Keep Failures", days.iter().map(|days| serde_json::json!(days)).collect(), &titles, Some(chosen));
+        page.card(&[page.row("Keep Failures", "How long the log on this Mac remembers what went wrong.", Some(&keep))]);
+        page.heading("About");
+        let version = ui::text(owner.mtm(), &format!("Ruycast {}", rustcast_core::product_version::CURRENT), Type::Body, ui::Role::Muted);
+        page.card(&[page.row("Version", "", Some(&version))]);
     }
     pub fn apply(&self, owner: &Controller, s: Option<Arc<Surface>>) {
         let size = unsafe { self.scroll.superview() }
             .map(|v| v.bounds().size)
             .unwrap_or(NSSize::new(760., 490.));
-        self.scroll
-            .setFrame(rect(0., 0., size.width, size.height - 58.));
+        self.scroll.setFrame(page_frame(size, s.as_ref().map_or("", |s| &s.message)));
         self.scroll.setHidden(s.is_none());
         let Some(s) = s else {
             if self.current.borrow().is_some() {
@@ -252,36 +438,25 @@ impl Settings {
             }
             return;
         };
-        let graphite = owner.management_graphite();
-        self.document.ivars().set(graphite);
-        let colors = palette(&self.document, graphite);
+        let colors = palette(&self.document, owner.management_graphite());
         let colors_changed = self.palette.replace(colors) != colors;
-        self.scroll.setBackgroundColor(&color(colors.background));
-        self.document.setNeedsDisplay(true);
         let permission = permissions(owner.settings_hidden());
         let permissions_changed = self.observed_permissions.replace(permission) != permission;
-        if !permissions_changed
-            && !colors_changed
-            && self.width.get() == size.width
-            && self
-                .current
-                .borrow()
-                .as_ref()
-                .is_some_and(|old| **old == *s)
-        {
+        let old = self.current.borrow().clone();
+        let unchanged = !permissions_changed && !colors_changed && self.width.get() == size.width;
+        if unchanged && old.as_ref().is_some_and(|old| **old == *s) {
             return;
         }
-        let old = self.current.borrow().clone();
         // Do not retire a preparing or active recorder for passive writer/error updates.
-        let same = !permissions_changed
-            && !colors_changed
+        let same = unchanged
             && old.as_ref().is_some_and(|v| {
                 v.tab == s.tab
                     && v.revision == s.revision
                     && v.epoch == s.epoch
                     && v.dismissal == s.dismissal
-            })
-            && self.width.get() == size.width;
+                    && v.failure_days == s.failure_days
+            });
+        let focused = self.focused().or_else(|| self.restore_focus.borrow_mut().take());
         if same {
             for b in self.buttons.borrow().iter() {
                 b.setEnabled(!s.busy);
@@ -289,249 +464,76 @@ impl Settings {
             for r in &self.records {
                 r.setEnabled(!s.busy);
             }
-            if let Some(p) = &*self.popup.borrow() {
+            for p in self.popups.borrow().iter() {
                 p.setEnabled(!s.busy);
             }
-            if let Some(f) = &*self.feedback.borrow() {
-                f.setStringValue(&NSString::from_str(&s.message));
-                f.setAccessibilityLabel(Some(&NSString::from_str(&s.message)));
-                f.setHidden(s.message.is_empty());
-            }
-            self.document.setFrame(rect(
-                0.,
-                0.,
-                size.width,
-                if s.message.is_empty() { 550. } else { 670. },
-            ));
+            self.focus(focused, s.busy);
             *self.current.borrow_mut() = Some(s);
             return;
         }
+        let same_tab = old.as_ref().is_some_and(|v| v.tab == s.tab);
         let position = self.scroll.contentView().bounds().origin;
+        let focused = focused.filter(|_| same_tab);
         self.clear();
         self.width.set(size.width);
         self.serial
             .set(self.serial.get().checked_add(1).unwrap_or(0));
-        let w = (size.width - 60.).min(650.);
-        let x = (size.width - w) / 2.;
-        let right = x + w - 190.;
-        let main = owner.mtm();
-        self.text(
-            main,
-            if s.tab == "general" {
-                "General"
-            } else {
-                "Advanced"
-            },
-            x,
-            24.,
-            w,
-            30.,
-            21.,
-        );
+        let mut page = Groups::new(owner.mtm(), &self.document, size.width);
         if s.tab == "general" {
-            for (i, (label, key)) in [
-                ("Open Launcher", "launcherHotkey"),
-                ("Clipboard History", "clipboardHotkey"),
-            ]
-            .iter()
-            .enumerate()
-            {
-                let y = 78. + i as f64 * 55.;
-                self.text(main, label, x, y + 4., w - 210., 28., 13.);
-                let r = &self.records[i];
-                r.bind_settings(owner);
-                r.setFrame(rect(right, y, 190., 30.));
-                r.setHidden(false);
-                r.setEnabled(!s.busy);
-                r.configure(s.configuration[key].as_str().map(str::to_owned));
-                r.ivars().separate.set(
-                    s.configuration["separateCommandKeys"]
-                        .as_bool()
-                        .unwrap_or(true),
-                );
-                unsafe {
-                    r.setTag(i as isize);
-                    r.setTarget(Some(owner));
-                    r.setAction(Some(sel!(recordSetting:)));
-                }
-            }
-            for (label, key, y, default) in [
-                ("Caps Lock as Hyper", "hyperKeyEnabled", 188., false),
-                (
-                    "Separate Left and Right Command",
-                    "separateCommandKeys",
-                    243.,
-                    true,
-                ),
-                ("Menu Bar Icon", "menuBarVisible", 423., true),
-            ] {
-                let value = s.configuration[key].as_bool().unwrap_or(default);
-                self.text(main, label, x, y + 4., w - 100., 30., 13.);
-                self.button(
-                    owner,
-                    &s,
-                    key,
-                    label,
-                    serde_json::json!(!value),
-                    x + w - 44.,
-                    y,
-                    44.,
-                    Some(value),
-                );
-            }
-            let separate = s.configuration["separateCommandKeys"]
-                .as_bool()
-                .unwrap_or(true);
-            self.text(
-                main,
-                if separate {
-                    "Record L⌘ or R⌘ shortcuts to launch apps independently."
-                } else {
-                    "L⌘ and R⌘ shortcuts are paused. New shortcuts use either Command key."
-                },
-                x,
-                286.,
-                w,
-                44.,
-                12.,
-            );
-            self.text(main, "Theme", x, 360., w - 210., 28., 13.);
-            let p = ThemePopup::alloc(main).set_ivars(RefCell::new(Some(PopupBinding {
-                owner: Weak::new(owner),
-                revision: s.revision,
-                epoch: s.epoch,
-                dismissal: s.dismissal,
-            })));
-            let p: Retained<ThemePopup> = unsafe {
-                msg_send![super(p),initWithFrame:rect(right,354.,190.,30.), pullsDown:false]
-            };
-            for title in ["System", "Light", "Dark", "Graphite"] {
-                p.addItemWithTitle(&NSString::from_str(title));
-            }
-            p.selectItemAtIndex(
-                ["system", "light", "dark", "graphite"]
-                    .iter()
-                    .position(|v| Some(*v) == s.configuration["theme"].as_str())
-                    .unwrap_or(0) as isize,
-            );
-            p.setAccessibilityElement(true);
-            p.setAccessibilityRole(Some(unsafe { NSAccessibilityPopUpButtonRole }));
-            p.setAccessibilityLabel(Some(&NSString::from_str("Theme")));
-            p.setEnabled(!s.busy);
-            unsafe {
-                p.setTarget(Some(&*p));
-                p.setAction(Some(sel!(invoke:)));
-            }
-            self.document.addSubview(&p);
-            *self.popup.borrow_mut() = Some(p);
-            // These explicit actions are safe even when permission is already granted.
-            let hidden = owner.settings_hidden();
-            let (trusted, monitoring) = permissions(hidden);
-            if !trusted {
-                self.button(
-                    owner,
-                    &s,
-                    "accessibility",
-                    "Allow Accessibility…",
-                    serde_json::Value::Null,
-                    x,
-                    490.,
-                    210.,
-                    None,
-                );
-            }
-            if !monitoring
-                && (s.configuration["hyperKeyEnabled"] == true
-                    || s.configuration["snippetExpansionEnabled"] == true
-                    || separate)
-            {
-                self.button(
-                    owner,
-                    &s,
-                    "input-monitoring",
-                    "Allow Input Monitoring…",
-                    serde_json::Value::Null,
-                    x + 230.,
-                    490.,
-                    210.,
-                    None,
-                );
-            }
+            self.general(owner, &s, &mut page, permission);
         } else {
-            self.text(main, "Configuration", x, 82., w - 210., 28., 13.);
-            self.button(
-                owner,
-                &s,
-                "open-config",
-                "Open Configuration…",
-                serde_json::Value::Null,
-                right,
-                76.,
-                190.,
-                None,
-            );
-            self.text(main, "Configuration Folder", x, 137., w - 210., 28., 13.);
-            self.text(main, &s.directory, right - 40., 135., 230., 56., 12.);
-            self.button(
-                owner,
-                &s,
-                "choose-folder",
-                "Choose Folder…",
-                serde_json::Value::Null,
-                right,
-                195.,
-                190.,
-                None,
-            );
-            self.text(main, "Reload", x, 260., w - 210., 28., 13.);
-            self.button(
-                owner,
-                &s,
-                "reload",
-                "Reload Configuration",
-                serde_json::Value::Null,
-                right,
-                254.,
-                190.,
-                None,
-            );
-            self.text(main, "Permissions", x, 315., w - 210., 28., 13.);
-            self.button(
-                owner,
-                &s,
-                "accessibility",
-                "Accessibility…",
-                serde_json::Value::Null,
-                right,
-                309.,
-                190.,
-                None,
-            );
-            self.text(main, "Version", x, 370., w - 210., 28., 13.);
-            self.text(main, &format!("Ruycast {}", rustcast_core::product_version::CURRENT), right, 370., 190., 28., 13.);
+            self.advanced(owner, &s, &mut page);
         }
-        self.text(main, &s.message, x, 545., w, 100., 12.);
-        *self.feedback.borrow_mut() = self.fields.borrow().last().cloned();
-        if let Some(f) = &*self.feedback.borrow() {
-            f.setHidden(s.message.is_empty());
-        }
-        self.document.setFrame(rect(
-            0.,
-            0.,
-            size.width,
-            if s.message.is_empty() { 550. } else { 670. },
-        ));
-        let same_tab = old.as_ref().is_some_and(|v| v.tab == s.tab);
+        let height = page.y.max(self.scroll.contentSize().height);
+        self.views.replace(page.views);
+        self.document.setFrame(rect(0., 0., size.width, height));
         *self.current.borrow_mut() = Some(s);
-        if same_tab {
-            self.scroll.contentView().scrollToPoint(position);
-        } else {
-            self.scroll
-                .contentView()
-                .scrollToPoint(NSPoint::new(0., 0.));
-        }
+        self.focus(focused, self.current.borrow().as_ref().is_some_and(|s| s.busy));
+        self.scroll
+            .contentView()
+            .scrollToPoint(if same_tab { position } else { NSPoint::new(0., 0.) });
         self.scroll
             .reflectScrolledClipView(&self.scroll.contentView());
+    }
+    /// Every control from top to bottom.
+    pub fn controls(&self) -> Vec<Retained<NSView>> {
+        let mut controls: Vec<Retained<NSView>> = self.records.iter().map(|r| r.clone().into_super().into_super().into_super().into_super()).collect();
+        controls.extend(self.buttons.borrow().iter().map(|b| b.clone().into_super().into_super().into_super().into_super()));
+        controls.extend(self.popups.borrow().iter().map(|p| p.clone().into_super().into_super().into_super().into_super().into_super()));
+        controls.retain(|view| unsafe { view.superview() }.is_some());
+        let top = |view: &NSView| view.convertRect_toView(view.bounds(), Some(&self.document)).origin.y;
+        controls.sort_by(|a, b| top(a).total_cmp(&top(b)));
+        controls
+    }
+    /// What the keyboard is on, by name, so that it is found again when rows
+    /// come, go or move.
+    fn focused(&self) -> Option<String> {
+        let first = self.scroll.window()?.firstResponder()?.downcast::<NSView>().ok()?;
+        self.controls().iter().find(|view| std::ptr::eq(&***view, &*first)).map(|view| self.name(view))
+    }
+    /// A setting that was changed from the keyboard keeps the keyboard, also
+    /// when it cannot have it while the change is saved.
+    fn focus(&self, name: Option<String>, busy: bool) {
+        let (Some(name), Some(window)) = (name, self.scroll.window()) else { return };
+        if busy {
+            *self.restore_focus.borrow_mut() = Some(name);
+            return;
+        }
+        let controls = self.controls();
+        let find = |name: &str| controls.iter().find(|view| self.name(view) == name);
+        // The first in an order cannot move up: go to its switch.
+        let found = find(&name).or_else(|| find(name.strip_prefix(MOVE_UP)?));
+        let there = found.is_some_and(|view| window.firstResponder().is_some_and(|first| std::ptr::eq(Retained::as_ptr(&first).cast::<NSView>(), &**view)));
+        if let Some(view) = found.filter(|_| !there) {
+            window.makeFirstResponder(Some(view));
+        }
+    }
+    fn name(&self, view: &NSView) -> String {
+        // A recorder is named by its shortcut, which may just have changed.
+        match self.records.iter().position(|r| std::ptr::eq(&****r as &NSView, view)) {
+            Some(index) => format!("recorder {index}"),
+            None => view.accessibilityLabel().map(|label| label.to_string()).unwrap_or_default(),
+        }
     }
     pub fn visible(&self) -> bool {
         !self.scroll.isHidden()
@@ -689,25 +691,18 @@ impl Settings {
         true
     }
     pub fn text_values(&self) -> Vec<String> {
-        let mut text = self
-            .fields
-            .borrow()
-            .iter()
-            .map(|f| f.stringValue().to_string())
-            .collect::<Vec<_>>();
+        let mut text = crate::native_rows::texts(&self.document);
         text.extend(self.buttons.borrow().iter().map(|b| {
             NSAccessibility::accessibilityLabel(&***b)
                 .map(|s| s.to_string())
                 .unwrap_or_default()
         }));
-        if let Some(p) = &*self.popup.borrow() {
-            text.push("Theme".into());
-            if let Some(t) = p.titleOfSelectedItem() {
-                text.push(t.to_string());
-            }
+        for p in self.popups.borrow().iter() {
+            text.extend(NSAccessibility::accessibilityLabel(&***p).map(|label| label.to_string()));
+            text.extend(p.titleOfSelectedItem().map(|title| title.to_string()));
         }
         for r in &self.records {
-            if !r.isHidden() {
+            if unsafe { r.superview() }.is_some() {
                 text.push(r.title().to_string());
             }
         }
@@ -715,7 +710,7 @@ impl Settings {
     }
     #[cfg(feature = "test-tools")]
     pub fn probe(&self) -> serde_json::Value {
-        serde_json::json!({"surface":self.surface().as_deref(),"text":self.text_values(),"visible":self.visible(),"opened":*self.opened.borrow(),"dialogOpen":self.dialog_open(),"dialogSerial":self.dialog_token.get(),"fixtureDialog":self.fixture.get(),"recording":self.records.iter().map(|r|r.recording()).collect::<Vec<_>>(),"preparing":self.records.iter().map(|r|r.preparing()).collect::<Vec<_>>(),"buttons":self.buttons.borrow().iter().map(|b|serde_json::json!({"label":NSAccessibility::accessibilityLabel(&***b).map(|s|s.to_string()),"role":NSAccessibility::accessibilityRole(&***b).map(|s|s.to_string()),"enabled":b.isEnabled(),"value":b.state()})).collect::<Vec<_>>()})
+        serde_json::json!({"surface":self.surface().as_deref(),"layout":page_layout(&self.document),"text":self.text_values(),"visible":self.visible(),"opened":*self.opened.borrow(),"focused":self.focused(),"dialogOpen":self.dialog_open(),"dialogSerial":self.dialog_token.get(),"fixtureDialog":self.fixture.get(),"recording":self.records.iter().map(|r|r.recording()).collect::<Vec<_>>(),"preparing":self.records.iter().map(|r|r.preparing()).collect::<Vec<_>>(),"buttons":self.buttons.borrow().iter().map(|b|serde_json::json!({"label":NSAccessibility::accessibilityLabel(&***b).map(|s|s.to_string()),"role":NSAccessibility::accessibilityRole(&***b).map(|s|s.to_string()),"enabled":b.isEnabled(),"value":b.state()})).collect::<Vec<_>>()})
     }
     #[cfg(feature = "test-tools")]
     pub fn retain(&self, index: usize) {
@@ -746,7 +741,7 @@ impl Settings {
     }
     #[cfg(feature = "test-tools")]
     pub fn theme(&self, index: isize) -> bool {
-        let p = self.popup.borrow().clone();
+        let p = self.popups.borrow().first().cloned();
         if let Some(p) = p.filter(|p| p.isEnabled()) {
             p.selectItemAtIndex(index);
             unsafe {
@@ -756,6 +751,17 @@ impl Settings {
         } else {
             false
         }
+    }
+    #[cfg(feature = "test-tools")]
+    pub fn focus_on(&self, name: &str) -> bool {
+        self.focus(Some(name.into()), false);
+        self.focused().as_deref() == Some(name)
+    }
+    #[cfg(feature = "test-tools")]
+    pub fn choose_from(&self, label: &str, index: isize) -> bool {
+        let named = |p: &&Retained<ChoicePopup>| NSAccessibility::accessibilityLabel(&****p).is_some_and(|own| own.to_string() == label);
+        let popup = self.popups.borrow().iter().find(named).cloned();
+        popup.map(|p| { p.selectItemAtIndex(index); unsafe { let _: () = msg_send![&*p,invoke:Option::<&NSObject>::None]; } }).is_some()
     }
     #[cfg(feature = "test-tools")]
     pub fn snapshot(&self, path: &std::path::Path) -> Result<(), String> {
@@ -776,6 +782,15 @@ impl Settings {
     }
 }
 
+/// Everything on a page, also below the fold, for `layout_rules`.
+#[cfg(feature = "test-tools")]
+pub(crate) fn page_layout(document: &NSView) -> serde_json::Value {
+    let c = palette(document, false).background;
+    ruycast_native::layout_parts::read(document, Some(c))
+}
+fn separate(s: &Surface) -> bool {
+    s.configuration["separateCommandKeys"].as_bool().unwrap_or(true)
+}
 #[link(name = "ApplicationServices", kind = "framework")]
 unsafe extern "C" {
     fn AXIsProcessTrusted() -> u8;

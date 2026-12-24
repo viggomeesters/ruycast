@@ -232,6 +232,15 @@ pub struct Diagnostic {
     )]
     pub exit_status: Option<i64>,
 }
+/// A time without recording, so that figures do not read it as no use.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Pause {
+    #[serde(with = "date")]
+    pub from: f64,
+    #[serde(default, with = "optional_date", skip_serializing_if = "Option::is_none")]
+    pub to: Option<f64>,
+}
+const MAX_PAUSES: usize = 100;
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Document {
@@ -267,6 +276,8 @@ pub struct Document {
     pub prior_successes: i64,
     #[serde(deserialize_with = "integer")]
     pub omitted_commands: i64,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pauses: Vec<Pause>,
 }
 impl Document {
     pub fn new(now: f64) -> Self {
@@ -288,7 +299,26 @@ impl Document {
             total_failures: 0,
             prior_successes: 0,
             omitted_commands: 0,
+            pauses: vec![],
         }
+    }
+    /// Keeps the last pause in step with whether recording is on.
+    fn note_pause(&mut self, at: f64) {
+        match self.pauses.last_mut().filter(|pause| pause.to.is_none()) {
+            Some(open) if self.enabled => open.to = Some(at.max(open.from)),
+            None if !self.enabled => self.pauses.push(Pause { from: at, to: None }),
+            _ => {}
+        }
+        if self.pauses.len() > MAX_PAUSES {
+            // Too many to tell apart: one long pause claims the least.
+            let from = self.pauses[0].from;
+            let last = self.pauses.pop().expect("a pause");
+            self.pauses = vec![Pause { from, to: last.to }];
+        }
+    }
+    /// Whether recording was off at any moment from `from` until `to`.
+    pub fn paused_between(&self, from: f64, to: f64) -> bool {
+        self.pauses.iter().any(|pause| pause.from < to && pause.to.is_none_or(|end| end > from))
     }
     pub fn valid(&self) -> bool {
         [1, 2].contains(&self.schema)
@@ -339,6 +369,8 @@ impl Document {
                 }) && v.valid()
             })
             && self.hourly_started_at.is_none_or(f64::is_finite)
+            && self.pauses.len() <= MAX_PAUSES
+            && self.pauses.iter().all(|p| p.from.is_finite() && p.to.is_none_or(|to| to >= p.from))
     }
     pub fn export(&self, version: &str) -> Value {
         let mut errors = BTreeMap::<String, i64>::new();
@@ -567,6 +599,7 @@ impl State {
             self.data.events.drain(..n - 200);
         }
         self.data.days.retain(|k, _| k >= &cutoff);
+        self.data.pauses.retain(|pause| pause.to.is_none_or(|to| to >= cutoff_date));
         if self.last_hour.as_ref() != Some(&(hour.clone(), retention)) {
             let first = hour_start(now - retention as f64 * 86400.);
             let last = hour_start(now);
@@ -653,6 +686,11 @@ impl Writer {
         data.schema = 2;
         if data.hourly_started_at.is_none() {
             data.hourly_started_at = Some(now);
+        }
+        // A file from before pauses were recorded: off since its last change.
+        if !data.enabled && data.pauses.last().is_none_or(|pause| pause.to.is_some()) {
+            let since = data.updated_at.min(now);
+            data.note_pause(since);
         }
         let mut state = State {
             data,
@@ -933,9 +971,10 @@ impl Client {
         if retention.is_some_and(|n| !(1..=90).contains(&n)) {
             return Err("Choose 1–90 days.".into());
         }
-        self.mutate(true, |s, _| {
+        self.mutate(true, |s, now| {
             if let Some(v) = enabled {
                 s.data.enabled = v;
+                s.data.note_pause(now);
             }
             if let Some(v) = retention {
                 s.data.retention_days = v;
@@ -952,6 +991,7 @@ impl Client {
             s.data.enabled = enabled;
             s.data.retention_days = retention;
             s.data.legacy_imported = true;
+            s.data.note_pause(now);
             s.persist_allowed = true;
             s.error = None;
         });
@@ -1107,6 +1147,38 @@ mod tests {
             .join(id);
         crate::private_storage::secure_directory(&p).unwrap();
         Temp(p)
+    }
+    #[test]
+    fn pauses_are_recorded_kept_across_a_restart_and_pruned() {
+        let t = root();
+        let time = Arc::new(Mutex::new(1_800_000_000.));
+        let clock = time.clone();
+        let open = || {
+            let clock = clock.clone();
+            Writer::open_with(&t.0, None, Arc::new(move || *clock.lock().unwrap()), Calendar::default(), Duration::from_secs(60)).unwrap()
+        };
+        let start = *time.lock().unwrap();
+        let writer = open();
+        let c = writer.client();
+        c.configure(Some(false), None).unwrap();
+        c.configure(Some(false), None).unwrap();
+        c.flush();
+        drop(writer);
+        *time.lock().unwrap() += 3600.;
+        let writer = open();
+        let c = writer.client();
+        assert_eq!(c.snapshot().pauses.len(), 1);
+        c.configure(Some(true), None).unwrap();
+        let d = c.snapshot();
+        assert!(d.valid() && d.pauses[0].to == Some(start + 3600.));
+        assert!(d.paused_between(start + 10., start + 20.) && !d.paused_between(start + 3600., start + 7200.));
+        c.configure(Some(false), None).unwrap();
+        c.reset();
+        assert_eq!(c.snapshot().pauses.len(), 1, "a reset while off stays off");
+        c.configure(Some(true), Some(1)).unwrap();
+        *time.lock().unwrap() += 3. * 86400.;
+        c.timing("command.execute", 1.);
+        assert!(c.snapshot().pauses.is_empty());
     }
     #[test]
     fn completion_survives_pause_but_reset_retires_old_ticket_and_private_export() {

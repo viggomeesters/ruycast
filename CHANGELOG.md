@@ -36,6 +36,10 @@
 
 - The title of a script choice list no longer disappears behind the first row.
 
+- Settings look and work the same on every page: one row of tabs, one column with groups and switches, one list style and one line for messages at the bottom. New in Settings: expand snippets while typing, answers while you type, which commands to offer when nothing matches and in which order, eleven extra commands such as Search Files, Quit Process, Lock Screen and the generators, the limits for text and images in clipboard history, and how long the command log keeps failures.
+
+- The Dashboard starts with what helps you: this week against the week before, your most used commands, how you start them, an estimate of the time saved with its assumption, and suggestions for shortcuts and commands you never use. Errors, timings, export, retention and reset are below it under Technical Details. `ruycast analytics summary` gives the same figures under `insights`, and Commands has a Never Used filter.
+
 - Type an older text from Set Text's history. Paste Text's ⌘K menu has Type from History… (⌘Y). In Text History, Type Text (⌘Return) types the selected entry character by character without touching the clipboard, and Return still makes it the text Paste Text types. Long entries show their length.
 
 - See what went wrong over the past weeks. Failures are now kept for 30 days (configurable up to 90 with `ruycast logs retention`) in their own file next to the command log, so busy hotkeys no longer push them out and `ruycast logs --errors` reaches back that far. `ruycast logs summary --since 7d` gives per command the runs, failures, failure rate, first and last failure and the last error, and the analytics dashboard shows the same in a new "Errors this week" block.

@@ -6,6 +6,8 @@ pub struct Navigation {
     pub tab: String,
     pub filter: String,
     pub collapsed: BTreeSet<String>,
+    /// The commands of the "unused" filter, as they were when it was chosen.
+    pub unused: BTreeSet<String>,
 }
 impl Default for Navigation {
     fn default() -> Self {
@@ -13,6 +15,7 @@ impl Default for Navigation {
             tab: "commands".into(),
             filter: "all".into(),
             collapsed: BTreeSet::new(),
+            unused: BTreeSet::new(),
         }
     }
 }
@@ -37,6 +40,8 @@ impl Navigation {
         }) && (match self.filter.as_str() {
             "all" => true,
             "disabled" => c.enabled == Some(false),
+            // A row that is switched off stays in view until the filter is left.
+            "unused" => self.unused.contains(&c.id),
             kind => c.kind == kind,
         })
     }

@@ -81,6 +81,13 @@ struct Host {
     profile: PathBuf,
     socket: PathBuf,
 }
+/// The window with its list, and the page that scrolls in it.
+fn check_layouts(monitor: &Value) {
+    let layouts = monitor["layouts"].as_array().expect("monitor layouts");
+    assert_eq!(layouts.len(), 2);
+    ruycast_native::layout_rules::check(&layouts[0], &["System Monitor", "CPU", "Open Activity Monitor"]);
+    ruycast_native::layout_rules::check(&layouts[1], &[]);
+}
 impl Host {
     fn cli(&self, args: &[&str]) -> Value {
         let output = Command::new(cli())
@@ -225,6 +232,7 @@ impl Host {
     }
     fn capture(&self, name: &str) -> Value {
         let result = self.probe("monitor-screenshot");
+        check_layouts(&result["result"]);
         let out = native().join("target/remaining-macos-evidence");
         fs::create_dir_all(&out).unwrap();
         fs::copy(
@@ -496,6 +504,7 @@ fn native_monitor_six_tabs_light_dark_minimum_wide_and_no_ordering() {
                 host.ok(json!({"op":"native.test","action":"monitor-render-state","state":state}));
             let out = native().join("target/remaining-macos-evidence");
             let name = format!("monitor-{theme}-{state}");
+            check_layouts(&read["result"]);
             fs::copy(
                 host.profile.join("native-monitor-probe.png"),
                 out.join(format!("{name}.png")),

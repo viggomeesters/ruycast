@@ -4,7 +4,10 @@ use objc2::{
     define_class, msg_send, rc::Retained, sel, DefinedClass, MainThreadMarker, MainThreadOnly,
 };
 use objc2_app_kit::*;
-use objc2_foundation::{NSObject, NSPoint, NSRect, NSSize, NSString};
+use objc2::Message;
+use objc2_foundation::{NSObject, NSPoint, NSRange, NSRect, NSSize, NSString};
+use ruycast_native::components as ui;
+use ruycast_native::theme::{radius, size, space, Type};
 use serde_json::{json, Value};
 use std::{
     cell::{Cell, RefCell},
@@ -13,46 +16,90 @@ use std::{
 fn rect(x: f64, y: f64, w: f64, h: f64) -> NSRect {
     NSRect::new(NSPoint::new(x, y), NSSize::new(w, h))
 }
-type Save = Rc<dyn Fn(u64, Value)>;
+/// A new value, or what is wrong with what was typed.
+type Save = Rc<dyn Fn(u64, Result<Value, String>)>;
 define_class!(
- #[unsafe(super=NSButton)] #[thread_kind=MainThreadOnly]
+ #[unsafe(super=ui::FocusButton)] #[thread_kind=MainThreadOnly]
  struct Toggle;
  impl Toggle {
   #[unsafe(method_id(accessibilityValue))]
   fn value(&self)->Retained<objc2_foundation::NSNumber>{objc2_foundation::NSNumber::numberWithBool(self.state()==NSControlStateValueOn)}
+  #[unsafe(method(drawRect:))]
+  fn draw(&self,_:NSRect){ui::draw_switch(self);}
  }
 );
-define_class!(
- #[unsafe(super=NSView)] #[thread_kind=MainThreadOnly] #[ivars=Cell<bool>]
- struct ClipboardPreferencesDocument;
- impl ClipboardPreferencesDocument {
-  #[unsafe(method(isFlipped))] fn flipped(&self)->bool {true}
-  #[unsafe(method(drawRect:))] fn draw(&self,dirty:NSRect){
-   crate::native_settings::color(crate::native_settings::palette(self,self.ivars().get()).background).setFill();NSRectFill(dirty);
-  }
- }
-);
+/// A number field, the setting it changes and the size of its unit.
+struct Number {
+    key: &'static str,
+    default: i64,
+    unit: i64,
+    field: Retained<NSTextField>,
+}
+/// Setting, name, explanation, default and unit.
+type NumberText = (&'static str, &'static str, &'static str, i64, i64);
+const NUMBERS: [NumberText; 5] = [
+    ("limit", "Saved Items", "The oldest items go first. At most 1000.", 200, 1),
+    ("retentionDays", "Days to Keep", "At most 365.", 30, 1),
+    ("maxTextBytes", "Largest Text (KB)", "Longer texts are not saved. At most 1000.", 100_000, 1000),
+    ("maxAssetBytes", "Largest Image (MB)", "Larger images are not saved. At most 100.", 15_000_000, 1_000_000),
+    ("maxTotalAssetBytes", "Space for Images (MB)", "The oldest unpinned images go first. At most 1000.", 100_000_000, 1_000_000),
+];
+impl Number {
+    fn show(&self, value: &Value) {
+        self.field.setIntegerValue((value[self.key].as_i64().unwrap_or(self.default) / self.unit) as isize);
+    }
+    /// Writes only a number that was changed: a value between two units, or
+    /// the absence of an optional one, stays as it is.
+    fn save(&self, name: &str, value: &mut Value) -> Result<(), String> {
+        let shown = value[self.key].as_i64().unwrap_or(self.default) / self.unit;
+        let typed = whole_number(name, &self.field.stringValue().to_string())?;
+        if typed != shown {
+            value[self.key] = json!(typed.saturating_mul(self.unit));
+        }
+        Ok(())
+    }
+}
+/// "1.5" and "1.000" mean different things to different people: ask again.
+fn whole_number(name: &str, text: &str) -> Result<i64, String> {
+    let text = text.trim();
+    let digits = !text.is_empty() && text.bytes().all(|b| b.is_ascii_digit());
+    text.parse().ok().filter(|_| digits).ok_or_else(|| format!("{name}: type a whole number without dots or commas, such as 1000."))
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn only_whole_numbers_are_taken() {
+        assert_eq!(whole_number("Saved Items", " 250 "), Ok(250));
+        for text in ["", "1.5", "1.000", "1,000", "-1", "+5", "ten", "99999999999999999999"] {
+            assert!(whole_number("Saved Items", text).unwrap_err().starts_with("Saved Items: type a whole number"), "{text}");
+        }
+    }
+}
 struct Binding {
     revision: u64,
     value: Value,
     save: Save,
-    limit: Retained<NSTextField>,
-    days: Retained<NSTextField>,
+    numbers: Rc<[Number; 5]>,
     excluded: Retained<NSTextView>,
     enabled: Retained<Toggle>,
 }
 define_class!(
- #[unsafe(super=NSButton)] #[thread_kind=MainThreadOnly] #[ivars=RefCell<Option<Binding>>]
+ #[unsafe(super=ui::FocusButton)] #[thread_kind=MainThreadOnly] #[ivars=RefCell<Option<Binding>>]
  struct SaveButton;
  impl SaveButton {
+  #[unsafe(method(drawRect:))]
+  fn draw(&self,_:NSRect){ui::draw_button(self,ui::Emphasis::Primary,"");}
   #[unsafe(method(invoke:))]
-  fn invoke(&self,_:Option<&NSObject>){if let Some(b)=self.ivars().borrow().as_ref(){let mut value=b.value.clone();value["enabled"]=json!(b.enabled.state()==NSControlStateValueOn);value["limit"]=json!(b.limit.integerValue());value["retentionDays"]=json!(b.days.integerValue());value["excludedApps"]=json!(b.excluded.string().to_string().lines().map(str::trim).filter(|s|!s.is_empty()).collect::<Vec<_>>());(b.save)(b.revision,value);}}
+  fn invoke(&self,_:Option<&NSObject>){if let Some(b)=self.ivars().borrow().as_ref(){let mut value=b.value.clone();value["enabled"]=json!(b.enabled.state()==NSControlStateValueOn);for (number,text) in b.numbers.iter().zip(NUMBERS){if let Err(error)=number.save(text.1,&mut value){(b.save)(b.revision,Err(error));return;}}value["excludedApps"]=json!(b.excluded.string().to_string().lines().map(str::trim).filter(|s|!s.is_empty()).collect::<Vec<_>>());(b.save)(b.revision,Ok(value));}}
  }
 );
 define_class!(
- #[unsafe(super=NSButton)] #[thread_kind=MainThreadOnly] #[ivars=RefCell<Option<Rc<dyn Fn()>>>]
+ #[unsafe(super=ui::FocusButton)] #[thread_kind=MainThreadOnly] #[ivars=RefCell<Option<Rc<dyn Fn()>>>]
  struct ResumeButton;
  impl ResumeButton {
+  #[unsafe(method(drawRect:))]
+  fn draw(&self,_:NSRect){ui::draw_button(self,ui::Emphasis::Normal,"");}
   #[unsafe(method(invoke:))]
   fn invoke(&self,_:Option<&NSObject>){let callback=self.ivars().borrow().clone();if let Some(callback)=callback{callback();}}
  }
@@ -61,115 +108,102 @@ pub struct Preferences {
     saved: Retained<NSTextField>,
     resume: RefCell<Retained<ResumeButton>>,
     pub root: Retained<NSScrollView>,
-    document: Retained<ClipboardPreferencesDocument>,
-    excluded_scroll: Retained<NSScrollView>,
-    feedback: Retained<NSTextField>,
+    document: Retained<ui::Shape>,
+    views: RefCell<Vec<Retained<NSView>>>,
+    excluded_box: Retained<ui::Shape>,
+    message: RefCell<String>,
     enabled: Retained<Toggle>,
-    limit: Retained<NSTextField>,
-    days: Retained<NSTextField>,
+    numbers: Rc<[Number; 5]>,
     excluded: Retained<NSTextView>,
     save: RefCell<Retained<SaveButton>>,
-    labels: Vec<Retained<NSTextField>>,
+    paused: Cell<bool>,
+    /// The width and the pause state that the rows were made for.
+    laid_out: Cell<Option<(f64, bool)>>,
     revision: RefCell<Option<u64>>,
     authority: Cell<[u64; 3]>,
     #[cfg(feature = "test-tools")]
     retained: RefCell<Option<(Retained<SaveButton>, Retained<ResumeButton>)>>,
 }
+fn save_button(main: MainThreadMarker) -> Retained<SaveButton> {
+    let b = SaveButton::alloc(main).set_ivars(RefCell::new(None));
+    let b: Retained<SaveButton> = unsafe { msg_send![super(b),initWithFrame:rect(0.,0.,ui::button_width("Save", "") + space::XL,size::CONTROL)] };
+    dress(&b, "Save", "Save");
+    unsafe {
+        b.setTarget(Some(&*b));
+        b.setAction(Some(sel!(invoke:)));
+    }
+    b
+}
+fn resume_button(main: MainThreadMarker) -> Retained<ResumeButton> {
+    let b = ResumeButton::alloc(main).set_ivars(RefCell::new(None));
+    let b: Retained<ResumeButton> = unsafe { msg_send![super(b),initWithFrame:rect(0.,0.,ui::button_width("Resume recording", ""),size::CONTROL)] };
+    dress(&b, "Resume recording", "Resume recording");
+    b.setHidden(true);
+    unsafe {
+        b.setTarget(Some(&*b));
+        b.setAction(Some(sel!(invoke:)));
+    }
+    b
+}
+fn dress(button: &NSButton, title: &str, label: &str) {
+    button.setTitle(&NSString::from_str(title));
+    button.setAccessibilityLabel(Some(&NSString::from_str(label)));
+    button.setBordered(false);
+    button.setFocusRingType(NSFocusRingType::None);
+}
 impl Preferences {
     pub fn new(main: MainThreadMarker, parent: &NSView, width: f64, height: f64) -> Self {
-        let page = NSScrollView::initWithFrame(
-            NSScrollView::alloc(main),
-            rect(0., 0., width, height - 58.),
-        );
-        page.setHasVerticalScroller(true);
-        page.setAutohidesScrollers(true);
-        page.setHidden(true);
-        let document = ClipboardPreferencesDocument::alloc(main).set_ivars(Cell::new(false));
-        let root: Retained<ClipboardPreferencesDocument> =
-            unsafe { msg_send![super(document),initWithFrame:rect(0.,0.,width,550.)] };
-        page.setDocumentView(Some(&root));
-        parent.addSubview(&page);
+        let (page, document) = crate::native_settings::page(main, parent, width, height);
         let enabled = Toggle::alloc(main).set_ivars(());
         let enabled: Retained<Toggle> =
-            unsafe { msg_send![super(enabled),initWithFrame:rect(0.,0.,300.,30.)] };
+            unsafe { msg_send![super(enabled),initWithFrame:rect(0.,0.,size::SWITCH,size::CONTROL)] };
         enabled.setButtonType(NSButtonType::Switch);
-        enabled.setTitle(&NSString::from_str("Clipboard history"));
-        enabled.setFrame(rect(30., height - 150., 300., 30.));
-        enabled.setAccessibilityLabel(Some(&NSString::from_str("Clipboard history")));
-        root.addSubview(&enabled);
-        let mut labels = vec![];
-        for (title, y) in [
-            ("Limit", height - 210.),
-            ("Retention days", height - 260.),
-            ("Excluded app bundle IDs", height - 310.),
-        ] {
-            let f = NSTextField::labelWithString(&NSString::from_str(title), main);
-            f.setFrame(rect(30., y, 250., 25.));
-            root.addSubview(&f);
-            labels.push(f);
-        }
-        let limit = NSTextField::new(main);
-        limit.setFrame(rect(310., height - 210., 130., 28.));
-        limit.setAccessibilityLabel(Some(&NSString::from_str("Limit")));
-        root.addSubview(&limit);
-        let days = NSTextField::new(main);
-        days.setFrame(rect(310., height - 260., 130., 28.));
-        days.setAccessibilityLabel(Some(&NSString::from_str("Retention days")));
-        root.addSubview(&days);
-        let scroll = NSScrollView::initWithFrame(
-            NSScrollView::alloc(main),
-            rect(30., height - 460., width.min(650.) - 60., 145.),
+        dress(&enabled, "Clipboard History", "Clipboard History");
+        let numbers = NUMBERS.map(|(key, label, _, default, unit)| {
+            let field = NSTextField::new(main);
+            field.setAccessibilityLabel(Some(&NSString::from_str(label)));
+            ui::dress_field(main, &field);
+            field.setAlignment(NSTextAlignment::Right);
+            field.setFrameSize(NSSize::new(80., size::CONTROL));
+            Number { key, default, unit, field }
+        });
+        let excluded_box = ui::Shape::new(
+            main,
+            rect(0., 0., 100., 120.),
+            ui::Paint { fill: Some(ui::Role::Raised), line: Some(ui::Role::Line), radius: radius::MENU },
         );
+        let scroll = NSScrollView::initWithFrame(NSScrollView::alloc(main), rect(space::S, space::S, 100. - 2. * space::S, 120. - 2. * space::S));
         scroll.setHasVerticalScroller(true);
-        scroll.setBorderType(NSBorderType::BezelBorder);
+        scroll.setAutohidesScrollers(true);
+        scroll.setDrawsBackground(false);
+        scroll.setBorderType(NSBorderType::NoBorder);
+        scroll.setAutoresizingMask(NSAutoresizingMaskOptions::ViewWidthSizable | NSAutoresizingMaskOptions::ViewHeightSizable);
         let excluded = NSTextView::new(main);
         excluded.setRichText(false);
-        excluded.setFont(Some(&NSFont::systemFontOfSize(13.)));
-        excluded.setAccessibilityLabel(Some(&NSString::from_str("Excluded app bundle IDs")));
+        excluded.setDrawsBackground(false);
+        excluded.setFont(Some(&ui::font(Type::Body)));
+        excluded.setTextColor(Some(&ui::color(ui::Role::Ink)));
+        excluded.setVerticallyResizable(true);
+        excluded.setHorizontallyResizable(false);
+        excluded.setMaxSize(NSSize::new(10_000., 10_000_000.));
+        excluded.setAutoresizingMask(NSAutoresizingMaskOptions::ViewWidthSizable);
+        excluded.setAccessibilityLabel(Some(&NSString::from_str("Excluded Apps")));
         scroll.setDocumentView(Some(&excluded));
-        root.addSubview(&scroll);
-        let b = SaveButton::alloc(main).set_ivars(RefCell::new(None));
-        let save: Retained<SaveButton> =
-            unsafe { msg_send![super(b),initWithFrame:rect(30.,height-510.,100.,30.)] };
-        save.setTitle(&NSString::from_str("Save"));
-        save.setAccessibilityLabel(Some(&NSString::from_str("Save clipboard settings")));
-        save.setBezelStyle(NSBezelStyle::Push);
-        unsafe {
-            save.setTarget(Some(&*save));
-            save.setAction(Some(sel!(invoke:)));
-        }
-        root.addSubview(&save);
-        let saved = NSTextField::labelWithString(&NSString::from_str(""), main);
-        saved.setFrame(rect(30., height - 480., 250., 24.));
-        root.addSubview(&saved);
-        let b = ResumeButton::alloc(main).set_ivars(RefCell::new(None));
-        let resume: Retained<ResumeButton> =
-            unsafe { msg_send![super(b),initWithFrame:rect(150.,height-510.,180.,30.)] };
-        resume.setTitle(&NSString::from_str("Resume recording"));
-        resume.setAccessibilityLabel(Some(&NSString::from_str("Resume recording")));
-        resume.setBezelStyle(NSBezelStyle::Push);
-        unsafe {
-            resume.setTarget(Some(&*resume));
-            resume.setAction(Some(sel!(invoke:)));
-        }
-        resume.setHidden(true);
-        root.addSubview(&resume);
-        let feedback = NSTextField::wrappingLabelWithString(&NSString::new(), main);
-        feedback.setAccessibilityLabel(Some(&NSString::from_str("Clipboard status")));
-        root.addSubview(&feedback);
+        excluded_box.addSubview(&scroll);
         Self {
-            saved,
-            resume: RefCell::new(resume),
+            saved: ui::text(main, "", Type::Body, ui::Role::Muted),
+            resume: RefCell::new(resume_button(main)),
             root: page,
-            document: root,
-            excluded_scroll: scroll,
-            feedback,
+            document,
+            views: RefCell::default(),
+            excluded_box,
+            message: RefCell::default(),
             enabled,
-            limit,
-            days,
+            numbers: Rc::new(numbers),
             excluded,
-            save: RefCell::new(save),
-            labels,
+            save: RefCell::new(save_button(main)),
+            paused: Cell::new(false),
+            laid_out: Cell::new(None),
             revision: RefCell::new(None),
             authority: Cell::new([0; 3]),
             #[cfg(feature = "test-tools")]
@@ -194,29 +228,9 @@ impl Preferences {
         old_resume.setEnabled(false);
         old_save.removeFromSuperview();
         old_resume.removeFromSuperview();
-        let save = SaveButton::alloc(self.root.mtm()).set_ivars(RefCell::new(None));
-        let save: Retained<SaveButton> =
-            unsafe { msg_send![super(save),initWithFrame:old_save.frame()] };
-        save.setTitle(&NSString::from_str("Save"));
-        save.setAccessibilityLabel(Some(&NSString::from_str("Save clipboard settings")));
-        save.setBezelStyle(NSBezelStyle::Push);
-        let resume = ResumeButton::alloc(self.root.mtm()).set_ivars(RefCell::new(None));
-        let resume: Retained<ResumeButton> =
-            unsafe { msg_send![super(resume),initWithFrame:old_resume.frame()] };
-        resume.setTitle(&NSString::from_str("Resume recording"));
-        resume.setAccessibilityLabel(Some(&NSString::from_str("Resume recording")));
-        resume.setBezelStyle(NSBezelStyle::Push);
-        resume.setHidden(true);
-        unsafe {
-            save.setTarget(Some(&*save));
-            save.setAction(Some(sel!(invoke:)));
-            resume.setTarget(Some(&*resume));
-            resume.setAction(Some(sel!(invoke:)));
-        }
-        self.document.addSubview(&save);
-        self.document.addSubview(&resume);
-        *self.save.borrow_mut() = save;
-        *self.resume.borrow_mut() = resume;
+        *self.save.borrow_mut() = save_button(self.root.mtm());
+        *self.resume.borrow_mut() = resume_button(self.root.mtm());
+        self.laid_out.set(None);
         *self.revision.borrow_mut() = None;
         self.root.contentView().scrollToPoint(NSPoint::new(0., 0.));
     }
@@ -230,10 +244,9 @@ impl Preferences {
         };
         self.enabled
             .setAccessibilityRole(Some(unsafe { NSAccessibilityCheckBoxRole }));
-        self.limit
-            .setAccessibilityRole(Some(unsafe { NSAccessibilityTextFieldRole }));
-        self.days
-            .setAccessibilityRole(Some(unsafe { NSAccessibilityTextFieldRole }));
+        for number in self.numbers.iter() {
+            number.field.setAccessibilityRole(Some(unsafe { NSAccessibilityTextFieldRole }));
+        }
         self.excluded
             .setAccessibilityRole(Some(unsafe { NSAccessibilityTextAreaRole }));
         self.save
@@ -249,10 +262,9 @@ impl Preferences {
                 } else {
                     NSControlStateValueOff
                 });
-            self.limit
-                .setIntegerValue(value["limit"].as_i64().unwrap_or(200) as isize);
-            self.days
-                .setIntegerValue(value["retentionDays"].as_i64().unwrap_or(30) as isize);
+            for number in self.numbers.iter() {
+                number.show(value);
+            }
             self.excluded.setString(&NSString::from_str(
                 &value["excludedApps"]
                     .as_array()
@@ -267,64 +279,114 @@ impl Preferences {
             *self.revision.borrow_mut() = Some(revision);
         }
         self.enabled.setEnabled(!busy);
-        self.limit.setEnabled(!busy);
-        self.days.setEnabled(!busy);
+        for number in self.numbers.iter() {
+            number.field.setEnabled(!busy);
+        }
         self.excluded.setEditable(!busy);
         self.save.borrow().setEnabled(!busy);
         *self.save.borrow().ivars().borrow_mut() = Some(Binding {
             revision,
             value: value.clone(),
             save,
-            limit: self.limit.clone(),
-            days: self.days.clone(),
+            numbers: self.numbers.clone(),
             excluded: self.excluded.clone(),
             enabled: self.enabled.clone(),
         });
     }
     pub fn recording(&self, count: usize, paused: bool, resume: Option<Rc<dyn Fn()>>) {
-        self.saved
-            .setStringValue(&NSString::from_str(&format!("{count} saved items")));
+        let text = NSString::from_str(&format!("{count} saved items"));
+        self.saved.setStringValue(&text);
+        self.saved.setAccessibilityLabel(Some(&text));
         self.resume.borrow().setHidden(!paused);
+        self.paused.set(paused);
         *self.resume.borrow().ivars().borrow_mut() = resume;
     }
-    pub fn layout(&self, graphite: bool, message: &str) {
-        let size = unsafe { self.root.superview() }
+    pub fn layout(&self, message: &str) {
+        *self.message.borrow_mut() = message.into();
+        let window = unsafe { self.root.superview() }
             .map(|v| v.bounds().size)
             .unwrap_or(NSSize::new(680., 480.));
-        self.root
-            .setFrame(rect(0., 0., size.width, (size.height - 58.).max(1.)));
-        let width = self.root.contentSize().width;
-        self.document.ivars().set(graphite);
-        let colors = crate::native_settings::palette(&self.document, graphite);
-        self.root
-            .setBackgroundColor(&crate::native_settings::color(colors.background));
-        self.document.setNeedsDisplay(true);
-        let y = if message.is_empty() { 68. } else { 116. };
-        self.document.setFrame(rect(0., 0., width, y + 410.));
-        self.saved.setFrame(rect(30., 24., 230., 24.));
-        self.resume.borrow().setFrame(rect(280., 20., 180., 30.));
-        self.feedback
-            .setFrame(rect(30., 58., (width - 60.).max(1.), 48.));
-        self.feedback.setStringValue(&NSString::from_str(message));
-        self.feedback.setHidden(message.is_empty());
-        self.feedback.setTextColor(Some(&NSColor::systemRedColor()));
-        self.enabled.setFrame(rect(30., y, 300., 30.));
-        for (label, offset) in self.labels.iter().zip([55., 110., 165.]) {
-            label.setFrame(rect(30., y + offset, 250., 25.));
-            label.setTextColor(Some(&crate::native_settings::color(colors.ink)));
+        self.root.setFrame(crate::native_settings::page_frame(window, message));
+        let state = Some((window.width, self.paused.get()));
+        self.saved.sizeToFit();
+        let own = self.saved.frame();
+        // The count is on the right of its row and may change under the page.
+        if let Some(row) = unsafe { self.saved.superview() } {
+            self.saved.setFrameOrigin(NSPoint::new(row.frame().size.width - space::L - own.size.width, own.origin.y));
         }
-        self.saved
-            .setTextColor(Some(&crate::native_settings::color(colors.muted)));
-        self.limit.setFrame(rect(310., y + 55., 130., 28.));
-        self.days.setFrame(rect(310., y + 110., 130., 28.));
-        let input_width = (width.min(710.) - 60.).max(1.);
-        self.excluded_scroll
-            .setFrame(rect(30., y + 195., input_width, 145.));
-        self.excluded.setFrameSize(NSSize::new(
-            input_width,
-            (self.excluded.string().to_string().lines().count() as f64 * 18. + 20.).max(145.),
-        ));
-        self.save.borrow().setFrame(rect(30., y + 355., 100., 30.));
+        if self.laid_out.replace(state) == state {
+            return;
+        }
+        // The rows are new ones, the fields in them are not: whoever is typing
+        // goes on typing, at the same place.
+        let editing = self.editing();
+        for view in self.views.take() {
+            view.removeFromSuperview();
+        }
+        let main = self.root.mtm();
+        let mut page = crate::native_settings::Groups::new(main, &self.document, window.width);
+        page.heading("History");
+        let mut rows = vec![page.row("Clipboard History", "Text, images and files you copy stay on this Mac.", Some(&self.enabled))];
+        if self.paused.get() {
+            rows.push(page.row("Recording Is Paused", "New copies are not saved.", Some(&**self.resume.borrow())));
+        }
+        rows.push(page.row("In the History", "", Some(&self.saved)));
+        page.card(&rows);
+        page.heading("Limits");
+        let rows: Vec<_> = NUMBERS
+            .iter()
+            .zip(self.numbers.iter())
+            .map(|((_, title, help, ..), number)| page.row(title, help, Some(&number.field)))
+            .collect();
+        page.card(&rows);
+        page.heading("Excluded Apps");
+        let about = ui::paragraph(main, "Nothing is saved while one of these apps is in front. Write one bundle ID on each line.", Type::Secondary, ui::Role::Muted, page.width);
+        page.add(&about, space::S);
+        self.excluded_box.setFrameSize(NSSize::new(page.width, 120.));
+        page.add(&self.excluded_box, space::L);
+        page.add(&self.save.borrow(), space::XL);
+        let height = page.y.max(self.root.contentSize().height);
+        self.document.setFrame(rect(0., 0., window.width, height));
+        self.views.replace(page.views);
+        // The box may be all empty; a click anywhere in it starts the text.
+        let inside = self.excluded.enclosingScrollView().map_or(NSSize::new(0., 0.), |scroll| scroll.contentSize());
+        self.excluded.setMinSize(inside);
+        self.excluded.setFrameSize(NSSize::new(inside.width, self.excluded.frame().size.height.max(inside.height)));
+        if let (Some((view, selection)), Some(window)) = (editing, self.root.window()) {
+            window.makeFirstResponder(Some(&view));
+            let text = view.downcast_ref::<NSTextField>().and_then(|field| field.currentEditor())
+                .or_else(|| view.downcast_ref::<NSText>().map(|text| text.retain()));
+            if let Some(text) = text {
+                text.setSelectedRange(selection);
+            }
+        }
+    }
+    /// The control with the keyboard, and the selection in it.
+    fn editing(&self) -> Option<(Retained<NSView>, NSRange)> {
+        let first = self.root.window()?.firstResponder()?.downcast::<NSView>().ok()?;
+        let nothing = NSRange::new(0, 0);
+        for view in self.controls() {
+            if std::ptr::eq(&*view, &*first) {
+                return Some((view.clone(), view.downcast_ref::<NSText>().map_or(nothing, |text| text.selectedRange())));
+            }
+            if let Some(editor) = view.downcast_ref::<NSTextField>().and_then(|field| field.currentEditor()) {
+                let selection = editor.selectedRange();
+                view.downcast_ref::<NSTextField>()?.validateEditing();
+                return Some((view, selection));
+            }
+        }
+        None
+    }
+    /// Every control from top to bottom.
+    pub fn controls(&self) -> Vec<Retained<NSView>> {
+        let mut order: Vec<Retained<NSView>> = vec![self.enabled.clone().into_super().into_super().into_super().into_super()];
+        if self.paused.get() {
+            order.push(self.resume.borrow().clone().into_super().into_super().into_super().into_super());
+        }
+        order.extend(self.numbers.iter().map(|number| number.field.clone().into_super().into_super()));
+        order.push(self.excluded.clone().into_super().into_super());
+        order.push(self.save.borrow().clone().into_super().into_super().into_super().into_super());
+        order
     }
     pub fn cleanup(&self) {
         self.save.borrow().ivars().borrow_mut().take();
@@ -333,11 +395,23 @@ impl Preferences {
         self.revision.borrow_mut().take();
     }
     #[cfg(feature = "test-tools")]
-    pub fn probe(&self, action: &str, y: f64) -> Result<Value, String> {
+    pub fn probe(&self, action: &str, y: f64, typed: &str) -> Result<Value, String> {
         match action {
             "resume" => unsafe {
                 self.resume.borrow().performClick(None);
             },
+            "save" => unsafe {
+                self.save.borrow().performClick(None);
+            },
+            "type" => {
+                let field = &self.numbers[0].field;
+                if let Some(window) = self.root.window() {
+                    window.makeFirstResponder(Some(field));
+                }
+                let editor = field.currentEditor().ok_or("The field is not being edited")?;
+                editor.setString(&NSString::from_str(typed));
+                editor.setSelectedRange(NSRange::new(y as usize, 0));
+            }
             "retain" => {
                 *self.retained.borrow_mut() =
                     Some((self.save.borrow().clone(), self.resume.borrow().clone()))
@@ -365,10 +439,10 @@ impl Preferences {
         };
         let save = self.save.borrow();
         let resume = self.resume.borrow();
-        let controls=[&*self.enabled as &NSView,&*self.limit as &NSView,&*self.days as &NSView,&*self.excluded as &NSView,&**save as &NSView,&**resume as &NSView].iter().map(|v|json!({"role":NSAccessibility::accessibilityRole(*v).map(|s|s.to_string()),"value":NSAccessibility::accessibilityValue(*v).map(|value|{let text:Retained<NSString>=unsafe{msg_send![&*value,description]};text.to_string()}),"label":v.accessibilityLabel().map(|s|s.to_string()),"hidden":v.isHidden(),"frame":frame(v)})).collect::<Vec<_>>();
+        let controls=[&*self.enabled as &NSView,&*self.numbers[0].field as &NSView,&*self.numbers[1].field as &NSView,&*self.excluded as &NSView,&**save as &NSView,&**resume as &NSView,&*self.numbers[2].field as &NSView,&*self.numbers[3].field as &NSView,&*self.numbers[4].field as &NSView].iter().map(|v|json!({"role":NSAccessibility::accessibilityRole(*v).map(|s|s.to_string()),"value":NSAccessibility::accessibilityValue(*v).map(|value|{let text:Retained<NSString>=unsafe{msg_send![&*value,description]};text.to_string()}),"label":v.accessibilityLabel().map(|s|s.to_string()),"hidden":v.isHidden(),"frame":frame(v)})).collect::<Vec<_>>();
         let visible = save.visibleRect();
         Ok(
-            json!({"text":self.text(),"accessibility":self.accessibility(),"authority":self.authority.get(),"scrollY":self.root.contentView().bounds().origin.y,"document":frame(&self.document),"viewport":frame(&self.root),"saveFrame":frame(&save),"saveVisibleRect":[visible.origin.x,visible.origin.y,visible.size.width,visible.size.height],"saveEnabled":save.isEnabled(),"controls":controls}),
+            json!({"excludedFrame":frame(&self.excluded),"excludedBox":frame(&self.excluded_box),"editing":self.editing().map(|(view,range)|json!([view.accessibilityLabel().map(|l|l.to_string()),range.location,range.length])),"layout":crate::native_settings::page_layout(&self.document),"text":self.text(),"accessibility":self.accessibility(),"authority":self.authority.get(),"scrollY":self.root.contentView().bounds().origin.y,"document":frame(&self.document),"viewport":frame(&self.root),"saveFrame":frame(&save),"saveVisibleRect":[visible.origin.x,visible.origin.y,visible.size.width,visible.size.height],"saveEnabled":save.isEnabled(),"controls":controls}),
         )
     }
     #[cfg(feature = "test-tools")]
@@ -394,10 +468,10 @@ impl Preferences {
             return false;
         }
         if let Some(n) = value["limit"].as_i64() {
-            self.limit.setIntegerValue(n as isize)
+            self.numbers[0].field.setIntegerValue(n as isize)
         }
         if let Some(n) = value["retentionDays"].as_i64() {
-            self.days.setIntegerValue(n as isize)
+            self.numbers[1].field.setIntegerValue(n as isize)
         }
         if let Some(enabled) = value["enabled"].as_bool() {
             self.enabled.setState(if enabled {
@@ -424,23 +498,20 @@ impl Preferences {
         if self.root.isHidden() {
             return vec![];
         }
-        let mut values = vec![
-            self.limit.stringValue().to_string(),
-            self.days.stringValue().to_string(),
+        let mut values: Vec<_> = self.numbers.iter().map(|number| number.field.stringValue().to_string()).collect();
+        values.extend([
             self.excluded.string().to_string(),
             self.saved.stringValue().to_string(),
-        ];
-        if !self.feedback.isHidden() {
-            values.push(self.feedback.stringValue().to_string());
-        }
-        for view in [
+            self.message.borrow().clone(),
+        ]);
+        values.retain(|value| !value.is_empty());
+        let fields = self.numbers.iter().map(|number| &*number.field as &NSView);
+        for view in fields.chain([
             &*self.enabled as &NSView,
-            &*self.limit as &NSView,
-            &*self.days as &NSView,
             &*self.excluded as &NSView,
             &*self.save.borrow() as &NSView,
             &*self.resume.borrow() as &NSView,
-        ] {
+        ]) {
             if !view.isHidden() {
                 if let Some(label) = view.accessibilityLabel() {
                     values.push(label.to_string());
@@ -451,29 +522,19 @@ impl Preferences {
     }
     pub fn text(&self) -> Vec<String> {
         if self.root.isHidden() {
-            vec![]
-        } else {
-            let mut v = vec![self.saved.stringValue().to_string()];
-            if !self.feedback.isHidden() {
-                v.push(self.feedback.stringValue().to_string());
-            }
-            if !self.resume.borrow().isHidden() {
-                v.push(self.resume.borrow().title().to_string());
-            }
-            v.extend(
-                self.labels
-                    .iter()
-                    .map(|l| l.stringValue().to_string())
-                    .collect::<Vec<_>>(),
-            );
-            v.extend([
-                self.enabled.title().to_string(),
-                self.limit.stringValue().to_string(),
-                self.days.stringValue().to_string(),
-                self.excluded.string().to_string(),
-                self.save.borrow().title().to_string(),
-            ]);
-            v
+            return vec![];
         }
+        let mut values = crate::native_rows::texts(&self.document);
+        values.push(self.message.borrow().clone());
+        if self.paused.get() {
+            values.push(self.resume.borrow().title().to_string());
+        }
+        values.extend([
+            self.enabled.title().to_string(),
+            self.excluded.string().to_string(),
+            self.save.borrow().title().to_string(),
+        ]);
+        values.retain(|value| !value.is_empty());
+        values
     }
 }

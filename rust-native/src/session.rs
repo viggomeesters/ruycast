@@ -149,7 +149,7 @@ impl Session {
                 self.selection = None;
             }
             "filter" => {
-                if !["all", "app", "window", "script", "builtin", "disabled"].contains(&value) {
+                if !["all", "app", "window", "script", "builtin", "disabled", "unused"].contains(&value) {
                     return Err("Unknown command filter".into());
                 }
                 nav.filter = value.into();

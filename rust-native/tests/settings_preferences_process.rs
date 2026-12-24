@@ -7,6 +7,7 @@ use native_bridge::{
     runtime_host::{default_config, Config},
     Bridge,
 };
+use ruycast_native::layout_rules;
 use serde_json::{json, Value};
 use std::{
     fs,
@@ -57,7 +58,8 @@ fn wait(h: &Bridge, predicate: impl Fn(&Value) -> bool) -> Value {
         let remaining = until.saturating_duration_since(Instant::now());
         assert!(
             !remaining.is_zero(),
-            "Settings preferences did not reach the expected state"
+            "Settings preferences did not reach the expected state: {}",
+            probe(h, "settings-read", json!({}))
         );
         let status = h.rpc_timeout(
             &json!({"op":"status"}),
@@ -102,6 +104,225 @@ fn capture(h: &Bridge, name: &str) -> Value {
         .unwrap();
     }
     value
+}
+fn button(value: &Value, label: &str) -> usize {
+    value["buttons"].as_array().unwrap().iter().position(|b| b["label"] == label).unwrap_or_else(|| panic!("no {label}: {}", value["buttons"]))
+}
+#[test]
+fn every_page_fits_at_each_size_and_theme() {
+    let h = host();
+    for (index, theme) in [(1, "light"), (2, "dark"), (3, "graphite")] {
+        nav(&h, "general");
+        probe(&h, "settings-theme", json!({"index":index}));
+        wait(&h, |v| v["surface"]["configuration"]["theme"] == theme);
+        for tab in ["dashboard", "general", "commands", "snippets", "quicklinks", "clipboard", "advanced"] {
+            nav(&h, tab);
+            for (width, height) in [(680, 480), (760, 650), (1100, 760)] {
+                probe(&h, "dashboard-size", json!({"width":width,"height":height}));
+                let action = match tab {
+                    "dashboard" => "dashboard-read",
+                    "clipboard" => "clipboard-preferences-probe",
+                    _ => "settings-read",
+                };
+                let page = probe(&h, action, json!({}));
+                println!("{tab} in {theme} at {width}");
+                let (whole, first): (&[&str], &[&str]) = match tab {
+                    "dashboard" => (&["Last 7 Days", "Refresh", "Technical Details", "Export Diagnostics…"], &["Last 7 Days", "Refresh"]),
+                    "general" => (&["Shortcuts", "Keyboard", "When Nothing Matches", "Search the Web", "Theme", "Lock Screen"], &["Shortcuts"]),
+                    "clipboard" => (&["Saved Items", "Excluded Apps", "Save"], &["History", "Saved Items"]),
+                    "advanced" => (&["Open Configuration…", "Keep Failures", "Version"], &["Configuration File"]),
+                    "commands" => (&[], &["Search commands", "Name", "Enabled", "Finder", "Enable Finder", "Record Shortcut", "Actions"]),
+                    _ => (&[], &["Search", "Name", "Add"]),
+                };
+                if !whole.is_empty() {
+                    layout_rules::check(&page["layout"], whole);
+                }
+                let expected: Vec<_> = ["Dashboard", "General", "Advanced"].iter().chain(first).copied().collect();
+                layout_rules::check(&probe(&h, "launcher-layout-read", json!({})), &expected);
+                // Reading creates the visible rows, as VoiceOver does.
+                probe(&h, "read", json!({}));
+                probe(&h, "screenshot", json!({}));
+                if let Some(evidence) = std::env::var_os("RUYCAST_NATIVE_EVIDENCE_DIR") {
+                    fs::copy(h.profile.join("native-settings-probe.png"), PathBuf::from(evidence).join(format!("page-{tab}-{theme}-{width}.png"))).unwrap();
+                }
+            }
+        }
+    }
+}
+#[test]
+fn snippet_expansion_extra_commands_and_log_retention_are_settings() {
+    let h = host();
+    let value = nav(&h, "general");
+    probe(&h, "settings-control", json!({"index":button(&value, "Expand Snippets While Typing")}));
+    wait(&h, |v| v["surface"]["configuration"]["snippetExpansionEnabled"] == true && v["surface"]["busy"] == false);
+    let has = |config: &Value| config["commands"].as_array().unwrap().iter().any(|c| c["target"] == "lock-screen");
+    let before = read_config(&h);
+    for on in [true, false] {
+        let value = probe(&h, "settings-read", json!({}));
+        probe(&h, "settings-control", json!({"index":button(&value, "Lock Screen")}));
+        wait(&h, |v| has(&v["surface"]["configuration"]) == on && v["surface"]["busy"] == false);
+        assert_eq!(has(&read_config(&h)), on);
+    }
+    assert_eq!(read_config(&h), before);
+    nav(&h, "advanced");
+    probe(&h, "settings-theme", json!({"index":2}));
+    wait(&h, |v| v["surface"]["failure_days"] == 90);
+    assert_eq!(h.rpc(&json!({"op":"logs.retention"}))["result"]["failureDays"], 90);
+}
+#[test]
+fn calculator_and_fallbacks_are_chosen_and_ordered_in_settings() {
+    let h = host();
+    let mut config = read_config(&h);
+    config["commands"].as_array_mut().unwrap().extend([
+        json!({"id":"maps","title":"Search Maps","kind":"url","target":"https://example.com/{query}"}),
+        json!({"id":"plain","title":"Plain Link","kind":"url","target":"https://example.com/"}),
+    ]);
+    h.replace(&config, None);
+    h.rpc(&json!({"op":"reload"}));
+    let click = |label: &str| {
+        let value = nav(&h, "general");
+        probe(&h, "settings-control", json!({"index":button(&value, label)}));
+    };
+    let saved = |key: &str, expected: Value| {
+        wait(&h, |v| v["surface"]["configuration"][key] == expected && v["surface"]["busy"] == false);
+        assert_eq!(read_config(&h)[key], expected);
+    };
+    click("Answers While You Type");
+    saved("calculator", json!(false));
+    let value = nav(&h, "general");
+    assert!(!value["surface"]["fallbacks"][1].to_string().contains("plain"));
+    click("Search the Web");
+    saved("fallbacks", json!([]));
+    click("Search the Web");
+    saved("fallbacks", json!(["quicklink.web-search"]));
+    probe(&h, "settings-menu", json!({"label":"Add Command","index":1}));
+    saved("fallbacks", json!(["quicklink.web-search", "maps"]));
+    click("Move Up Search Maps");
+    saved("fallbacks", json!(["maps", "quicklink.web-search"]));
+    let page = probe(&h, "settings-screenshot", json!({}));
+    layout_rules::check(&page["layout"], &["Search Maps", "Move Up", "Search the Web"]);
+    capture(&h, "general-fallbacks");
+}
+#[test]
+fn a_change_that_cannot_be_saved_leaves_the_saved_value_and_the_keyboard() {
+    let h = host();
+    let value = nav(&h, "general");
+    let index = button(&value, "Caps Lock as Hyper");
+    assert_eq!(probe(&h, "settings-focus", json!({"label":"Caps Lock as Hyper"}))["windowShown"], false);
+    let saved = fs::read(&h.config).unwrap();
+    fs::write(&h.config, b"{").unwrap();
+    probe(&h, "settings-control", json!({"index":index}));
+    let failed = wait(&h, |v| v["surface"]["busy"] == false && v["surface"]["message"] != "");
+    assert_eq!(failed["buttons"][index]["value"], 0);
+    assert_eq!(failed["focused"], "Caps Lock as Hyper");
+    probe(&h, "settings-theme", json!({"index":2}));
+    thread::sleep(Duration::from_millis(200));
+    let failed = wait(&h, |v| v["surface"]["busy"] == false);
+    fs::write(&h.config, &saved).unwrap();
+    h.rpc(&json!({"op":"reload"}));
+    settled(&h, |_| true);
+    assert!(failed["text"].as_array().unwrap().contains(&json!("System")), "the theme popup shows the saved theme");
+    probe(&h, "settings-control", json!({"index":index}));
+    let saved = wait(&h, |v| v["surface"]["busy"] == false && v["surface"]["configuration"]["hyperKeyEnabled"] == true);
+    assert_eq!((&saved["buttons"][index]["value"], &saved["focused"]), (&json!(1), &json!("Caps Lock as Hyper")));
+}
+#[test]
+fn command_and_a_digit_open_a_page_and_lists_are_ready_to_search() {
+    let h = host();
+    for (digit, code, tab, list) in [("2", 19, "general", false), ("3", 20, "commands", true), ("4", 21, "snippets", true), ("6", 22, "clipboard", false), ("5", 23, "quicklinks", true), ("1", 18, "dashboard", false)] {
+        probe(&h, "key-event", json!({"code":code,"flags":1 << 20,"chars":digit}));
+        settled(&h, |s| s["managementUI"]["tab"] == tab);
+        if list {
+            assert_eq!(probe(&h, "read", json!({}))["responderSearch"], true, "{tab}");
+        }
+    }
+    probe(&h, "library-tab", json!({"tab":"commands"}));
+    settled(&h, |s| s["managementUI"]["tab"] == "commands");
+    probe(&h, "library-filter", json!({"filter":"builtin"}));
+    settled(&h, |_| true);
+    assert_eq!(probe(&h, "read", json!({}))["responderSearch"], true);
+}
+#[test]
+fn clipboard_numbers_are_checked_and_typing_survives_a_new_size() {
+    let h = host();
+    nav(&h, "clipboard");
+    let read = || probe(&h, "clipboard-preferences-probe", json!({}));
+    let before = read_config(&h);
+    probe(&h, "clipboard-preferences-probe", json!({"operation":"type","text":"1.000","at":3}));
+    probe(&h, "dashboard-size", json!({"width":980,"height":680}));
+    h.rpc(&json!({"op":"clipboard.pause","paused":true}));
+    settled(&h, |_| true);
+    let page = read();
+    assert_eq!(page["editing"], json!(["Saved Items", 3, 0]));
+    assert!(page["text"].as_array().unwrap().contains(&json!("Resume recording")));
+    probe(&h, "clipboard-preferences-probe", json!({"operation":"save"}));
+    settled(&h, |_| true);
+    let page = read();
+    assert!(page["text"].to_string().contains("type a whole number"), "{page}");
+    assert_eq!(read_config(&h), before);
+    let (frame, area) = (&page["excludedFrame"], &page["excludedBox"]);
+    for side in [2, 3] {
+        assert!(area[side].as_f64().unwrap() - frame[side].as_f64().unwrap() < 34., "{frame} in {area}");
+    }
+    layout_rules::check(&probe(&h, "launcher-layout-read", json!({})), &["type a whole number", "Clipboard"]);
+    capture_page(&h, "clipboard-message");
+}
+#[test]
+fn a_theme_that_changes_under_an_open_page_colors_all_of_it() {
+    let h = host();
+    let theme = |name: &str| {
+        let mut config = read_config(&h);
+        config["theme"] = json!(name);
+        h.replace(&config, None);
+        h.rpc(&json!({"op":"reload"}));
+        settled(&h, |s| s["theme"] == name);
+    };
+    let picture = || {
+        probe(&h, "screenshot", json!({}));
+        fs::read(h.profile.join("native-settings-probe.png")).unwrap()
+    };
+    theme("dark");
+    nav(&h, "clipboard");
+    let dark = picture();
+    theme("graphite");
+    let changed = picture();
+    capture_page(&h, "clipboard-became-graphite");
+    nav(&h, "commands");
+    nav(&h, "clipboard");
+    assert!(changed != dark, "graphite looks like dark");
+    assert!(changed == picture(), "a part kept the old theme");
+}
+fn capture_page(h: &Bridge, name: &str) {
+    probe(h, "screenshot", json!({}));
+    if let Some(evidence) = std::env::var_os("RUYCAST_NATIVE_EVIDENCE_DIR") {
+        fs::copy(h.profile.join("native-settings-probe.png"), PathBuf::from(evidence).join(format!("{name}.png"))).unwrap();
+    }
+}
+#[test]
+fn a_command_switched_off_under_never_used_stays_until_the_filter_is_left() {
+    let mut h = Bridge::new(Config::current(), false);
+    let mut document = serde_json::to_value(ruycast_native::analytics::Document::new(ruycast_native::activity::now() - 20. * 86_400.)).unwrap();
+    document["legacyImported"] = json!(true);
+    fs::write(h.profile.join("analytics.json"), serde_json::to_vec(&document).unwrap()).unwrap();
+    h.replace(&default_config(), None);
+    h.start();
+    h.rpc(&json!({"op":"show","mode":"settings"}));
+    settled(&h, |s| s["managementUI"]["visible"] == true);
+    let rows = || probe(&h, "library-read", json!({}))["rows"].as_array().unwrap().iter().filter(|r| r["group"] == false).cloned().collect::<Vec<_>>();
+    probe(&h, "library-filter", json!({"filter":"unused"}));
+    settled(&h, |_| true);
+    let before = rows();
+    assert!(before.iter().any(|r| r["id"] == "app.safari"));
+    probe(&h, "library-enable", json!({"id":"app.safari"}));
+    h.wait(|_| read_config(&h)["commands"].as_array().unwrap().iter().any(|c| c["id"] == "app.safari" && c["enabled"] == false));
+    settled(&h, |_| true);
+    let after = rows();
+    assert_eq!(after.len(), before.len());
+    assert!(after.iter().any(|r| r["id"] == "app.safari" && r["enabled"] == false));
+    probe(&h, "library-filter", json!({"filter":"all"}));
+    probe(&h, "library-filter", json!({"filter":"unused"}));
+    settled(&h, |_| true);
+    assert!(!rows().iter().any(|r| r["id"] == "app.safari"));
 }
 fn read_config(h: &Bridge) -> Value {
     serde_json::from_slice(&fs::read(&h.config).unwrap()).unwrap()
