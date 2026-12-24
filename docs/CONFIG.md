@@ -29,12 +29,21 @@ The shipped version-1 example is `config/default.json`. Unknown fields, invalid 
 | `clipboard.retentionDays` | 1–365 days; default 30 |
 | `clipboard.excludedApps` | Bundle IDs excluded while in the foreground; concealed/transient items and uncertain app-switch intervals are also skipped |
 | `clipboard.recognizeText` | Read the text in copied images so that you can search it; on unless `false`, and only while `clipboard.enabled` is on. It runs on this Mac with the Vision framework of macOS, one image at a time in a separate short-lived process, and uses no network. An image that cannot be read is not tried again. Text that was already found stays with its image until the image is deleted |
+| `clipboard.maxAssetBytes`, `clipboard.maxTotalAssetBytes` | Largest image, at most 100 MB, and room for all images, at most 1 GB; default 15 MB and 100 MB |
+| `snippetExpansionEnabled` | Type a keyword anywhere to insert its snippet; off unless `true` |
+| `hyperKeyEnabled` | Caps Lock works as Hyper; off unless `true` |
+| `separateCommandKeys` | See [Left and right Command](#left-and-right-command) |
+| `theme` | `system`, `light`, `dark` or `graphite`; `system` when absent |
+| `menuBarVisible` | Show the menu bar icon; on unless `false` |
+| `autoQuit` | See [Auto Quit preferences](#auto-quit-preferences) |
 | `calculator` | Answers to sums, units, dates and time zones in the launcher; on unless `false` |
 | `favorites` | At most 20 command IDs shown in this order while nothing is typed; see [Favorites and suggestions](#favorites-and-suggestions) |
 | `showSuggestions` | `false` opens the launcher as a search field only, without favorites and suggestions |
 | `fallbacks` | At most 10 command IDs offered with the typed text when nothing matches well; see [Fallbacks](#fallbacks) |
 | `scriptFolder` | Folder whose scripts appear as commands; `scripts` next to `config.json` when absent. See [Scripts, links and assistants](OUTSIDE.md) |
 | `commands` | Ordered command array; exact aliases rank first for typed searches, and usage ranks `ruycast search` without a query |
+
+`ruycast config set KEY JSON` changes any of these, also one that is not in the file yet, such as `ruycast config set calculator false`. A setting that does not exist is refused with the name that comes closest.
 
 ### Auto Quit preferences
 
@@ -104,14 +113,14 @@ interval, and only while the app is known to show no dialog. Foreground use or
 disabling/re-enabling starts a fresh interval.
 No RAM or compute saving has been measured.
 
-A command requires `id`, `title`, `kind` and `target`; optional `aliases`, `arguments`, `hotkey` and `timeout` customize it. `confirm` on a script asks before every run. Permission for [links and assistants](OUTSIDE.md) is not part of the configuration.
+A command requires `id`, `title`, `kind` and `target`; optional `aliases`, `arguments`, `hotkey` and `timeout` customize it. `confirm` on a script asks before every run. Permission for [links and assistants](OUTSIDE.md) is not part of the configuration. `importedHotkey` holds a hotkey that an import brought along; it does nothing until you [activate it](#importing-from-another-configuration).
 
 | Kind | Target |
 |---|---|
 | `app` | Installed bundle identifier, e.g. `com.apple.Safari` |
 | `url` | Absolute URL/deeplink, including custom app schemes; javascript/data URLs are rejected |
 | `path` | Absolute or `~/` file/folder path |
-| `script` | Absolute or `~/` executable; literal `arguments`, timeout 0.1–300 seconds (default 30) |
+| `script` | Absolute or `~/` executable; literal `arguments` that may [ask for values](#arguments), timeout 0.1–300 seconds (default 30) |
 | `window` | `left-half`, `right-half`, `first-third`, `center-third`, `last-third`, `first-two-thirds`, `last-two-thirds`, `maximize`, `restore`, `next-screen`, `previous-screen`, `top-half`, `bottom-half`, `top-left-quarter`, `top-right-quarter`, `bottom-left-quarter`, `bottom-right-quarter`, `center`, `almost-maximize`, or `arrangement` with saved `windows`; see [Window layouts](#window-layouts) |
 | `builtin` | One of the built-in actions below |
 
@@ -121,7 +130,7 @@ Built-in actions, by target:
 |---|---|
 | `clipboard`, `snippets`, `quicklinks` | Open that view |
 | `create-snippet`, `create-quicklink` | Open a new, empty editor |
-| `settings`, `analytics` | Ruycast Settings, Ruycast Dashboard |
+| `settings`, `analytics`, `welcome` | Ruycast Settings, Ruycast Dashboard, the guide of the first start |
 | `open-config`, `reload-config`, `restart` | Open Configuration, Reload Configuration, Restart Ruycast |
 | `search-files`, `search-menu-items`, `switch-windows`, `search-safari-tabs`, `apple-shortcuts`, `kill-process` | Open that search |
 | `system-monitor`, `lock-screen`, `open-webcam` | System Monitor, lock the screen, webcam preview |
@@ -131,16 +140,17 @@ Built-in actions, by target:
 | `utility-generate-username`, `utility-username-history` | Generate a username, browse earlier ones |
 | `utility-generate-credentials` | Generate a username and a password together |
 
-Ruycast offers Settings, Dashboard, the three configuration actions, System
-Monitor, Open Webcam and the window, menu, Safari tab and Apple Shortcuts
-searches without configuration; the others appear once you add a command for
-them. The earlier targets `utility-password`, `utility-username` and
+Without configuration Ruycast offers Settings, Dashboard, the guide, the three
+configuration actions, System Monitor, Open Webcam, Save Window Arrangement,
+the window layouts from `top-half` on, and the searches for windows, menu
+actions, Safari tabs, files and Apple Shortcuts. A new configuration file starts
+with the clipboard, snippet and quicklink commands and the other layouts, which
+you can remove. The rest appears once you add it, for example under
+[More Commands](#settings-and-configuration-keys). The earlier targets `utility-password`, `utility-username` and
 `utility-generate-password-characters` (a password without words) keep working
 for commands that already use them.
 
 Configured hotkeys are physical macOS keycodes (US key-position naming). An initial hotkey conflict is visible in `status.hotkeyWarnings`; choose another hotkey. A reload conflict keeps the existing bindings and reports an error.
-
-## CLI
 
 Use `right-alt+k` for Right Option, `fn+k` for Fn plus an ordinary key, or `fn`
 for a short Fn/Globe tap. Use `double:ctrl`, `double:alt`, `double:cmd`,
@@ -150,6 +160,10 @@ both taps and leave the key events available to the focused app. A single
 tap binding cannot share the same physical key with a double tap binding.
 These bindings require Accessibility and Input Monitoring. Fn/Globe works
 when macOS delivers the key event to the app's keyboard filter.
+
+## CLI
+
+### Importing from another configuration
 
 Use `ruycast config import-commands SOURCE --dry-run` to preview a local
 import of URL and file quicklinks and scripts from another Ruycast
@@ -163,8 +177,8 @@ check `ruycast config path` before applying the import.
 Exact repeats are skipped. Conflicting entries are reported and existing
 commands are kept. The import keeps script paths and arguments and reports
 unavailable script files. Scripts are executed only when invoked separately.
-Use `--without-hotkeys` when the original app keeps using the hotkeys.
-The launcher shows these imported hotkeys as inactive. Rerunning the import
+Use `ruycast config import-commands SOURCE --without-hotkeys` when the original app keeps using the hotkeys.
+They are saved as `importedHotkey`, and the launcher shows them as inactive. Rerunning the import
 also restores the display for matching commands imported by earlier betas.
 
 To move these hotkeys to the destination profile, first run
@@ -208,30 +222,73 @@ error, so standard output stays valid JSON.
 Shell completion:
 
 ```sh
-source <(ruycast completion zsh)    # in ~/.zshrc, after compinit
-eval "$(ruycast completion bash)"    # in ~/.bashrc; also for the bash 3.2 of macOS
-ruycast completion fish > ~/.config/fish/completions/ruycast.fish
+# zsh, in ~/.zshrc after compinit
+autoload -U bashcompinit
+bashcompinit
+complete -o nospace -o default -C 'ruycast __complete zsh' ruycast
+
+# bash, in ~/.bashrc; also for the bash 3.2 of macOS
+complete -o nospace -C 'ruycast __complete bash' ruycast
+
+# fish, in ~/.config/fish/completions/ruycast.fish
+complete -c ruycast -f -a '(ruycast __complete fish (commandline -cp))'
 ```
+
+`ruycast completion zsh|bash|fish` prints these lines. The shell then asks `ruycast` itself what may follow. That reads the words on the line and the names of files, works without the running app, and keeps or runs nothing.
 
 ### Commands
 
-Config commands work with the host stopped; execution/history commands require it.
+Commands about the configuration and scripts work while Ruycast is stopped; the others need the running app. `ruycast help COMMAND` explains the arguments of each.
 
-- `status`: process/profile/version, commands/discovered apps, clip count and state, Accessibility, config and hotkey errors. No clipboard bodies. `configFallback` is `last-good` or `defaults` while `config.json` cannot be used, `clipboardRecovery` and `recoveredFiles` name set-aside files that you have not restored or dismissed, `stoppedServices` lists background services that stopped after an error, and `stability` holds the last unexpected restart and internal error.
-- `services restart`: start background services (clipboard capture, Auto Quit) that stopped after an error. Ruycast tries twice by itself, after 10 seconds and after a minute.
-- `commands [--all]`: the configured commands. `--all` adds the standard commands, discovered applications and System Settings panes, which `run` also accepts.
-- `search [QUERY] [--mode MODE] [--limit N]`: ranked matches over that same catalogue, or over another source with `--mode`. Without `--limit` the command catalogue gives at most 100 results; `--limit 0` gives all. Other sources keep their own bounds.
-- `run ID_OR_ALIAS [--dry-run] [--app BUNDLE_ID] [--confirm]`: execute or inspect; dry run neither executes nor increments usage. `--app` opens a link, file or folder once with that app and does not change the saved `applicationID`; other kinds refuse it. A script marked `confirm` asks on screen, unless you pass `--confirm`. A new or changed script from the folder always asks. For an ID from `processes`, `run` asks the process to quit; `--force-quit --confirm` ends it at once without saving.
-- `window LAYOUT`: execute the configured `window.LAYOUT` action.
-- `welcome`: open the guide of the first start again. It opens by itself only on a profile that nobody used before; the file `welcome-pending` in the profile holds the step until you finish or close the guide. Until the clipboard step is passed nothing is recorded, whatever `clipboard.enabled` says. While a form is open in Settings the guide does not open.
-- `show [MODE]`: explicit UI open, such as `show clipboard`; `reload` validates and applies config in the background.
-- `clipboard list [QUERY]`, `copy ID`, `paste ID`, `delete ID`, `clear [--pinned]`, `pause`, `resume`. `clear` keeps pinned items unless you add `--pinned`, and reports how many it kept.
-- `scripts list|new|approve|check`, `links allow|deny ID`, `mcp` and `mcp allow|deny ID`: see [Scripts, links and assistants](OUTSIDE.md).
-- `usage`: successful action counts collected since Ruycast started recording them; historical Raycast evidence is separate.
-- `config directory [ABSOLUTE_PATH]`: inspect or change the portable configuration folder.
-- `config path|get|init|validate [PATH]|reload|set KEY JSON|add JSON|remove ID`.
-- `start [--headless]`, `quit`: explicit lifecycle. Headless mode uses an isolated profile in tests, registers no hotkeys and captures no clipboard.
-- `restart [--headless]`: stop the profile's running host and start it again; with no host running it behaves like `start`. When the production LaunchAgent (`nl.viggomeesters.ruycast`) owns the profile, the restart goes through `launchctl kickstart -k` so launchd keeps its pinned `RUYCAST_HOME`; a host started by hand for that profile is quit first, `--headless` is refused, and the command refuses without quitting anything when `launchctl print` cannot inspect the job. Otherwise the CLI quits the host, waits until `control.sock` is gone and starts it again; a headless host stays headless. The reply is the new `status`, including the new `pid`; the command exits non-zero when the host does not come back. `reload` only re-reads configuration.
+**Looking around**
+
+- `ruycast status`: process/profile/version, commands/discovered apps, clip count and state, Accessibility, config and hotkey errors. No clipboard bodies. `configFallback` is `last-good` or `defaults` while `config.json` cannot be used, `clipboardRecovery` and `recoveredFiles` name set-aside files that you have not restored or dismissed, `stoppedServices` lists background services that stopped after an error, and `stability` holds the last unexpected restart and internal error. `ruycast version` prints the version of the command-line tool.
+- `ruycast commands [--all]`: the configured commands. `--all` adds the standard commands, discovered applications and System Settings panes, which `run` also accepts.
+- `ruycast search [QUERY] [--mode MODE] [--limit N]`: ranked matches over that same catalogue, or over another source with `--mode`. Without `--limit` the command catalogue gives at most 100 results; `--limit 0` gives all. Other sources keep their own bounds.
+- `ruycast processes [QUERY]`: running apps and processes with their processor and memory use, and an ID for `run`, which then asks that process to quit.
+- `ruycast monitor`: the figures of System Monitor once, without its window: processor, memory, disk and battery.
+- `ruycast usage`: successful action counts collected since Ruycast started recording them; historical Raycast evidence is separate. [Analytics](ANALYTICS.md), [logs and response times](DIAGNOSTICS.md) and [budgets](PERFORMANCE.md) have pages of their own.
+
+**Running and opening**
+
+- `ruycast run ID_OR_ALIAS [--dry-run] [--input JSON_OR_TEXT] [--secrets] [--app BUNDLE_ID] [--confirm]`: execute or inspect; dry run neither executes nor increments usage. `--input` fills in [arguments](#arguments) and `--secrets` asks for passwords. `--app` opens a link, file or folder once with that app and does not change the saved `applicationID`; other kinds refuse it. A script marked `confirm` asks on screen, unless you pass `--confirm`. A new or changed script from the folder always asks. For an ID from `processes`, `ruycast run ID --force-quit --confirm` ends the process at once without saving. A menu action runs in the app that the search found it in: pass the `foreground` object of that search's `--json` reply as `ruycast run ID --foreground JSON` when another app may have come to the front since.
+- `ruycast window LAYOUT`: execute the configured `window.LAYOUT` action.
+- `ruycast show [MODE]`: open the launcher or one view, such as `ruycast show clipboard`.
+- `ruycast welcome`: open the guide of the first start again. It opens by itself only on a profile that nobody used before; the file `welcome-pending` in the profile holds the step until you finish or close the guide. Until the clipboard step is passed nothing is recorded, whatever `clipboard.enabled` says. While a form is open in Settings the guide does not open.
+
+**Snippets, quicklinks and favorites**
+
+- `ruycast snippets add --name NAME [--text TEXT] [--keyword KEYWORD] [--output plain|teams|html] [--alias ALIAS] [--hotkey KEYS] [--id ID]`, and `ruycast snippets list`, `ruycast snippets show`, `ruycast snippets remove`.
+- `ruycast quicklinks add --name NAME --url URL [--app BUNDLE_ID]`, or `ruycast quicklinks add --name NAME --path PATH` for a file or folder, both with `[--alias ALIAS] [--hotkey KEYS] [--id ID]`, and `ruycast quicklinks list`, `ruycast quicklinks show`, `ruycast quicklinks remove`.
+
+  Repeat `--alias` for more names. Both `add` commands also take a complete JSON object, and [Snippets, inputs and quicklinks](#snippets-inputs-and-quicklinks-02) has examples.
+- `ruycast favorites list`, `ruycast favorites add ID`, `ruycast favorites remove ID`, `ruycast favorites move ID PLACE`: see [Favorites and suggestions](#favorites-and-suggestions).
+
+**Clipboard history and utilities**
+
+- `ruycast clipboard list [QUERY]`, `ruycast clipboard copy ID`, `ruycast clipboard paste ID`, `ruycast clipboard delete ID`, `ruycast clipboard pause`, `ruycast clipboard resume`.
+- `ruycast clipboard clear [--pinned]` keeps pinned items unless you add `--pinned`, and reports how many it kept. `ruycast clipboard clear --with-damaged-copies` and `ruycast clipboard restore` are about [damaged histories](#local-files).
+- `ruycast clipboard export [QUERY]` prints the items as JSON, with everything you copied in it, so mind where you save it. `ruycast clipboard import @FILE` takes the text and file items that a [Raycast import](#raycast-import) makes, with IDs that start with `raycast-`, at most 100 items and 1 MiB at a time; the limits and excluded apps of this Mac apply. It refuses the export of Ruycast itself, so these two do not move a history to another Mac.
+- `ruycast utilities import JSON_OR_@FILE` adds the saved text and the text and username histories of the utilities: an object with `savedText`, `textHistory` and `usernameHistory`, whose entries have a `value` and a `created` date. What you have already stays, and passwords are not accepted.
+- `ruycast arguments list`, `ruycast arguments clear [ID]`: see [Arguments](#arguments). `ruycast search-ranking summary`, `ruycast search-ranking reset --confirm`: see [Search ranking](#search-ranking).
+
+**Scripts, links and assistants**
+
+- `ruycast scripts list`, `ruycast scripts new`, `ruycast scripts approve`, `ruycast scripts check`, `ruycast links allow`, `ruycast links deny`, `ruycast mcp`, `ruycast mcp allow`, `ruycast mcp deny`: see [Scripts, links and assistants](OUTSIDE.md).
+
+**Configuration**
+
+- `ruycast config path`, `ruycast config directory [ABSOLUTE_PATH]`: where it is, and choosing another folder.
+- `ruycast config get`, `ruycast config init`, `ruycast config validate [PATH]`, `ruycast config reload` (also `ruycast reload`).
+- `ruycast config set KEY JSON`, `ruycast config add JSON`, `ruycast config remove ID`.
+- `ruycast config replace @FILE --expect-sha256 SHA` replaces the whole file, for example after editing a copy. It needs the hash that `config get` gave with that copy, so a change made in the meantime is never lost. The other commands that change the configuration take `--expect-sha256 SHA` as an option: `config set`, `config add`, `config remove`, `snippets add`, `snippets remove`, `quicklinks add`, `quicklinks remove`, `config import-commands`, `config activate-imported-hotkeys` and `config import-window-hotkeys`.
+
+**Starting and stopping**
+
+- `ruycast services restart`: start background services (clipboard capture, Auto Quit) that stopped after an error. Ruycast tries twice by itself, after 10 seconds and after a minute.
+- `ruycast recovery dismiss`: stop reporting [files that were set aside](#local-files).
+- `ruycast start [--headless]`, `ruycast quit`: explicit lifecycle. Headless mode uses an isolated profile in tests, registers no hotkeys and captures no clipboard.
+- `ruycast restart [--headless]`: stop the profile's running host and start it again; with no host running it behaves like `start`. When the production LaunchAgent (`nl.viggomeesters.ruycast`) owns the profile, the restart goes through `launchctl kickstart -k` so launchd keeps its pinned `RUYCAST_HOME`; a host started by hand for that profile is quit first, `--headless` is refused, and the command refuses without quitting anything when `launchctl print` cannot inspect the job. Otherwise the CLI quits the host, waits until `control.sock` is gone and starts it again; a headless host stays headless. The reply is the new `status`, including the new `pid`; the command exits non-zero when the host does not come back. `reload` only re-reads configuration.
 
 For direct local integrations the profile contains `control.sock`. Send one JSON object terminated by newline, max 1 MiB; the reply is one JSON object terminated by newline. Supported operations are visible in `AppState.handle`; the CLI is the maintained interface. No network listener is started.
 
@@ -253,7 +310,7 @@ An edit is saved as a new item and the original stays. Several chosen items past
 
 An older version of Ruycast reads the same `clipboard.json`. It does not know pins or found text, applies its own limits to all items and drops those two fields the next time it saves.
 
-A removed clipboard item, command or file can be brought back for one minute, from the notice or with ⌘Z in the launcher. Until then a removed item stays in memory, and its image in the private profile; quitting Ruycast ends that earlier and deletes those images. After a crash or a forced quit nothing can be brought back, and the images left behind are deleted at the next start. A notice brings back its own removal; ⌘Z brings back the latest, but first undoes what you typed in the search field since. Items that you bring back stay at least until the limits are applied again, within a minute. A file from the search goes to the Trash of macOS.
+A removed clipboard item, command or file can be brought back: with **Undo** in the notice, which stays for 10 seconds, or with ⌘Z in the launcher, for one minute. Until then a removed item stays in memory, and its image in the private profile; quitting Ruycast ends that earlier and deletes those images. After a crash or a forced quit nothing can be brought back, and the images left behind are deleted at the next start. A notice brings back its own removal; ⌘Z brings back the latest, but first undoes what you typed in the search field since. Items that you bring back stay at least until the limits are applied again, within a minute. A file from the search goes to the Trash of macOS.
 
 ## Calculator
 
@@ -292,11 +349,30 @@ When nothing matches the query, or only loosely, the launcher offers commands th
 "fallbacks": ["quicklink.web-search", "files", "script.add-task"]
 ```
 
-A command can be a fallback when it is a quicklink with exactly one text field, a script with an `inputPrompt`, or a `search-files` command. Other, disabled and unknown IDs are skipped. To use another search engine, save your own quicklink under the ID `quicklink.web-search`, for example by editing Search the Web in the launcher:
+A command can be a fallback when it is a quicklink or script with exactly one text field, which is no password, or a `search-files` command. Other, disabled and unknown IDs are skipped. To use another search engine, save your own quicklink under the ID `quicklink.web-search`, for example by editing Search the Web in the launcher:
 
 ```sh
 ruycast quicklinks add '{"id":"quicklink.web-search","title":"Search the Web","kind":"url","target":"https://www.example.com/search?q={query}"}'
 ```
+
+## Files, folders and other apps
+
+**Search Files** (alias `files`) finds files and folders by name. In ⌘K, or with the shortcut alone:
+
+| Action | Keys | Does |
+|---|---|---|
+| Open | Return | Opens it in its own app |
+| Open With… | ⌘O | Lists the apps that can open it and opens it once |
+| Show in Finder | ⌘Return | Selects it in its folder |
+| Quick Look | ⌘Y | Shows it without opening it |
+| Copy File, Copy Path | ⌥⌘C, ⇧⌘C | Puts the file, or its path as text, on the clipboard |
+| Move to Trash | ⌃X | Can be undone for a minute |
+
+Open With… also works for quicklinks and saved folders. **Always Open With…** (⇧⌘O) saves the app on a command of your own, as `applicationID`; choose macOS Default there to undo it. `ruycast run ID --app com.apple.Safari` opens something once in that app.
+
+### Quicklinks from the browser
+
+**Create Quicklink** starts with the address and title of the tab in front in Safari, Google Chrome, Brave, Microsoft Edge or Vivaldi. macOS asks once per browser whether Ruycast may see it. Without a browser in front it takes a copied link; other copied text is never filled in, and a user name or password is taken out of the address. The four Chromium browsers say when a window is private, and then nothing is read. **Safari does not tell this**, so a private Safari window cannot be recognized: its address is filled in like any other. Nothing is saved until you press Save.
 
 ## Window layouts
 
@@ -334,9 +410,9 @@ URL quicklinks support `{query}`, `{argument}`, named `{Place}` and `{argument n
 
 ### Arguments
 
-Quicklinks, snippets and [scripts in the script folder](OUTSIDE.md) ask for values in the same way. Up to three short ones are filled in after the name of the command in the search row: Tab goes to the next, Shift-Tab back, Return runs the command or goes to the first value that is still missing, Escape goes back. ⌘Return opens the form, which also comes by itself for more or longer values. A command name with a space behind it starts filling in at once. Text behind a command that asks for a password first is not used: the field starts empty, and nothing offers to search for that text.
+Quicklinks, snippets, the `arguments` of a script and [scripts in the script folder](OUTSIDE.md) ask for values in the same way. Up to three short ones are filled in after the name of the command in the search row: Tab goes to the next, Shift-Tab back, Return runs the command or goes to the first value that is still missing, Escape goes back. ⌘Return opens the form, which also comes by itself for more or longer values. A command name with a space behind it starts filling in at once. Text behind a command that asks for a password first is not used: the field starts empty, and nothing offers to search for that text.
 
-| In a quicklink or snippet | In a script header | Meaning |
+| In a quicklink, snippet or script argument | In a script header | Meaning |
 |---|---|---|
 | `{argument name="Name"}` | `argument = Name` | Text that has to be filled in |
 | `… options="One, Two"` | `…; type=choice; options=One, Two` | One of these: Up and Down, a first letter, or Space for the list |
@@ -349,7 +425,7 @@ The last values are in the private `argument-values.json` in the profile on this
 
 A password goes into the address or text of a quicklink or snippet; a script [reads it from standard input](OUTSIDE.md#passwords). On the clipboard it is marked as confidential, so clipboard histories that respect that mark, such as the one in Ruycast, skip it. A snippet that asks for a password does not expand by its keyword. A type that Ruycast does not know is treated as a password.
 
-The snippet and quicklink editors offer the placeholders under **Insert Placeholder**. Below the text they show which values will be asked for, or what is wrong with a placeholder: an unknown name such as `{clipbord}`, an unknown modifier, a missing `}` or quote. It is a warning; the text can still be saved.
+The editors of snippets, quicklinks and scripts offer the placeholders under **Insert Placeholder**; in a script it fills the argument box you were in. Below the text they show which values will be asked for, or what is wrong with a placeholder: an unknown name such as `{clipbord}`, an unknown modifier, a missing `}` or quote. It is a warning; the text can still be saved.
 
 In the text of a snippet, Tab types a tab; press **Control–Tab** to go to the next field. In a script argument Tab goes to the next field and **Option–Tab** types a tab.
 
@@ -357,11 +433,20 @@ Add modifiers after a `|`, applied from left to right: `{clipboard | trim | uppe
 
 **In a quicklink**, `{clipboard}` and `{selection}` after a `?` or `#` are one value and are percent-encoded like typed text. Earlier in the address, characters that are valid there stay as they are. So `https://web.archive.org/web/{clipboard}` works with a copied address and `https://github.com/{clipboard}` with `owner/name`. The text of a nested snippet is encoded in the same way. Use `raw` to insert the text unchanged.
 
-**In a script**, an argument that is exactly `{input | modifier}`, or a date with a step, format or modifier such as `{date +1d}`, is filled in. Other text in braces, also a bare `{date}`, reaches the script as it is.
+**In the `arguments` of a script**, `{argument name="…"}` may stand anywhere, also inside a longer argument, with the same options and modifiers. The value goes to the script as text, without a shell:
+
+```json
+{"id":"script.resize","title":"Resize image","kind":"script","target":"~/bin/resize","aliases":[],
+ "arguments":["--width={argument name=\"Width\" default=\"1200\"}", "{argument name=\"Format\" options=\"png, jpeg\"}", "{selection}"]}
+```
+
+`{selection}`, `{clipboard}` (also with `offset`) and `{snippet name="…"}`, with modifiers, are filled in when they are the whole argument, and so are `{input}`, `{uuid}` and a date with a step, format or modifier such as `{date +1d}`. The snippet may not ask for anything itself. Everything else in braces reaches the script as it is: `awk '{print $1}'`, JSON and format texts have braces of their own, and a bare `{date}` or `{time}` is such a format text for some programs. Write `{date | trim}` when you do want today's date.
+
+A `type="password"` argument has to be a whole argument. The script does not get it there but as a line on standard input, [like a script in the folder](OUTSIDE.md#passwords). A link or an assistant gets the same questions and checks. It cannot run a script that reads the selection, the clipboard or a snippet.
 
 **With a keyword**, typing replaces the selection and history is not read, so snippets with `{selection}` or `{clipboard offset=1}` run from the launcher only. Selected and copied text is never logged.
 
-Script commands can declare `inputPrompt` and include exact `{input}` or `{uuid}` argument tokens. Tokens substitute whole argv elements, with no shell expansion. `ruycast run ID --input '123'` preserves literal text; a JSON object supplies named fields, e.g. `--input '{"Query":"coffee & tea"}'`. Missing required values fail before execution. A password is refused in `--input`, because other processes and the shell history can read it; [`--secrets`](OUTSIDE.md#passwords) asks for it or reads it from standard input. `--dry-run` resolves the definition without executing it.
+Script commands can declare `inputPrompt`, whose text comes first when there are other arguments, and include exact `{input}` or `{uuid}` argument tokens. Tokens substitute whole argv elements, with no shell expansion. `ruycast run ID --input '123'` preserves literal text; a JSON object supplies named fields, e.g. `--input '{"Query":"coffee & tea"}'`. Missing required values fail before execution. A password is refused in `--input`, because other processes and the shell history can read it; [`--secrets`](OUTSIDE.md#passwords) asks for it or reads it from standard input. `--dry-run` resolves the definition without executing it.
 
 Manage them from the command line with plain options or a complete JSON object:
 
@@ -376,9 +461,19 @@ Without `--text`, the text comes from standard input; the newline that ends it i
 
 ## Settings and configuration keys
 
-Settings → General changes `launcherHotkey`, `clipboardHotkey`, `hyperKeyEnabled`, `separateCommandKeys`, `snippetExpansionEnabled`, `calculator`, `showSuggestions`, `fallbacks`, `theme` and `menuBarVisible`. **When Nothing Matches** lists the [fallbacks](#fallbacks) in order; it offers only commands that take one text, and leaves IDs that it does not show in the file. Settings → Clipboard changes `clipboard`: `enabled`, `limit`, `retentionDays`, `maxTextBytes`, the optional `maxAssetBytes` (default 15 MB per image, at most 100 MB) and `maxTotalAssetBytes` (default 100 MB for all images, at most 1 GB), and `excludedApps`. The size fields show whole units; a value you do not change stays exactly as it is.
+Settings → General changes `launcherHotkey`, `clipboardHotkey`, `hyperKeyEnabled`, `separateCommandKeys`, `snippetExpansionEnabled`, `calculator`, `showSuggestions`, `fallbacks`, `theme` and `menuBarVisible`. **When Nothing Matches** lists the [fallbacks](#fallbacks) in order; it offers only commands that take one text, and leaves IDs that it does not show in the file. Settings → Clipboard changes `clipboard`: `enabled`, `limit`, `retentionDays`, `maxTextBytes`, the optional `maxAssetBytes` (default 15 MB per image, at most 100 MB) and `maxTotalAssetBytes` (default 100 MB for all images, at most 1 GB), `excludedApps`, and `recognizeText` as **Find Text in Images**. Settings → Advanced changes `scriptFolder`: **Script Folder** shows and opens it, and Use Default goes back to `scripts` next to `config.json`. The size fields show whole units; a value you do not change stays exactly as it is.
 
-**More Commands** in General adds built-in commands that a new configuration does not have: `search-files`, `kill-process`, `lock-screen`, `utility-set-text`, `utility-paste-text`, `utility-text-history`, `utility-generate-password`, `utility-generate-username`, `utility-generate-credentials`, `utility-password-history` and `utility-username-history`. Turning one off removes it again. A command that you changed, for example with a shortcut, is disabled instead and keeps your changes.
+**More Commands** in General adds built-in commands that a new configuration does not have: `kill-process`, `lock-screen`, `utility-set-text`, `utility-paste-text`, `utility-text-history`, `utility-generate-password`, `utility-generate-username`, `utility-generate-credentials`, `utility-password-history` and `utility-username-history`. Turning one off removes it again. A command that you changed, for example with a hotkey, is disabled instead and keeps your changes.
+
+These have no control in Settings, on purpose:
+
+| Key | Where it is changed instead |
+|---|---|
+| `version` | Nowhere: it names the format of the file |
+| `favorites` | In the launcher, on the command itself: Add to Favorites and the move actions |
+| `autoQuit` | Per app, in Settings → Applications or with Auto Quit… in the launcher |
+| `commands` | The Commands, Snippets, Quicklinks and Applications pages and the editors |
+| `confirm` of a command, `windows` of an arrangement | The file. An arrangement is saved from the open windows |
 
 Settings → Advanced → **Keep Failures** is the same as `ruycast logs retention`; it belongs to the command log, not to `config.json`.
 
@@ -386,7 +481,7 @@ Settings → Advanced → **Keep Failures** is the same as `ruycast logs retenti
 
 Settings → General offers System, Light, Dark and Graphite themes and a Menu Bar Icon toggle. CLI equivalents are `ruycast config set theme '"graphite"'` and `ruycast config set menuBarVisible false`. Old configurations default to the system theme and a visible icon.
 
-Search Settings, Open Configuration, Reload Configuration, Restart Ruycast, System Monitor or Open Webcam in the launcher. Open Webcam (aliases `webcam`, `camera`, `open-webcam`) shows a live, mirrored preview of the default camera in a floating window that stays on top; Escape or closing the window stops the camera. The first run asks macOS for camera access and opens the window once it is granted; when access is off or declined, a dialog explains it and offers to open System Settings → Privacy & Security → Camera; a camera that cannot start is named in the window's title bar, and without a camera it reports that none was found. It needs the app interface, so a headless profile refuses it. Restart Ruycast (aliases `restart`, `reload-ruycast`, `herstart`) runs `ruycast restart` for the running profile in a detached helper that logs to the profile's `launcher.log` and restarts the same host binary, so the restart completes after the launcher itself stops; Reload Configuration only re-reads `config.json`. Settings also appears in the Commands library, where Alias & Shortcut assigns a hotkey. The menu bar contains only Open Launcher, Settings and Quit; its orange icon indicates a reported runtime problem.
+Search Settings, Open Configuration, Reload Configuration, Restart Ruycast, System Monitor or Open Webcam in the launcher. Open Webcam (aliases `webcam`, `camera`, `open-webcam`) shows a live, mirrored preview of the default camera in a floating window that stays on top; Escape or closing the window stops the camera. The first run asks macOS for camera access and opens the window once it is granted; when access is off or declined, a dialog explains it and offers to open System Settings → Privacy & Security → Camera; a camera that cannot start is named in the window's title bar, and without a camera it reports that none was found. It needs the app interface, so a headless profile refuses it. Restart Ruycast (aliases `restart`, `reload-ruycast`, `herstart`) runs `ruycast restart` for the running profile in a detached helper that logs to the profile's `launcher.log` and restarts the same host binary, so the restart completes after the launcher itself stops; Reload Configuration only re-reads `config.json`. Each of them can have a hotkey and other aliases, with **Set Hotkey…** and **Set Alias…** in its Actions menu (⌘K). The menu bar contains only Open Launcher, Settings and Quit; its orange icon indicates a reported runtime problem.
 
 Commands with one free-text input stay in the launcher: select one and press Return or Tab, or type its exact alias followed by a space and input. Return runs it; Escape returns to search. Shift–Return or Actions → Expand Input opens the larger editor and preserves the text. Commands with multiple fields or options retain their forms. Technical script fields are under Advanced when editing a command.
 
@@ -449,7 +544,7 @@ Search supports title word starts (`mic tea` → Microsoft Teams), initials (`mt
 
 `ruycast search-ranking` shows the local entry count and bounds; `ruycast search-ranking reset --confirm` clears these choice timestamps, including copies of a damaged file that were set aside. This does not reset existing usage counters. At most 512 IDs/timestamps are stored in the runtime profile's private `search-ranking.json`; 90-day retention is applied at load/save. CLI/hotkey execution, dry runs and failed actions do not add entries. Query and argument text are never recorded here. The configuration file does not change.
 
-Search also learns per query. The item you open after typing a query rises for that query and for longer versions of it. An exact alias stays first, and an exact title too until you have chosen the other item twice. For a longer version, the choice only decides between items that match equally well. Choosing another item twice is enough to change the order. A choice loses half its weight in 30 days and is dropped after 90; at most 512 queries are kept, of at most 64 characters.
+Search also learns per query. The item you open after typing a query, once it has run or opened, rises for that query and for longer versions of it. An exact alias stays first, and an exact title too until you have chosen the other item twice. For a longer version, the choice only decides between items that match equally well. Choosing another item twice is enough to change the order. A choice loses half its weight in 30 days and is dropped after 90; at most 512 queries are kept, of at most 64 characters.
 
 Typed queries are not stored as text. `search-queries.json` holds an HMAC-SHA-256 hash of each query with the chosen command IDs, and the random key is in `search-queries.key`; both are private files in the runtime profile. This keeps your text out of the file and its copies. Someone with both files could still test guesses. `ruycast search-ranking` reports the number of learned queries under `queries`, and the reset removes both files.
 

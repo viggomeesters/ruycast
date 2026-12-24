@@ -3,10 +3,10 @@ use crate::native::Controller;
 use objc2::rc::{Retained, Weak};
 use objc2::{define_class, sel, DefinedClass, MainThreadMarker, MainThreadOnly};
 use objc2_app_kit::*;
-use objc2_foundation::{NSPoint, NSRect, NSSize, NSString};
+use objc2_foundation::{ns_string, NSPoint, NSRect, NSSize, NSString};
 use ruycast_native::theme::Type;
 use std::cell::RefCell;
-use ruycast_native::components as ui;
+use ruycast_native::components::{self as ui, rect};
 use ruycast_native::theme::{size, space};
 /// The parts of the settings window that every page shares: the tabs on top,
 /// the filter and Add of the lists, and the bar at the bottom.
@@ -22,9 +22,6 @@ pub struct Toolbar {
     message: RefCell<String>,
     pub empty: RefCell<Option<crate::native::Shown>>,
 }
-fn rect(x: f64, y: f64, w: f64, h: f64) -> NSRect {
-    NSRect::new(NSPoint::new(x, y), NSSize::new(w, h))
-}
 pub const TABS: [&str; 7] = ["dashboard", "general", "commands", "snippets", "quicklinks", "clipboard", "advanced"];
 const TITLES: [&str; 7] = ["Dashboard", "General", "Commands", "Snippets", "Quicklinks", "Clipboard", "Advanced"];
 pub const FILTERS: [&str; 7] = ["all", "app", "window", "script", "builtin", "disabled", "unused"];
@@ -38,7 +35,7 @@ const LIST_TOP: f64 = NAMES_TOP + ui::ColumnNames::HEIGHT;
 const LIST_X: f64 = space::GUTTER - ui::TABLE_INSET;
 pub fn list_frame(window: NSSize, message: &str) -> NSRect {
     let bar = crate::native_settings::bar_height(message, window.width - ACTIONS);
-    rect(LIST_X, bar, window.width - 2. * LIST_X, (window.height - LIST_TOP - bar).max(80.))
+    rect(LIST_X, bar, window.width - 2. * LIST_X, (window.height - LIST_TOP - bar).max(2. * size::ROW))
 }
 /// Room for the Actions button, right of a message.
 const ACTIONS: f64 = 140.;
@@ -216,12 +213,38 @@ impl Toolbar {
     }
 }
 
-pub struct EnabledState {
+/// A view of the list that scrolled away or was reloaded, to show another row.
+pub fn reused<T: objc2::Message + objc2::DowncastTarget>(table: &NSTableView, kind: &NSString) -> Option<Retained<T>> {
+    unsafe { table.makeViewWithIdentifier_owner(kind, None) }.and_then(|view| view.downcast::<T>().ok())
+}
+/// What a control of a row is about now. The control itself goes from row to
+/// row, so a press keeps the row that it began on.
+struct Lease<T> {
+    now: RefCell<Option<T>>,
+    pressed: RefCell<Option<T>>,
+}
+impl<T: Clone> Lease<T> {
+    fn new() -> Self {
+        Self { now: RefCell::new(None), pressed: RefCell::new(None) }
+    }
+    fn press(&self) {
+        *self.pressed.borrow_mut() = self.now.borrow().clone();
+    }
+    fn release(&self) {
+        self.pressed.borrow_mut().take();
+    }
+    fn get(&self) -> Option<T> {
+        self.pressed.borrow().clone().or_else(|| self.now.borrow().clone())
+    }
+}
+#[derive(Clone)]
+struct EnabledRow {
     owner: Weak<Controller>,
     target: ruycast_native::actions::Target,
     dismissal: u64,
     enabled: bool,
 }
+pub struct EnabledState(Lease<EnabledRow>);
 define_class!(
     #[unsafe(super=ui::FocusButton)]
     #[thread_kind=MainThreadOnly]
@@ -236,16 +259,26 @@ define_class!(
         }
         #[unsafe(method(changeEnabled:))]
         fn changed(&self, _: Option<&objc2_foundation::NSObject>) {
-            let state=self.ivars();
-            let enabled=self.state()==NSControlStateValueOn;
-            // Keep the published state until the owner accepts the private write.
-            self.setState(if state.enabled {NSControlStateValueOn}else{NSControlStateValueOff});
-            if let Some(owner)=state.owner.load() { owner.library_enabled(state.target.clone(),state.dismissal,state.enabled,enabled); }
+            let Some(state)=self.ivars().0.get() else {return;};
+            // The click is about the row that was pressed; the switch shows the
+            // row it has now, as published, until the owner accepts the write.
+            if let Some(now)=self.ivars().0.now.borrow().as_ref() { self.setState(if now.enabled {NSControlStateValueOn}else{NSControlStateValueOff}); }
+            if let Some(owner)=state.owner.load() { owner.library_enabled(state.target.clone(),state.dismissal,state.enabled,!state.enabled); }
+        }
+        #[unsafe(method(mouseDown:))]
+        fn pressed(&self, event: &NSEvent) {
+            self.press();
+            unsafe { let _: () = objc2::msg_send![super(self), mouseDown: event]; }
+            self.ivars().0.release();
         }
     }
 );
 impl EnabledButton {
-    pub fn new(
+    pub fn press(&self) {
+        self.ivars().0.press();
+    }
+    pub fn cell(
+        table: &NSTableView,
         owner: &Controller,
         target: ruycast_native::actions::Target,
         dismissal: u64,
@@ -253,38 +286,42 @@ impl EnabledButton {
         title: &str,
         width: f64,
     ) -> Retained<Self> {
-        let button = Self::alloc(owner.mtm()).set_ivars(EnabledState {
-            owner: Weak::new(owner),
-            target,
-            dismissal,
-            enabled,
+        let kind = ns_string!("enabledCell");
+        let button = reused(table, kind).unwrap_or_else(|| {
+            let button = Self::alloc(owner.mtm()).set_ivars(EnabledState(Lease::new()));
+            let button: Retained<Self> =
+                unsafe { objc2::msg_send![super(button),initWithFrame:rect(0.,0.,width,size::ROW)] };
+            button.setIdentifier(Some(kind));
+            button.setButtonType(NSButtonType::Switch);
+            button.setFocusRingType(NSFocusRingType::None);
+            button.setTitle(&NSString::from_str(""));
+            unsafe {
+                button.setTarget(Some(&*button));
+                button.setAction(Some(sel!(changeEnabled:)));
+            }
+            button
         });
-        let button: Retained<Self> =
-            unsafe { objc2::msg_send![super(button),initWithFrame:rect(0.,0.,width,size::ROW)] };
-        button.setButtonType(NSButtonType::Switch);
-        button.setFocusRingType(NSFocusRingType::None);
-        button.setTitle(&NSString::from_str(""));
+        *button.ivars().0.now.borrow_mut() = Some(EnabledRow { owner: Weak::new(owner), target, dismissal, enabled });
+        button.setFrameSize(NSSize::new(width, size::ROW));
         button.setState(if enabled {
             NSControlStateValueOn
         } else {
             NSControlStateValueOff
         });
         button.setAccessibilityLabel(Some(&NSString::from_str(&format!("Enable {title}"))));
-        unsafe {
-            button.setTarget(Some(&*button));
-            button.setAction(Some(sel!(changeEnabled:)));
-        }
         button
     }
 }
 
-pub struct BindingState {
+#[derive(Clone)]
+struct BindingRow {
     owner: Weak<Controller>,
     target: ruycast_native::actions::Target,
     dismissal: u64,
     mode: ruycast_native::actions::Mode,
     set: bool,
 }
+pub struct BindingState(Lease<BindingRow>);
 define_class!(
     #[unsafe(super=ui::FocusButton)]
     #[thread_kind=MainThreadOnly]
@@ -292,13 +329,21 @@ define_class!(
     pub(crate) struct BindingButton;
     impl BindingButton {
         #[unsafe(method(drawRect:))]
-        fn draw(&self,_:NSRect){ui::draw_cell_button(self,!self.ivars().set);}
+        fn draw(&self,_:NSRect){ui::draw_cell_button(self,!self.ivars().0.now.borrow().as_ref().is_some_and(|row|row.set));}
         #[unsafe(method(editBinding:))]
-        fn edit(&self,_:Option<&objc2_foundation::NSObject>){if let Some(owner)=self.ivars().owner.load(){owner.library_inline(self.ivars().target.clone(),self.ivars().dismissal,self.ivars().mode);}}
+        fn edit(&self,_:Option<&objc2_foundation::NSObject>){let Some(row)=self.ivars().0.get() else {return;};if let Some(owner)=row.owner.load(){owner.library_inline(row.target,row.dismissal,row.mode);}}
+        #[unsafe(method(mouseDown:))]
+        fn pressed(&self, event: &NSEvent) {
+            self.ivars().0.press();
+            unsafe { let _: () = objc2::msg_send![super(self), mouseDown: event]; }
+            self.ivars().0.release();
+        }
     }
 );
 impl BindingButton {
-    pub fn new(
+    #[allow(clippy::too_many_arguments)]
+    pub fn cell(
+        table: &NSTableView,
         owner: &Controller,
         target: ruycast_native::actions::Target,
         dismissal: u64,
@@ -307,16 +352,22 @@ impl BindingButton {
         title: &str,
         width: f64,
     ) -> Retained<Self> {
-        let button = Self::alloc(owner.mtm()).set_ivars(BindingState {
-            owner: Weak::new(owner),
-            target,
-            dismissal,
-            mode,
-            set: value.is_some(),
+        let kind = ns_string!("bindingCell");
+        let button = reused(table, kind).unwrap_or_else(|| {
+            let button = Self::alloc(owner.mtm()).set_ivars(BindingState(Lease::new()));
+            let button: Retained<Self> =
+                unsafe { objc2::msg_send![super(button),initWithFrame:rect(0.,0.,width,size::ROW)] };
+            button.setIdentifier(Some(kind));
+            button.setBordered(false);
+            unsafe {
+                button.setTarget(Some(&*button));
+                button.setAction(Some(sel!(editBinding:)));
+            }
+            button
         });
-        let button: Retained<Self> =
-            unsafe { objc2::msg_send![super(button),initWithFrame:rect(0.,0.,width,size::ROW)] };
-        button.setBordered(false);
+        *button.ivars().0.now.borrow_mut() = Some(BindingRow { owner: Weak::new(owner), target, dismissal, mode, set: value.is_some() });
+        button.setFrameSize(NSSize::new(width, size::ROW));
+        NSView::setNeedsDisplay(&button, true);
         button.setTitle(&NSString::from_str(value.unwrap_or(if mode == ruycast_native::actions::Mode::Alias { "Add Alias" } else { "Record Hotkey" })));
         button.setAccessibilityLabel(Some(&NSString::from_str(&format!(
             "{} for {}",
@@ -327,10 +378,6 @@ impl BindingButton {
             },
             title
         ))));
-        unsafe {
-            button.setTarget(Some(&*button));
-            button.setAction(Some(sel!(editBinding:)));
-        }
         button
     }
 }

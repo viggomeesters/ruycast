@@ -133,7 +133,7 @@ fn start_execution(
     match state
         .execution
         .admit(
-            crate::execution::ScriptRequest { command: prepared, invocation_id, diagnostic_id, admission },
+            crate::execution::ScriptRequest { prepare: answers::script(state, &context.command, deadline), command: prepared, invocation_id, diagnostic_id, admission },
             source == "cli",
             live,
             deadline,
@@ -285,15 +285,16 @@ pub(super) fn admit_chosen(
         return Err("A command is already running in this window.".into());
     }
     window.native_source = "launcher";
+    window.choice = None;
     if answers::activate(state, window, ui, dismissal)? {
         return Ok(());
     }
-    let choice = answers::choice(window, ui);
-    admit_selected(state, window, ui, dismissal)?;
-    if let Some((query, id)) = choice {
-        state.ranking.queries.record(&query, &id, crate::activity::now());
+    window.choice = answers::choice(window, ui);
+    let admitted = admit_selected(state, window, ui, dismissal);
+    if admitted.is_err() {
+        window.choice = None;
     }
-    Ok(())
+    admitted
 }
 fn admit_selected(
     state: &mut SharedState,
@@ -335,6 +336,7 @@ pub(super) fn admit_native_command(
             if !ui.is_management {window.session.visible=false;window.session.actions_open=false;}
         });
         run.finish(state,&command,window.native_source,&result);
+        learn(state,window,&command.id,result.is_ok());
         return result;
     }
     if command.input_prompt.is_none()&&system::builtins::known(&command){return system::builtins::native(state,window,ui,&command,&json!({}),None);}
@@ -414,7 +416,9 @@ pub(super) fn begin_native_job(
             if let Some(token)=input_token{window.editing.cancel(token);}
             if !ui.is_management{window.session.visible=false;window.session.actions_open=false;}
         });
-        run.finish(state,&command,window.native_source,&result);return result;
+        run.finish(state,&command,window.native_source,&result);
+        learn(state,window,&command.id,result.is_ok());
+        return result;
     }
     if crate::system_search::apple_shortcuts::recognizes(&command) || system::ephemeral(&command) {
         return system::start_native_values(state,window,ui,&command,values,input_token);

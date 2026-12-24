@@ -2,7 +2,12 @@
 
 Ruycast is an open-source keyboard launcher for macOS, written in Rust. Launch apps, search windows and Safari tabs, and run your own commands. Configure it in Settings or through the CLI and a JSON file.
 
-![Ruycast's native launcher showing search results](docs/screenshots/launcher-results.png)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/launcher-results-dark.png">
+  <img src="docs/screenshots/launcher-results.png" alt="Ruycast's launcher with search results">
+</picture>
+
+[More pictures](docs/VISUALS.md)
 
 ## Install from source
 
@@ -12,9 +17,9 @@ The current source-build guide is for **Apple silicon Macs running macOS 14 or l
 
 ## What you can do
 
-- **Launch apps and commands.** Press **Control–Option–Space**, type an app name or alias, and press Return. Open websites and folders or run your own scripts.
-- **Find what is already open.** Search Safari tabs and open windows, or look up actions in the active app's menus.
-- **Reuse text and links.** Create snippets and quicklinks with inputs. Press **Control–Option–V** for clipboard history, including previews, retention controls and exclusions.
+- **Launch apps and commands.** Press **Control–Option–Space**, type an app name or alias, and press Return. Open websites and folders or run your own scripts, and fill in what they ask for right in the search row. Pin favorites with ⇧⌘F; they are there before you type.
+- **Find what is already open.** Search Safari tabs and open windows, or look up actions in the active app's menus. Find a file by name, preview it, show it in Finder or open it with another app.
+- **Reuse text and links.** Create snippets and quicklinks with inputs; a new quicklink starts with the page in your browser. Press **Control–Option–V** for clipboard history, including previews, retention controls and exclusions.
 - **Set up hotkeys.** Assign a hotkey to a command, use Caps Lock as Hyper, or tile and move windows between displays.
 - **Quit idle apps automatically.** Set a timeout per app in Settings → Applications and explicitly opt in to quitting when Ruycast cannot determine activity.
 - **Inspect activity locally.** Use Dashboard for command usage and errors, or open System Monitor for CPU, memory and other resource usage.

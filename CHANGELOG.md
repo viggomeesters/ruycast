@@ -8,7 +8,7 @@
 
 - One bar at the bottom of every launcher screen. Messages and errors are on the left; what Return does and Actions (⌘K) are on the right. The extra buttons of script results and snippets are now in that menu, with the same shortcuts.
 
-- Find an action by typing. The ⌘K menu has a search field, groups, and submenus (Right Arrow or Return opens one, Left Arrow or Escape goes back). Remove and Delete come last, in red. Every shortcut also works while the menu is closed.
+- Find an action by typing. The ⌘K menu has a search field, groups, and submenus (Right Arrow or Return opens one, Left Arrow or Escape goes back). Remove and Delete come last, in red. Every shortcut also works while the menu is closed. The window is as tall as the menu that is open, also for a short submenu.
 
 - Favorites and suggestions before you type. Pin a command with ⇧⌘F, move it with ⌥⌘↑ and ⌥⌘↓, and open the first nine rows with ⌘1 to ⌘9; below them are the commands you opened last. Turn it off in Settings → General to open the launcher as a search field only. `ruycast favorites` does the same from the command line.
 
@@ -18,7 +18,9 @@
 
 - Edit in one clear form. Every editor, question and input form has the same layout: labels beside their fields, a bar with Cancel and Save, and an explanation at the field when something cannot be saved. The window that asks for the fields of a snippet now follows your theme too, graphite included.
 
-- Insert Placeholder in the snippet and quicklink editors lists every placeholder. While you type, the editor says which values it will ask for and names a placeholder that is unknown or not complete.
+- Scripts you made in Settings or in `config.json` ask for values too. Put `{argument name="Width"}` anywhere in an argument, with options, a default, `optional`, `remember` or a password, and fill it in after the name in the search row. An argument can also be `{selection}`, `{clipboard}` or `{snippet name="…"}`. All other braces stay as they are, so existing scripts work as before. A password goes to standard input, not into the arguments.
+
+- Insert Placeholder in the snippet, quicklink and script editors lists every placeholder. While you type, the editor says which values it will ask for and names a placeholder that is unknown or not complete.
 
 - Open with shows the icons of your apps.
 
@@ -34,9 +36,9 @@
 
 - Clipboard Settings in the clipboard view opens the Clipboard page of Settings instead of the page you saw last.
 
-- Do more with the clipboard history. Pin items so they outlive the limits, show only text, links, images, files or colors, edit a text, save it as a snippet, choose several items and paste them in that order, and delete the last hour or day. Clearing keeps pinned items and says so.
+- Do more with the clipboard history. Pin items so they outlive the limits, show only text, links, images, files or colors, edit a text, save it as a snippet, choose several items and paste them in that order, and delete the last hour or day. Clearing keeps pinned items and says so. Pause or resume recording with ⇧⌘P.
 
-- Find text in copied images. Ruycast reads it on this Mac in the background; search finds it and Copy Text from Image copies it. Set `clipboard.recognizeText` to `false` to switch it off.
+- Find text in copied images. Ruycast reads it on this Mac in the background; search finds it and Copy Text from Image copies it. Switch it off with **Settings → Clipboard → Find Text in Images**.
 
 - Search Files is in the launcher by default. Every word may appear anywhere in the name, and the best names come first. Files and folders can be shown in Finder, previewed with Quick Look, copied, and moved to the Trash.
 
@@ -47,6 +49,10 @@
 - Put a script in the `scripts` folder next to your configuration and it is a command. A few comment lines at its top give the title, icon, aliases, arguments and how to show the output. New and changed scripts ask once before they run. Try `ruycast scripts new 'Say hello'`. An existing command that uses a file in this folder keeps its registration and asks once as well; IDs that start with `scripts/` now belong to this folder.
 
 - Open Ruycast, search or run a command from a `ruycast://` link. A link asks before it runs anything, unless you allow links for that command. After a link opened the launcher, Return does nothing until you type or choose a row. ⌘K has Copy Ruycast Link.
+
+- `ruycast config set` takes every setting, also one that is not in the file yet, and names the closest one after a typing mistake.
+
+- `ruycast mcp allow` and `ruycast links allow` say so when a command can never run that way, and `deny` reports an unknown ID.
 
 - Let an assistant use commands you choose. `ruycast mcp allow ID` allows one, and `claude mcp add ruycast -- ruycast mcp` connects Claude Code. Nothing is offered by default. See [Scripts, links and assistants](docs/OUTSIDE.md).
 
@@ -60,7 +66,7 @@
 
 - Clipboard history no longer misses a text that you copy just before you switch to another app or pause the history.
 
-- Read the command line without JSON. In a terminal `ruycast` prints readable text and short tables; pipes, scripts and `--json` get the same single JSON line as before. `ruycast help COMMAND` and `--help` explain each command, `ruycast completion zsh|bash|fish` prints a completion script, and mistyped names get a suggestion. Write `--` before text that starts with two dashes, such as `ruycast search -- --json`. Wrong usage, including unknown options that used to be ignored, now exits with code 2; other failures keep code 1.
+- Read the command line without JSON. In a terminal `ruycast` prints readable text and short tables; pipes, scripts and `--json` get the same single JSON line as before. `ruycast help COMMAND` and `--help` explain each command, `ruycast completion zsh|bash|fish` prints the lines that turn on completion, and mistyped names get a suggestion. Write `--` before text that starts with two dashes, such as `ruycast search -- --json`. Wrong usage, including unknown options that used to be ignored, now exits with code 2; other failures keep code 1.
 
 - Add snippets and quicklinks with plain options, such as `ruycast snippets add --name 'Best regards' --keyword ';br' --text 'Best regards,'`, or pipe the text in. `snippets show ID` and `quicklinks show ID` print one item. `add` and `remove` refuse an item of another kind.
 
@@ -94,7 +100,7 @@
 
 - The title of a script choice list no longer disappears behind the first row.
 
-- Settings look and work the same on every page: one row of tabs, one column with groups and switches, one list style and one line for messages at the bottom. New in Settings: expand snippets while typing, answers while you type, which commands to offer when nothing matches and in which order, eleven extra commands such as Search Files, Quit Process, Lock Screen and the generators, the limits for text and images in clipboard history, and how long the command log keeps failures.
+- Settings look and work the same on every page: one row of tabs, one column with groups and switches, one list style and one line for messages at the bottom. New in Settings: expand snippets while typing, answers while you type, which commands to offer when nothing matches and in which order, ten extra commands such as Quit Process, Lock Screen and the generators, the limits for text and images in clipboard history, finding text in copied images, the script folder, and how long the command log keeps failures.
 
 - The Dashboard starts with what helps you: this week against the week before, your most used commands, how you start them, an estimate of the time saved with its assumption, and suggestions for shortcuts and commands you never use. Errors, timings, export, retention and reset are below it under Technical Details. `ruycast analytics summary` gives the same figures under `insights`, and Commands has a Never Used filter.
 

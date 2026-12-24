@@ -475,6 +475,16 @@ fn test_cli_import_export_search_copy_paste_delete_clear() {
     );
     assert_eq!(h.rpc(&json!({"op":"show", "mode":"clipboard"}))["ok"], true);
     h.settled(|s| s["nativeUI"]["visible"] == true);
+    for title in ["Resume Recording", "Pause Recording"] {
+        h.probe("key-event", json!({"code":35,"chars":"P","flags":(1 << 20) | (1 << 17)}));
+        h.settled(|_| true);
+        h.probe("key-event", json!({"code":40,"chars":"k","flags":1 << 20}));
+        h.settled(|_| true);
+        let menu = h.probe("read", json!({}))["actionLabels"].to_string();
+        assert!(menu.contains(title), "{menu}");
+        h.probe("key-event", json!({"code":53,"chars":"","flags":0}));
+        h.settled(|_| true);
+    }
     assert_eq!(
         h.cli(&["clipboard", "paste", "raycast-clip"])["result"]["state"],
         "copied"

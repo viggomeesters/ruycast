@@ -15,6 +15,8 @@ use std::cell::RefCell;
 
 /// The first list row starts this far below the top of the list.
 const TOP: f64 = space::S;
+/// A color that was copied, shown large.
+const SAMPLE: f64 = size::ROW + 2. * space::L;
 /// A label draws its text this far inside its frame; other text lines up.
 const LABEL_INSET: f64 = 2.;
 struct Binding {
@@ -242,10 +244,10 @@ impl Panel {
         }
         let mut top = if found.is_some() { above + space::M + Type::Caption.line() + space::XS } else { 0. };
         if let Some(sample) = sample {
-            let view = swatch(self.root.mtm(), sample, rect(space::L, TOP, inner, 72.));
+            let view = swatch(self.root.mtm(), sample, rect(space::L, TOP, inner, SAMPLE));
             self.root.addSubview(&view);
             *self.swatch.borrow_mut() = Some(view);
-            top = 72. + space::M;
+            top = SAMPLE + space::M;
         }
         self.text_scroll.setHidden(preview.is_some() && found.is_none());
         self.text_scroll.setFrame(rect(space::L + LABEL_INSET, TOP + top, inner - LABEL_INSET, (room - top).max(0.)));

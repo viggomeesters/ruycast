@@ -34,6 +34,10 @@ pub fn input(command: &Command, commands: &[Command]) -> Option<Input> {
                 _ => None,
             }
         }
+        "script" if crate::script_arguments::asks(command) => match crate::script_arguments::fields(command).ok()??.as_slice() {
+            [field] if field.options.is_empty() && !field.secret => Some(Input::Field(field.id.clone())),
+            _ => None,
+        },
         "script" if command.input_prompt.is_some() => Some(Input::Field("input".into())),
         _ => None,
     }
@@ -147,6 +151,16 @@ mod tests {
         let all = json!(["files", "plain", "two", "off", "gone", "add", "maps"]);
         assert_eq!(ids(&config(Some(all))), ["files", "add", "maps"]);
         assert_eq!(input(&config(None).commands[0], &[]), Some(Input::Field("Place".into())));
+    }
+    #[test]
+    fn a_script_takes_the_typed_text_only_when_it_asks_for_one_thing() {
+        let ask = |arguments: serde_json::Value, prompt: Option<&str>| input(&serde_json::from_value(json!({"id":"s","title":"S","kind":"script","target":"/bin/x","arguments":arguments,"inputPrompt":prompt})).unwrap(), &[]);
+        assert_eq!(ask(json!(["{input}"]), Some("Text")), Some(Input::Field("input".into())));
+        assert_eq!(ask(json!(["{argument name=\"Who\"}"]), None), Some(Input::Field("Who".into())));
+        assert_eq!(ask(json!(["{input}", "{argument name=\"Who\"}"]), Some("Text")), None);
+        assert_eq!(ask(json!(["{argument name=\"Key\" type=\"password\"}"]), None), None);
+        assert_eq!(ask(json!(["{argument name=\"Tone\" options=\"a, b\"}"]), None), None);
+        assert_eq!(ask(json!(["x"]), None), None);
     }
     #[test]
     fn settings_change_one_choice_and_keep_the_ids_they_do_not_show() {

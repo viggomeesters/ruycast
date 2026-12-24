@@ -26,7 +26,7 @@ pub const TYPING_LIMIT_MS: f64 = 16.;
 /// The one table of budgets; docs/PERFORMANCE.md explains the numbers. With
 /// fewer than 20 samples a p95 is no more than the slowest one.
 const BUDGETS: [Budget; 5] = [
-    Budget { name: "opening", title: "Shortcut to launcher, p95", limit: OPENING_LIMIT_MS, unit: "ms", statistic: Statistic::P95, least: 20 },
+    Budget { name: "opening", title: "Hotkey to launcher, p95", limit: OPENING_LIMIT_MS, unit: "ms", statistic: Statistic::P95, least: 20 },
     Budget { name: "typing", title: "Key to results, p95", limit: TYPING_LIMIT_MS, unit: "ms", statistic: Statistic::P95, least: 20 },
     Budget { name: "start", title: "Start to searchable apps", limit: 1000., unit: "ms", statistic: Statistic::Median, least: 1 },
     Budget { name: "memory", title: "Memory footprint", limit: 120., unit: "MB", statistic: Statistic::Median, least: 1 },

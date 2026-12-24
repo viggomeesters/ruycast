@@ -71,6 +71,10 @@ mod tests {
         }
         assert_eq!(configuration, original);
         assert!(set(&mut configuration, "unknown", true).is_err());
+        // Without the command in the file it would still be in the launcher.
+        for item in builtins::standard() {
+            assert!(set(&mut configuration, item.target, false).is_err(), "{}", item.target);
+        }
     }
     #[test]
     fn a_changed_command_is_turned_off_and_comes_back_with_its_shortcut() {
@@ -112,7 +116,7 @@ mod tests {
         configuration["commands"].as_array_mut().unwrap().push(json!({"id":"own","title":"Own","kind":"url","target":"https://example.org","aliases":["Lock"]}));
         set(&mut configuration, "lock-screen", true).unwrap();
         valid(&configuration);
-        configuration["commands"].as_array_mut().unwrap().push(json!({"id":"builtin.search-files","title":"Own","kind":"url","target":"https://example.org"}));
-        assert!(set(&mut configuration, "search-files", true).is_err());
+        configuration["commands"].as_array_mut().unwrap().push(json!({"id":"builtin.kill-process","title":"Own","kind":"url","target":"https://example.org"}));
+        assert!(set(&mut configuration, "kill-process", true).is_err());
     }
 }

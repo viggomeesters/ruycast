@@ -183,42 +183,10 @@ fn lower(text: &str) -> String {
     let mut letters = text.chars();
     letters.next().map_or_else(String::new, |first| first.to_lowercase().chain(letters).collect())
 }
-fn hint(word: &str, names: impl Iterator<Item = &'static str>) -> String {
-    closest(word, names).map_or_else(String::new, |name| format!(" Did you mean {name}?"))
+/// The nearest name in words, or nothing.
+pub fn hint(word: &str, names: impl Iterator<Item = &'static str>) -> String {
+    rustcast_core::closest(word, names).map_or_else(String::new, |name| format!(" Did you mean {name}?"))
 }
-/// The nearest name, when it is near enough to be a typing mistake.
-fn closest(word: &str, names: impl Iterator<Item = &'static str>) -> Option<&'static str> {
-    let word = word.to_lowercase();
-    let letters = word.chars().count();
-    names
-        .filter_map(|name| {
-            let distance = distance(&word, name);
-            let near = distance <= (letters / 3).max(1) && distance < letters;
-            let start = letters >= 2 && name.trim_start_matches('-').starts_with(word.trim_start_matches('-'));
-            (near || start).then_some((distance, name))
-        })
-        .min_by_key(|(distance, _)| *distance)
-        .map(|(_, name)| name)
-}
-/// Edits between two words, counting two swapped neighbours as one.
-fn distance(a: &str, b: &str) -> usize {
-    let (a, b) = (a.chars().collect::<Vec<_>>(), b.chars().collect::<Vec<_>>());
-    let mut rows = vec![(0..=b.len()).collect::<Vec<_>>()];
-    for i in 1..=a.len() {
-        let mut row = vec![i];
-        for j in 1..=b.len() {
-            let change = rows[i - 1][j - 1] + usize::from(a[i - 1] != b[j - 1]);
-            let mut best = change.min(rows[i - 1][j] + 1).min(row[j - 1] + 1);
-            if i > 1 && j > 1 && a[i - 1] == b[j - 2] && a[i - 2] == b[j - 1] {
-                best = best.min(rows[i - 2][j - 2] + 1);
-            }
-            row.push(best);
-        }
-        rows.push(row);
-    }
-    rows[a.len()][b.len()]
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

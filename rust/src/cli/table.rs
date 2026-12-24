@@ -248,9 +248,9 @@ pub const COMMANDS: &[Spec] = &[
         ..spec("clipboard export", "Print clipboard history as JSON", View::Document)
     },
     Spec {
-        arguments: &[of(required("JSON_OR_@FILE", "Items in the export format"), Values::AtFile)],
-        examples: &["ruycast clipboard import @history.json"],
-        ..spec("clipboard import", "Add items to clipboard history", View::Fields)
+        arguments: &[of(required("JSON_OR_@FILE", "Text and file items with IDs that start with raycast-"), Values::AtFile)],
+        examples: &["ruycast clipboard import @raycast-items.json"],
+        ..spec("clipboard import", "Add items of a Raycast import to clipboard history", View::Fields)
     },
     Spec { arguments: &[required("ID", "Item ID")], ..spec("clipboard copy", "Copy an item again", View::Done("Copied.")) },
     Spec { arguments: &[required("ID", "Item ID")], ..spec("clipboard paste", "Paste an item in the frontmost app", View::Done("Pasted.")) },
@@ -277,7 +277,7 @@ pub const COMMANDS: &[Spec] = &[
         ..spec("config validate", "Check a configuration file", View::Done("The configuration is valid."))
     },
     Spec {
-        arguments: &[required("KEY", "Setting, with dots for nested ones"), required("JSON", "New value as JSON or @FILE")],
+        arguments: &[of(required("KEY", "Setting, with dots for nested ones"), Values::OneOf(rustcast_core::SETTINGS)), required("JSON", "New value as JSON or @FILE")],
         options: &[EXPECT],
         examples: &["ruycast config set theme '\"dark\"'", "ruycast config set clipboard.limit 500"],
         ..spec("config set", "Change one setting", View::Done("Saved."))
@@ -324,7 +324,7 @@ pub const COMMANDS: &[Spec] = &[
         arguments: &[required("NAME", "Title of the new script")],
         options: &[value("--interpreter", "NAME", "sh when omitted; a name such as python3, or an absolute path")],
         examples: &["ruycast scripts new 'Say hello'", "ruycast scripts new Resize --interpreter python3"],
-        ..spec("scripts new", "Write a small script to start from", View::Fields)
+        ..spec("scripts new", "Write a script with its settings, ready for your code", View::Fields)
     },
     Spec {
         arguments: &[required("SCRIPT", "File name or ID of the script")],
@@ -428,8 +428,8 @@ pub const COMMANDS: &[Spec] = &[
     spec("quit", "Stop Ruycast", View::Done("Ruycast is stopping.")),
     Spec {
         arguments: &[of(required("SHELL", "Your shell"), Values::OneOf(&["zsh", "bash", "fish"]))],
-        examples: &["source <(ruycast completion zsh)", "ruycast completion fish > ~/.config/fish/completions/ruycast.fish"],
-        ..spec("completion", "Print a completion script for your shell", View::Fields)
+        examples: &["ruycast completion zsh", "ruycast completion fish > ~/.config/fish/completions/ruycast.fish"],
+        ..spec("completion", "Print the lines that turn on completion in your shell", View::Fields)
     },
 ];
 
@@ -456,6 +456,32 @@ pub fn find(path: &str) -> Option<&'static Spec> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// Every command and option stands in the documentation, an option in the
+    /// same line as its command. Nobody finds what is only in the help.
+    #[test]
+    fn the_documentation_names_every_command_and_option() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let text: String = ["CONFIG", "OUTSIDE", "ANALYTICS", "DIAGNOSTICS", "PERFORMANCE"].iter().map(|name| std::fs::read_to_string(root.join(format!("docs/{name}.md"))).unwrap()).collect();
+        // The name is whole: `clipboard` does not count for `clip`.
+        let names = |line: &str, name: &str| line.match_indices(name).any(|(at, _)| {
+            let letter = |c: Option<char>| c.is_some_and(|c| c.is_ascii_alphanumeric() || c == '-');
+            !letter(line[..at].chars().next_back()) && !letter(line[at + name.len()..].chars().next())
+        });
+        let mut missing = vec![];
+        for spec in COMMANDS {
+            let command = format!("ruycast {}", spec.path);
+            if !text.lines().any(|line| names(line, &command)) {
+                missing.push(command.clone());
+            }
+            for option in spec.options {
+                // `--confirm` stands with each command that needs it.
+                if !text.lines().any(|line| names(line, spec.path) && names(line, option.name)) {
+                    missing.push(format!("{command} {}", option.name));
+                }
+            }
+        }
+        assert!(missing.is_empty(), "say what these do in docs/: {missing:#?}");
+    }
     #[test]
     fn every_group_is_described_and_every_name_is_unique() {
         for (index, spec) in COMMANDS.iter().enumerate() {

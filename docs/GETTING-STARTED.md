@@ -8,7 +8,19 @@ Then press **Control–Option–Space** (or your own hotkey), search for an app 
 
 Open Settings from the menu bar or launcher. Choose a command, add an alias or record a hotkey. Command–K in the launcher opens actions for the selected item; arrow keys move inside that menu and Escape returns to search.
 
-Add a quicklink, snippet or script in Settings. Quicklinks can request values such as a search query. Script arguments are passed literally to the executable.
+Pin what you use most with **Add to Favorites** (⇧⌘F). Favorites are there before you type, ⌘1 to ⌘9 open the first nine rows, and ⌥⌘↑ and ⌥⌘↓ move them.
+
+Add a quicklink, snippet or script in Settings. **Create Quicklink** in the launcher starts with the page in front in Safari, Chrome, Brave, Edge or Vivaldi, after you allow it. A private window of the last four is skipped; Safari does not say whether a window is private, so check the address there.
+
+## Fill in values
+
+Write `{argument name="City"}` in the address, text or script argument where a value belongs; **Insert Placeholder** in the editor does it for you. In the launcher the fields appear after the name, in the search row: type, press Tab for the next one and Return to run. A field can be a list, have a default, be optional, start with the last value or be a password. [All options](CONFIG.md#arguments)
+
+## Files and other apps
+
+Search for **Search Files** and type parts of a name. Return opens the file, ⌘Y previews it, ⌘Return shows it in Finder and ⌘K has the rest, such as copying its path or moving it to the Trash. **Open With…** (⌘O) opens a file, folder or quicklink in another app once. **Always Open With…** (⇧⌘O) remembers the app for a command of your own.
+
+## The configuration file
 
 Configuration changes are saved to `~/.config/ruycast/config.json` by default. Choose another folder in Settings → Advanced or use `ruycast config directory /absolute/folder`; the app and CLI remember it. Clipboard history and logs stay local. The same commands are available through the CLI:
 
@@ -26,7 +38,7 @@ Press **Control–Option–V**. Search or select an item; Return pastes into the
 
 Press ⌘K for what you can do with an item: pin it (⌘P), edit it (⌘E), save it as a snippet (⌘N) or choose it with others for one paste (⌘S). ⌘F shows one kind of item at a time.
 
-Choose history limits, retention and excluded apps in Settings. Pause recording from the clipboard view. A clipboard watcher samples changes; it does not promise to capture every transition during rapid copying or app switches.
+Choose history limits, retention and excluded apps in Settings. Pause or resume recording with ⇧⌘P in the clipboard view. Ruycast also finds text in copied images, on this Mac; **Find Text in Images** in Settings → Clipboard switches that off. A clipboard watcher samples changes; it does not promise to capture every transition during rapid copying or app switches.
 
 ## Hyper and snippets
 
@@ -36,7 +48,7 @@ Create a snippet with a keyword, then enable automatic expansion. Keyword expans
 
 ## Input forms
 
-A command with input fields opens a focused form. In multiline capture/text forms, Return saves/runs and Shift–Return adds a line. Command–Return also submits. Confirming composed text with an input method commits the text before submission.
+A command with more than three fields, or long ones, opens a focused form; ⌘Return opens it for any command that asks. In multiline capture/text forms, Return saves/runs and Shift–Return adds a line. Command–Return also submits. Confirming composed text with an input method commits the text before submission.
 
 ## Dashboard and system monitor
 

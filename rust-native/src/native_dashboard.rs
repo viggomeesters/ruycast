@@ -7,20 +7,15 @@ use objc2_app_kit::*;
 use objc2_foundation::{NSArray, NSPoint, NSRect, NSSize, NSString};
 use crate::native_settings::Groups;
 use ruycast_native::analytics_dashboard::{Operation, Point, Surface};
-use ruycast_native::components as ui;
+use ruycast_native::components::{self as ui, rect};
 use ruycast_native::insights::{assumption_text, percent, nothing_recorded, saved_text, uses_text, week_text, Share};
-use ruycast_native::theme::{size, space, Type};
+use ruycast_native::launcher_layout::EMPTY;
+use ruycast_native::theme::{size::{self, CHART, METER}, space, Type};
 use std::{
     cell::{Cell, RefCell},
     sync::Arc,
 };
 
-fn rect(x: f64, y: f64, w: f64, h: f64) -> NSRect {
-    NSRect::new(NSPoint::new(x, y), NSSize::new(w, h))
-}
-const CHART: f64 = 110.;
-const EMPTY: f64 = 190.;
-const METER: f64 = 6.;
 /// Room for the numbers next to a share, for one label below a chart, and
 /// for one column of numbers.
 const VALUE: f64 = 130.;

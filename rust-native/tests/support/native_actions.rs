@@ -19,18 +19,22 @@ pub fn host() -> Bridge {
 pub fn probe(host: &Bridge, action: &str) -> Value {
     host.probe(action, json!({}))
 }
+#[track_caller]
 pub fn view(host: &Bridge, predicate: impl Fn(&Value) -> bool) -> Value {
     let until = Instant::now() + Duration::from_secs(4);
+    let mut last = Value::Null;
     loop {
         let remaining = until.saturating_duration_since(Instant::now());
         assert!(
-            !remaining.is_zero(),
-            "Native action/editor did not reach expected state"
+            remaining > Duration::from_millis(50),
+            "Native action/editor did not reach expected state: {last}"
         );
-        let value = host.probe_until("read", json!({}), until);
+        // An answer that is almost too late counts for the last look.
+        let value = host.probe_until("read", json!({}), until + Duration::from_secs(1));
         if predicate(&value) {
             return value;
         }
+        last = value;
         thread::sleep(
             Duration::from_millis(10).min(until.saturating_duration_since(Instant::now())),
         );

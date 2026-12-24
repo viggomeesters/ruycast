@@ -1,7 +1,7 @@
 //! What may be started from outside Ruycast, and the question on screen.
 //! Policy only: `runtime_outside` applies it. See docs/OUTSIDE.md.
 use crate::templates::{Context, Limits, Plan};
-pub use rustcast_core::trust::Caller;
+pub use rustcast_core::trust::{refused, Caller};
 use rustcast_core::{
     script_folder::{self, visible, Input},
     Command,
@@ -18,31 +18,14 @@ use std::{
 /// A question longer than this cannot be read, so it is not asked.
 const READABLE: usize = 2000;
 
-/// Why this command never runs for this caller, whatever the user allowed.
-pub fn refused(command: &Command, caller: Caller) -> Option<&'static str> {
-    let reads = || crate::templates::needs(&command.target);
-    let private = |needs: crate::templates::Needs| needs.clipboard || needs.history || needs.selection;
-    match command.kind.as_str() {
-        "app" | "window" | "script" => None,
-        // Opening a script can run it, for example in Terminal.
-        "path" if !command.bound_files.is_empty() => Some("This command opens a file in the script folder, so it only runs in Ruycast itself."),
-        "path" if !command.target.starts_with("system.") => None,
-        "builtin" if rustcast_core::builtins::of(command).is_some_and(|builtin| builtin.outside) => None,
-        "builtin" => Some("This built-in command can only be used in Ruycast itself."),
-        "url" if command.target.trim_start().to_lowercase().starts_with("ruycast:") => Some("A link cannot start another Ruycast link."),
-        "url" if private(reads()) => Some("This quicklink reads the clipboard or the selection, so it only runs in Ruycast itself."),
-        "url" => None,
-        "snippet" if caller == Caller::Link => Some("Links cannot type snippets."),
-        "snippet" if private(reads()) => Some("This snippet reads the clipboard or the selection, so it only runs in Ruycast itself."),
-        "snippet" => None,
-        _ => Some("This command can only be used in Ruycast itself."),
-    }
-}
 /// The arguments of any command that can start from outside. `command` has its
 /// nested snippets in place.
 pub fn inputs(command: &Command) -> Result<Vec<Input>, String> {
     if let Some(script) = &command.folder_script {
         return Ok(script.inputs.clone());
+    }
+    if let Some(fields) = crate::script_arguments::fields(command)? {
+        return Ok(from_fields(&fields));
     }
     let template = matches!(command.kind.as_str(), "url" | "snippet");
     if command.input_prompt.is_some() && !template {
@@ -52,8 +35,10 @@ pub fn inputs(command: &Command) -> Result<Vec<Input>, String> {
     if !template {
         return Ok(vec![]);
     }
-    Ok(Plan::parse(command, Limits::application())?
-        .fields()
+    Ok(from_fields(Plan::parse(command, Limits::application())?.fields()))
+}
+pub fn from_fields(fields: &[crate::templates::Field]) -> Vec<Input> {
+    fields
         .iter()
         .map(|field| Input {
             name: field.id.clone(),
@@ -64,7 +49,7 @@ pub fn inputs(command: &Command) -> Result<Vec<Input>, String> {
             default: Some(field.default_value.clone()).filter(|text| !text.is_empty()),
             ..Default::default()
         })
-        .collect())
+        .collect()
 }
 /// A password for which something was given.
 pub fn given_secret<'a>(inputs: &'a [Input], given: &Value) -> Option<&'a str> {
@@ -114,8 +99,12 @@ pub fn subtitles<'a>(rows: impl Iterator<Item = &'a Command> + 'a) -> impl Itera
         (!subtitle.is_empty()).then(|| (command.id.clone(), subtitle.clone()))
     })
 }
-/// What the launcher asks for before it runs a script from the folder.
+/// What the launcher asks for before it runs a script.
 pub fn form(command: &Command) -> Option<crate::template_form::Fields> {
+    // One that cannot work is started, and then says why.
+    if let Some(fields) = crate::script_arguments::fields(command).ok().flatten() {
+        return Some(crate::template_form::Fields::new(fields));
+    }
     let script = command.folder_script.as_ref().filter(|script| !script.inputs.is_empty() && command.input_prompt.is_none())?;
     Some(crate::template_form::Fields::new(
         script
@@ -146,6 +135,11 @@ pub enum Reason {
     Confirm,
     Link,
     Mcp,
+}
+impl Reason {
+    pub const fn button(self) -> &'static str {
+        if matches!(self, Self::Approve) { "Allow and Run ⌘↩" } else { "Run ⌘↩" }
+    }
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Question {
@@ -205,7 +199,7 @@ pub fn question(command: &Command, values: &Value, reason: Reason) -> Option<Que
     let question = Question {
         title: if reason == Reason::Approve { format!("Allow “{title}” to run?") } else { format!("Run “{title}”?") },
         detail: detail.join("\n\n"),
-        button: if reason == Reason::Approve { "Allow and Run ⌘↩" } else { "Run ⌘↩" },
+        button: reason.button(),
     };
     (!outside || question.title.chars().count() + question.detail.chars().count() <= READABLE).then_some(question)
 }

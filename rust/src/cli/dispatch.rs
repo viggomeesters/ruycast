@@ -19,7 +19,7 @@ pub fn execute(request: &Request) -> std::result::Result<Reply, Failure> {
             }
             Ok(Reply::Envelope(value))
         }
-        Request::Run(parsed) if parsed.spec.path == "completion" => Ok(Reply::Script(completion::script(parsed.argument(0)))),
+        Request::Run(parsed) if parsed.spec.path == "completion" => Ok(Reply::Script(completion::registration(parsed.argument(0)))),
         Request::Run(parsed) => run(parsed).map(Reply::Envelope),
     }
 }
@@ -220,6 +220,10 @@ fn logs_request(parsed: &Parsed) -> std::result::Result<Value, Failure> {
 /// Runs one command line and returns its exit code.
 pub fn main(args: &[String]) -> i32 {
     use std::io::{IsTerminal, Write};
+    if args.first().is_some_and(|word| word == completion::COMMAND) {
+        let _ = write!(std::io::stdout(), "{}", completion::complete(&args[1..], |name| std::env::var(name).ok()));
+        return 0;
+    }
     let request = arguments::parse(args);
     if matches!(&request, Ok(Request::Run(parsed)) if parsed.spec.path == "mcp") {
         // Standard output belongs to the protocol from here on.

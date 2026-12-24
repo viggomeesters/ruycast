@@ -478,6 +478,7 @@ fn finish_native(state: &mut SharedState, w: &mut WindowRuntime, ui: &Arc<Connec
         if main_consent {w.stamp=None;}
         if let Some(record) = action.record.take() {
             let mut response = pending_action_response(done.as_ref(), current, &changes);
+            learn(state, w, &record.id, response["ok"] == true);
             let _ = record_finish(
                 state,
                 record,

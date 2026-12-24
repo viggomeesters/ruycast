@@ -5,13 +5,14 @@ use crate::theme::{radius, size, space, Colors, Look, Rgba, Type, GLASS};
 use block2::RcBlock;
 use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
-use objc2::{define_class, msg_send, AnyThread, DefinedClass, MainThreadMarker, MainThreadOnly};
+use objc2::{define_class, msg_send, sel, AnyThread, DefinedClass, MainThreadMarker, MainThreadOnly};
 use objc2_app_kit::*;
 use objc2_foundation::{
     NSAttributedString, NSDictionary, NSObjectProtocol, NSPoint, NSRect, NSSize, NSString,
 };
 use std::cell::{Cell, RefCell};
 use std::ptr::NonNull;
+use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 pub fn rect(x: f64, y: f64, w: f64, h: f64) -> NSRect {
@@ -207,6 +208,13 @@ pub fn paragraph(main: MainThreadMarker, value: &str, role: Type, tone: Role, wi
 pub fn center(view: &NSView, x: f64, height: f64) {
     let own = view.frame().size;
     view.setFrameOrigin(NSPoint::new(x, ((height - own.height) / 2.).round()));
+}
+
+/// Puts one line of text on the baseline of another in the same flipped view.
+pub fn share_baseline(label: &NSTextField, with: &NSTextField) {
+    let origin = label.frame().origin;
+    let baseline = with.frame().origin.y + with.firstBaselineOffsetFromTop();
+    label.setFrameOrigin(NSPoint::new(origin.x, baseline - label.firstBaselineOffsetFromTop()));
 }
 
 // Windows --------------------------------------------------------------------
@@ -932,6 +940,59 @@ impl Row<'_> {
         if self.two_lines && self.subtitle.is_some() { size::ROW_TWO_LINES } else { size::ROW }
     }
 }
+/// A row of a table that only has an icon and a name. It can be filled again
+/// for another row, which costs a fraction of building one.
+pub fn name_row(main: MainThreadMarker) -> Retained<Shape> {
+    let root = Shape::group(main, rect(0., 0., 1., size::ROW));
+    let tile = Shape::group(main, rect(0., 0., size::ICON, size::ICON));
+    tile.setAccessibilityElement(false);
+    let icon = NSImageView::new(main);
+    icon.setImageScaling(NSImageScaling::ScaleProportionallyUpOrDown);
+    icon.setContentTintColor(Some(&color(Role::Ink)));
+    icon.setAccessibilityElement(false);
+    tile.addSubview(&icon);
+    center(&tile, space::M, size::ROW);
+    root.addSubview(&tile);
+    root.addSubview(&text(main, "", Type::BodyStrong, Role::Ink));
+    root
+}
+pub fn fill_name_row(root: &Shape, icon: Option<&NSImage>, title: &str, enabled: bool, width: f64) {
+    root.setFrameSize(NSSize::new(width, size::ROW));
+    let parts = root.subviews();
+    let (tile, name) = (parts.objectAtIndex(0), parts.objectAtIndex(1));
+    tile.setHidden(icon.is_none());
+    let view = tile.subviews().objectAtIndex(0);
+    if let (Some(icon), Some(tile), Some(view)) = (icon, tile.downcast_ref::<Shape>(), view.downcast_ref::<NSImageView>()) {
+        // A symbol gets a tile, so that it weighs as much as an app icon.
+        let (side, fill) = if icon.isTemplate() { (size::GLYPH, Some(Role::Fill)) } else { (size::ICON, None) };
+        tile.set(Paint { fill, line: None, radius: radius::CAP });
+        view.setImage(Some(icon));
+        view.setFrameSize(NSSize::new(side, side));
+        center(view, (size::ICON - side) / 2., size::ICON);
+    }
+    let Some(name) = name.downcast_ref::<NSTextField>() else { return };
+    let x = 2. * space::M + size::ICON;
+    refill(name, title, if enabled { Role::Ink } else { Role::Muted }, width - space::M - x);
+    center(name, x, size::ROW);
+}
+/// Another text in a label of one line, cut off when it is wider than `room`.
+pub fn refill(label: &NSTextField, value: &str, tone: Role, room: f64) {
+    let text = NSString::from_str(value);
+    label.setStringValue(&text);
+    label.setTextColor(Some(&color(tone)));
+    label.setAccessibilityLabel(Some(&text));
+    label.sizeToFit();
+    let own = label.frame().size;
+    label.setFrameSize(NSSize::new(own.width.ceil().min(room.max(0.)), own.height));
+    label.setToolTip((own.width > room).then_some(&*text));
+}
+/// Where the first text in a view stands, from the top of that view.
+fn baseline(view: &NSView) -> Option<f64> {
+    if let Some(label) = view.downcast_ref::<NSTextField>() {
+        return Some(label.firstBaselineOffsetFromTop());
+    }
+    view.subviews().iter().find_map(|child| Some(child.frame().origin.y + baseline(&child)?))
+}
 /// Icon, title, subtitle and accessories on one line. When space runs out the
 /// subtitle goes first, then the title is shortened; accessories stay whole
 /// while they leave the title a third of the row.
@@ -965,6 +1026,7 @@ pub fn list_row_titled(main: MainThreadMarker, row: &Row<'_>, width: f64, role: 
     }
     x += size::ICON + space::M;
     let mut right = width - space::M;
+    let mut shown: Vec<Retained<NSView>> = vec![];
     for accessory in row.accessories.iter().rev() {
         let view: Retained<NSView> = match accessory {
             Accessory::Note(note) => text(main, note, Type::Secondary, Role::Muted).into_super().into_super(),
@@ -992,6 +1054,7 @@ pub fn list_row_titled(main: MainThreadMarker, row: &Row<'_>, width: f64, role: 
         right -= own;
         center(&view, right, height);
         root.addSubview(&view);
+        shown.push(view);
         right -= space::S;
     }
     let room = (right - x).max(0.);
@@ -1022,6 +1085,16 @@ pub fn list_row_titled(main: MainThreadMarker, row: &Row<'_>, width: f64, role: 
             root.addSubview(&subtitle);
         }
         _ => center(&title, x, height),
+    }
+    // Beside two lines the accessories only follow each other.
+    let two = row.two_lines && row.subtitle.is_some_and(|value| !value.is_empty());
+    let line = shown.first().filter(|_| two).map_or(&**title as &NSView, |view| view);
+    if let Some(stands) = baseline(line).map(|own| line.frame().origin.y + own) {
+        for view in &shown {
+            if let Some(own) = baseline(view) {
+                view.setFrameOrigin(NSPoint::new(view.frame().origin.x, stands - own));
+            }
+        }
     }
     root
 }
@@ -1212,6 +1285,81 @@ pub fn message_height(message: &str, width: f64) -> f64 {
     unsafe { wrapped.addAttribute_value_range(NSParagraphStyleAttributeName, &style, all) };
     let need = wrapped.boundingRectWithSize_options(room, NSStringDrawingOptions::UsesLineFragmentOrigin).size.height.ceil();
     (need + 2. * space::M).max(size::ACTION_BAR)
+}
+/// What a button of a notice does.
+pub type Act = Rc<dyn Fn()>;
+define_class!(
+    // SAFETY: a button that acts on the first click, as its panel never
+    // becomes key; no Drop implementation.
+    #[unsafe(super = NSButton)]
+    #[thread_kind = MainThreadOnly]
+    #[ivars = Act]
+    pub struct ToastButton;
+    impl ToastButton {
+        #[unsafe(method(acceptsFirstMouse:))]
+        fn first_mouse(&self, _: Option<&NSEvent>) -> bool { true }
+        #[unsafe(method(drawRect:))]
+        fn draw(&self, _: NSRect) { draw_button(self, Emphasis::Normal, ""); }
+        #[unsafe(method(act:))]
+        fn act(&self, _: Option<&AnyObject>) { (self.ivars())(); }
+    }
+);
+impl ToastButton {
+    fn new(main: MainThreadMarker, title: &str, act: Act) -> Retained<Self> {
+        let button = Self::alloc(main).set_ivars(act);
+        let button: Retained<Self> = unsafe { msg_send![super(button), initWithFrame: rect(0., 0., button_width(title, ""), size::CONTROL)] };
+        button.setBordered(false);
+        button.setTitle(&NSString::from_str(title));
+        button.setAccessibilityLabel(Some(&NSString::from_str(title)));
+        // SAFETY: the button is its own target and has this method.
+        unsafe {
+            button.setTarget(Some(&*button));
+            button.setAction(Some(sel!(act:)));
+        }
+        button
+    }
+}
+/// The content of a notice above other apps: how it went, what happened on at
+/// most three lines, and one thing to do about it.
+pub struct Toast {
+    pub view: Retained<Shape>,
+    pub message: Retained<NSTextField>,
+    pub button: Option<Retained<ToastButton>>,
+}
+impl Toast {
+    pub fn new(main: MainThreadMarker, message: &str, success: bool, action: Option<(&str, Act)>) -> Self {
+        const LINES: u8 = 3;
+        let button = action.map(|(title, act)| ToastButton::new(main, title, act));
+        let x = space::L + size::GLYPH + space::M;
+        let right = button.as_ref().map_or(space::L, |button| button.frame().size.width + 2. * space::L);
+        let message = paragraph(main, message, Type::Body, Role::Ink, size::TOAST - x - right);
+        // What does not fit ends in an ellipsis.
+        if let Some(cell) = message.cell() {
+            cell.setTruncatesLastVisibleLine(true);
+        }
+        message.setMaximumNumberOfLines(LINES.into());
+        let own = message.frame().size;
+        let tall = own.height.min(f64::from(LINES) * Type::Body.line());
+        message.setFrameSize(NSSize::new(own.width, tall));
+        let height = (tall + 2. * space::L).max(size::CONTROL + 2. * space::M);
+        let view = Shape::new(main, rect(0., 0., size::TOAST, height), Paint { fill: Some(Role::Raised), line: Some(Role::Line), radius: radius::MENU });
+        let (name, tone) = if success { ("checkmark.circle.fill", Role::Success) } else { ("exclamationmark.triangle.fill", Role::Danger) };
+        if let Some(image) = NSImage::imageWithSystemSymbolName_accessibilityDescription(&NSString::from_str(name), None) {
+            let icon = NSImageView::imageViewWithImage(&image, main);
+            icon.setContentTintColor(Some(&color(tone)));
+            icon.setAccessibilityElement(false);
+            icon.setFrameSize(NSSize::new(size::GLYPH, size::GLYPH));
+            center(&icon, space::L, height);
+            view.addSubview(&icon);
+        }
+        center(&message, x, height);
+        view.addSubview(&message);
+        if let Some(button) = &button {
+            center(button, size::TOAST - space::L - button.frame().size.width, height);
+            view.addSubview(button);
+        }
+        Self { view, message, button }
+    }
 }
 /// What a list shows when it has nothing: why, what to do, and a way to do it.
 pub fn empty_state(main: MainThreadMarker, symbol: &str, title: &str, hint: &str, action: Option<&NSButton>, frame: NSRect) -> Retained<Shape> {

@@ -67,6 +67,7 @@ pub mod theme;
 pub mod snippet_days;
 pub mod state;
 pub mod storage_recovery;
+pub mod script_arguments;
 pub mod empty_states;
 pub mod first_run;
 pub mod system_hotkeys;

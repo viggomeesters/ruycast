@@ -152,6 +152,33 @@ fn repository_owned_inline_interpreter_programs_are_refused() {
 }
 
 #[test]
+fn programs_in_strings_of_product_code_are_refused() {
+    for program in [
+        r##"const S: &str = "#!/bin/sh\necho hi\n";"##,
+        r##"fn f() -> String { format!("#!/usr/bin/env {}\n# note\nprint(1)\n", "python3") }"##,
+        r##"fn f(out: &mut String) { out.push_str("_own() {\n  local x\n}\n"); }"##,
+        r##"fn f() { g(vec![("a", "function own () {\n")]); }"##,
+    ] {
+        let fixture = Fixture::new();
+        fixture.write("rust/src/helper.rs", program);
+        assert_refusal(&fixture.0, "program in a Rust string: rust/src/helper.rs");
+    }
+    let fixture = Fixture::new();
+    fixture.write(
+        "rust/src/helper.rs",
+        r##"
+        const HEADER: &str = "#!/bin/sh\n# ruycast: title = Own\n\n";
+        const LINE: &str = "complete -C 'ruycast __complete bash' ruycast\n";
+        const HELP: &str = "Call f() { … } from Rust";
+        #[cfg(test)]
+        mod tests { const USER: &str = "#!/bin/sh\necho hi\n"; }
+    "##,
+    );
+    fixture.write("rust/src/own_tests.rs", r##"const USER: &str = "#!/bin/sh\necho hi\n";"##);
+    assert_eq!(verify(&fixture.0)["ok"], true);
+}
+
+#[test]
 fn native_tools_user_scripts_and_literal_refusal_fixtures_remain_allowed() {
     let fixture = Fixture::new();
     fixture.write(

@@ -106,6 +106,7 @@ impl WindowRuntime {
             results: Default::default(),
             open_with: Default::default(),
             open_in: None,
+            choice: None,
         }
     }
     pub(super) fn retire_creation(&mut self) {
@@ -256,6 +257,10 @@ impl WindowRuntime {
             );
         }
         self.sync(state);
+        if !self.runs_choice(state, ui) {
+            // Left with Escape, refused or cancelled: that teaches nothing.
+            self.choice = None;
+        }
         self.open_with.poll();
         menu::highlight(state, self);
         self.advance_clipboard_scan(ui);

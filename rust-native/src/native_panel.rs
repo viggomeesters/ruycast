@@ -15,14 +15,12 @@ define_class!(
             let bounds=self.bounds();
             // The launcher's ground is a view of its own below the content.
             if self.ivars().launcher { return; }
-            let palette=crate::native_settings::palette(self,self.ivars().graphite.get());
-            crate::native_settings::color(palette.background).setFill();
+            ui::color(ui::Role::Window).setFill();
             NSRectFill(bounds);
         }
     }
 );
 pub(super) struct PaletteStyle {
-    pub(super) graphite: Cell<bool>,
     pub(super) launcher: bool,
 }
 #[derive(Clone, Copy, PartialEq, Eq)]

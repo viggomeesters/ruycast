@@ -164,11 +164,15 @@ impl Controller {
         launcher_layout::height(Content {
             middle: middle(&model, &data),
             bar: bar(&model, &data).is_some(),
-            menu: data.actions_open.then(|| {
-                // Typing in the menu makes it shorter, not the window.
-                crate::native_actions::height(&data.items).max(crate::native_actions::height(&data.menu.items))
-            }),
+            // Typing in the menu makes it shorter, not the window.
+            menu: data.actions_open.then(|| crate::native_actions::height(match &data.menu.whole {
+                Some(items) => items,
+                None if data.menu.submenu.is_some() => &[],
+                None => &data.items,
+            })),
         })
+        // While a submenu loads it stays as it is: one step, not two.
+        .max(if data.menu.submenu.is_some() && data.menu.whole.is_none() { self.ivars().launcher_height.get() } else { 0. })
     }
     /// Follows the content; true when the size of the window changed.
     pub(super) fn fit_launcher(&self) -> bool {

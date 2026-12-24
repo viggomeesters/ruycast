@@ -225,6 +225,10 @@ impl Owner {
     pub fn action_running(&self) -> bool {
         self.action.is_some()
     }
+    /// Whether the running action was started for this command.
+    pub fn runs(&self, id: &str) -> bool {
+        self.action.as_ref().and_then(|action| action.record.as_ref()).is_some_and(|record| record.id == id)
+    }
     /// Keeps a window hotkey for when the running move is done; the latest
     /// one wins and repeats of it are counted. An arrangement gives way at
     /// once. False when something else is running.

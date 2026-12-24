@@ -5,19 +5,13 @@ use objc2::{define_class, msg_send, sel, DefinedClass, MainThreadMarker, MainThr
 use objc2_app_kit::*;
 use objc2_foundation::{NSObject, NSPoint, NSRect, NSSize, NSString};
 use objc2::Message;
-use ruycast_native::components as ui;
+use ruycast_native::components::{self as ui, rect};
 use ruycast_native::settings_surface::Surface;
 use ruycast_native::theme::{size, space, Type};
 use std::{
     cell::{Cell, RefCell},
     sync::Arc,
 };
-fn rect(x: f64, y: f64, w: f64, h: f64) -> NSRect {
-    NSRect::new(NSPoint::new(x, y), NSSize::new(w, h))
-}
-pub(crate) fn color(rgb: [f64; 3]) -> Retained<NSColor> {
-    NSColor::colorWithSRGBRed_green_blue_alpha(rgb[0], rgb[1], rgb[2], 1.)
-}
 pub(crate) fn palette(view: &NSView, graphite: bool) -> ruycast_native::settings_surface::Palette {
     ruycast_native::settings_surface::Palette::new(
         view.effectiveAppearance()
@@ -153,6 +147,8 @@ pub struct Settings {
     dialog_serial: Cell<u64>,
     dialog_token: Cell<u64>,
     fixture: Cell<bool>,
+    /// The open dialog asks for the script folder, not the configuration.
+    for_scripts: Cell<bool>,
     #[cfg(feature = "test-tools")]
     stale: RefCell<Option<Retained<SettingButton>>>,
     observed_permissions: Cell<(bool, bool)>,
@@ -181,6 +177,7 @@ impl Settings {
             dialog_serial: Cell::new(0),
             dialog_token: Cell::new(0),
             fixture: Cell::new(false),
+            for_scripts: Cell::new(false),
             #[cfg(feature = "test-tools")]
             stale: RefCell::new(None),
             observed_permissions: Cell::new((false, false)),
@@ -414,6 +411,18 @@ impl Settings {
             page.row("Configuration Folder", &s.directory, Some(&choose)),
             page.row("Reload", "Changes to the file are also picked up by themselves.", Some(&reload)),
         ]);
+        let [folder, standard] = s.script_folders().map(|folder| folder.display().to_string());
+        let [open, choose] = [("open-scripts", "Open Script Folder"), ("choose-scripts", "Choose Script Folder…")].map(|(key, title)| self.action(owner, s, key, title));
+        page.heading("Scripts");
+        let mut rows = vec![
+            page.row("Script Folder", &folder, Some(&choose)),
+            page.row("Show in Finder", "Every executable file in it is a command.", Some(&open)),
+        ];
+        if folder != standard {
+            let reset = self.action(owner, s, "scriptFolder", "Use Default");
+            rows.push(page.row("Default Folder", &standard, Some(&reset)));
+        }
+        page.card(&rows);
         page.heading("Permissions");
         page.card(&[page.row("Accessibility", "Needed to move windows, paste and expand snippets.", Some(&access))]);
         page.heading("Command Log");
@@ -622,6 +631,7 @@ impl Settings {
         }
         let target = match key {
             "open-config" => s.path.clone(),
+            "open-scripts" => s.script_folders()[0].display().to_string(),
             "keyboard-settings" => "x-apple.systempreferences:com.apple.Keyboard-Settings.extension?Shortcuts".into(),
             "accessibility" | "ask-accessibility" => {
                 "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility"
@@ -639,7 +649,7 @@ impl Settings {
         if hidden {
             return String::new();
         }
-        let url = if key == "open-config" {
+        let url = if ["open-config", "open-scripts"].contains(&key) {
             Some(objc2_foundation::NSURL::fileURLWithPath(
                 &NSString::from_str(&target),
             ))
@@ -648,6 +658,8 @@ impl Settings {
         };
         if url.is_some_and(|url| NSWorkspace::sharedWorkspace().openURL(&url)) {
             String::new()
+        } else if key == "open-scripts" {
+            "This folder does not exist yet. Make it in Finder, or choose another one.".into()
         } else {
             "macOS could not open the selected settings item.".into()
         }
@@ -681,10 +693,20 @@ impl Settings {
             }
         }
     }
-    pub fn choose(&self, owner: &Controller, hidden: bool, window: &NSWindow) {
+    /// What a chosen folder changes.
+    pub fn folder_chosen(&self, path: String) -> ruycast_native::settings_surface::Operation {
+        use ruycast_native::settings_surface::Operation;
+        if self.for_scripts.get() {
+            Operation::Set { key: "scriptFolder".into(), value: path.into() }
+        } else {
+            Operation::Directory(path)
+        }
+    }
+    pub fn choose(&self, owner: &Controller, key: &str, hidden: bool, window: &NSWindow) {
         if !self.live(owner) || self.dialog_open() {
             return;
         }
+        self.for_scripts.set(key == "choose-scripts");
         let Some(serial) = self.dialog_serial.get().checked_add(1) else {
             return;
         };

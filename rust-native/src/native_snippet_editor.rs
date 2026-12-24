@@ -59,7 +59,7 @@ impl LineRuler {
                 let fragment = if offset == source.length() {
                     let fragment = layout.extraLineFragmentRect();
                     if fragment.size.height == 0. {
-                        rect(0., 0., 0., 16.)
+                        rect(0., 0., 0., Type::Mono.line())
                     } else {
                         fragment
                     }

@@ -6,10 +6,10 @@ use objc2::runtime::ProtocolObject;
 use objc2::{define_class, msg_send, sel, DefinedClass, MainThreadMarker, MainThreadOnly, Message};
 use objc2_app_kit::*;
 use objc2_foundation::{
-    NSNotification, NSNotificationCenter, NSObjectProtocol, NSPoint, NSRect, NSSize, NSString,
+    NSNotification, NSNotificationCenter, NSObjectProtocol, NSRect, NSSize, NSString,
     NSUndoManager, NSUndoManagerDidRedoChangeNotification, NSUndoManagerDidUndoChangeNotification,
 };
-use ruycast_native::components::{self as ui, Role};
+use ruycast_native::components::{self as ui, rect, Role};
 use ruycast_native::launcher_layout::Parts;
 use ruycast_native::script_session::Surface;
 use ruycast_native::theme::{space, Type};
@@ -133,9 +133,6 @@ fn new_query(main: MainThreadMarker, frame: NSRect, token: u64) -> Retained<Resu
     }
     text
 }
-fn rect(x: f64, y: f64, w: f64, h: f64) -> NSRect {
-    NSRect::new(NSPoint::new(x, y), NSSize::new(w, h))
-}
 fn new_text(main: MainThreadMarker, frame: NSRect, token: u64) -> Retained<ResultText> {
     let text: Retained<ResultText> = unsafe {
         let t = ResultText::alloc(main).set_ivars(TextState {
@@ -179,22 +176,24 @@ pub struct ResultPanel {
 }
 impl ResultPanel {
     pub fn new(main: MainThreadMarker, parent: &NSView, width: f64, height: f64) -> Self {
+        // Until `layout` places them.
+        let frame = rect(0., 0., width, height);
         let scroll = NSScrollView::new(main);
-        scroll.setFrame(rect(18., 76., width - 36., height - 190.));
+        scroll.setFrame(frame);
         scroll.setHasVerticalScroller(true);
         scroll.setAutohidesScrollers(true);
         scroll.setDrawsBackground(false);
         scroll.setBorderType(NSBorderType::NoBorder);
-        let text = new_text(main, rect(0., 0., width - 40., height - 194.), 0);
+        let text = new_text(main, frame, 0);
         scroll.setDocumentView(Some(&text));
         scroll.setHidden(true);
         parent.addSubview(&scroll);
         let query_scroll = NSScrollView::new(main);
-        query_scroll.setFrame(rect(24., height - 64., width - 48., 38.));
+        query_scroll.setFrame(frame);
         query_scroll.setDrawsBackground(false);
         query_scroll.contentView().setDrawsBackground(false);
         query_scroll.setHidden(true);
-        let query = new_query(main, rect(0., 0., width - 48., 38.), 0);
+        let query = new_query(main, frame, 0);
         query_scroll.setDocumentView(Some(&query));
         parent.addSubview(&query_scroll);
         Self {

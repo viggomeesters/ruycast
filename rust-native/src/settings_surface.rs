@@ -75,6 +75,14 @@ pub struct Surface {
     /// Only while the guide of a first start is open.
     pub guide: Option<crate::first_run::Guide>,
 }
+impl Surface {
+    /// The folder whose scripts are commands, and the one without a setting.
+    pub fn script_folders(&self) -> [std::path::PathBuf; 2] {
+        let home = std::path::PathBuf::from(std::env::var_os("HOME").unwrap_or_default());
+        [self.configuration["scriptFolder"].as_str(), None]
+            .map(|setting| rustcast_core::script_folder::named(setting, std::path::Path::new(&self.path), &home))
+    }
+}
 #[derive(Clone, Debug)]
 pub enum Operation {
     ClipboardPause(bool),
@@ -102,6 +110,8 @@ pub fn update(
             if value
                 .as_str()
                 .is_some_and(|v| ["system", "light", "dark", "graphite"].contains(&v)) => {}
+        // Null goes back to the folder next to the configuration.
+        "scriptFolder" if value.is_null() || value.as_str().is_some_and(|folder| folder.starts_with('/')) => {}
         "optionalCommand" if value["target"].is_string() && value["enabled"].is_boolean() => {}
         _ => return Err("Invalid setting.".into()),
     }
@@ -110,6 +120,8 @@ pub fn update(
     if key == "optionalCommand" {
         let target = value["target"].as_str().unwrap_or_default();
         crate::optional_commands::set(&mut document, target, value["enabled"] == true)?;
+    } else if value.is_null() {
+        document.as_object_mut().ok_or("Configuration could not be read.")?.remove(key);
     } else {
         document[key] = value;
     }

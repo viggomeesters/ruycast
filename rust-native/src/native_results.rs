@@ -75,11 +75,16 @@ fn line(row: &RowRef<'_>, scope: Scope, countdown: Option<String>) -> Line {
         _ if fallback => (None, false),
         _ if file => (row.aliases.first().map(|path| folder(path)), true),
         _ if row.system => {
-            let shortcut = one_line(row.id);
-            if scope == Scope::All && !row.id.starts_with("apple-shortcut.") {
-                accessories.push(Part::Note(system_kind(row.id).into()));
+            let own = row.subtitle.and_then(text).filter(|value| scope == Scope::All || value != "Apple Shortcuts");
+            // The subtitle of a shortcut starts with its kind.
+            let kind = (scope == Scope::All && !row.id.starts_with("apple-shortcut.")).then(|| system_kind(row.id).to_owned());
+            if own.is_some() {
+                // A detail of its own takes the place of the kind.
+                accessories.extend(kind.map(Part::Note));
+                (own, !one_line(row.id))
+            } else {
+                (kind, false)
             }
-            (row.subtitle.and_then(text).filter(|value| scope == Scope::All || value != "Apple Shortcuts"), !shortcut)
         }
         _ if row.kind == "path" => {
             let known = if let Icon::Path(path) = &row.icon { crate::native_rows::path_kind(path) } else { None };
@@ -397,6 +402,10 @@ mod tests {
         assert_eq!(line(&window, Scope::All, None).accessories, [Part::Note("Window".into())]);
         assert!(line(&window, Scope::Named, None).accessories.is_empty());
         assert!(line(&window, Scope::Named, None).two_lines);
+        // Without a detail of its own the kind takes that place again.
+        let bare = RowRef { subtitle: None, ..window };
+        let shown = line(&bare, Scope::All, None);
+        assert_eq!((shown.subtitle.as_deref(), shown.two_lines, shown.accessories.is_empty()), (Some("Window"), false, true));
     }
     #[test]
     fn a_row_shows_alias_shortcut_and_state_after_its_title() {

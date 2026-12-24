@@ -274,35 +274,13 @@ pub fn edit(parsed: &Parsed) -> std::result::Result<Value, Failure> {
         }
         "config replace" => value = load(parsed.argument(0))?,
         "config set" => {
+            // Parsing only lets known settings through.
             let key = parsed.argument(0);
-            let keys = key.split('.').collect::<Vec<_>>();
-            let mut target = &mut value;
-            for part in &keys[..keys.len() - 1] {
-                target = target
-                    .get_mut(*part)
-                    .ok_or_else(|| format!("Unknown config setting: {key}"))?
+            let slot = match key.split_once('.') {
+                Some((group, name)) => value.get_mut(group).and_then(Value::as_object_mut).ok_or_else(|| format!("{group} is missing from the configuration."))?.entry(name),
+                None => value.as_object_mut().ok_or("The configuration must be an object.")?.entry(key),
             }
-            if ["snippetExpansionEnabled", "hyperKeyEnabled"].contains(&key)
-                && target.get(key).is_none()
-            {
-                target[key] = json!(false);
-            }
-            if key == "scriptFolder" && target.get(key).is_none() {
-                target[key] = json!("");
-            }
-            if key == "theme" && target.get(key).is_none() {
-                target[key] = json!("system");
-            }
-            if key == "separateCommandKeys" && target.get(key).is_none() {
-                target[key] = json!(true);
-            }
-            if key == "menuBarVisible" && target.get(key).is_none() {
-                target[key] = json!(true);
-            }
-            let final_key = keys.last().unwrap();
-            let slot = target
-                .get_mut(*final_key)
-                .ok_or_else(|| format!("Unknown config setting: {key}"))?;
+            .or_insert(Value::Null);
             *slot = load(parsed.argument(1)).map_err(|error| {
                 format!("{error}. Give the value as JSON; text needs quotes, such as '\"dark\"'.")
             })?;

@@ -3,8 +3,10 @@ use crate::native::Controller;
 use objc2::rc::{Retained, Weak};
 use objc2::{define_class, msg_send, sel, DefinedClass, MainThreadMarker, MainThreadOnly};
 use objc2_app_kit::{NSAccessibility, NSPopUpButton, NSView};
-use objc2_foundation::{NSObject, NSPoint, NSRect, NSSize, NSString};
+use objc2_foundation::{NSObject, NSRect, NSString};
+use ruycast_native::components::rect;
 use ruycast_native::processes::Sort;
+use ruycast_native::theme::size;
 use std::cell::{Cell, RefCell};
 struct Binding {
     owner: Weak<Controller>,
@@ -24,7 +26,7 @@ impl Controls {
     pub fn new(main: MainThreadMarker, parent: &NSView) -> Self {
         let popup = Popup::alloc(main).set_ivars(RefCell::new(None));
         let popup: Retained<Popup> = unsafe {
-            msg_send![super(popup),initWithFrame:NSRect::new(NSPoint::new(0.,0.),NSSize::new(145.,26.)),pullsDown:false]
+            msg_send![super(popup),initWithFrame:rect(0.,0.,1.,size::CONTROL),pullsDown:false]
         };
         for title in ["CPU Usage", "Memory", "Name"] {
             popup.addItemWithTitle(&NSString::from_str(title));

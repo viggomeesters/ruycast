@@ -47,6 +47,14 @@ pub(in crate::runtime) fn fixture(state: &SharedState, request: &Value) -> Value
             request["milliseconds"].as_u64().unwrap_or(0).min(5000) as usize,
             Ordering::Release,
         ),
+        "select-text" => {
+            f.edit(os::Element(1), |n| {
+                n.elements.insert("AXFocusedUIElement".into(), os::Element(2));
+            });
+            f.edit(os::Element(2), |n| {
+                n.strings.insert("AXSelectedText".into(), request["text"].as_str().unwrap_or("").into());
+            });
+        }
         "rename-window" => f.edit(os::Element(2), |n| {
             n.strings
                 .insert("AXTitle".into(), "Changed Owned Window".into());

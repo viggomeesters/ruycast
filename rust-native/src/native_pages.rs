@@ -172,7 +172,7 @@ impl Controller {
             let model=self.ivars().session.borrow();let Model::Live{connection,..}=&*model else{return;};let connection=connection.clone();drop(model);
             let operation=match key{
                 "clipboard-paused"=>{let Some(paused)=value.as_bool().filter(|_|s.tab=="clipboard")else{return;};ruycast_native::settings_surface::Operation::ClipboardPause(paused)},
-                "choose-folder"=>{self.ivars().settings.choose(self,connection.hidden_tests,&self.ivars().panel);return;},
+                "choose-folder"|"choose-scripts"=>{self.ivars().settings.choose(self,key,connection.hidden_tests,&self.ivars().panel);return;},
                 "feedback"=>ruycast_native::settings_surface::Operation::Feedback(value.as_str().unwrap_or_default().into()),
                 "failure-days"=>{let Some(days)=value.as_i64()else{return;};ruycast_native::settings_surface::Operation::FailureDays(days)},
                 "reload"=>ruycast_native::settings_surface::Operation::Reload,
@@ -180,7 +180,7 @@ impl Controller {
                 "guide-done"=>{self.ivars().panel.close();return;},
                 "guide-launcher"=>{if let Some(peer)=connection.peer(){peer.action(ruycast_native::connected::Action::Open);}return;},
                 "guide-open"=>{self.library_navigate("tab","welcome");return;},
-                "open-config"|"accessibility"|"input-monitoring"|"ask-accessibility"|"ask-input-monitoring"|"keyboard-settings"=>ruycast_native::settings_surface::Operation::Feedback(self.ivars().settings.open(self,key,&s,connection.hidden_tests)),
+                "open-config"|"open-scripts"|"accessibility"|"input-monitoring"|"ask-accessibility"|"ask-input-monitoring"|"keyboard-settings"=>ruycast_native::settings_surface::Operation::Feedback(self.ivars().settings.open(self,key,&s,connection.hidden_tests)),
                 _=>ruycast_native::settings_surface::Operation::Set{key:key.into(),value},
             };
             connection.action(ruycast_native::connected::Action::Setting{revision:s.revision,navigation_revision:s.navigation_revision,operation});
@@ -223,7 +223,7 @@ impl Controller {
     }
     pub(super) fn settings_directory(&self,path:String){
         if let Some(s)=self.ivars().settings.surface().filter(|s|self.settings_live(s)){
-            if let Model::Live{connection,..}=&*self.ivars().session.borrow(){connection.action(ruycast_native::connected::Action::Setting{revision:s.revision,navigation_revision:s.navigation_revision,operation:ruycast_native::settings_surface::Operation::Directory(path)});}
+            if let Model::Live{connection,..}=&*self.ivars().session.borrow(){connection.action(ruycast_native::connected::Action::Setting{revision:s.revision,navigation_revision:s.navigation_revision,operation:self.ivars().settings.folder_chosen(path)});}
         }
     }
     pub(crate) fn menu_bar_state(&self)->Option<ruycast_native::menu_bar::State>{match &*self.ivars().session.borrow(){Model::Live{view,..}=>view.menu_bar.clone(),_=>None}}

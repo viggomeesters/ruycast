@@ -178,6 +178,76 @@ pub struct Config {
     pub script_folder: Option<String>,
     pub commands: Vec<Command>,
 }
+/// Every setting that `config set` takes, by its name in config.json. A test
+/// compares this list with the fields of [`Config`].
+pub const SETTINGS: &[&str] = &[
+    "version",
+    "launcherHotkey",
+    "clipboardHotkey",
+    "clipboard",
+    "clipboard.enabled",
+    "clipboard.limit",
+    "clipboard.maxTextBytes",
+    "clipboard.retentionDays",
+    "clipboard.excludedApps",
+    "clipboard.maxAssetBytes",
+    "clipboard.maxTotalAssetBytes",
+    "clipboard.recognizeText",
+    "snippetExpansionEnabled",
+    "hyperKeyEnabled",
+    "separateCommandKeys",
+    "theme",
+    "menuBarVisible",
+    "autoQuit",
+    "calculator",
+    "fallbacks",
+    "favorites",
+    "showSuggestions",
+    "scriptFolder",
+    "commands",
+];
+/// Names a setting that does not exist, before the reader of the types does,
+/// which would list all of them.
+fn known_settings(value: &Value) -> Result<(), String> {
+    let names = |part: &Value, prefix: &str| -> Vec<String> { part.as_object().into_iter().flatten().map(|(name, _)| format!("{prefix}{name}")).collect() };
+    let unknown = names(value, "").into_iter().chain(names(&value["clipboard"], "clipboard.")).find(|name| !SETTINGS.contains(&name.as_str()));
+    let Some(name) = unknown else { return Ok(()) };
+    let hint = closest(&name, SETTINGS.iter().copied()).map_or_else(String::new, |known| format!(" Did you mean {known}?"));
+    Err(format!("Unknown setting: {name}.{hint}"))
+}
+/// The nearest name, when it is near enough to be a typing mistake.
+pub fn closest<'a>(word: &str, names: impl Iterator<Item = &'a str>) -> Option<&'a str> {
+    let word = word.to_lowercase();
+    let letters = word.chars().count();
+    names
+        .filter_map(|name| {
+            let distance = distance(&word, name);
+            let near = distance <= (letters / 3).max(1) && distance < letters;
+            let start = letters >= 2 && name.trim_start_matches('-').starts_with(word.trim_start_matches('-'));
+            (near || start).then_some((distance, name))
+        })
+        .min_by_key(|(distance, _)| *distance)
+        .map(|(_, name)| name)
+}
+/// Edits between two words, counting two swapped neighbours as one.
+fn distance(a: &str, b: &str) -> usize {
+    let (a, b) = (a.chars().collect::<Vec<_>>(), b.chars().collect::<Vec<_>>());
+    let mut rows = vec![(0..=b.len()).collect::<Vec<_>>()];
+    for i in 1..=a.len() {
+        let mut row = vec![i];
+        for j in 1..=b.len() {
+            let change = rows[i - 1][j - 1] + usize::from(a[i - 1] != b[j - 1]);
+            let mut best = change.min(rows[i - 1][j] + 1).min(row[j - 1] + 1);
+            if i > 1 && j > 1 && a[i - 1] == b[j - 2] && a[i - 2] == b[j - 1] {
+                best = best.min(rows[i - 2][j - 2] + 1);
+            }
+            row.push(best);
+        }
+        rows.push(row);
+    }
+    rows[a.len()][b.len()]
+}
+
 /// A title without invisible direction and format marks. Some apps put a
 /// LEFT-TO-RIGHT MARK in their display name ("\u{200e}WhatsApp"); it is
 /// invisible but breaks search, sorting and duplicate checks. Joiners stay
@@ -275,6 +345,7 @@ pub fn shortcut(s: &str) -> Result<String, String> {
     Ok(format!("{}+{key}", parts.join("+")))
 }
 pub fn validate(value: &Value) -> Result<Config, String> {
+    known_settings(value)?;
     let c: Config = serde_json::from_value(value.clone()).map_err(|e| e.to_string())?;
     if c.version != 1 {
         return Err("Unsupported config version; expected 1.".into());
@@ -1007,6 +1078,38 @@ pub unsafe extern "C" fn rustcast_free(ptr: *mut c_char) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn the_settings_are_the_fields_of_the_configuration_and_documented() {
+        // Written out, so that a new field does not compile without this.
+        let config = Config {
+            version: 1, launcher_hotkey: "ctrl+alt+space".into(), clipboard_hotkey: "ctrl+alt+v".into(),
+            clipboard: ClipboardSettings {
+                enabled: true, limit: 1, max_text_bytes: 1, retention_days: 1, excluded_apps: vec![],
+                max_asset_bytes: Some(1), max_total_asset_bytes: Some(1), recognize_text: Some(true),
+            },
+            snippet_expansion_enabled: true, hyper_key_enabled: true, separate_command_keys: Some(true), theme: Some("dark".into()), menu_bar_visible: Some(true),
+            auto_quit: [("own.app".into(), AutoQuitSettings { allow_unverified_activity: true, enabled: true, minutes: 1 })].into(),
+            calculator: Some(true), fallbacks: Some(vec![]), favorites: Some(vec![]), show_suggestions: Some(true), script_folder: Some("~/x".into()), commands: vec![],
+        };
+        let value = json!(config);
+        validate(&value).unwrap();
+        let nested = value["clipboard"].as_object().unwrap().keys().map(|name| format!("clipboard.{name}"));
+        let fields: std::collections::BTreeSet<_> = value.as_object().unwrap().keys().cloned().chain(nested).collect();
+        assert_eq!(fields, SETTINGS.iter().map(|name| name.to_string()).collect());
+        let guide = std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../docs/CONFIG.md")).unwrap();
+        let documented: std::collections::BTreeSet<_> = guide.split_once("| Field | Meaning |").unwrap().1.lines().skip(2).take_while(|line| line.starts_with('|'))
+            .flat_map(|line| line.split('|').nth(1).unwrap().split('`').skip(1).step_by(2)).map(str::to_owned).chain(["clipboard".into()]).collect();
+        assert_eq!(documented, fields);
+    }
+    #[test]
+    fn a_setting_that_does_not_exist_gets_the_closest_name() {
+        for (path, message) in [("/calculater", "Unknown setting: calculater. Did you mean calculator?"), ("/clipboard/recogniseText", "Unknown setting: clipboard.recogniseText. Did you mean clipboard.recognizeText?"), ("/zzz", "Unknown setting: zzz.")] {
+            let mut value = default_config();
+            let (group, name) = path.rsplit_once('/').unwrap();
+            value.pointer_mut(group).unwrap()[name] = json!(true);
+            assert_eq!(validate(&value).unwrap_err(), message);
+        }
+    }
     #[test]
     fn learned_choices_rise_for_their_query_below_an_exact_alias() {
         let commands: Vec<Command> = [("safari", "Safari", ""), ("saf", "Safe Mode", "sm"), ("store", "App Store", ""), ("notes", "Notes", ""), ("archive", "Notes Archive", ""), ("find", "Find Reminders", "")]

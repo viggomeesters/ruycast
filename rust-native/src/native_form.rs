@@ -162,7 +162,7 @@ impl Page {
         let window = self.scroll.frame().size;
         let column = (window.width - 2. * space::GUTTER).clamp(1., size::PAGE_WIDTH);
         let (lines, cards) = (self.lines.borrow(), self.cards.borrow());
-        let own = |label: &NSTextField| label.sizeThatFits(NSSize::new(10_000., 100.));
+        let own = |label: &NSTextField| label.sizeThatFits(NSSize::new(10_000., 10_000.));
         let longest = lines
             .iter()
             .filter(|line| !matches!(line.place, Place::Wide(_) | Place::Fold))

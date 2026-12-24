@@ -190,6 +190,9 @@ fn configured_host(
         host.env
             .insert("RUYCAST_NATIVE_TEST_CLIPBOARD_TEXT".into(), text.into());
     }
+    if flags.contains(&"selected-text") {
+        host.env.insert("RUYCAST_NATIVE_TEST_SYSTEM_SEARCH".into(), "owned".into());
+    }
     for flag in flags {
         fs::write(host.base.join(flag), "own fault").unwrap();
     }
@@ -985,6 +988,33 @@ fn real_palette_run_has_complete_copy_hide_activate_paste_and_cursor_sequence() 
 }
 
 #[test]
+fn a_snippet_with_the_selected_text_and_another_snippet_is_pasted_as_one_text() {
+    let _scenario = HOST_SCENARIOS.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut host = hidden_host_options("Re: {selection | uppercase}\n{snippet name=\"Sign off\"}", &["selected-text"], true);
+    let mut config: Value = serde_json::from_slice(&fs::read(&host.config).unwrap()).unwrap();
+    config["commands"].as_array_mut().unwrap().push(json!({"id":"snippet.sign","title":"Sign off","kind":"snippet","target":"Regards,\nAda","aliases":[]}));
+    host.replace(&config, None);
+    assert_eq!(host.rpc(&json!({"op":"reload"}))["ok"], true);
+    let select = |text: &str| assert_eq!(host.rpc(&json!({"op":"system.fixture","action":"select-text","text":text}))["ok"], true);
+    // What was selected is text, also when it looks like a placeholder.
+    select("own {uuid} Ω");
+    show(&host);
+    run_native(&host);
+    wait_event(&mut host, "snippet-post", |event| event["down"] == false);
+    done(&host);
+    let written = |host: &Host| trace(host).into_iter().filter(|event| event["phase"] == "snippet-write").map(|event| event["text"].clone()).collect::<Vec<_>>();
+    assert_eq!(written(&host), [json!("Re: OWN {UUID} Ω\nRegards,\nAda")]);
+    // Without a selection nothing is pasted and the launcher says why.
+    assert_eq!(host.rpc(&json!({"op":"system.fixture","action":"select-text","text":""}))["ok"], true);
+    show(&host);
+    run_native(&host);
+    done(&host);
+    let said = host.settled(|_| true)["nativeUI"].clone();
+    assert!(host.probe("read", json!({})).to_string().contains("Select some text first"), "{said}");
+    assert_eq!(written(&host).len(), 1);
+}
+
+#[test]
 fn unchanged_cli_on_gui_host_receives_original_success_shape_after_event_phase() {
     let _scenario = HOST_SCENARIOS
         .lock()
@@ -1200,6 +1230,8 @@ fn headless_missing_target_and_denied_ax_never_mutate_board() {
 }
 
 fn copy_link(host: &Bridge) {
+    let written = || trace(host).iter().filter(|event| event["phase"] == "snippet-write").count();
+    let before = written();
     host.probe("key-event", json!({"code":40,"chars":"k","flags":1u64 << 20}));
     let deadline = Instant::now() + Duration::from_secs(4);
     let menu = loop {
@@ -1217,6 +1249,11 @@ fn copy_link(host: &Bridge) {
         .position(|label| label == "Copy Link")
         .unwrap();
     host.probe("action-button", json!({"index":index}));
+    // An earlier copy also counts as done.
+    while written() == before {
+        assert!(Instant::now() < deadline, "nothing was copied");
+        thread::sleep(Duration::from_millis(10));
+    }
     done(host);
     host.settled(|_| true);
 }

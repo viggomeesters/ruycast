@@ -17,8 +17,11 @@ pub const CLI_LIMIT: usize = LIMIT - 1;
 pub type Live = Arc<dyn Fn() -> bool + Send + Sync>;
 pub type BeforeCommit = Box<dyn FnOnce() -> Result<(), String> + Send>;
 pub type OpenPrepare = Box<dyn FnOnce() -> Result<crate::workspace::OpenRequest, String> + Send>;
+pub type ScriptPrepare = Box<dyn FnOnce(&mut Command, &Live) -> Result<(), String> + Send>;
 pub struct ScriptRequest {
     pub command: Command,
+    /// Reads what the arguments still need, on the worker.
+    pub prepare: Option<ScriptPrepare>,
     pub invocation_id: Option<String>,
     pub diagnostic_id: Option<String>,
     pub admission: Option<crate::supervision::Admission>,
@@ -200,7 +203,7 @@ impl<C> Manager<C> {
         deadline: Option<Instant>,
         context: C,
     ) -> Result<u64, (String, C)> {
-        let ScriptRequest { command, invocation_id, diagnostic_id, admission } = request;
+        let ScriptRequest { mut command, prepare, invocation_id, diagnostic_id, admission } = request;
         if let Err(error) = budget(&command, None) {
             return Err((error, context));
         }
@@ -236,6 +239,9 @@ impl<C> Manager<C> {
             Kind::Script,
             true,
             move |live, run| {
+                if let Some(error) = prepare.and_then(|prepare| prepare(&mut command, &live).err()) {
+                    return Err(error);
+                }
                 crate::supervision::run(
                     &helper,
                     &command,
@@ -659,11 +665,24 @@ pub fn prepare(command: &Command, values: &serde_json::Value) -> Result<Command,
         let (arguments, secrets) = rustcast_core::script_folder::split(&script.inputs, rustcast_core::script_folder::fill(&script.inputs, values)?);
         return Ok(Command { arguments, secrets, ..command.clone() });
     }
-    expand(command, values["input"].as_str().unwrap_or(""), true)
+    let input = values["input"].as_str().unwrap_or("");
+    let Some(fields) = crate::script_arguments::fields(command)? else { return expand(command, input, true) };
+    // Checks the command and its input; the arguments are filled in below.
+    let ready = expand(&Command { arguments: vec![], ..command.clone() }, input, true)?;
+    let marked = invocation_arguments(command);
+    let shared_id = marked.map(|_| uuid());
+    let own = Command { arguments: marked.unwrap_or(&command.arguments).to_vec(), ..command.clone() };
+    let (arguments, secrets) = crate::script_arguments::fill(&own, &fields, values, |argument| value(argument, input, shared_id.as_deref()))?;
+    let ready = Command { arguments, secrets, ..ready };
+    budget(&ready, None)?;
+    Ok(ready)
 }
 /// Result selection/reload already owns the interaction. Empty literal values
 /// and the empty reload input must not reopen the ordinary input prompt.
 pub(crate) fn prepare_result(command: &Command, input: Option<&str>) -> Result<Command, String> {
+    if crate::script_arguments::asks(command) {
+        return Err("A script that asks for arguments cannot run again for a result.".into());
+    }
     if command.folder_script.is_some() {
         eligible(command)?;
         // The script runs again with the chosen value as its only argument.
@@ -673,7 +692,7 @@ pub(crate) fn prepare_result(command: &Command, input: Option<&str>) -> Result<C
 }
 const INVOCATION_MARKER: &str = "{invocation-provenance}";
 
-fn invocation_arguments(command: &Command) -> Option<&[String]> {
+pub(crate) fn invocation_arguments(command: &Command) -> Option<&[String]> {
     let (first, rest) = command.arguments.split_first()?;
     (first == INVOCATION_MARKER).then_some(rest)
 }
@@ -686,9 +705,11 @@ fn uuid() -> String {
 /// the intentional opt-in and reuse its UUID across the child boundary.
 pub(crate) fn invocation_id(original: &Command, prepared: &Command) -> Option<String> {
     let arguments = invocation_arguments(original)?;
+    let fields = crate::script_arguments::fields(original).ok().flatten().unwrap_or_default();
     Some(
         arguments
             .iter()
+            .filter(|argument| !crate::script_arguments::is_password(&fields, argument))
             .zip(&prepared.arguments)
             .find(|(original, _)| original.as_str() == "{uuid}")
             .map_or_else(uuid, |(_, expanded)| expanded.clone()),
@@ -712,17 +733,17 @@ fn expand(command: &Command, input: &str, require_input: bool) -> Result<Command
         uuid()
     });
     for argument in &mut ready.arguments {
-        match argument.as_str() {
-            "{input}" => *argument = input.to_string(),
-            "{uuid}" => *argument = shared_id.clone().unwrap_or_else(uuid),
-            text => {
-                if let Some(value) = crate::templates::script_argument(text, input) {
-                    *argument = value?;
-                }
-            }
-        }
+        *argument = value(argument, input, shared_id.as_deref())?;
     }
     Ok(ready)
+}
+/// One argument that asks for nothing itself.
+fn value(argument: &str, input: &str, shared_id: Option<&str>) -> Result<String, String> {
+    match argument {
+        "{input}" => Ok(input.to_owned()),
+        "{uuid}" => Ok(shared_id.map_or_else(uuid, str::to_owned)),
+        text => crate::templates::script_argument(text, input).unwrap_or_else(|| Ok(text.to_owned())),
+    }
 }
 
 #[cfg(test)]
@@ -966,6 +987,7 @@ mod tests {
         manager
             .admit(
                 ScriptRequest {
+                    prepare: None,
                     command: command(),
                     invocation_id: None,
                     diagnostic_id: None,

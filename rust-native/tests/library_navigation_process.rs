@@ -226,6 +226,9 @@ fn library_has_no_launcher_hundred_item_cap() {
             .count(),
         5000
     );
+    let cost = settings(&h, "library-cost", json!({"steps":40}));
+    assert!(cost["rows"].as_u64().unwrap() > 5000, "{cost}");
+    println!("microseconds for each step in a list of 5,000: {cost}");
     settings(&h, "query", json!({"query":"alias4999"}));
     settled(&h, |_| true);
     assert_eq!(

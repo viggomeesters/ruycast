@@ -13,9 +13,9 @@ use objc2_foundation::{
 };
 use ruycast_native::{
     performance_trace::{OpeningLayoutPhase, OpeningRun},
-    components as ui, presentation,
+    components::{self as ui, rect}, presentation,
     session::{fixture, Session},
-    theme::Type,
+    theme::{size, space, Type},
 };
 use std::cell::{Cell, RefCell};
 use std::panic::{catch_unwind, AssertUnwindSafe};
@@ -362,13 +362,13 @@ define_class!(
                 }
                 if command.is_group && name!="title"{return None;}
                 if name=="title" {
-                    return Some(if command.is_group {crate::native_rows::library_group(self.mtm(),command.title,column.width())}
-                        else {crate::native_rows::library_title(self.mtm(),&command,column.width(),hidden)});
+                    return Some(if command.is_group {crate::native_rows::library_group(table,command.title,column.width())}
+                        else {crate::native_rows::library_title(table,&command,column.width(),hidden)});
                 }
                 if name=="enabled" {
                     if let Model::Live{view,..}=&*session {
                         let target=ruycast_native::actions::Target{id:command.id.to_string(),epoch:view.epoch,catalog_revision:view.catalog_revision};
-                        let button=crate::native_library::EnabledButton::new(self,target,view.dismissal,command.enabled,command.title,column.width());
+                        let button=crate::native_library::EnabledButton::cell(table,self,target,view.dismissal,command.enabled,command.title,column.width());
                         return Some(button.into_super().into_super().into_super().into_super());
                     }
                 }
@@ -377,7 +377,7 @@ define_class!(
                         let mode=if name=="aliases"{ruycast_native::actions::Mode::Alias}else{ruycast_native::actions::Mode::Hotkey};
                         let text=if mode==ruycast_native::actions::Mode::Alias {(!command.aliases.is_empty()).then(||command.aliases.join(", "))}else{command.hotkey.map(|k|presentation::shortcut(k).0)};
                         let target=ruycast_native::actions::Target{id:command.id.to_string(),epoch:view.epoch,catalog_revision:view.catalog_revision};
-                        let button=crate::native_library::BindingButton::new(self,target,view.dismissal,mode,text.as_deref(),command.title,column.width());
+                        let button=crate::native_library::BindingButton::cell(table,self,target,view.dismissal,mode,text.as_deref(),command.title,column.width());
                         button.setHidden(view.editor.as_ref().is_some_and(|e|e.inline && e.id==command.id && e.mode==mode));
                         return Some(button.into_super().into_super().into_super().into_super());
                     }
@@ -391,35 +391,39 @@ define_class!(
                 };
                 if name == "kind" {
                     let height = ruycast_native::theme::size::ROW;
-                    let view = NSView::initWithFrame(NSView::alloc(self.mtm()), rect(0., 0., column.width(), height));
-                    let field = ui::text(self.mtm(), &text, Type::Secondary, ui::Role::Muted);
+                    let kind = ns_string!("kindCell");
+                    let view = crate::native_library::reused::<NSView>(table, kind).unwrap_or_else(|| {
+                        let view = NSView::initWithFrame(NSView::alloc(self.mtm()), rect(0., 0., column.width(), height));
+                        view.setIdentifier(Some(kind));
+                        view.setAccessibilityElement(true);
+                        view.setAccessibilityRole(Some(unsafe { NSAccessibilityStaticTextRole }));
+                        let field = ui::text(self.mtm(), "", Type::Secondary, ui::Role::Muted);
+                        field.setLineBreakMode(NSLineBreakMode::ByTruncatingTail);
+                        field.setAutoresizingMask(NSAutoresizingMaskOptions::ViewWidthSizable);
+                        view.addSubview(&field);
+                        view
+                    });
+                    view.setFrameSize(NSSize::new(column.width(), height));
+                    let field = view.subviews().firstObject()?.downcast::<NSTextField>().ok()?;
+                    field.setStringValue(&NSString::from_str(&text));
+                    field.setTextColor(Some(&ui::color(ui::Role::Muted)));
+                    field.setAccessibilityLabel(Some(&NSString::from_str(&text)));
                     let text_height = field.intrinsicContentSize().height.ceil();
                     // A label draws its text two points in, a button in the other columns does not.
                     field.setFrame(rect(-2., (height - text_height) / 2., column.width(), text_height));
-                    field.setLineBreakMode(NSLineBreakMode::ByTruncatingTail);
-                    field.setAutoresizingMask(NSAutoresizingMaskOptions::ViewWidthSizable);
-                    view.setAccessibilityElement(true);
-                    view.setAccessibilityRole(Some(unsafe { NSAccessibilityStaticTextRole }));
                     view.setAccessibilityLabel(Some(&NSString::from_str(&text)));
-                    view.addSubview(&field);
                     return Some(view);
                 }
                 let view = unsafe { table.makeViewWithIdentifier_owner(&identifier, None) };
                 let field = if let Some(view) = view {
                     view.downcast::<NSTextField>().ok()?
                 } else {
-                    let field = label(self.mtm(), "", rect(0., 0., column.width(), 24.), 13.);
+                    let field = ui::text(self.mtm(), "", Type::Secondary, ui::Role::Muted);
                     field.setIdentifier(Some(&identifier));
-                    field.setLineBreakMode(NSLineBreakMode::ByTruncatingTail);
-                    if name != "title" {
-                        field.setTextColor(Some(&NSColor::secondaryLabelColor()));
-                        field.setFont(Some(&NSFont::systemFontOfSize(11.)));
-                    }
                     field
                 };
-                if name=="title"{let font=if command.is_group{NSFont::boldSystemFontOfSize(11.)}else{NSFont::systemFontOfSize(13.)};let color=if command.is_group{NSColor::secondaryLabelColor()}else{NSColor::labelColor()};field.setFont(Some(&font));field.setTextColor(Some(&color));}
                 field.setStringValue(&NSString::from_str(&text));
-                field.setFrame(rect(0.,9.,column.width(),22.));
+                field.setFrame(rect(0., (size::ROW - Type::Secondary.line()) / 2., column.width(), Type::Secondary.line()));
                 let accessible = if name=="shortcut" {
                     command.hotkey.map(presentation::shortcut).map(|v|v.1).unwrap_or_default()
                 } else { text };
@@ -586,15 +590,6 @@ impl Drop for Cleanup<'_> {
         }
         self.0.ivars().panel.close();
     }
-}
-fn rect(x: f64, y: f64, w: f64, h: f64) -> NSRect {
-    NSRect::new(NSPoint::new(x, y), NSSize::new(w, h))
-}
-fn label(mtm: MainThreadMarker, text: &str, frame: NSRect, size: f64) -> Retained<NSTextField> {
-    let label = NSTextField::labelWithString(&NSString::from_str(text), mtm);
-    label.setFrame(frame);
-    label.setFont(Some(&NSFont::systemFontOfSize(size)));
-    label
 }
 /// Native runtime: one worker HostState/session, immutable main view
 /// snapshots and a source-driven AppKit loop. Startup never opens a panel.

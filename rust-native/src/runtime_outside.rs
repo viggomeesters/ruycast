@@ -51,6 +51,10 @@ impl State {
     pub fn next(&mut self) -> Option<HostEvent> {
         self.ready.pop_front().map(HostEvent::Admitted)
     }
+    /// Whether a question about a command that was started here is open.
+    pub fn asks_about(&self, id: &str) -> bool {
+        self.pending.as_ref().is_some_and(|pending| matches!(pending.origin, Origin::Native) && pending.command.id == id)
+    }
     /// A question ends by itself; one with a caller ends with the caller.
     pub fn wake(&self) -> Option<Instant> {
         let pending = self.pending.as_ref()?;
@@ -81,20 +85,33 @@ fn trust_file(state: &SharedState) -> std::path::PathBuf {
 }
 /// The files that must be approved before this command may run.
 fn unapproved(state: &SharedState, command: &Command) -> Vec<Bound> {
+    missing(&trust_file(state), command)
+}
+fn missing(trust: &std::path::Path, command: &Command) -> Vec<Bound> {
     if command.bound_files.is_empty() || command.kind != "script" {
         return vec![];
     }
-    let trust = Trust::load(&trust_file(state));
+    let trust = Trust::load(trust);
     let mut files: Vec<_> = command.bound_files.iter().filter(|file| !trust.approved(file)).cloned().collect();
     files.sort_by_key(|file| file.problem.is_none());
     files
 }
 /// The last gate, where a script process is started.
 pub(super) fn may_start(state: &SharedState, command: &Command) -> Result<(), String> {
-    match unapproved(state, command).first() {
+    gate(state)(command)
+}
+/// The same gate for a worker, which knows the last arguments.
+pub(super) fn gate(state: &SharedState) -> impl Fn(&Command) -> Result<(), String> + Send + 'static {
+    let trust = trust_file(state);
+    move |command| match missing(&trust, command).first() {
         None => Ok(()),
         Some(file) => Err(file.problem.as_ref().map_or_else(|| UNAPPROVED.into(), |problem| format!("This script cannot be checked, so it cannot run. {problem}"))),
     }
+}
+/// The command with the files it uses now, also those that a snippet names.
+fn bound(state: &SharedState, command: &Command) -> Command {
+    let seen = crate::script_arguments::with_snippets(command, &state.configuration.current().commands);
+    Command { bound_files: state.configuration.bound_now(&seen).bound_files, ..command.clone() }
 }
 /// What must be asked first. `Err` when no answer could make it run.
 fn reason(state: &SharedState, command: &Command) -> Result<Option<Reason>, String> {
@@ -139,7 +156,7 @@ fn show(state: &mut SharedState, question: Question, number: u64) -> Option<outs
 /// the run then starts from its answer.
 pub(super) fn admit_native(state: &mut SharedState, window: &mut WindowRuntime, command: &Command, values: &Value, input: Option<u64>, continues: bool) -> Result<bool, String> {
     let answered = std::mem::take(&mut state.outside.answered);
-    let command = &state.configuration.bound_now(command);
+    let command = &bound(state, command);
     // What a link filled in still needs the answer that the link itself needs.
     let linked = !answered && input.is_some_and(|token| window.editing.is_from_link(token))
         && !starts_unasked(command, Trust::load(&trust_file(state)).allows(Caller::Link, command, &state.configuration.current().commands));
@@ -204,7 +221,7 @@ pub(super) fn request(state: &mut SharedState, window: &WindowRuntime, ui: Optio
                     return refuse(request, &error);
                 }
             }
-            let command = state.configuration.bound_now(&command);
+            let command = bound(state, &command);
             match reason(state, &command) {
                 Err(error) => refuse(request, &error),
                 Ok(Some(Reason::Confirm)) if request.value["confirmed"] == true => Some(request),
@@ -426,7 +443,7 @@ pub(super) fn answer(state: &mut SharedState, window: &mut WindowRuntime, ui: Op
 fn settle(state: &mut SharedState, pending: &Pending) -> Result<(), String> {
     let commands = &state.configuration.current().commands;
     let same = known(state).filter(|command| command.id == pending.command.id && command.enabled != Some(false))
-        .any(|command| trust::identity(&state.configuration.bound_now(&command), commands) == trust::identity(&pending.command, commands));
+        .any(|command| trust::identity(&bound(state, &command), commands) == trust::identity(&pending.command, commands));
     if !same {
         return Err("The command changed while it was being asked. Run it again.".into());
     }
@@ -534,5 +551,5 @@ fn fixture(state: &mut SharedState, request: &Value) -> Value {
         return json!({"ok":false,"error":"Fixture queue is full."});
     }
     let asked = state.outside.asked.as_ref().filter(|_| state.outside.pending.is_some());
-    json!({"ok":true,"result":asked.map(|asked| json!({"title":asked.title,"detail":asked.detail}))})
+    json!({"ok":true,"result":asked.map(|asked| json!({"title":asked.title,"detail":asked.detail,"button":asked.button}))})
 }

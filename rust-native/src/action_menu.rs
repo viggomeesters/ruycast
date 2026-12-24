@@ -105,6 +105,7 @@ impl Item {
             "text-history" => "clock",
             "type-text" => "text.cursor",
             "disable" => "pause.circle",
+            "clipboard.pause" => "record.circle",
             "enable" => "play.circle",
             "new-snippet" => "text.badge.plus",
             "new-quicklink" => "link.badge.plus",
@@ -123,7 +124,7 @@ impl Item {
 pub const CREATE: [&str; 3] = ["new-snippet", "new-quicklink", "new-script"];
 /// Whether this action is about the app and not about the selected row.
 pub fn global(id: &str) -> bool {
-    CREATE.contains(&id) || ["settings", "clipboard.settings", "clipboard.guide", "refresh-system", "safari-access", "undo"].contains(&id)
+    CREATE.contains(&id) || ["settings", "clipboard.settings", "clipboard.pause", "clipboard.guide", "refresh-system", "safari-access", "undo"].contains(&id)
 }
 /// Splits what `Item::name` wrote.
 pub fn split(name: &str) -> (&str, Option<&str>) {
@@ -162,6 +163,8 @@ pub struct Clipboard {
     pub item: Option<Clip>,
     pub chosen: usize,
     pub next_filter: &'static str,
+    /// Whether recording is paused; none when the history is off.
+    pub paused: Option<bool>,
     /// There is something that is not pinned.
     pub removable: bool,
 }
@@ -259,6 +262,10 @@ fn clipboard_items(clipboard: Clipboard) -> Vec<Item> {
         items.push(Item::new("clipboard.delete", several("Delete"), Some("ctrl+x"), Destructive));
     }
     items.push(Item::new("clipboard.filter", format!("Show {}", clipboard.next_filter), Some("cmd+f"), Configure));
+    if let Some(paused) = clipboard.paused {
+        let title = if paused { "Resume Recording" } else { "Pause Recording" };
+        items.push(Item::new("clipboard.pause", title, Some("cmd+shift+p"), Configure));
+    }
     items.push(Item::new("clipboard.settings", "Settings", Some("cmd+,"), Configure));
     if clipboard.removable {
         items.push(Item::new("clipboard.delete-hour", "Delete Last Hour", None, Destructive));
@@ -490,7 +497,7 @@ mod tests {
     fn command(id: &str, kind: &str, target: &str) -> Command {
         serde_json::from_value(serde_json::json!({"id":id,"title":id,"kind":kind,"target":target,"aliases":[]})).unwrap()
     }
-    const CLIPBOARD: Clipboard = Clipboard { item: Some(Clip { chosen: false, text: true, recognized: false, file: false, pinned: false }), chosen: 0, next_filter: "Pinned", removable: true };
+    const CLIPBOARD: Clipboard = Clipboard { item: Some(Clip { chosen: false, text: true, recognized: false, file: false, pinned: false }), chosen: 0, next_filter: "Pinned", paused: Some(false), removable: true };
     const LAUNCHER: Place = Place::Launcher { refresh: false, safari: false };
     fn ids(place: Place, command: Option<&Command>, saved: bool) -> Vec<&'static str> {
         available_actions(&Context { place, command, saved, favorite: Some((1, 3)), undo: None }).iter().map(|item| item.id).collect()
@@ -586,6 +593,7 @@ mod tests {
         assert_eq!(ids(Place::Utility { typing: true }, Some(&text), false), ["open", "type-text", "copy-template"]);
         assert_eq!(ids(LAUNCHER, Some(&command("system.window:1", "window", "system.window:1")), false), ["open"]);
         assert_eq!(ids(Place::Clipboard(Clipboard { next_filter: "Pinned", ..Default::default() }), None, false), ["clipboard.filter", "clipboard.settings"]);
+        assert!(ids(Place::Clipboard(CLIPBOARD), None, false).contains(&"clipboard.pause"));
     }
     #[test]
     fn a_found_file_can_go_to_the_trash_and_come_back() {

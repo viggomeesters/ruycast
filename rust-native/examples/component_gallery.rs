@@ -130,6 +130,28 @@ fn buttons(main: MainThreadMarker, problems: &mut Vec<String>) -> Retained<Shape
     problems.extend(layout_problems(&root).into_iter().map(|problem| format!("buttons: {problem}")));
     root
 }
+/// Notices: a short one, one to undo, and more than fits.
+fn toasts(main: MainThreadMarker, problems: &mut Vec<String>) -> Retained<Shape> {
+    let nothing: std::rc::Rc<dyn Fn()> = std::rc::Rc::new(|| {});
+    let long = "The export could not be written to the folder of the bookkeeper, because the disk is full. ".repeat(4);
+    let all = [
+        Toast::new(main, "Link copied", true, None),
+        Toast::new(main, "Removed Team calendar", true, Some(("Undo", nothing))),
+        Toast::new(main, &long, false, None),
+    ];
+    let height = all.iter().map(|toast| toast.view.frame().size.height + space::M).sum::<f64>() + space::M;
+    let root = Shape::new(main, rect(0., 0., size::TOAST + 2. * space::M, height), Paint { fill: Some(Role::Window), line: None, radius: 0. });
+    let mut y = space::M;
+    for toast in &all {
+        problems.extend(layout_problems(&toast.view).into_iter().map(|problem| format!("toast: {problem}")));
+        let read = ruycast_native::layout_parts::read(&toast.view, None);
+        problems.extend(read["parts"].as_array().unwrap().iter().filter(|part| part["clipped"] == true).map(|part| format!("toast: {} is cut off", part["name"])));
+        toast.view.setFrameOrigin(rect(space::M, y, 0., 0.).origin);
+        root.addSubview(&toast.view);
+        y += toast.view.frame().size.height + space::M;
+    }
+    root
+}
 objc2::define_class!(
     // SAFETY: a button that only draws itself; no Drop implementation.
     #[unsafe(super = NSButton)]
@@ -235,6 +257,7 @@ fn main() {
             ("narrow", launcher(main, 480., &mut problems)),
             ("form", form(main, &mut problems)),
             ("buttons", buttons(main, &mut problems)),
+            ("toasts", toasts(main, &mut problems)),
             ("settings", settings(main, &mut problems)),
             ("empty", ground),
         ] {

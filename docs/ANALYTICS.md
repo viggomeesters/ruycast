@@ -16,10 +16,10 @@ ruycast show analytics
 
 `insights` in the output of `ruycast analytics summary` and the top of the Dashboard hold the same figures. They are computed from the counts below when you look; nothing extra is stored.
 
-- **Last 7 days**: uses today and in the six days before, against the seven days before that. There is no comparison until those seven days were recorded, which also needs a retention of at least 14 days.
+- **Last 7 days**: uses today and in the six days before, against the seven days before that. There is no comparison until those seven days were recorded, which also needs a retention of at least 14 days, nor when recording was paused in either week.
 - **Most used** and **how you start commands**: shares of all uses since the last reset. Uses imported from `usage.json` count, but how they were started is unknown.
 - **Time saved**: an estimate. It assumes a fixed number of seconds per successful use, compared with doing it by hand: 10 for a script, 8 for a snippet, 4 for a link or file, 3 for a window action, and 2 for an app or another command. `secondsPerUse` repeats the assumption, `secondsSaved` is the sum.
-- **Suggestions**: up to three enabled commands without a hotkey or keyword that you opened at least five times by searching. **Never used** counts enabled commands of your configuration without a recorded use; it stays silent in the first week and once the command table is full. **Show Commands** opens them with the Never Used filter, where you can turn them off.
+- **Suggestions**: up to three enabled commands without a hotkey or keyword that you opened at least five times by searching. **Never used** counts enabled commands of your configuration without a recorded use; it stays silent in the first week, once the command table is full, while recording is paused, and after a pause until the pause is older than the retention period or you reset the analytics. **Show Commands** opens them with the Never Used filter, where you can turn them off.
 
 ## What is counted
 

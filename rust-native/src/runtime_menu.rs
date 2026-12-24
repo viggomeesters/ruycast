@@ -53,10 +53,9 @@ pub(super) fn available(state: &SharedState, window: &WindowRuntime) -> Vec<Item
         undo: undo.as_ref().map(|(_, label)| label.as_str()),
     })
 }
-/// The items of the open menu, or of its submenu, for the typed text.
-pub(super) fn shown(state: &SharedState, window: &WindowRuntime) -> Vec<Item> {
-    let menu = &window.editing.menu;
-    let items = match menu.submenu {
+/// The items of the open menu, or of its submenu.
+fn whole(state: &SharedState, window: &WindowRuntime) -> Vec<Item> {
+    match window.editing.menu.submenu {
         None => available(state, window),
         Some(submenu) => {
             let command = window.session.selected().filter(|command| !window.open_with.pending() && window.open_with.is_for(command));
@@ -64,8 +63,11 @@ pub(super) fn shown(state: &SharedState, window: &WindowRuntime) -> Vec<Item> {
                 action_menu::app_items(submenu, &window.open_with.apps, window.open_with.current.as_deref(), command.application_id.as_deref())
             })
         }
-    };
-    action_menu::matching(items, &menu.query)
+    }
+}
+/// The same for the typed text.
+pub(super) fn shown(state: &SharedState, window: &WindowRuntime) -> Vec<Item> {
+    action_menu::matching(whole(state, window), &window.editing.menu.query)
 }
 pub(super) fn fill(view: &mut View, state: &SharedState, window: &WindowRuntime) {
     view.action_items = available(state, window);
@@ -76,6 +78,7 @@ pub(super) fn fill(view: &mut View, state: &SharedState, window: &WindowRuntime)
     let menu = &window.editing.menu;
     view.menu.items = shown(state, window);
     view.menu.submenu = menu.submenu;
+    view.menu.whole = (menu.submenu.is_some() && !window.open_with.pending()).then(|| whole(state, window));
     view.menu.page = menu.page;
     view.menu.selected = menu.position(&view.menu.items);
     view.menu.note = if !view.menu.items.is_empty() {

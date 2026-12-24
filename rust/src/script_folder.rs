@@ -486,11 +486,13 @@ pub fn expand(path: &str, home: &Path) -> Option<PathBuf> {
     };
     (full.is_absolute() && !path.contains(['\0', '\n', '\r']) && !full.components().any(|part| part == Component::ParentDir)).then_some(full)
 }
+/// The folder a configuration names, without a look at the disk.
+pub fn named(setting: Option<&str>, config_file: &Path, home: &Path) -> PathBuf {
+    setting.and_then(|folder| expand(folder, home)).unwrap_or_else(|| config_file.with_file_name("scripts"))
+}
 /// The folder a configuration uses, resolved so its scripts have one path.
 pub fn location(setting: Option<&str>, config_file: &Path, home: &Path) -> PathBuf {
-    let folder = setting
-        .and_then(|folder| expand(folder, home))
-        .unwrap_or_else(|| config_file.with_file_name("scripts"));
+    let folder = named(setting, config_file, home);
     fs::canonicalize(&folder).unwrap_or(folder)
 }
 fn sidecar(path: &Path) -> PathBuf {
@@ -930,7 +932,9 @@ pub fn merge(config: &mut Config, listing: &mut Listing, home: &Path) -> HashSet
     unsaved
 }
 
-/// A new script for `scripts new`. The interpreter is the user's choice.
+/// Where the settings in a script are explained.
+const GUIDE: &str = "https://github.com/viggomeesters/ruycast/blob/main/docs/OUTSIDE.md#script-folder";
+/// A new script for `scripts new`: its settings and no code. The interpreter is the user's choice.
 pub fn template(title: &str, interpreter: &str) -> Result<String> {
     if !plain(title, 100) || title.trim().is_empty() {
         return Err("The name must be 1–100 visible characters.".into());
@@ -950,15 +954,17 @@ pub fn template(title: &str, interpreter: &str) -> Result<String> {
         "lua" | "osascript" | "runghc" => "--",
         _ => "#",
     };
-    let body = match name {
-        "sh" | "bash" | "zsh" => "\nprintf 'Hello, %s\\n' \"$1\"\n",
-        "python3" | "python" => "\nimport sys\n\nprint(f\"Hello, {sys.argv[1]}\")\n",
-        "ruby" => "\nputs \"Hello, #{ARGV[0]}\"\n",
-        _ => "\n",
-    };
-    Ok(format!(
-        "#!{shebang}\n{mark} ruycast: title = {title}\n{mark} ruycast: argument = Name; default=World\n{mark} ruycast: output = notice\n{mark} A password, `argument = Token; type=password`, comes as a line on standard input.\n{body}"
-    ))
+    let lines = [
+        &format!("ruycast: title = {title}"),
+        "ruycast: argument = Name; default=World",
+        "ruycast: output = notice",
+        "",
+        "Your own code goes below. It gets each argument of the list above in order;",
+        "a password, `argument = Token; type=password`, comes as a line on standard input.",
+        GUIDE,
+    ];
+    let text: Vec<_> = lines.iter().map(|line| format!("{mark} {line}").trim_end().to_owned()).collect();
+    Ok(format!("#!{shebang}\n{}\n\n", text.join("\n")))
 }
 
 #[cfg(test)]
@@ -1308,8 +1314,11 @@ mod tests {
     fn templates_are_valid_scripts_of_their_own() {
         let temp = Temp::new("template");
         for interpreter in ["sh", "python3", "node", "/usr/bin/ruby", "lua"] {
-            temp.put("new", &template("My script", interpreter).unwrap(), 0o700);
-            assert_eq!(temp.one("new").unwrap().title, "My script", "{interpreter}");
+            let text = template("My script", interpreter).unwrap();
+            assert!(text.lines().skip(1).all(|line| line.is_empty() || ["#", "//", "--"].iter().any(|mark| line.starts_with(mark))), "only comments: {text}");
+            temp.put("new", &text, 0o700);
+            let command = temp.one("new").unwrap();
+            assert_eq!((command.title.as_str(), command.folder_script.unwrap().inputs[0].name.as_str()), ("My script", "Name"), "{interpreter}");
         }
         for wrong in ["", "sh -c", "../sh", "sh\nrm"] {
             assert!(template("x", wrong).is_err(), "{wrong:?}");

@@ -175,7 +175,7 @@ const ROWS: [Builtin; COUNT] = [
     Builtin { target: "switch-windows", id: "builtin.window-search", title: "Search Windows", aliases: &["windows", "switch-windows"], symbol: "macwindow.on.rectangle", outside: true, run: Run::Search(Search::Windows), ..BASE },
     Builtin { target: "search-menu-items", id: "builtin.menu-actions", title: "Search Menu Actions", aliases: &["menu-actions", "menu-items"], symbol: "menubar.rectangle", outside: true, run: Run::Search(Search::Menus), ..BASE },
     Builtin { target: "search-safari-tabs", id: "builtin.safari-tabs", title: "Search Safari Tabs", aliases: &["tabs", "safari-tabs", "tabbladen"], symbol: "safari", needs: &[Need::Safari], run: Run::Search(Search::Tabs), ..BASE },
-    Builtin { target: "search-files", id: "builtin.search-files", title: "Search Files", aliases: &["files", "search-files"], symbol: "doc.text.magnifyingglass", help: Some("Find a file by its name and open it."), fallback: true, outside: true, run: Run::Search(Search::Files), ..BASE },
+    Builtin { target: "search-files", id: "builtin.search-files", title: "Search Files", aliases: &["files", "search-files"], symbol: "doc.text.magnifyingglass", fallback: true, outside: true, run: Run::Search(Search::Files), ..BASE },
     Builtin { target: "apple-shortcuts", id: "builtin.apple-shortcuts", title: "Search Apple Shortcuts", aliases: &["apple-shortcuts", "opdrachten"], symbol: "square.stack.3d.up", run: Run::Search(Search::Shortcuts), ..BASE },
     layout(Offer::Standard, "window.top-half", "Top Half", "top-half", &[]),
     layout(Offer::Standard, "window.bottom-half", "Bottom Half", "bottom-half", &[]),
@@ -322,7 +322,8 @@ mod tests {
             }
             assert!(!builtin.title.is_empty() && builtin.symbol.is_empty() == (builtin.run == Run::Layout), "{}", builtin.target);
             // Settings has the switch, and there is no other way to get these.
-            assert!(builtin.offer != Offer::Optional || builtin.help.is_some(), "{}", builtin.target);
+            // What is there by itself cannot be added or taken away.
+            assert_eq!(builtin.offer == Offer::Optional, builtin.help.is_some(), "{}", builtin.target);
             assert!(builtin.offer != Offer::Retired || builtin.help.is_none() && builtin.aliases.is_empty(), "{}", builtin.target);
             assert_eq!(builtin.kind == "window", builtin.run == Run::Layout);
             if builtin.run != Run::Layout {
@@ -357,14 +358,28 @@ mod tests {
     #[test]
     fn the_guide_names_every_target() {
         let guide = fs::read_to_string(root().join("docs/CONFIG.md")).unwrap();
+        // The names in the first column of a table, and those in a paragraph.
+        let names = |text: &str| -> Vec<String> { text.split('`').skip(1).step_by(2).map(str::to_owned).collect() };
+        let actions: Vec<_> = guide.split_once("| Target | Action |").unwrap().1.lines().skip(2).take_while(|line| line.starts_with('|'))
+            .flat_map(|line| names(line.split('|').nth(1).unwrap())).collect();
+        let layouts = names(guide.lines().find(|line| line.starts_with("| `window` |")).unwrap());
+        let retired = names(guide.split_once("The earlier targets").unwrap().1.split_once("\n\n").unwrap().0);
         for builtin in &ALL {
-            assert!(guide.contains(&format!("`{}`", builtin.target)), "docs/CONFIG.md does not name {}", builtin.target);
+            let place = match (builtin.kind, builtin.offer) {
+                ("window", _) => &layouts,
+                (_, Offer::Retired) => &retired,
+                _ => &actions,
+            };
+            assert!(place.iter().any(|name| name == builtin.target), "docs/CONFIG.md does not explain {}", builtin.target);
+        }
+        for name in actions {
+            assert!(get(&name).is_some(), "docs/CONFIG.md explains {name}, which does not exist");
         }
     }
     /// Files that may name a target, and why.
     const EXCEPTIONS: [(&str, &str); 2] = [
         // The button in Settings that opens the file, not the command.
-        ("native.rs", "open-config"),
+        ("native_pages.rs", "open-config"),
         ("native_settings.rs", "open-config"),
     ];
     /// The source without its test modules.

@@ -21,7 +21,7 @@ Not covered:
 
 ## Script folder
 
-Executable files in `scripts`, next to `config.json`, appear as commands. Set another folder with `ruycast config set scriptFolder '"~/Scripts"'`. Changes are picked up by themselves.
+Executable files in `scripts`, next to `config.json`, appear as commands. Choose another folder in **Settings → Advanced → Script Folder**, or with `ruycast config set scriptFolder '"~/Scripts"'`. Changes are picked up by themselves.
 
 ```sh
 #!/bin/sh
@@ -63,6 +63,8 @@ printf '%s' "$password" | example-login --user "$1" --password-stdin
 
 Do not pass it on as an argument of another program, for the same reason. On the command line `ruycast run ID --input '{"Name":"Ada"}' --secrets` asks for the passwords without showing them, or reads one line for each from a pipe.
 
+A script in `config.json` with a `type="password"` argument [gets it the same way](CONFIG.md#arguments).
+
 A link cannot fill in a password: it opens the command in the launcher with its other values, and you type the password there. Running it then asks as for any other link. An assistant does not see a password argument, and a command that needs one is not offered to it.
 
 Text from a link or an assistant may not start with `-`, because a program could read it as an option. If your script handles that, for example with `grep -- "$1"`, add `dash` to the argument. Write `--` before `"$1"` in any case: what you type yourself is not refused.
@@ -74,7 +76,7 @@ The folder and its files must be yours and not writable by others, files must be
 The first run of a new or changed script shows the file and its fingerprint and asks. Approvals stay on this Mac, so another Mac that syncs the folder asks again. If the file with approvals cannot be used, it is set aside and you are told.
 
 - `ruycast scripts list`, `ruycast scripts check [SCRIPT]`
-- `ruycast scripts new NAME [--interpreter NAME]` writes a small script to start from
+- `ruycast scripts new NAME [--interpreter NAME]` writes a file with the settings filled in and room for your own code
 - `ruycast scripts approve SCRIPT [--digest DIGEST]`
 
 The ID of a script is `scripts/FILE`. Set its hotkey and aliases in the launcher, or add an entry with that ID to `config.json`; only its `hotkey`, `aliases`, `enabled` and `confirm` count, the rest comes from the file. A script that a command of your own already points at is not listed twice and runs as you configured it, after the same approval. Moving the configuration folder does not move the scripts.
@@ -97,13 +99,13 @@ A path that is put together while the command runs is not recognized, for exampl
 | `ruycast://search?query=TEXT` | Opens the launcher with this text; nothing runs |
 | `ruycast://run/COMMAND-ID?Name=TEXT` | Asks, then runs the command with these arguments |
 
-Write other characters as `%20`-style codes. The text of a command with one input field is called `input`. **Copy Ruycast Link** (⌥⌘C) in the ⌘K menu gives the link of a command.
+Write other characters as `%20`-style codes. The text of a command with one input field is called `input`. **Copy Ruycast Link** (⌥⌘L) in the ⌘K menu gives the link of a command.
 
-The question shows the title, every argument in full and that the request came from outside. Return alone does not agree: use ⌘Return or the button. `ruycast links allow ID` skips the question for one command as it is now; `ruycast links deny ID` brings it back. A command with `confirm` still asks.
+The question shows the title, every argument in full and that the request came from outside. Return alone does not agree: use ⌘Return or the button. `ruycast links allow ID` skips the question for one command as it is now; `ruycast links deny ID` brings it back. A command with `confirm` still asks, and so does a script with `output = choices`, because it runs a second time with what you choose. `allow` fails for a command that never runs from a link, such as a snippet, and says why.
 
 The question disappears after two minutes, and after that or after Cancel links are ignored for half a minute. A link is also ignored while you are editing something in the launcher.
 
-Refused: links over 2048 characters, values over 1000, more than ten values, double or unknown values, invisible characters and unusual spaces, text for a script that starts with `-`, more than about 2,000 characters in one question, a link inside a link, more than five links in ten seconds, snippets, quicklinks that read the clipboard or the selection, built-in commands other than plain views and Lock Screen, and scripts you have not approved.
+Refused: links over 2048 characters, values over 1000, more than ten values, double or unknown values, invisible characters and unusual spaces, text for a script that starts with `-`, more than about 2,000 characters in one question, a link inside a link, more than five links in ten seconds, snippets, quicklinks that read the clipboard or the selection, scripts whose arguments read the clipboard, the selection or a snippet, built-in commands other than plain views and Lock Screen, and scripts you have not approved.
 
 ## Assistants (MCP)
 
@@ -114,9 +116,9 @@ claude mcp add ruycast -- ruycast mcp    # Claude Code; other clients: command "
 
 `ruycast mcp` is a Model Context Protocol server over standard input and output. It supports revision 2026-07-28 and, for clients that open with a handshake, 2025-11-25 and 2025-06-18. Ruycast must be running.
 
-- `ruycast mcp allow ID` allows one command as it is now, `ruycast mcp deny ID` withdraws that. `ruycast commands --all` shows the IDs.
+- `ruycast mcp allow ID` allows one command as it is now, `ruycast mcp deny ID` withdraws that. A command that is refused below cannot be allowed. `ruycast commands --all` shows the IDs.
 - Names, descriptions and arguments of tools come from the command. A command with `confirm`, and every built-in, asks on screen first; the call waits for the answer.
-- An allowed snippet returns its text instead of typing it. Snippets and quicklinks that read the clipboard or the selection are refused.
+- An allowed snippet returns its text instead of typing it. Snippets, quicklinks and scripts that read the clipboard or the selection are refused, and so is a script with a snippet in its arguments.
 - A tool is named after the ID of its command. A changed script is not offered until you approve it.
 - `ruycast mcp allow read-tools` adds two fixed tools: search command names (ID, title and kind, never targets or texts) and the app's version and health.
 - Ending the client or cancelling a call stops the script it started. Calls appear in `ruycast logs` as `cli`.

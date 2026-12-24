@@ -269,6 +269,9 @@ fn attribute<'a>(name: &str, token: &'a str) -> Option<&'a str> {
     let end = token[start..].find('"')? + start;
     Some(&token[start..end])
 }
+pub(crate) fn field_name(token: &str) -> &str {
+    name(token)
+}
 fn name(token: &str) -> &str {
     attribute("name", token).unwrap_or(if token == "query" || token == "argument" {
         "Query"
