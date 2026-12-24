@@ -73,6 +73,10 @@ impl Item {
             "open" | "input-run" | "result.choose" => "return",
             "open-with" => "arrow.up.forward.app",
             "always-open-with" => "pin",
+            "favorite.add" => "star",
+            "favorite.remove" => "star.slash",
+            "favorite.up" => "arrow.up",
+            "favorite.down" => "arrow.down",
             "copy-template" if self.title == "Copy Link" => "link",
             "copy-ruycast-link" => "link.circle",
             "clipboard.copy" | "copy-template" => "doc.on.doc",
@@ -135,8 +139,9 @@ pub enum Place {
     /// A generated text or name. Text History can also type its text.
     Utility { typing: bool },
     Clipboard(Clipboard),
-    /// The search field asks for the input of a command.
-    Input { enabled: bool },
+    /// The search field asks for the input of a command. `file`: it is a script
+    /// from the folder, changed and removed as a file.
+    Input { enabled: bool, file: bool },
     /// Choices or text that a script returned.
     Result { choice: bool, details: bool, text: bool, choices: bool, busy: bool },
 }
@@ -166,13 +171,15 @@ pub struct Context<'a> {
     pub command: Option<&'a Command>,
     /// The command is in the configuration, not only found on this Mac.
     pub saved: bool,
+    /// The command's place among the favorites, and how many there are.
+    pub favorite: Option<(usize, usize)>,
     /// What the last removal took away, while it can be brought back.
     pub undo: Option<&'a str>,
 }
 impl<'a> Context<'a> {
     /// A row of the main search.
     pub fn launcher(command: Option<&'a Command>, saved: bool) -> Self {
-        Self { place: Place::Launcher { refresh: false, safari: false }, command, saved, undo: None }
+        Self { place: Place::Launcher { refresh: false, safari: false }, command, saved, favorite: None, undo: None }
     }
 }
 /// Whether another app can open the command's link, file or folder.
@@ -186,7 +193,7 @@ pub fn openable(command: &Command) -> bool {
 pub fn available_actions(context: &Context<'_>) -> Vec<Item> {
     use Group::*;
     let mut items = match context.place {
-        Place::Input { enabled } => input(enabled),
+        Place::Input { enabled, file } => input(enabled, file),
         Place::Result { choice, details, text, choices, busy } => {
             let mut items = vec![];
             if choice {
@@ -260,7 +267,7 @@ fn clipboard_items(clipboard: Clipboard) -> Vec<Item> {
     }
     items
 }
-fn input(enabled: bool) -> Vec<Item> {
+fn input(enabled: bool, file: bool) -> Vec<Item> {
     use Group::*;
     let mut items = vec![];
     if enabled {
@@ -268,10 +275,29 @@ fn input(enabled: bool) -> Vec<Item> {
     }
     items.push(Item::new("input-expand", "Expand Input…", Some("cmd+return"), Primary));
     items.push(Item::new("input-cancel", "Cancel Input", Some("cmd+."), Primary));
-    items.push(Item::new("edit", "Edit…", Some("cmd+e"), Configure));
+    if !file {
+        items.push(Item::new("edit", "Edit…", Some("cmd+e"), Configure));
+    }
     items.extend(bindings(enabled));
     items.push(Item::new("settings", "Settings", Some("cmd+,"), Configure));
-    items.push(Item::new("remove", "Remove…", Some("ctrl+x"), Destructive));
+    if !file {
+        items.push(Item::new("remove", "Remove…", Some("ctrl+x"), Destructive));
+    }
+    items
+}
+fn favorite_items(command: &Command, place: Option<(usize, usize)>) -> Vec<Item> {
+    use Group::Configure;
+    let Some((at, count)) = place else {
+        let pin = Item::new("favorite.add", "Add to Favorites", Some("cmd+shift+f"), Configure);
+        return rustcast_core::favorites::can_pin(command).then_some(pin).into_iter().collect();
+    };
+    let mut items = vec![Item::new("favorite.remove", "Remove from Favorites", Some("cmd+shift+f"), Configure)];
+    if at > 0 {
+        items.push(Item::new("favorite.up", "Move Up in Favorites", Some("cmd+alt+up"), Configure));
+    }
+    if at + 1 < count {
+        items.push(Item::new("favorite.down", "Move Down in Favorites", Some("cmd+alt+down"), Configure));
+    }
     items
 }
 fn bindings(enabled: bool) -> [Item; 3] {
@@ -368,6 +394,9 @@ fn command_items(context: &Context<'_>) -> Vec<Item> {
         items.push(Item::new("edit", "Edit", edit, Configure));
     }
     items.extend(bindings(enabled));
+    if launcher && enabled {
+        items.extend(favorite_items(command, context.favorite));
+    }
     if other_app && context.saved {
         items.push(Item::new("always-open-with", "Always Open With…", Some("cmd+shift+o"), Configure));
     }
@@ -464,7 +493,7 @@ mod tests {
     const CLIPBOARD: Clipboard = Clipboard { item: Some(Clip { chosen: false, text: true, recognized: false, file: false, pinned: false }), chosen: 0, next_filter: "Pinned", removable: true };
     const LAUNCHER: Place = Place::Launcher { refresh: false, safari: false };
     fn ids(place: Place, command: Option<&Command>, saved: bool) -> Vec<&'static str> {
-        available_actions(&Context { place, command, saved, undo: None }).iter().map(|item| item.id).collect()
+        available_actions(&Context { place, command, saved, favorite: Some((1, 3)), undo: None }).iter().map(|item| item.id).collect()
     }
     fn places() -> Vec<Place> {
         vec![
@@ -474,8 +503,8 @@ mod tests {
             Place::Utility { typing: true },
             Place::Clipboard(CLIPBOARD),
             Place::Clipboard(Clipboard { item: Some(Clip { chosen: true, text: false, recognized: true, file: true, pinned: true }), chosen: 2, ..CLIPBOARD }),
-            Place::Input { enabled: true },
-            Place::Input { enabled: false },
+            Place::Input { enabled: true, file: false },
+            Place::Input { enabled: false, file: false },
             Place::Result { choice: true, details: true, text: false, choices: true, busy: false },
             Place::Result { choice: false, details: false, text: true, choices: true, busy: false },
         ]
@@ -486,7 +515,7 @@ mod tests {
         for place in places() {
             for command in commands.iter().map(Some).chain([None]) {
                 for saved in [false, true] {
-                    let items = available_actions(&Context { place, command, saved, undo: None });
+                    let items = available_actions(&Context { place, command, saved, favorite: Some((1, 3)), undo: None });
                     assert!(items.windows(2).all(|pair| pair[0].group <= pair[1].group), "{items:?}");
                     let mut keys: Vec<_> = items.iter().filter_map(|item| item.shortcut).collect();
                     let count = keys.len();
@@ -508,7 +537,7 @@ mod tests {
         let mut groups = HashMap::new();
         for place in places() {
             for command in commands.iter().map(Some).chain([None]) {
-                for item in available_actions(&Context { place, command, saved: true, undo: Some("Remove") }) {
+                for item in available_actions(&Context { place, command, saved: true, favorite: Some((1, 3)), undo: Some("Remove") }) {
                     // Without a selected row Settings is what is left to open.
                     if item.id != "settings" {
                         assert_eq!(*groups.entry(item.id).or_insert(item.group), item.group, "{}", item.id);
@@ -648,10 +677,28 @@ mod tests {
         assert_eq!(step(&later, &undo, "moveDown:"), Step::Select("open".into()));
     }
     #[test]
+    fn a_favorite_moves_only_where_there_is_room() {
+        let own = command("own", "url", "https://example.test/");
+        let offered = |favorite| {
+            let context = Context { favorite, ..Context::launcher(Some(&own), true) };
+            available_actions(&context).iter().map(|item| item.id).filter(|id| id.starts_with("favorite.")).collect::<Vec<_>>()
+        };
+        assert_eq!(offered(None), ["favorite.add"]);
+        assert_eq!(offered(Some((0, 1))), ["favorite.remove"]);
+        assert_eq!(offered(Some((0, 2))), ["favorite.remove", "favorite.down"]);
+        assert_eq!(offered(Some((1, 2))), ["favorite.remove", "favorite.up"]);
+        // Rows that are gone after this search cannot be pinned.
+        for id in ["system.window:1", "system.file.1", "apple-shortcut.1"] {
+            assert!(!ids(LAUNCHER, Some(&command(id, "path", "/tmp")), false).contains(&"favorite.add"), "{id}");
+        }
+    }
+    #[test]
     fn nothing_is_offered_that_would_be_refused() {
         // The scheme is a placeholder: no app can be known for it.
         let open = command("own", "url", "{address}");
         assert!(!ids(LAUNCHER, Some(&open), true).iter().any(|id| id.contains("open-with")));
+        let typed = ids(Place::Input { enabled: true, file: true }, None, false);
+        assert!(!typed.contains(&"edit") && !typed.contains(&"remove") && typed.contains(&"set-hotkey"));
         let busy = Place::Result { choice: false, details: false, text: false, choices: true, busy: true };
         assert!(!ids(busy, None, false).contains(&"result.reload"));
     }

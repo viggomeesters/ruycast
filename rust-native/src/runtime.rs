@@ -141,6 +141,7 @@ struct SharedState {
     open_validation_stamp: Option<(u64, u64, bool, std::path::PathBuf)>,
     configuration: crate::profile::ConfigStore,
     ranking: crate::ranking::RankingStore,
+    arguments: crate::argument_values::ArgumentValues,
     execution: crate::execution::Manager<ExecutionContext>,
     activity: crate::activity::Activity,
     diagnostics: crate::analytics_dashboard::Exporter,
@@ -739,14 +740,19 @@ impl WindowRuntime {
                     &state.applications,
                 )
             };
+            let home = self.session.extras.home.clone();
             if self.session.library.is_none() {
                 let config = state.configuration.current();
                 self.session.extras = crate::session::Extras {
                     calculator: config.calculator != Some(false),
                     fallbacks: crate::fallback::commands(config),
+                    home: (config.show_suggestions != Some(false)).then(|| config.favorites.clone().unwrap_or_default()),
                 };
             }
             self.session.replace_commands(commands);
+            if self.session.extras.home != home {
+                self.session.refresh_home();
+            }
             self.config_revision = state.configuration.revision;
             self.applications_revision = state.applications_revision;
         }
@@ -1172,6 +1178,7 @@ pub fn run_with_services(
         open_validation_stamp: None,
         configuration,
         ranking,
+        arguments: crate::argument_values::ArgumentValues::open(&paths.root),
         execution: crate::execution::Manager::new(paths.home.clone(), tx.clone()),
         activity: crate::activity::Activity::open(&paths.root)?,
         diagnostics: Default::default(),
@@ -1477,6 +1484,10 @@ pub fn run_with_services(
         palette.sync(&state);
         if management_ui.is_some() {
             management.sync(&state);
+        }
+        if state.configuration.last_error.is_none() {
+            let revision = state.configuration.revision;
+            state.arguments.follow(revision, state.configuration.current().commands.iter().map(|command| command.id.as_str()));
         }
         if let Some(store)=&state.clipboard {if let Some(services)=&state.services {services.clipboard_capture.publish(&state.configuration.current().clipboard,store.paused);}}
         let (event, admitted) = match event {
@@ -3520,6 +3531,25 @@ fn edit_scope(action: &str) -> Option<&'static str> {
         _ => None,
     }
 }
+/// Opens the fields of a command whose name was typed with a space behind it.
+/// Typed text goes on in the first one; a list has to be chosen from.
+fn open_typed(state: &SharedState, window: &mut WindowRuntime, command: &rustcast_core::Command, fields: crate::template_form::Fields, tail: &str) -> Option<u64> {
+    let first = fields.0.first()?;
+    if !fields.inline() || !first.options.is_empty() && !tail.trim().is_empty() {
+        return None;
+    }
+    let mut fields = fields;
+    if !tail.is_empty() {
+        let mut typed = fields.0.to_vec();
+        typed[0].default_value = tail.into();
+        fields = crate::template_form::Fields::new(typed);
+    }
+    window.editing.open_template(&state.configuration, command, fields);
+    let token = window.editing.token()?;
+    // A long text started in the search row stays there.
+    window.editing.set_run_inline(token, true);
+    Some(token)
+}
 fn capture_inline_query(state: &SharedState, window: &mut WindowRuntime, ui: &Connection) {
     if ui.is_management || !window.session.visible || window.editing.token().is_some() || state.execution.any(|c|matches!(&c.destination,ExecutionDestination::Native{ui:owner,..} if std::ptr::eq(owner.as_ptr(),ui))) { return; }
     let query = &window.session.query;
@@ -3543,6 +3573,17 @@ fn capture_inline_query(state: &SharedState, window: &mut WindowRuntime, ui: &Co
     if matches!(command.kind.as_str(), "url" | "snippet") {
         let command = command.clone();
         let _ = request_fields(state, window, ui, &command, true);
+        return;
+    }
+    if command.enabled != Some(false) && command.input_prompt.is_none() {
+        let Some(fields) = crate::outside::form(command) else { return };
+        let (command, name, tail) = (command.clone(), query[..index].to_owned(), value.to_owned());
+        let fields = recalled(state, &command, fields);
+        if open_typed(state, window, &command, fields, &tail).is_some() {
+            window.native_source = "launcher";
+            window.session.set_query(&name);
+            ui.adopt_query(&name, window.epoch);
+        }
         return;
     }
     if command.enabled == Some(false) || command.input_prompt.is_none()
@@ -3579,6 +3620,10 @@ fn input_operation(
     match operation {
         crate::connected::InputOperation::Run => {
             window.session.actions_open = false;
+            if window.editing.view().is_some_and(|editor| editor.template_fields.is_some()) {
+                let values = window.editing.kept_values(token);
+                return submit_template(state, window, ui, token, dismissal, &values);
+            }
             submit_native_input(state, window, ui, token, dismissal)
         }
         crate::connected::InputOperation::Expand => {
@@ -3736,7 +3781,7 @@ fn finish_fields(state: &mut SharedState, window: &mut WindowRuntime, ui: &Arc<C
         None
     };
     let fields = match result {
-        Ok(fields) => fields,
+        Ok(fields) => recalled(state, &request.command, fields),
         Err(error) => {
             if !request.alias {
                 window.message = error;
@@ -3745,17 +3790,7 @@ fn finish_fields(state: &mut SharedState, window: &mut WindowRuntime, ui: &Arc<C
         }
     };
     if let Some((alias, tail)) = tail {
-        if fields.0.len() != 1 || !fields.0[0].options.is_empty() {
-            return;
-        }
-        window
-            .editing
-            .open_template(&state.configuration, &request.command, fields);
-        let token = window.editing.token().expect("template opened");
-        if let Err(error) = window.editing.update_input(token, 0, &tail) {
-            window.editing.fail(error);
-            return;
-        }
+        let Some(token) = open_typed(state, window, &request.command, fields, &tail) else { return };
         window.session.set_query(&alias);
         ui.adopt_query(&alias, window.epoch);
         if request.launch {
@@ -3926,6 +3961,7 @@ fn admit_native_command(
             window.native_source = "hotkey";
         }
         if let Some(fields) = form {
+            let fields = recalled(state, &command, fields);
             window.editing.open_template(&state.configuration, &command, fields);
         } else {
             window.editing.open(&state.configuration, &command, crate::actions::Mode::Input);
@@ -4064,6 +4100,15 @@ fn begin_native_job(
     window.message.clear();
     Ok(())
 }
+/// The fields with their last values.
+fn recalled(state: &SharedState, command: &rustcast_core::Command, fields: crate::template_form::Fields) -> crate::template_form::Fields {
+    if !fields.0.iter().any(|field| field.remember) {
+        return fields;
+    }
+    let mut filled = fields.0.to_vec();
+    state.arguments.fill(&command.id, &mut filled);
+    crate::template_form::Fields::new(filled)
+}
 fn submit_native_input(
     state: &mut SharedState,
     window: &mut WindowRuntime,
@@ -4092,6 +4137,7 @@ fn submit_native_input(
         .view()
         .and_then(|e| e.command["inputKey"].as_str().map(str::to_string))
         .unwrap_or_else(|| "input".into());
+    let given = [(key.clone(), input.clone())];
     let values = json!({key:input});
     let prepared = if crate::management_commands::dashboard(current) || matches!(current.kind.as_str(), "app" | "url" | "path" | "snippet" | "window") || system::builtins::known(current) || crate::system_search::apple_shortcuts::recognizes(current) || utilities::recognizes(current) {
         current.clone()
@@ -4099,17 +4145,25 @@ fn submit_native_input(
         crate::execution::prepare(current, &values)?
     };
     let command = current.clone();
-    begin_native_job(
-        state,
-        window,
-        ui,
-        dismissal,
-        command,
-        prepared,
-        &values,
-        Some(token),
-        None,
-    )
+    begin_native_job(state, window, ui, dismissal, command.clone(), prepared, &values, Some(token), None)?;
+    remember(state, &command, &given);
+    Ok(())
+}
+/// Keeps the values that the command wants to see again. Losing one only
+/// means typing it again, so a failed write is no reason to stop.
+fn remember(state: &mut SharedState, command: &rustcast_core::Command, values: &[(String, String)]) {
+    let asks = |field: &crate::templates::Field| field.remember;
+    let fields = answers::expanded(state, command).ok().map(|command| asked(&command)).unwrap_or_default();
+    if fields.iter().any(asks) {
+        let _ = state.arguments.record(&command.id, &fields, values);
+    }
+}
+/// The fields that a command asks for, in its own order.
+fn asked(command: &rustcast_core::Command) -> Vec<crate::templates::Field> {
+    if let Some(fields) = crate::outside::form(command) {
+        return fields.0.to_vec();
+    }
+    crate::templates::Plan::parse(command, crate::templates::Limits::application()).map(|plan| plan.fields().to_vec()).unwrap_or_default()
 }
 
 fn submit_template(
@@ -4144,17 +4198,9 @@ fn submit_template(
         .find(|c| execution_identity(base, c))
         .ok_or("Command changed. Reopen it before running.")?;
     let prepared = if command.kind == "script" { crate::execution::prepare(&command, &values)? } else { command.clone() };
-    begin_native_job(
-        state,
-        window,
-        ui,
-        dismissal,
-        command,
-        prepared,
-        &values,
-        Some(token),
-        None,
-    )
+    begin_native_job(state, window, ui, dismissal, command.clone(), prepared, &values, Some(token), None)?;
+    remember(state, &command, supplied);
+    Ok(())
 }
 fn result_action(
     state: &mut SharedState,
@@ -5326,21 +5372,24 @@ fn process_inputs(
                 *token,
                 *attempt,
                 value,
+                &[][..],
                 crate::connected::InputOperation::Run,
             )),
             Action::InputControl {
                 token,
                 attempt,
                 value,
+                values,
                 operation,
-            } => Some((*token, *attempt, value, *operation)),
+            } => Some((*token, *attempt, value, values.as_slice(), *operation)),
             _ => None,
         };
-        if let Some((token, attempt, value, operation)) = submission {
+        if let Some((token, attempt, value, values, operation)) = submission {
             if window.editing.input(token).is_none() || window.editing.cancelled(ui) {
                 continue;
             }
             let update = window.editing.update_input(token, attempt, value);
+            window.editing.keep_values(token, values);
             let result = if let Err(error) = update {
                 Err(error)
             } else if Instant::now() >= input.deadline
@@ -6152,6 +6201,12 @@ fn dispatch(
                 Err("Configuration mutations must use the background writer.".into())
             }
             Some("search-ranking") => Ok(json!({"ok":true,"result":ranking(state)})),
+            Some("arguments") => Ok(json!({"ok":true,"result":state.arguments.names().map(|(id, names)| json!({"id":id,"arguments":names})).collect::<Vec<_>>()})),
+            Some("arguments.clear") => {
+                let id = request["id"].as_str().map(|id| resolve_command(state, window, id).map_or_else(|_| id.to_owned(), |(command, _)| command.id));
+                let cleared = state.arguments.clear(id.as_deref())?;
+                Ok(json!({"ok":true,"result":{"cleared":cleared}}))
+            }
             Some("search-ranking.reset") => {
                 if request["confirmed"] != true {
                     return Err("Confirm search ranking reset.".into());
@@ -6222,6 +6277,10 @@ fn perform_named(
         }
         "open-with-app" => {
             menu::open_with(state, window, ui, dismissal, value.unwrap_or_default())?;
+            Ok(None)
+        }
+        "favorite.add" | "favorite.remove" | "favorite.up" | "favorite.down" => {
+            menu::favorite(state, window, ui, deadline, name.trim_start_matches("favorite."))?;
             Ok(None)
         }
         "always-open-with-app" => {
@@ -6734,6 +6793,7 @@ mod inline_tests {
             activity,
             diagnostics: Default::default(),
         analytics: crate::analytics::Writer::open(&configuration.paths.root, None).unwrap(),
+            arguments: crate::argument_values::ArgumentValues::open(&configuration.paths.root),
             configuration,
             ranking,
             applications: vec![],

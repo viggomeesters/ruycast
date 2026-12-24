@@ -22,15 +22,8 @@ thread_local! {
 pub fn announce(view: &NSView, message: &str) {
     #[cfg(feature = "test-tools")]
     ANNOUNCED.with(|last| *last.borrow_mut() = message.to_owned());
-    let Some(window) = view.window() else { return };
-    let (text, urgent) = (NSString::from_str(message), objc2_foundation::NSNumber::new_isize(NSAccessibilityPriorityLevel::High.0));
-    // SAFETY: AppKit's constant names, with values of the types they ask for.
-    unsafe {
-        let details = objc2_foundation::NSDictionary::from_slices(
-            &[NSAccessibilityAnnouncementKey, NSAccessibilityPriorityKey],
-            &[&*text as &objc2::runtime::AnyObject, &*urgent as &objc2::runtime::AnyObject],
-        );
-        NSAccessibilityPostNotificationWithUserInfo(&window, NSAccessibilityAnnouncementRequestedNotification, Some(&details));
+    if let Some(window) = view.window() {
+        crate::components::announce(&window, message, true);
     }
 }
 /// What stands in a field that has to get a value first.
@@ -82,6 +75,14 @@ impl FormField {
     pub fn last_selection(&self) -> Option<objc2_foundation::NSRange> {
         self.ivars().get()
     }
+}
+/// The same for a password. AppKit wants a class of its own for that.
+pub fn secret_field(main: MainThreadMarker, title: &str) -> Retained<NSTextField> {
+    let field = NSSecureTextField::new(main);
+    field.setPlaceholderString(Some(&NSString::from_str(title)));
+    crate::components::dress_secret(main, &field);
+    field.setAccessibilityLabel(Some(&NSString::from_str(title)));
+    field.into_super()
 }
 /// Puts the name of a field at `left`, on the line that starts at `y`.
 pub fn place_label(label: &NSTextField, left: f64, y: f64, room: f64) {
@@ -226,8 +227,9 @@ pub fn symbol_button(main: MainThreadMarker, symbol: &'static str, title: &str) 
     button.setToolTip(Some(&NSString::from_str(title)));
     button.into_super().into_super()
 }
-/// Draws a button that opens a choice list: the chosen value, with its icon.
-pub fn draw_choice(button: &NSButton, icon: Option<&NSImage>) {
+/// Draws a button that opens a choice list: the chosen value, with its icon,
+/// or `hint` while nothing is chosen.
+pub fn draw_choice(button: &NSButton, icon: Option<&NSImage>, hint: &str) {
     let bounds = button.bounds();
     let tone = if button.isEnabled() { Role::Ink } else { Role::Muted };
     let pressed = button.isHighlighted() || button.isAccessibilityExpanded();
@@ -250,7 +252,7 @@ pub fn draw_choice(button: &NSButton, icon: Option<&NSImage>) {
     // A tint asks for a choice that is missing.
     let missing = button.contentTintColor().is_some();
     let title = match (title.is_empty(), missing) {
-        (true, false) => styled("Choose…", Type::Body, Role::Muted),
+        (true, false) => styled(hint, Type::Body, Role::Muted),
         (true, true) => styled("Choose a value", Type::Body, Role::Danger),
         _ => styled(&title, Type::Body, tone),
     };

@@ -142,7 +142,7 @@ objc2::define_class!(
             let on = self.state() == NSControlStateValueOn;
             match *objc2::DefinedClass::ivars(self) {
                 "switch" => draw_switch(self),
-                "choice" => parts::draw_choice(self, symbol("app.dashed").as_deref()),
+                "choice" => parts::draw_choice(self, symbol("app.dashed").as_deref(), "Choose…"),
                 "cell" => draw_cell_button(self, !on),
                 icon => draw_side_button(self, icon, "40%", on),
             }

@@ -114,6 +114,37 @@ pub fn assign_id(command: &mut Value, configured: &[Value]) {
     command["id"] = json!(id);
 }
 
+/// The ID behind an ID or alias. Apps found on this Mac are not in the
+/// configuration; `commands --all` gives their IDs.
+pub fn favorite(config: &Value, name: &str, add: bool) -> std::result::Result<String, String> {
+    let same = |text: &Value| text.as_str().is_some_and(|text| text.eq_ignore_ascii_case(name));
+    let commands = config["commands"].as_array().into_iter().flatten();
+    let saved = commands.into_iter().find(|command| same(&command["id"]) || command["aliases"].as_array().is_some_and(|aliases| aliases.iter().any(same)));
+    if let Some(id) = saved.and_then(|command| command["id"].as_str()) {
+        return Ok(id.into());
+    }
+    let standard = rustcast_core::builtins::ALL.iter().find(|builtin| {
+        builtin.offer == rustcast_core::builtins::Offer::Standard && std::iter::once(&builtin.id).chain(builtin.aliases).any(|known| known.eq_ignore_ascii_case(name))
+    });
+    if let Some(builtin) = standard {
+        return Ok(builtin.id.into());
+    }
+    let elsewhere = name.starts_with("discovered.") || name.starts_with(rustcast_core::script_folder::ID_PREFIX);
+    if add && !elsewhere {
+        return Err(format!("Unknown command: {name}. See ruycast commands --all."));
+    }
+    Ok(name.into())
+}
+pub fn favorites(config: &Value) -> Value {
+    let commands = config["commands"].as_array();
+    let title = |id: &str| {
+        let saved = commands.into_iter().flatten().find(|command| command["id"] == id).and_then(|command| command["title"].as_str());
+        saved.or_else(|| rustcast_core::builtins::ALL.iter().find(|builtin| builtin.id == id).map(|builtin| builtin.title)).unwrap_or("")
+    };
+    let ids = config["favorites"].as_array().into_iter().flatten().filter_map(Value::as_str);
+    let rows: Vec<_> = ids.enumerate().map(|(index, id)| json!({"place":index + 1,"id":id,"title":title(id)})).collect();
+    json!({"ok":true,"result":rows})
+}
 #[cfg(test)]
 mod tests {
     use super::*;

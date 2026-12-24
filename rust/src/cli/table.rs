@@ -126,6 +126,8 @@ pub const GROUPS: &[(&str, &str)] = &[
     ("quicklinks", "List, show, add and remove quicklinks"),
     ("clipboard", "Search and manage clipboard history"),
     ("config", "Read and change the configuration"),
+    ("favorites", "Pin commands and change their order"),
+    ("arguments", "See and forget the last values of arguments"),
     ("utilities", "Import data for the built-in utilities"),
     ("services", "Restart background services that stopped"),
     ("recovery", "Handle files that were set aside because they were damaged"),
@@ -389,6 +391,23 @@ pub const COMMANDS: &[Spec] = &[
         ("CHECK", "title"), ("MEASURED", "measured"), ("BUDGET", "budget"), ("UNIT", "unit"), ("SAMPLES", "samples"), ("NOT FINISHED", "unfinished"), ("RESULT", "result"),
     ])),
     Spec { options: &[CONFIRM], ..spec("performance reset", "Clear the response times", View::Done("Response times cleared.")) },
+    spec("favorites list", "List the pinned commands in their order", View::Table(&[("PLACE", "place"), ("ID", "id"), ("TITLE", "title")])),
+    Spec {
+        arguments: &[required("ID", "Command ID or alias")],
+        examples: &["ruycast favorites add clipboard"],
+        ..spec("favorites add", "Show a command before you type", View::Done("Added."))
+    },
+    Spec { arguments: &[required("ID", "Command ID or alias")], ..spec("favorites remove", "Take a command from the favorites", View::Done("Removed.")) },
+    Spec {
+        arguments: &[required("ID", "Command ID or alias"), required("PLACE", "Its new place, from 1")],
+        examples: &["ruycast favorites move clipboard 1"],
+        ..spec("favorites move", "Change the order of the favorites", View::Done("Moved."))
+    },
+    spec("arguments list", "List the commands whose last values are kept, without the values", View::Table(&[("COMMAND", "id"), ("ARGUMENTS", "arguments")])),
+    Spec {
+        arguments: &[optional("ID", "Command ID or alias; every command when omitted")],
+        ..spec("arguments clear", "Forget the last values of arguments", View::Done("Forgotten."))
+    },
     spec("search-ranking", "Show how many recent choices rank search results", View::Fields),
     spec("search-ranking summary", "Show how many recent choices rank search results", View::Fields),
     Spec { options: &[CONFIRM], ..spec("search-ranking reset", "Forget recent choices", View::Done("Search ranking cleared.")) },

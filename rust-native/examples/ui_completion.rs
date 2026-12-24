@@ -145,6 +145,8 @@ impl Host {
         // Queries without a match must give an empty list here.
         config["fallbacks"] = json!([]);
         config["theme"] = json!(theme);
+        // An empty search has no rows here; `launcher` shows them.
+        config["showSuggestions"] = json!(false);
         // Without fallback rows a query can have no results.
         config["fallbacks"] = json!([]);
         config["commands"] = json!([
@@ -593,6 +595,9 @@ fn main() {
             "key-event",
             json!({"code":36,"flags":0,"chars":"\r"}),
         );
+        // Two short fields start in the search row; ⌘Return opens the form.
+        h.wait(|_| h.probe(false, "read", json!({}))["arguments"]["visible"] == true);
+        h.probe(false, "key-event", json!({"code":36,"flags":1u64<<20,"chars":"\r"}));
         h.wait(|_| h.probe(false, "template-read", json!({}))["fields"] == 2);
         h.probe(false, "template-mark", json!({"index":0,"text":"日本"}));
         let form = h.probe(false, "template-read", json!({}));
@@ -1013,11 +1018,12 @@ fn launcher(root: &Path) {
             {"id":"own.choices","title":"Project choices","kind":"script","target":"/bin/echo","arguments":[r#"{"ok":true,"choices":{"title":"Project choices","placeholder":"Search projects…","items":[{"id":"1","title":"Launcher","subtitle":"In progress","value":"1"},{"id":"2","title":"Settings","subtitle":"Waiting for review by someone else","value":"2"},{"id":"3","title":"Documentation","subtitle":"","value":"3"}]}}"#],"aliases":[]},
             {"id":"own.left","title":"Left half","kind":"window","target":"left-half","aliases":[],"hotkey":"ctrl+alt+left"},
             {"id":"own.maps","title":"Maps","kind":"url","target":"https://maps.example.invalid/","applicationID":"dev.fixture.browser","aliases":[]},
+            {"id":"own.fields","title":"Project issue","kind":"url","target":"https://example.invalid/{argument name=\"Project\" remember}/{argument name=\"Priority\" options=\"Low,High\" optional}?key={argument name=\"Token\" type=\"password\"}","aliases":[]},
             {"id":"own.app","title":"Editor","kind":"app","target":"dev.fixture.editor","aliases":["ed"],"hotkey":"ctrl+alt+shift+cmd+e"}
         ]);
         fs::write(h.profile.join("config.json"), serde_json::to_vec(&config).unwrap()).unwrap();
         h.rpc(json!({"op":"reload"}));
-        h.wait(|status| status["commands"] == 11 && status["discoveredApps"].as_u64().unwrap_or(0) >= 3);
+        h.wait(|status| status["commands"] == 12 && status["discoveredApps"].as_u64().unwrap_or(0) >= 3);
         let read = || h.probe(false, "read", json!({}));
         let shoot = |name: &str, shown: &[&str]| {
             h.settled();
@@ -1139,6 +1145,39 @@ fn launcher(root: &Path) {
         key(43, (1 << 20) | (1 << 19), ",");
         h.wait(|_| read()["formVisible"] == true);
         shot("42-form", &["Save"]);
+        h.probe(false, "cancel-editor", json!({}));
+        let fill = |id: &str| {
+            show("commands", id);
+            h.wait(|status| status["nativeUI"]["selectedId"] == id);
+            key(36, 0, "\r");
+            h.wait(|_| read()["arguments"]["visible"] == true);
+            h.settled();
+        };
+        fill("own.fields");
+        shot("inline-args-1-empty", &["Project issue", "Project", "Run"]);
+        h.probe(false, "argument-type", json!({"index":0,"text":"Launcher"}));
+        key(48, 0, "\t");
+        key(125, 0, "");
+        key(125, 0, "");
+        shot("inline-args-2-choice", &["Project", "High"]);
+        key(36, 0, "\r");
+        shot("inline-args-3-missing", &["Enter Token."]);
+        h.probe(false, "argument-type", json!({"index":2,"text":"own-key"}));
+        shot("inline-args-4-filled", &["Project", "High"]);
+        key(40, 1 << 20, "k");
+        h.wait(|_| read()["actionsVisible"] == true);
+        shot("inline-args-5-actions", &["Expand Input…"]);
+        key(53, 0, "");
+        key(36, 1 << 20, "\r");
+        h.wait(|_| read()["formVisible"] == true);
+        shot("inline-args-6-form", &["Project", "Token"]);
+        h.probe(false, "cancel-editor", json!({}));
+        for width in [600., 480.] {
+            fill("own.fields");
+            h.probe(false, "palette-geometry", json!({"visible":[-20000., -20000., width + 48., 900.],"clipboard":false}));
+            shot(&format!("inline-args-7-{width}"), &["Run"]);
+            h.probe(false, "cancel-editor", json!({}));
+        }
         show("commands", "");
         for width in [600., 480.] {
             let screen = json!([-20000., -20000., width + 48., 900.]);
@@ -1157,7 +1196,69 @@ fn launcher(root: &Path) {
             shot(&format!("50-{width}-windows"), &["Search", "Owned Draft"]);
         }
     }
+    for theme in ["dark", "light", "graphite"] {
+        pictures += launcher_home(root, theme);
+    }
     println!("{}", json!({"ok":true,"launcher":true,"pictures":pictures,"visibleWindowOpened":false}));
+}
+
+/// What an empty search shows: for someone new, and with favorites.
+fn launcher_home(root: &Path, theme: &str) -> usize {
+    let h = Host::new(root, theme);
+    launcher_icon(&h, "website:https://example.invalid/", "Issue", ruycast_native::components::Role::Success);
+    let save = |change: &dyn Fn(&mut Value)| {
+        let mut config: Value = serde_json::from_slice(&fs::read(h.profile.join("config.json")).unwrap()).unwrap();
+        change(&mut config);
+        fs::write(h.profile.join("config.json"), serde_json::to_vec(&config).unwrap()).unwrap();
+        h.rpc(json!({"op":"reload"}));
+        h.settled();
+    };
+    save(&|config| {
+        config.as_object_mut().unwrap().remove("showSuggestions");
+        config["commands"] = json!([
+            {"id":"clipboard","title":"Clipboard History","kind":"builtin","target":"clipboard","aliases":["clip"]},
+            {"id":"builtin.create-quicklink","title":"Create Quicklink","kind":"builtin","target":"create-quicklink","aliases":[]},
+            {"id":"builtin.create-snippet","title":"Create Snippet","kind":"builtin","target":"create-snippet","aliases":[]},
+            {"id":"own.tracker","title":"Project tracker","kind":"url","target":"https://example.invalid/issues","aliases":["pt"],"hotkey":"alt+j"},
+            {"id":"own.left","title":"Left half","kind":"window","target":"left-half","aliases":[],"hotkey":"ctrl+alt+left"}
+        ]);
+    });
+    let mut pictures = 0;
+    let mut shot = |name: &str, shown: &[&str]| {
+        h.settled();
+        h.capture(false, &format!("launcher-favorites-{name}-{theme}"));
+        let layout = h.probe(false, "launcher-layout-read", json!({}));
+        layout_rules::check(&layout, shown);
+        pictures += 1;
+        layout["height"].as_f64().unwrap()
+    };
+    let open = || {
+        h.rpc(json!({"op":"show","mode":"commands","query":""}));
+        h.settled();
+    };
+    open();
+    shot("1-new-user", &["Search", "Suggestions", "Clipboard History", "Actions"]);
+    save(&|config| {
+        // Its tag would lie below the menu, where nobody reads it.
+        config["commands"].as_array_mut().unwrap().push(json!({"id":"own.signature","title":"Project signature","kind":"snippet","target":"Kind regards","aliases":[]}));
+        config["favorites"] = json!(["own.tracker", "own.signature", "own.left"]);
+    });
+    open();
+    let tall = shot("2-pinned", &["Favorites", "Project tracker", "Suggestions", "Clipboard History", "Open"]);
+    h.probe(false, "key-event", json!({"code":40,"flags":1u64<<20,"chars":"k"}));
+    h.wait(|_| h.probe(false, "read", json!({}))["actionsVisible"] == true);
+    h.probe(false, "menu-type", json!({"text":"favor"}));
+    h.wait(|_| h.probe(false, "read", json!({}))["actionLabels"] == json!(["Remove from Favorites", "Move Down in Favorites"]));
+    shot("3-actions", &["Remove from Favorites"]);
+    for width in [600., 480.] {
+        open();
+        h.probe(false, "palette-geometry", json!({"visible":[-20000., -20000., width + 48., 900.],"clipboard":false}));
+        shot(&format!("4-{width}"), &["Favorites", "Suggestions"]);
+    }
+    save(&|config| config["showSuggestions"] = json!(false));
+    open();
+    assert!(shot("5-compact", &["Search"]) < tall);
+    pictures
 }
 
 fn render_updates(root: &Path) {
@@ -1888,7 +1989,6 @@ fn snippet_links(root: &Path) {
             "key-event",
             json!({"code":53,"flags":0,"chars":"\u{1b}"}),
         );
-        { let v = h.probe(true, "read", json!({})); eprintln!("DBG {} {} {} {}", v["keyEventHandled"], v["actionsVisible"], v["editorId"], v["formVisible"]); }
         let cancelled = h.probe(true, "snippet-link", json!({"command":"read"}));
         assert_eq!(cancelled["open"], false);
         assert_eq!(cancelled["source"], expected);
@@ -2476,14 +2576,14 @@ fn feedback_actions(root: &Path) {
         h.wait(|_|h.probe(false,"read",json!({}))["selectedId"]=="snippet.fixture");
         key(40,1<<20,"k");
         let largest=h.probe(false,"read",json!({}));
-        assert_eq!(largest["actionLabels"],json!(["Insert Snippet","Copy Template","Edit","Set Alias…","Set Hotkey…","Disable","Remove"]));
-        assert_eq!(largest["actionShortcuts"],json!(["↵","⇧ ⌘ C","⌘ E","⌥ ⌘ ,","⇧ ⌘ ,","⇧ ⌘ D","⌃ X"]));
+        assert_eq!(largest["actionLabels"],json!(["Insert Snippet","Copy Template","Edit","Set Alias…","Set Hotkey…","Disable","Add to Favorites","Remove"]));
+        assert_eq!(largest["actionShortcuts"],json!(["↵","⇧ ⌘ C","⌘ E","⌥ ⌘ ,","⇧ ⌘ ,","⇧ ⌘ D","⇧ ⌘ F","⌃ X"]));
         for _ in 0..20 {key(125,0,"");}
-        assert_eq!(h.probe(false,"read",json!({}))["actionSelection"],6);
+        assert_eq!(h.probe(false,"read",json!({}))["actionSelection"],7);
         for width in [600.,760.] {
             h.probe(false,"dashboard-size",json!({"width":width,"height":490.}));
             let controls=h.probe(false,"read",json!({}))["menuControls"].clone();
-            assert_eq!(controls.as_array().unwrap().len(),7);
+            assert_eq!(controls.as_array().unwrap().len(),8);
             for control in controls.as_array().unwrap() {assert_eq!(control["hit"],true);assert_eq!(control["inside"],true);}
             h.capture(false,&format!("actions-largest-{theme}-{width}"));
         }

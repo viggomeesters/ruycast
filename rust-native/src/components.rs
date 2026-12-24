@@ -805,54 +805,71 @@ fn line_rect(bounds: NSRect) -> NSRect {
         height,
     )
 }
-define_class!(
-    // SAFETY: a cell that only changes where and on what its text is drawn.
-    #[unsafe(super = NSTextFieldCell)]
-    #[thread_kind = MainThreadOnly]
-    #[ivars = ()]
-    struct FieldCell;
-    impl FieldCell {
-        #[unsafe(method(drawingRectForBounds:))]
-        fn drawing(&self, bounds: NSRect) -> NSRect { line_rect(bounds) }
-        // AppKit asks for this one when a field changes while it is edited.
-        #[unsafe(method(titleRectForBounds:))]
-        fn title(&self, bounds: NSRect) -> NSRect { line_rect(bounds) }
-        #[unsafe(method(editWithFrame:inView:editor:delegate:event:))]
-        fn edit(&self, frame: NSRect, view: &NSView, editor: &NSText, delegate: Option<&AnyObject>, event: Option<&NSEvent>) {
-            unsafe { msg_send![super(self), editWithFrame: line_rect(frame), inView: view, editor: editor, delegate: delegate, event: event] }
-        }
-        #[unsafe(method(selectWithFrame:inView:editor:delegate:start:length:))]
-        fn select(&self, frame: NSRect, view: &NSView, editor: &NSText, delegate: Option<&AnyObject>, start: isize, length: isize) {
-            unsafe { msg_send![super(self), selectWithFrame: line_rect(frame), inView: view, editor: editor, delegate: delegate, start: start, length: length] }
-        }
-        // The shared field editor would paint its own ground over the field.
-        #[unsafe(method_id(setUpFieldEditorAttributes:))]
-        fn set_up(&self, editor: &NSText) -> Retained<NSText> {
-            let editor: Retained<NSText> = unsafe { msg_send![super(self), setUpFieldEditorAttributes: editor] };
-            editor.setDrawsBackground(false);
-            if let Some(text) = editor.downcast_ref::<NSTextView>() {
-                text.setInsertionPointColor(Some(&color(Role::Accent)));
+/// The same look for plain and for secret text.
+macro_rules! field_cell {
+    ($name:ident, $parent:ty) => {
+        define_class!(
+            // SAFETY: a cell that only changes where and on what its text is drawn.
+            #[unsafe(super = $parent)]
+            #[thread_kind = MainThreadOnly]
+            #[ivars = ()]
+            struct $name;
+            impl $name {
+                #[unsafe(method(drawingRectForBounds:))]
+                fn drawing(&self, bounds: NSRect) -> NSRect { line_rect(bounds) }
+                // AppKit asks for this one when a field changes while it is edited.
+                #[unsafe(method(titleRectForBounds:))]
+                fn title(&self, bounds: NSRect) -> NSRect { line_rect(bounds) }
+                #[unsafe(method(editWithFrame:inView:editor:delegate:event:))]
+                fn edit(&self, frame: NSRect, view: &NSView, editor: &NSText, delegate: Option<&AnyObject>, event: Option<&NSEvent>) {
+                    unsafe { msg_send![super(self), editWithFrame: line_rect(frame), inView: view, editor: editor, delegate: delegate, event: event] }
+                }
+                #[unsafe(method(selectWithFrame:inView:editor:delegate:start:length:))]
+                fn select(&self, frame: NSRect, view: &NSView, editor: &NSText, delegate: Option<&AnyObject>, start: isize, length: isize) {
+                    unsafe { msg_send![super(self), selectWithFrame: line_rect(frame), inView: view, editor: editor, delegate: delegate, start: start, length: length] }
+                }
+                // The shared field editor would paint its own ground over the field.
+                #[unsafe(method_id(setUpFieldEditorAttributes:))]
+                fn set_up(&self, editor: &NSText) -> Retained<NSText> {
+                    let editor: Retained<NSText> = unsafe { msg_send![super(self), setUpFieldEditorAttributes: editor] };
+                    editor.setDrawsBackground(false);
+                    if let Some(text) = editor.downcast_ref::<NSTextView>() {
+                        text.setInsertionPointColor(Some(&color(Role::Accent)));
+                    }
+                    editor
+                }
+                #[unsafe(method(drawWithFrame:inView:))]
+                fn draw(&self, frame: NSRect, view: &NSView) {
+                    paint(frame, Paint { fill: Some(Role::Fill), line: Some(Role::Line), radius: radius::CONTROL });
+                    if self.showsFirstResponder() {
+                        focus_ring(frame, radius::CONTROL);
+                    }
+                    unsafe { let _: () = msg_send![super(self), drawInteriorWithFrame: frame, inView: view]; }
+                }
+                #[unsafe(method(drawInteriorWithFrame:inView:))]
+                fn interior(&self, frame: NSRect, view: &NSView) {
+                    unsafe { let _: () = msg_send![super(self), drawInteriorWithFrame: frame, inView: view]; }
+                }
             }
-            editor
-        }
-        #[unsafe(method(drawWithFrame:inView:))]
-        fn draw(&self, frame: NSRect, view: &NSView) {
-            paint(frame, Paint { fill: Some(Role::Fill), line: Some(Role::Line), radius: radius::CONTROL });
-            if self.showsFirstResponder() {
-                focus_ring(frame, radius::CONTROL);
-            }
-            unsafe { let _: () = msg_send![super(self), drawInteriorWithFrame: frame, inView: view]; }
-        }
-        #[unsafe(method(drawInteriorWithFrame:inView:))]
-        fn interior(&self, frame: NSRect, view: &NSView) {
-            unsafe { let _: () = msg_send![super(self), drawInteriorWithFrame: frame, inView: view]; }
-        }
-    }
-);
+        );
+    };
+}
+field_cell!(FieldCell, NSTextFieldCell);
+field_cell!(SecretCell, NSSecureTextFieldCell);
 /// Gives a one-line text field the shared look and centers its text.
 pub fn dress_field(main: MainThreadMarker, field: &NSTextField) {
     let cell = FieldCell::alloc(main).set_ivars(());
     let cell: Retained<FieldCell> = unsafe { msg_send![super(cell), initTextCell: &*field.stringValue()] };
+    dress_cell(field, &cell);
+}
+/// The same for a password: AppKit shows dots, refuses to copy it and keeps
+/// other apps from reading the keys.
+pub fn dress_secret(main: MainThreadMarker, field: &NSTextField) {
+    let cell = SecretCell::alloc(main).set_ivars(());
+    let cell: Retained<SecretCell> = unsafe { msg_send![super(cell), initTextCell: &*field.stringValue()] };
+    dress_cell(field, &cell);
+}
+fn dress_cell(field: &NSTextField, cell: &NSTextFieldCell) {
     cell.setEditable(field.isEditable());
     cell.setSelectable(true);
     cell.setEnabled(field.isEnabled());
@@ -872,7 +889,7 @@ pub fn dress_field(main: MainThreadMarker, field: &NSTextField) {
         cell.setTarget(field.target().as_deref());
         cell.setAction(field.action());
     }
-    field.setCell(Some(&cell));
+    field.setCell(Some(cell));
     field.setFocusRingType(NSFocusRingType::None);
     redraw(field);
 }

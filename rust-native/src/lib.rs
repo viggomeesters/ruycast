@@ -49,6 +49,8 @@ pub mod performance_budget;
 pub mod performance_trace;
 mod performance_signposts;
 pub mod answers;
+pub mod home;
+pub mod argument_values;
 pub mod fallback;
 pub mod query_ranking;
 pub mod ranking;

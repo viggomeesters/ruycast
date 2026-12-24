@@ -38,6 +38,16 @@ impl Fields {
             .collect();
         Self(Arc::new(fields), Arc::new(indices))
     }
+    /// Whether the search row has room for them: a few short values.
+    pub fn inline(&self) -> bool {
+        const MOST: usize = 3;
+        const LONG: usize = 80;
+        (1..=MOST).contains(&self.0.len()) && self.0.iter().all(|field| field.default_value.chars().count() <= LONG && !field.default_value.contains('\n'))
+    }
+    /// The first value that still has to be given.
+    pub fn missing<'a>(&self, values: impl Iterator<Item = &'a str>) -> Option<usize> {
+        self.0.iter().zip(values).position(|(field, value)| !field.fits(value))
+    }
     pub fn option_index(&self, field: usize, canonical_key: &str) -> Option<usize> {
         self.1.get(field)?.get(canonical_key).copied()
     }
@@ -386,13 +396,25 @@ mod tests {
         assert!(preparation.take().is_none());
     }
     #[test]
+    fn a_few_short_values_fit_in_the_search_row() {
+        let field = |value: &str, optional| Field { id: "x".into(), default_value: value.into(), optional, ..Default::default() };
+        let fields = Fields::new(vec![field("", false), field("", true), field("kept", false)]);
+        assert!(fields.inline());
+        assert_eq!(fields.missing(["", "", ""].into_iter()), Some(0));
+        assert_eq!(fields.missing(["a", "", " "].into_iter()), Some(2));
+        assert_eq!(fields.missing(["a", "", "b"].into_iter()), None);
+        assert!(!Fields::new(vec![field("", false); 4]).inline());
+        assert!(!Fields::new(vec![field("two\nlines", false)]).inline() && !Fields::new(vec![field(&"long ".repeat(20), false)]).inline());
+        assert!(!Fields::new(vec![]).inline());
+    }
+    #[test]
     fn snapshot_schema_budget_and_canonical_option_lookup_are_bound_to_metadata() {
         let fields = Fields::new(vec![Field {
             id: "place".into(),
             label: "Place".into(),
             default_value: String::new(),
             options: vec!["cafe\u{301}".into(), "Other".into()],
-            required: true,
+            ..Default::default()
         }]);
         assert_eq!(fields.option_index(0, "café"), Some(0));
         assert_eq!(fields.option_index(1, "café"), None);

@@ -327,6 +327,19 @@ pub fn edit(parsed: &Parsed) -> std::result::Result<Value, Failure> {
             library::require_kind(path, &commands[at])?;
             commands.remove(at);
         }
+        "favorites add" | "favorites remove" | "favorites move" => {
+            use rustcast_core::favorites::{change, Change};
+            let step = match path {
+                "favorites add" => Change::Add,
+                "favorites remove" => Change::Remove,
+                _ => {
+                    let place = parsed.argument(1).parse().ok().filter(|place| *place > 0);
+                    Change::Place(place.ok_or_else(|| wrong(parsed.spec, "Give the place as a number from 1."))?)
+                }
+            };
+            let id = library::favorite(&value, parsed.argument(0), step == Change::Add)?;
+            change(&mut value, &id, step)?;
+        }
         _ => return Err("Unknown configuration change.".into()),
     }
     validate(&value)?;

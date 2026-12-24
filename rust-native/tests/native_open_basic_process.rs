@@ -20,6 +20,16 @@ use std::{
 fn host(command: Value) -> Bridge {
     host_with_apps(command, false, false, None)
 }
+/// A launcher that shows nothing until something is typed.
+fn compact(command: Value) -> Bridge {
+    let h = host(command);
+    let mut config = config(&h);
+    config["showSuggestions"] = json!(false);
+    h.replace(&config, None);
+    assert_eq!(h.rpc(&json!({"op":"reload"}))["ok"], true);
+    h.settled(|_| true);
+    h
+}
 #[test]
 fn offscreen_search_measures_field_focus_without_counting_visible_opening() {
     let h = host(command("url", "ruycast-fixture://example"));
@@ -33,7 +43,7 @@ fn offscreen_search_measures_field_focus_without_counting_visible_opening() {
 }
 #[test]
 fn launcher_opens_at_its_final_frame_with_one_result_layout() {
-    let h = host(command("url", "ruycast-fixture://example"));
+    let h = compact(command("url", "ruycast-fixture://example"));
     let mut empty = Value::Null;
     for query in ["", "nativeopen", ""] {
         show(&h, query);
@@ -58,7 +68,7 @@ fn launcher_opens_at_its_final_frame_with_one_result_layout() {
 
 #[test]
 fn typing_keeps_fixed_result_geometry_and_rebuilds_the_reopened_menu() {
-    let h = host(command("url", "ruycast-fixture://example"));
+    let h = compact(command("url", "ruycast-fixture://example"));
     show(&h, "nativeopen");
     key(&h, 40, CMD, "k", false);
     let menu = view(&h, |v| v["actionsVisible"] == true);
@@ -541,6 +551,90 @@ fn an_app_chosen_for_a_cancelled_form_is_forgotten() {
     assert_eq!(opens(&h).last().unwrap()["phase"], "open-default");
     assert!(resolved(&h).is_empty(), "{:?}", resolved(&h));
 }
+fn arguments(h: &Bridge) -> Value {
+    view(h, |v| v["arguments"]["visible"] == true && v["arguments"]["enabled"] == true)["arguments"].clone()
+}
+fn type_argument(h: &Bridge, index: usize, text: &str) {
+    h.probe("argument-type", json!({"index":index,"text":text}));
+}
+#[test]
+fn a_few_values_are_filled_in_beside_the_name_of_the_command() {
+    let target = "https://example.invalid/{argument name=\"Project\" remember}/{argument name=\"Tone\" options=\"warm,short\" optional}?key={argument name=\"Token\" type=\"password\"}";
+    let h = host(command("url", target));
+    show(&h, "nativeopen");
+    key(&h, 36, 0, "\r", false);
+    let shown = arguments(&h);
+    assert_eq!(shown["names"], json!(["Project", "Tone (optional)", "Token"]));
+    assert_eq!((&shown["values"], &shown["secure"], &shown["focus"]), (&json!(["", "", ""]), &json!([false, false, true]), &json!(0)));
+    let before = probe(&h, "read");
+    assert_eq!((&before["runInputInline"], &before["formVisible"]), (&json!(true), &json!(false)));
+    // Return goes to the first value that is missing, and says which.
+    type_argument(&h, 0, "own & words");
+    key(&h, 36, 0, "\r", false);
+    let missing = view(&h, |v| v["arguments"]["focus"] == 2);
+    assert!(missing["screenText"].as_array().unwrap().iter().any(|text| text == "Enter Token."), "{missing}");
+    assert!(opens(&h).is_empty());
+    // Tab goes round, back with Shift; a list is chosen with the arrows.
+    key(&h, 48, SHIFT, "\u{19}", false);
+    view(&h, |v| v["arguments"]["focus"] == 1);
+    key(&h, 125, 0, "", false);
+    view(&h, |v| v["arguments"]["values"][1] == "warm");
+    key(&h, 1, 0, "s", false);
+    view(&h, |v| v["arguments"]["values"][1] == "short");
+    key(&h, 48, 0, "\t", false);
+    view(&h, |v| v["arguments"]["focus"] == 2);
+    key(&h, 48, 0, "\t", false);
+    view(&h, |v| v["arguments"]["focus"] == 0);
+    type_argument(&h, 2, "own-secret-key");
+    let read = probe(&h, "read");
+    for text in ["screenText", "accessibilityText"] {
+        assert!(!read[text].to_string().contains("own-secret-key"), "a password is not shown: {}", read[text]);
+    }
+    // The menu and the form keep what was typed.
+    key(&h, 40, CMD, "k", false);
+    view(&h, |v| v["actionsVisible"] == true);
+    key(&h, 53, 0, "", false);
+    assert_eq!(arguments(&h)["values"], json!(["own & words", "short", "own-secret-key"]));
+    key(&h, 36, CMD, "\r", false);
+    let form = template_fields(&h, |v| v["fields"] == 3);
+    assert_eq!(form["values"], json!(["own & words", "short", "own-secret-key"]));
+    key(&h, 36, CMD, "\r", false);
+    done(&h);
+    assert_eq!(opens(&h)[0]["url"], "https://example.invalid/own%20%26%20words/short?key=own%2Dsecret%2Dkey");
+    // Only the argument that asks for it comes back, and nothing keeps the password.
+    show(&h, "nativeopen");
+    key(&h, 36, 0, "\r", false);
+    let again = arguments(&h);
+    assert_eq!((&again["values"], &again["focus"]), (&json!(["own & words", "", ""]), &json!(2)));
+    for file in fs::read_dir(&h.profile).unwrap().flatten().filter(|file| file.path().is_file()) {
+        let bytes = fs::read(file.path()).unwrap();
+        assert!(!String::from_utf8_lossy(&bytes).contains("own-secret-key"), "{:?} holds the password", file.file_name());
+    }
+    assert!(!h.rpc(&json!({"op":"logs"})).to_string().contains("own-secret-key"));
+    key(&h, 53, 0, "", false);
+    let back = view(&h, |v| v["arguments"]["visible"] == false);
+    assert_eq!((&back["input"], &back["responderSearch"]), (&json!("nativeopen"), &json!(true)));
+    // The CLI names them without values and forgets them.
+    assert_eq!(h.cli(&["arguments", "list"])["result"], json!([{"id":"fixture.open","arguments":["Project"]}]));
+    assert_eq!(h.cli(&["arguments", "clear", "nativeopen"])["result"]["cleared"], 1);
+    assert_eq!(h.cli(&["arguments", "list"])["result"], json!([]));
+}
+#[test]
+fn a_name_and_a_space_start_filling_in_and_more_values_get_the_form() {
+    let h = host(command("url", "https://example.invalid/{a}/{b default=\"two\"}"));
+    show(&h, "");
+    h.probe("query", json!({"query":"nativeopen one"}));
+    let shown = arguments(&h);
+    assert_eq!((&shown["values"], &shown["focus"]), (&json!(["one", "two"]), &json!(0)));
+    key(&h, 36, 0, "\r", false);
+    done(&h);
+    assert_eq!(opens(&h)[0]["url"], "https://example.invalid/one/two");
+    let h = host(command("url", "https://example.invalid/{a}/{b}/{c}/{d}"));
+    show(&h, "nativeopen");
+    key(&h, 36, 0, "\r", false);
+    assert_eq!(template_fields(&h, |v| v["fields"] == 4)["values"], json!(["", "", "", ""]));
+    assert_eq!(probe(&h, "read")["runInputInline"], false);
+}
 fn command(kind: &str, target: &str) -> Value {
     json!({"id":"fixture.open","title":"Native Open Fixture","kind":kind,"target":target,"aliases":["nativeopen"]})
 }
@@ -555,6 +649,11 @@ fn template_fields(h: &Bridge, predicate: impl Fn(&Value) -> bool) -> Value {
     let end = Instant::now() + Duration::from_secs(5);
     loop {
         h.settled(|_| true);
+        // A few short fields start in the search row; ⌘Return opens the form.
+        if h.probe("read", json!({}))["arguments"]["enabled"] == true && h.probe("read", json!({}))["arguments"]["visible"] == true {
+            key(h, 36, CMD, "\r", false);
+            h.settled(|_| true);
+        }
         let value = h.probe("template-read", json!({}));
         if predicate(&value) {
             return value;

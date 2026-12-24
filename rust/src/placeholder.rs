@@ -137,6 +137,30 @@ fn attribute<'a>(name: &str, body: &'a str) -> Option<(&'a str, std::ops::Range<
     None
 }
 
+/// How a value for `{argument name="…"}` is asked for.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Traits {
+    /// `type="password"`: never shown, remembered or logged.
+    pub secret: bool,
+    /// `optional`: may stay empty.
+    pub optional: bool,
+    /// `remember`: starts with the last value.
+    pub remember: bool,
+}
+/// Nothing for a field with a plain name, such as `{optional extra}`.
+pub fn traits(body: &str) -> Traits {
+    if !body.starts_with("argument ") {
+        return Traits::default();
+    }
+    let secret = attribute("type", body).is_some_and(|(kind, _)| kind == "password");
+    let on = |name: &str| word(name, body) || attribute(name, body).is_some_and(|(value, _)| value == "true");
+    Traits { secret, optional: on("optional"), remember: !secret && on("remember") }
+}
+/// `name` as a word of its own, outside quotes.
+fn word(name: &str, body: &str) -> bool {
+    body.split('"').step_by(2).any(|part| part.split_whitespace().any(|found| found == name))
+}
+
 /// How far back in clipboard history: 0 for `{clipboard}`, 1 for
 /// `{clipboard offset=1}`, the text copied before the current one.
 pub fn clipboard(body: &str) -> Option<usize> {
@@ -369,6 +393,15 @@ fn push_encoded(output: &mut String, text: &str) {
 mod tests {
     use super::*;
 
+    #[test]
+    fn an_argument_says_how_it_is_asked_for() {
+        let secret = Traits { secret: true, ..Default::default() };
+        assert_eq!(traits(r#"argument name="Token" type="password""#), secret);
+        assert_eq!(traits(r#"argument name="Token" type="password" remember"#), secret, "a password is never remembered");
+        assert_eq!(traits(r#"argument remember name="Project" optional=true"#), Traits { optional: true, remember: true, secret: false });
+        assert_eq!(traits(r#"argument name="is optional" default="remember me""#), Traits::default());
+        assert_eq!(traits("optional extra"), Traits::default());
+    }
     #[test]
     fn modifiers_chain_and_leave_other_field_names_alone() {
         let run = |token: &str, value: &str| {

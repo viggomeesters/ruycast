@@ -185,6 +185,10 @@ fn arguments_open_a_form_and_the_result_follows_the_header() {
     view(&h, |v| text_contains(v, "Adds a line") && text_contains(v, "Script"));
     h.capture("script-folder-row");
     key(&h, 36, 0, "\r", false);
+    let row = view(&h, |v| v["arguments"]["names"] == json!(["Who", "Tone"]) && v["arguments"]["enabled"] == true);
+    assert_eq!(row["arguments"]["values"], json!(["", "warm"]));
+    // ⌘Return gives the form.
+    key(&h, 36, CMD, "\r", false);
     let form = view(&h, |v| v["formVisible"] == true);
     assert!(text_contains(&form, "Who") && text_contains(&form, "Tone"), "{form}");
     h.capture("script-folder-form");
@@ -200,6 +204,8 @@ fn only_a_required_input_is_marked_and_an_optional_one_may_stay_empty() {
     assert_eq!(h.cli(&["scripts", "approve", ID])["ok"], true);
     show(&h, "Mark it");
     key(&h, 36, 0, "\r", false);
+    view(&h, |v| v["arguments"]["names"] == json!(["Who", "Note (optional)"]) && v["arguments"]["enabled"] == true);
+    key(&h, 36, CMD, "\r", false);
     view(&h, |v| v["formVisible"] == true);
     h.settled(|_| true);
     h.probe("save-editor", json!({}));
@@ -458,4 +464,38 @@ fn an_assistant_sees_and_runs_only_what_is_allowed() {
         assert!(Instant::now() < end, "the server outlived its client");
         std::thread::sleep(Duration::from_millis(10));
     }
+}
+
+#[test]
+fn a_password_argument_is_only_typed_in_ruycast_and_never_shown_in_the_question() {
+    let mut h = Bridge::new(Config::current(), false);
+    h.start();
+    h.settled(|_| true);
+    write(&h, "# ruycast: argument = Name; remember\n# ruycast: argument = Token; type=password\n");
+    listed(&h);
+    let refused = h.cli(&["scripts", "check", "mark.sh"]);
+    assert_eq!(refused["ok"], true, "{refused}");
+    assert_eq!(h.cli(&["scripts", "approve", "mark.sh"])["ok"], true);
+    show(&h, "Mark it");
+    key(&h, 36, 0, "\r", false);
+    view(&h, |v| v["arguments"]["names"] == json!(["Name", "Token"]) && v["arguments"]["enabled"] == true);
+    h.probe("argument-type", json!({"index":0,"text":"own name"}));
+    h.probe("argument-type", json!({"index":1,"text":"own-secret-key"}));
+    key(&h, 36, 0, "\r", false);
+    until("the script did not run", || ran(&h).len() == 1);
+    assert_eq!(ran(&h), ["own name own-secret-key"]);
+    quiet(&h);
+    // Changed: the question names the argument, not its value.
+    let digest = known(&h).unwrap()["boundFiles"][0]["digest"].clone();
+    write(&h, "# ruycast: argument = Name; remember\n# ruycast: argument = Token; type=password\n# ruycast: subtitle = Changed\n");
+    until("the change was not seen", || known(&h).is_some_and(|c| c["boundFiles"][0]["digest"] != digest));
+    show(&h, "Mark it");
+    key(&h, 36, 0, "\r", false);
+    let shown = view(&h, |v| v["arguments"]["visible"] == true && v["arguments"]["enabled"] == true);
+    assert_eq!(shown["arguments"]["values"], json!(["own name", ""]));
+    h.probe("argument-type", json!({"index":1,"text":"own-secret-key"}));
+    key(&h, 36, 0, "\r", false);
+    let asked = question(&h)["detail"].as_str().unwrap().to_owned();
+    assert!(asked.contains("Token: (hidden)") && !asked.contains("own-secret-key"), "{asked}");
+    answer(&h, false);
 }

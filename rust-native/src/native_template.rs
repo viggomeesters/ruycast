@@ -15,19 +15,39 @@ use ruycast_native::template_form::Fields;
 use ruycast_native::theme::{radius, size, space, Type};
 use std::cell::{Cell, RefCell};
 use std::collections::HashSet;
-define_class!(
-    #[unsafe(super=NSTextField)] #[thread_kind=MainThreadOnly] #[ivars=Cell<u64>]
-    pub(crate) struct Text;
-    impl Text {
-        #[unsafe(method(becomeFirstResponder))]
-        fn become_first(&self)->bool {
-            let accepted:bool=unsafe{msg_send![super(self),becomeFirstResponder]};
-            // A table gives the editor of its fields a ground of its own.
-            if let Some(editor)=self.currentEditor() {editor.setDrawsBackground(false);}
-            accepted
+// AppKit only hides text in a field of its own class for that.
+macro_rules! field_text {
+    ($name:ident, $parent:ty) => {
+        define_class!(
+            #[unsafe(super=$parent)] #[thread_kind=MainThreadOnly] #[ivars=Cell<u64>]
+            struct $name;
+            impl $name {
+                #[unsafe(method(becomeFirstResponder))]
+                fn become_first(&self)->bool {
+                    let accepted:bool=unsafe{msg_send![super(self),becomeFirstResponder]};
+                    // A table gives the editor of its fields a ground of its own.
+                    if let Some(editor)=self.currentEditor() {editor.setDrawsBackground(false);}
+                    accepted
+                }
+            }
+        );
+        impl $name {
+            fn create(main: MainThreadMarker) -> Retained<Self> {
+                let text=Self::alloc(main).set_ivars(Cell::new(0));
+                unsafe{msg_send![super(text),initWithFrame:rect(0.,0.,1.,1.)]}
+            }
         }
-    }
-);
+    };
+}
+field_text!(Text, NSTextField);
+field_text!(Secret, NSSecureTextField);
+/// The form that a field, plain or secret, belongs to.
+fn token(view: &AnyObject) -> Option<&Cell<u64>> {
+    view.downcast_ref::<Text>().map(|text| text.ivars()).or_else(|| view.downcast_ref::<Secret>().map(|text| text.ivars()))
+}
+fn field_of(object: Retained<AnyObject>) -> Option<Retained<NSTextField>> {
+    token(&object).is_some().then(|| object.downcast().ok()).flatten()
+}
 define_class!(
     #[unsafe(super=ui::FocusButton)] #[thread_kind=MainThreadOnly] #[ivars=Cell<u64>]
     pub(crate) struct Choice;
@@ -35,7 +55,7 @@ define_class!(
         #[unsafe(method(acceptsFirstResponder))]
         fn accepts(&self)->bool {self.isEnabled()}
         #[unsafe(method(drawRect:))]
-        fn draw(&self,_:NSRect) {parts::draw_choice(self,None);}
+        fn draw(&self,_:NSRect) {parts::draw_choice(self,None,"Choose…");}
         #[unsafe(method(keyDown:))]
         fn key(&self,event:&NSEvent) {
             let _lease=self.retain();
@@ -45,9 +65,14 @@ define_class!(
         }
     }
 );
+fn set_token(text: &NSTextField, value: u64) {
+    if let Some(token) = token(text) {
+        token.set(value);
+    }
+}
 struct RowState {
     label: Retained<NSTextField>,
-    text: Retained<Text>,
+    text: Retained<NSTextField>,
     choice: Retained<Choice>,
 }
 define_class!(
@@ -96,7 +121,7 @@ pub(crate) struct State {
     focus: Cell<usize>,
     choice_widget: Retained<crate::native_choice::Widget>,
     #[cfg(feature = "test-tools")]
-    stale: RefCell<Option<(Retained<Text>, Retained<NSTextView>)>>,
+    stale: RefCell<Option<(Retained<NSTextField>, Retained<NSTextView>)>>,
 }
 define_class!(
     #[unsafe(super=NSObject)]
@@ -136,8 +161,8 @@ define_class!(
                     return;
                 }
                 if let Some(object) = note.object() {
-                    if let Some(text) = object.downcast_ref::<Text>() {
-                        self.record(text);
+                    if let Some(text) = field_of(object) {
+                        self.record(&text);
                     }
                 }
             });
@@ -145,7 +170,7 @@ define_class!(
         #[unsafe(method(controlTextDidBeginEditing:))]
         fn began(&self, note: &NSNotification) {
             self.guard(|| {
-                if let Some(object) = note.object().and_then(|o| o.downcast::<Text>().ok()) {
+                if let Some(object) = note.object().and_then(field_of) {
                     if !self.control_live(&object) {
                         return;
                     }
@@ -162,7 +187,7 @@ define_class!(
         #[unsafe(method(controlTextDidEndEditing:))]
         fn ended(&self, note: &NSNotification) {
             self.guard(|| {
-                if let Some(text) = note.object().and_then(|v| v.downcast::<Text>().ok()) {
+                if let Some(text) = note.object().and_then(field_of) {
                     self.record(&text);
                 }
             });
@@ -487,12 +512,13 @@ impl Form {
 
         *self.ivars().owner.borrow_mut() = None;
     }
-    pub fn show(&self, token: u64, fields: Fields, enabled: bool) -> bool {
+    /// `typed` is what was filled in before the form took over.
+    pub fn show(&self, token: u64, fields: Fields, typed: Option<Vec<String>>, enabled: bool) -> bool {
         let fresh = self.ivars().draft.borrow().token != token;
         if fresh {
             self.retire();
             self.fresh_table();
-            let values: Vec<_> = fields.0.iter().map(|f| f.default_value.clone()).collect();
+            let values = typed.unwrap_or_else(|| fields.0.iter().map(|f| f.default_value.clone()).collect());
             let bytes = values.iter().map(String::len).sum();
             *self.ivars().draft.borrow_mut() = Draft {
                 token,
@@ -522,7 +548,7 @@ impl Form {
             let first = {
                 let mut draft = self.ivars().draft.borrow_mut();
                 let fields = draft.fields.clone();
-                let required = |index: usize| fields.as_ref().and_then(|fields| fields.0.get(index)).is_some_and(|field| field.required);
+                let required = |index: usize| fields.as_ref().and_then(|fields| fields.0.get(index)).is_some_and(|field| !field.fits(""));
                 let empty: HashSet<_> = if error.starts_with("Enter ") {
                     draft.values.iter().enumerate().filter(|(index, value)| value.trim().is_empty() && required(*index)).map(|(index, _)| index).collect()
                 } else {
@@ -574,7 +600,7 @@ impl Form {
         let draft = self.ivars().draft.borrow();
         let labels = draft.fields.iter().flat_map(|fields| fields.0.iter()).take(64);
         let width = |label: &str| ui::styled(label, Type::Body, Role::Muted).size().width + 4.;
-        self.ivars().longest.set(labels.map(|field| width(&field.label)).fold(0., f64::max));
+        self.ivars().longest.set(labels.map(|field| width(&field.title())).fold(0., f64::max));
     }
     pub fn set_enabled(&self, enabled: bool) {
         if !enabled {
@@ -612,8 +638,8 @@ impl Form {
         if self.ivars().choice_widget.is_open() {
             return false;
         }
-        let token = if let Some(text) = control.downcast_ref::<Text>() {
-            text.ivars().get()
+        let token = if let Some(token) = token(control) {
+            token.get()
         } else if let Some(choice) = control.downcast_ref::<Choice>() {
             choice.ivars().get()
         } else {
@@ -647,7 +673,7 @@ impl Form {
         self.ivars().focus.set(0);
         self.ivars().loading.set(true);
         for row in self.ivars().rows.borrow().iter().filter_map(Weak::load) {
-            row.ivars().text.ivars().set(0);
+            set_token(&row.ivars().text, 0);
             row.ivars().choice.ivars().set(0);
             row.ivars().choice.setAccessibilityExpanded(false);
             if let Some(editor) = row
@@ -681,17 +707,16 @@ impl Form {
             (d.token, d.fields.clone()?, d.values.get(index)?.clone())
         };
         let field = fields.0.get(index)?;
+        let kind = if field.secret { ns_string!("TemplateSecretRow") } else { ns_string!("TemplateRow") };
         let row = unsafe {
-            table.makeViewWithIdentifier_owner(ns_string!("TemplateRow"), Some(self))
+            table.makeViewWithIdentifier_owner(kind, Some(self))
         }
         .and_then(|r| r.downcast::<Row>().ok())
         .unwrap_or_else(|| {
             let main = self.mtm();
             let label = parts::label(main, "");
-            let text = Text::alloc(main).set_ivars(Cell::new(0));
-            let text: Retained<Text> =
-                unsafe { msg_send![super(text),initWithFrame:rect(0.,0.,1.,1.)] };
-            ui::dress_field(main, &text);
+            let text: Retained<NSTextField> = if field.secret { Secret::create(main).into_super().into_super() } else { Text::create(main).into_super() };
+            if field.secret { ui::dress_secret(main, &text); } else { ui::dress_field(main, &text); }
             let choice = Choice::alloc(main).set_ivars(Cell::new(0));
             let choice: Retained<Choice> =
                 unsafe { msg_send![super(choice),initWithFrame:rect(0.,0.,1.,1.)] };
@@ -710,7 +735,7 @@ impl Form {
             let row: Retained<Row> = unsafe {
                 msg_send![super(row),initWithFrame:rect(0.,0.,table.bounds().size.width,LINE)]
             };
-            row.setIdentifier(Some(ns_string!("TemplateRow")));
+            row.setIdentifier(Some(kind));
             row.addSubview(&row.ivars().label);
             row.addSubview(&row.ivars().text);
             row.addSubview(&row.ivars().choice);
@@ -726,18 +751,18 @@ impl Form {
             r.choice.setTarget(Some(self));
             r.choice.setAction(Some(sel!(showChoice:)));
         }
-        r.label.setStringValue(&NSString::from_str(&field.label));
-        r.label.setToolTip(Some(&NSString::from_str(&field.label)));
-        r.text.ivars().set(token);
+        r.label.setStringValue(&NSString::from_str(&field.title()));
+        r.label.setToolTip(Some(&NSString::from_str(&field.title())));
+        set_token(&r.text, token);
         r.choice.ivars().set(token);
         r.text.setTag(index as isize);
         r.choice.setTag(index as isize);
         self.arrange(&row);
         self.mark_row(&row);
         r.text
-            .setAccessibilityLabel(Some(&NSString::from_str(&field.label)));
+            .setAccessibilityLabel(Some(&NSString::from_str(&field.title())));
         r.choice
-            .setAccessibilityLabel(Some(&NSString::from_str(&field.label)));
+            .setAccessibilityLabel(Some(&NSString::from_str(&field.title())));
         r.text.setHidden(!field.options.is_empty());
         r.choice.setHidden(field.options.is_empty());
         r.text.setStringValue(&NSString::from_str(&value));
@@ -785,18 +810,20 @@ impl Form {
         d.values[index] = value;
         d.invalid.remove(&index);
     }
-    fn record(&self, text: &Text) {
+    fn record(&self, text: &NSTextField) {
         if !self.control_live(text) {
             return;
         }
-        if text.ivars().get() != self.ivars().draft.borrow().token {
+        if token(text).map(Cell::get) != Some(self.ivars().draft.borrow().token) {
             return;
         }
         let string = text
             .currentEditor()
             .and_then(|e| e.downcast::<NSTextView>().ok())
+            // The editor of a password does not tell what was typed.
+            .filter(|_| text.downcast_ref::<Secret>().is_none())
             .map(|e| e.string())
-            .unwrap_or_else(|| text.stringValue());
+            .unwrap_or_else(|| { text.validateEditing(); text.stringValue() });
         self.store(text.tag() as usize, string.to_string());
     }
     pub fn marked(&self) -> bool {
@@ -899,6 +926,8 @@ impl Form {
                 text.push(row.ivars().label.stringValue().to_string());
                 text.push(if row.ivars().text.isHidden() {
                     row.ivars().choice.title().to_string()
+                } else if row.ivars().text.downcast_ref::<Secret>().is_some() {
+                    "••••".into()
                 } else {
                     row.ivars().text.stringValue().to_string()
                 });
@@ -986,13 +1015,13 @@ impl Form {
             let _: bool = msg_send![self,control:&*controls.0,textView:&*controls.1,doCommandBySelector:sel!(cancelOperation:)];
         }
         Ok(
-            serde_json::json!({"oldValue":controls.0.stringValue().to_string(),"oldToken":controls.0.ivars().get()}),
+            serde_json::json!({"oldValue":controls.0.stringValue().to_string(),"oldToken":token(&controls.0).map(Cell::get)}),
         )
     }
     #[cfg(feature = "test-tools")]
     pub fn inspect(&self) -> serde_json::Value {
         let d = self.ivars().draft.borrow();
-        serde_json::json!({"token":d.token,"fields":d.fields.as_ref().map(|f|f.0.len()),"values":d.values,"enabled":self.ivars().enabled.get(),"scrollY":self.table().visibleRect().origin.y,"liveRows":self.ivars().rows.borrow().iter().filter(|r|r.load().is_some()).count(),"optionReads":self.ivars().choice_widget.reads(),"marked":self.marked(),"choice":self.ivars().choice_widget.inspect(),"fieldsAXHidden":self.ivars().scroll.isAccessibilityHidden(),"fieldControlsEnabled":self.ivars().rows.borrow().iter().filter_map(Weak::load).filter(|r|r.ivars().text.ivars().get()==d.token).map(|r|if r.ivars().text.isHidden(){r.ivars().choice.isEnabled()}else{r.ivars().text.isEnabled()}).collect::<Vec<_>>(),"focusedField":self.ivars().focus.get()})
+        serde_json::json!({"token":d.token,"fields":d.fields.as_ref().map(|f|f.0.len()),"values":d.values,"enabled":self.ivars().enabled.get(),"scrollY":self.table().visibleRect().origin.y,"liveRows":self.ivars().rows.borrow().iter().filter(|r|r.load().is_some()).count(),"optionReads":self.ivars().choice_widget.reads(),"marked":self.marked(),"choice":self.ivars().choice_widget.inspect(),"fieldsAXHidden":self.ivars().scroll.isAccessibilityHidden(),"fieldControlsEnabled":self.ivars().rows.borrow().iter().filter_map(Weak::load).filter(|r|token(&r.ivars().text).map(Cell::get)==Some(d.token)).map(|r|if r.ivars().text.isHidden(){r.ivars().choice.isEnabled()}else{r.ivars().text.isEnabled()}).collect::<Vec<_>>(),"focusedField":self.ivars().focus.get()})
     }
     #[cfg(feature = "test-tools")]
     pub fn type_field(&self, index: usize, value: &str, append: bool) -> Result<(), String> {

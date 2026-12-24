@@ -1,6 +1,7 @@
 //! Shared Rustcast domain logic. The Mac host is a native platform adapter.
 pub mod builtins;
 pub mod calculator;
+pub mod favorites;
 pub mod placeholder;
 pub mod placeholder_check;
 pub mod script;
@@ -146,6 +147,12 @@ pub struct Config {
     /// Absent means the default web search, an empty list turns it off.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fallbacks: Option<Vec<String>>,
+    /// Pinned command IDs, shown in this order while nothing is typed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub favorites: Option<Vec<String>>,
+    /// False opens the launcher as a search field only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub show_suggestions: Option<bool>,
     /// Folder whose scripts appear as commands; `scripts` next to config.json
     /// when absent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -291,6 +298,9 @@ pub fn validate(value: &Value) -> Result<Config, String> {
         return Err("Theme must be system, light, dark or graphite.".into());
     }
     // An ID without a command is allowed: removing a command must stay possible.
+    if let Some(ids) = &c.favorites {
+        favorites::validate(ids)?;
+    }
     if let Some(ids) = &c.fallbacks {
         let mut seen = HashSet::new();
         if ids.len() > 10 || ids.iter().any(|id| id.trim().is_empty() || !seen.insert(id.to_lowercase())) {
@@ -1033,7 +1043,9 @@ mod tests {
     fn arrangements_fallbacks_and_calculator_are_optional_and_validated() {
         let mut config = default_config();
         let plain = validate(&config).unwrap();
-        assert!(plain.calculator.is_none() && plain.fallbacks.is_none());
+        assert!(plain.calculator.is_none() && plain.fallbacks.is_none() && plain.favorites.is_none() && plain.show_suggestions.is_none());
+        config["favorites"] = json!(["app.safari", "no.longer.there"]);
+        config["showSuggestions"] = json!(false);
         assert!(!serde_json::to_string(&plain).unwrap().contains("\"windows\""));
         config["calculator"] = json!(false);
         config["fallbacks"] = json!(["app.safari", "no.longer.there"]);
@@ -1045,6 +1057,7 @@ mod tests {
         assert_eq!(valid.commands[commands].windows[0].display, 1);
         for (pointer, value) in [
             ("/fallbacks".to_owned(), json!(["a", "A"])),
+            ("/favorites".to_owned(), json!(["a", "A"])),
             (format!("/commands/{commands}/windows"), json!([])),
             (format!("/commands/{commands}/windows/0/frame/width"), json!(0)),
             (format!("/commands/{commands}/target"), json!("left-half")),

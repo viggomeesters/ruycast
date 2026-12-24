@@ -549,7 +549,8 @@ pub(super) fn tick(w: &mut WindowRuntime, state: &SharedState, ui: &Arc<Connecti
             || w.system.completed.is_some()
             || w.system.retry.is_some()
             || w.system.refreshing;
-        let clear_rows = w.session.row_count() != 0 || w.session.selected().is_some();
+        // Favorites and suggestions are no results of a search.
+        let clear_rows = w.session.home().is_none() && (w.session.row_count() != 0 || w.session.selected().is_some());
         let clear_snapshot = !w.system.snapshot.commands.is_empty()
             || !w.system.snapshot.metadata.is_empty()
             || w.system.snapshot.foreground.is_some();
@@ -2685,21 +2686,23 @@ mod shortcut_budget_tests {
         }
     }
     #[test]
-    fn main_launcher_stays_empty_until_typed_and_after_clear() {
+    fn main_launcher_shows_only_its_own_commands_until_typed_and_after_clear() {
         let mut case = BrowserCase::new();
+        let quiet = |case: &BrowserCase| {
+            let session = &case.window.session;
+            assert!(session.home().is_some() && session.selection == Some(0));
+            assert!(session.rows().all(|row| !row.id.starts_with("system.")));
+            assert!(case.window.system.search.is_none());
+        };
         case.query("");
-        assert!(case.window.session.rows().next().is_none());
-        assert!(case.window.session.selected().is_none());
-        assert!(case.window.system.search.is_none());
+        quiet(&case);
 
         case.query("Owned");
         assert!(case.window.session.rows().any(|row| row.id == "fixture.local"));
 
         case.window.system.refreshing = true;
         case.query("");
-        assert!(case.window.session.rows().next().is_none());
-        assert!(case.window.session.selected().is_none());
-        assert!(case.window.system.search.is_none());
+        quiet(&case);
         assert!(!case.window.system.refreshing);
 
         case.query("Owned");
@@ -2789,7 +2792,7 @@ mod shortcut_budget_tests {
         assert!(case.fixture.effects.lock().unwrap().is_empty());
 
         case.query("");
-        assert_eq!(case.window.session.row_count(), 0);
+        assert!(case.window.session.rows().all(|row| !row.id.starts_with("system.")));
     }
 
     #[test]
