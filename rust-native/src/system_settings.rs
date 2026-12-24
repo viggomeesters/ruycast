@@ -162,6 +162,7 @@ fn pane(path: &Path) -> Option<Command> {
         timeout: None,
         application_id: None,
         snippet_output: None,
+        windows: vec![],
     })
 }
 

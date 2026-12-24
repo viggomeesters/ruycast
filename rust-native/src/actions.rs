@@ -473,6 +473,7 @@ impl Editing {
             application_id: None,
             enabled: None,
             snippet_output: None,
+            windows: vec![],
             imported_hotkey: None,
         };
         self.open(store, &command, Mode::Edit);
@@ -972,7 +973,7 @@ pub fn items(command: Option<&Command>, saved: bool) -> Vec<Item> {
                 shortcut: Some("return"),
             });
         }
-        if ["snippet", "url", "path"].contains(&c.kind.as_str()) {
+        if ["snippet", "url", "path"].contains(&c.kind.as_str()) && crate::fallback::command_id(c).is_none() {
             items.push(Item {
                 id: "copy-template",
                 title: match c.kind.as_str() {
@@ -2132,8 +2133,8 @@ mod command_edit_tests {
 /// Unsaved service bindings have a fixed source execution tuple. Capture this
 /// origin before reload so deleting an already-saved row never resurrects it.
 fn service_binding(c:&Command)->bool {
-    crate::system_search::apple_shortcuts::recognizes(c) || (c.kind=="builtin" && c.arguments.is_empty() && [
-        ("builtin.settings","settings"),("builtin.dashboard","analytics"),("builtin.open-config","open-config"),("builtin.reload-config","reload-config"),("builtin.restart","restart"),("builtin.system-monitor","system-monitor"),("builtin.open-webcam","open-webcam"),
+    crate::system_search::apple_shortcuts::recognizes(c) || crate::fallback::is_shipped(c) || crate::management_commands::is_window_default(c) || (c.kind=="builtin" && c.arguments.is_empty() && [
+        ("builtin.settings","settings"),("builtin.dashboard","analytics"),("builtin.open-config","open-config"),("builtin.reload-config","reload-config"),("builtin.restart","restart"),("builtin.system-monitor","system-monitor"),("builtin.open-webcam","open-webcam"),("builtin.save-window-arrangement","save-window-arrangement"),
         ("builtin.window-search","switch-windows"),("builtin.menu-actions","search-menu-items"),("builtin.safari-tabs","search-safari-tabs"),("builtin.apple-shortcuts","apple-shortcuts"),
     ].iter().any(|&(id,target)|c.id==id && c.target==target))
 }

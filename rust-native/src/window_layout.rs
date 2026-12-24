@@ -14,9 +14,16 @@ struct Saved {
 }
 #[derive(Default)]
 pub struct Manager {
+    /// Presses of the same hotkey that the next move stands for.
+    presses: usize,
     saved: Vec<Saved>,
+    cycle: crate::window_cycle::Cycle,
 }
 impl Manager {
+    pub fn pressed(&mut self, presses: usize) -> &mut Self {
+        self.presses = presses;
+        self
+    }
     pub fn move_window(
         &mut self,
         layout: &str,
@@ -73,12 +80,21 @@ impl Manager {
             .saved
             .iter()
             .position(|entry| entry.identity == identity && platform.same(entry.window, window));
-        let target = if layout == "restore" {
+        let presses = std::mem::replace(&mut self.presses, 1).max(1);
+        // A first press takes the same path and the same reads as before.
+        let step = window_placement::screen_index(old, screens).ok().and_then(|index| {
+            let same = |last| platform.same(last, window);
+            self.cycle.next(layout, identity, same, old, screens[index], (presses, std::time::Instant::now()))
+        });
+        let target = if let Some(step) = &step {
+            step.target
+        } else if layout == "restore" {
             existing
                 .map(|index| self.saved[index].frame)
                 .ok_or("No saved frame for this window yet.")?
         } else {
-            window_placement::destination(old, screens, layout)?
+            let turns = if layout.ends_with("-screen") { presses } else { 1 };
+            (0..turns).try_fold(old, |frame, _| window_placement::destination(frame, screens, layout))?
         };
         if layout != "restore" && existing.is_none() {
             if self.saved.len() > 500 {
@@ -90,7 +106,17 @@ impl Manager {
                 frame: old,
             });
         }
-        let actual = window_placement::apply(target, &mut io)?;
+        let mut placed = window_placement::apply(target, &mut io);
+        if let Ok(actual) = placed {
+            // An app with a minimum size would stick out past the far edge.
+            let screen = window_placement::screen_index(target, screens).map(|index| screens[index]);
+            if let Some(inside) = screen.ok().and_then(|screen| window_placement::pulled_in(actual, target, screen)) {
+                placed = io.position(inside).and_then(|_| window_placement::settled(inside, &mut io));
+            }
+        }
+        let done = placed.as_ref().ok().copied();
+        self.cycle.placed(step.zip(done), identity, window, std::time::Instant::now());
+        let actual = placed?;
         if layout == "restore" {
             self.saved.retain(|entry| {
                 !(entry.identity == identity && platform.same(entry.window, window))
@@ -226,6 +252,23 @@ mod tests {
         assert!(manager
             .move_window("restore", identity, &screens, &fixture, &ticket)
             .is_err());
+        let half = |width: f64| Frame { x: 0., y: 0., width, height: 800. };
+        for width in [500., 1000. / 3., 2000. / 3., 500.] {
+            let placed = manager.move_window("left-half", identity, &screens, &fixture, &ticket).unwrap();
+            assert!(window_placement::matches(placed, half(width)), "{width}");
+        }
+        // An app that keeps 600 points of width stays on the screen, and the
+        // next press still counts as a repeat of this one.
+        fixture.minimum_width.store(600, std::sync::atomic::Ordering::SeqCst);
+        for (press, x, width) in [("right-half", 400., 600.), ("right-half", 400., 600.), ("right-half", 1000. / 3., 2000. / 3.), ("last-third", 400., 600.)] {
+            let placed = manager.move_window(press, identity, &screens, &fixture, &ticket).unwrap();
+            assert!(window_placement::matches(placed, Frame { x, width, ..half(0.) }), "{press} {placed:?}");
+            assert!(window_placement::matches(placed, fixture.frame(Element(2), &ticket).unwrap()));
+        }
+        fixture.minimum_width.store(0, std::sync::atomic::Ordering::SeqCst);
+        // Restore still returns to the frame from before the first press.
+        let restored = manager.move_window("restore", identity, &screens, &fixture, &ticket).unwrap();
+        assert!(window_placement::matches(old, restored));
         let before = fixture.effects.lock().unwrap().len();
         fixture.edit(Element(1), |n| {
             n.lists.insert("AXWindows".into(), vec![]);

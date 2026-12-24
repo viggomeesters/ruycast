@@ -330,7 +330,7 @@ fn check_snippet_replacement(editor: &NSTextView) -> Result<(), String> {
         || keyword_matcher::allows_expansion(true, None)
         || keyword_matcher::allows_expansion(false, Some("AXSecureTextField"))
     { return Err("local datetime matcher/focus policy differs".into()); }
-    let context = Context { clipboard: None, now: 1_761_420_900., locale: Some("en_GB"), time_zone: Some("GMT") };
+    let context = Context { clipboard: None, now: 1_761_420_900., locale: Some("en_GB"), time_zone: Some("GMT"), ..Default::default() };
     let (text, cursor) = catalog.plan(&command.id).ok_or("missing local datetime plan")?.render(&[], &context)?;
     editor.setString(ns_string!("prefix ;")); editor.setSelectedRange(NSRange::new(8, 0));
     apply(&Replacement::new(";;", ";", text, cursor));

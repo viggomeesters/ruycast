@@ -46,6 +46,7 @@ fn original_private_library_aggregation_renders_templates_and_checks_keywords() 
         now: 0.0,
         locale: Some("en_GB"),
         time_zone: Some("UTC"),
+        ..Default::default()
     };
     let mut rendered_ids = Vec::new();
     let mut keyword_ids = Vec::new();

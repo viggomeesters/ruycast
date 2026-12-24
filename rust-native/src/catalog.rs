@@ -15,16 +15,16 @@ fn same_command(a: &Command, b: &Command) -> bool {
     // Exhaustive typed projection: metadata used by execution is part of the
     // snapshot too. Adding a Command field must update this comparison.
     let Command { id, title, kind, target, aliases, arguments, hotkey, timeout,
-        input_prompt, keyword, application_id, enabled, snippet_output, imported_hotkey } = a;
+        input_prompt, keyword, application_id, enabled, snippet_output, imported_hotkey, windows } = a;
     let Command { id: bid, title: btitle, kind: bkind, target: btarget,
         aliases: baliases, arguments: barguments, hotkey: bhotkey, timeout: btimeout,
         input_prompt: binput_prompt, keyword: bkeyword, application_id: bapplication_id,
-        enabled: benabled, snippet_output: bsnippet_output, imported_hotkey: bimported_hotkey } = b;
+        enabled: benabled, snippet_output: bsnippet_output, imported_hotkey: bimported_hotkey, windows: bwindows } = b;
     id == bid && title == btitle && kind == bkind && target == btarget
         && aliases == baliases && arguments == barguments && hotkey == bhotkey
         && timeout == btimeout && input_prompt == binput_prompt && keyword == bkeyword
         && application_id == bapplication_id && enabled == benabled
-        && snippet_output == bsnippet_output && imported_hotkey == bimported_hotkey
+        && snippet_output == bsnippet_output && imported_hotkey == bimported_hotkey && windows == bwindows
 }
 
 pub struct Catalog {
@@ -33,6 +33,8 @@ pub struct Catalog {
     index: SearchIndex,
     weights: Vec<f64>,
     recency: HashMap<String, f64>,
+    learned: Option<crate::query_ranking::Reader>,
+    positions: std::sync::OnceLock<HashMap<String, usize>>,
     usage: HashMap<String, i64>,
     empty_order: std::sync::OnceLock<Vec<usize>>,
 }
@@ -54,9 +56,44 @@ impl Catalog {
             index,
             weights: vec![],
             recency: HashMap::new(),
+            learned: None,
+            positions: Default::default(),
             usage: HashMap::new(),
             empty_order: Default::default(),
         }
+    }
+    /// Lets choices made for a typed query rise in this catalog's results.
+    pub fn learn_from(&mut self, choices: crate::query_ranking::Reader) {
+        self.learned = Some(choices);
+    }
+    pub fn position(&self, id: &str) -> Option<usize> {
+        self.positions
+            .get_or_init(|| self.commands.iter().enumerate().map(|(i, c)| (c.id.clone(), i)).collect())
+            .get(id)
+            .copied()
+    }
+    /// Items that stay above results of other sources, such as Safari tabs:
+    /// an exact alias, and what was chosen before for exactly this query.
+    pub fn leading(&self, query: &str) -> impl Fn(usize) -> bool + '_ {
+        let query = query.trim().to_lowercase();
+        let chosen: Vec<usize> = self.learned(&query).into_iter().filter(|l| l.exact).map(|l| l.index).collect();
+        move |index| {
+            chosen.contains(&index)
+                || (!query.is_empty() && self.commands[index].aliases.iter().any(|alias| alias.to_lowercase() == query))
+        }
+    }
+    fn learned(&self, query: &str) -> Vec<rustcast_core::Learned> {
+        self.learned.as_ref().map_or(vec![], |choices| {
+            choices.learned(query, crate::activity::now(), |id| self.position(id))
+        })
+    }
+    /// Whether the query is this item's exact ID, alias or title.
+    pub fn is_exact(&self, query: &str, index: usize) -> bool {
+        self.index.is_exact(query, index)
+    }
+    /// Whether the best result only matches loosely, or there is none.
+    pub fn matches_poorly(&self, query: &str, results: &[usize]) -> bool {
+        !results.iter().any(|&index| self.index.matches_well(query, index))
     }
     pub fn command(&self, index: usize) -> &Command {
         &self.commands[index]
@@ -103,8 +140,10 @@ impl Catalog {
         }
         let usage = std::mem::take(&mut self.usage);
         let recency = std::mem::take(&mut self.recency);
+        let learned = self.learned.take();
         *self = Self::with_disabled(commands, self.include_disabled);
         self.usage = usage;
+        self.learned = learned;
         self.prepare_recency(&recency);
         true
     }
@@ -146,6 +185,10 @@ impl Catalog {
             });
             return order[..count].to_vec();
         }
+        let learned = self.learned(query);
+        if !learned.is_empty() {
+            return self.index.search_learned(query, &self.weights, &learned, limit);
+        }
         self.index.search_with_recency_limit(query, &self.weights, limit)
             .expect("weights are prepared for this immutable catalog")
     }
@@ -173,6 +216,30 @@ pub fn bounded_recency(entries: HashMap<String, f64>, now: f64) -> HashMap<Strin
 mod tests {
     use super::*;
     use crate::session::fixture;
+    #[test]
+    fn a_choice_for_a_query_rises_and_survives_a_replaced_catalog() {
+        let root = std::env::temp_dir().join(format!("ruycast-learned-catalog-{}", std::process::id()));
+        crate::private_storage::secure_directory(&root).unwrap();
+        let mut choices = crate::query_ranking::QueryRanking::open(&root, crate::activity::now());
+        let mut catalog = Catalog::new(fixture(12));
+        catalog.learn_from(choices.reader());
+        let first = |catalog: &Catalog, query: &str| catalog.command(catalog.search(query, 5)[0]).id.clone();
+        assert_eq!(first(&catalog, "microsoft"), "fixture.0");
+        choices.record("mic", "fixture.8", crate::activity::now());
+        assert_eq!(first(&catalog, "mic"), "fixture.8");
+        assert_eq!((0..12).filter(|&index| catalog.leading("mic")(index)).collect::<Vec<_>>(), [8]);
+        assert!(!catalog.leading("microsoft")(8) && catalog.leading("ALIAS4 ")(4));
+        assert_eq!(first(&catalog, "microsoft"), "fixture.8");
+        // Other queries and an exact alias keep their order.
+        assert_eq!(first(&catalog, "m"), "fixture.0");
+        assert_eq!(first(&catalog, "alias4"), "fixture.4");
+        assert!(catalog.replace(fixture(11)));
+        assert_eq!(first(&catalog, "micro"), "fixture.8");
+        choices.reset().unwrap();
+        assert_eq!(first(&catalog, "micro"), "fixture.0");
+        drop(choices);
+        let _ = std::fs::remove_dir_all(root);
+    }
     #[test]
     fn prepared_ids_stay_aligned_after_filtering_and_reordering() {
         let mut commands = fixture(12);

@@ -28,6 +28,8 @@ The shipped version-1 example is `config/default.json`. Unknown fields, invalid 
 | `clipboard.maxTextBytes` | Per-item UTF-8 limit, 1–1000000; default 100000 |
 | `clipboard.retentionDays` | 1–365 days; default 30 |
 | `clipboard.excludedApps` | Bundle IDs excluded while in the foreground; concealed/transient items and uncertain app-switch intervals are also skipped |
+| `calculator` | Answers to sums, units, dates and time zones in the launcher; on unless `false` |
+| `fallbacks` | At most 10 command IDs offered with the typed text when nothing matches well; see [Fallbacks](#fallbacks) |
 | `commands` | Ordered command array; exact aliases rank first for typed searches, and usage ranks `ruycast search` without a query |
 
 ### Auto Quit preferences
@@ -104,7 +106,7 @@ A command requires `id`, `title`, `kind` and `target`; optional `aliases`, `argu
 | `url` | Absolute URL/deeplink, including custom app schemes; javascript/data URLs are rejected |
 | `path` | Absolute or `~/` file/folder path |
 | `script` | Absolute or `~/` executable; literal `arguments`, timeout 0.1–300 seconds (default 30) |
-| `window` | `left-half`, `right-half`, `first-third`, `center-third`, `last-third`, `first-two-thirds`, `last-two-thirds`, `maximize`, `restore`, `next-screen`, `previous-screen` |
+| `window` | `left-half`, `right-half`, `first-third`, `center-third`, `last-third`, `first-two-thirds`, `last-two-thirds`, `maximize`, `restore`, `next-screen`, `previous-screen`, `top-half`, `bottom-half`, `top-left-quarter`, `top-right-quarter`, `bottom-left-quarter`, `bottom-right-quarter`, `center`, `almost-maximize`, or `arrangement` with saved `windows`; see [Window layouts](#window-layouts) |
 | `builtin` | One of the built-in actions below |
 
 Built-in actions, by target:
@@ -229,11 +231,81 @@ For direct local integrations the profile contains `control.sock`. Send one JSON
 
 Do not start a second profile casually: each non-headless profile registers its own hotkeys and observes the same system clipboard. The instance lock guarantees one host per profile, not a machine-wide singleton across deliberately separate profiles.
 
+## Calculator
+
+Type a sum, conversion, date or time in the launcher. The answer is the first result and Return copies it. Below the answer is how the text was read. Nothing leaves the Mac and nothing you type is logged. Set `calculator` to `false` to turn it off.
+
+| Kind | Examples |
+|---|---|
+| Sums | `2 + 3 * 4`, `2^10`, `20% of 80`, `100 + 19%`, `10 mod 3`, `max(1, 5)`, `sin(30°)` |
+| Functions | `sqrt`, `abs`, `round`, `floor`, `ceil`, `min`, `max`, `sin`, `cos`, `tan`, `asin`, `acos`, `atan`, `ln`, `log`, `log2`, `exp`; angles are radians unless marked with `°` |
+| Units | `10 km in miles`, `72 f to c`, `3,5 kg naar lb`; length, mass, temperature, area, volume (US), speed, data, time, energy and pressure |
+| Number bases | `255 in hex`, `10 to binary`, `0xff in decimal` |
+| Dates | `today + 45 days`, `1 mar + 2 weeks`, `days until 1 mar`, `dagen tot 1 maart`, `days between 1 mar and 5 apr`, `2 weken geleden` |
+| Time zones | `time in New York`, `15:00 in Tokyo` (your time), `9:30 pst to cet` |
+
+**Decimal marks.** When a number has both separators, the last one is the decimal mark: `1,234.5` and `1.234,5` are the same number. A separator that repeats groups thousands. A single separator is the decimal mark, unless exactly three digits follow it. Only `1.234` and `1,234` can be read both ways: they follow the other numbers in the sum, and otherwise the region set in macOS. Mixing both styles gives no answer.
+
+**When there is no answer.** The whole query must be a sum or conversion. Numbers with only `-` or `/` between them and no spaces are more often a date, range, ratio, phone number or address, such as `2023/2024`, `9.30-17.00` and `555-1234`, and give no answer. Add spaces or an equals sign to calculate them: `24 / 7` or `24/7=`. A spaced date such as `15 / 12 / 2026` gives no answer either. Currency is not supported.
+
+Sums are exact: `0.1 + 0.2 - 0.3` is 0. Only results without an end, such as `1 / 3`, are rounded to 15 digits. For data, capitals count: `Mb` is megabit and `MB` is megabyte. Without any capitals in the query, `mb` means megabyte. An item whose name or alias is exactly the typed text stays above the answer.
+
+Months and years keep the day of the month and end on the last day of a shorter month. A date without a year is its next occurrence. Time zones come from the database in macOS.
+
+## Fallbacks
+
+When nothing matches the query, or only loosely, the launcher offers commands that take the typed text: `Search the Web for “…”`. Nothing is sent until you press Return, and Return does nothing until all sources have been searched or you select the row with an arrow key. Without a `fallbacks` setting this is one web search with DuckDuckGo. An empty list turns fallbacks off.
+
+```json
+"fallbacks": ["quicklink.web-search", "files", "script.add-task"]
+```
+
+A command can be a fallback when it is a quicklink with exactly one text field, a script with an `inputPrompt`, or a `search-files` command. Other, disabled and unknown IDs are skipped. To use another search engine, save your own quicklink under the ID `quicklink.web-search`, for example by editing Search the Web in the launcher:
+
+```sh
+ruycast quicklinks add '{"id":"quicklink.web-search","title":"Search the Web","kind":"url","target":"https://www.example.com/search?q={query}"}'
+```
+
+## Window layouts
+
+Press Left, Right, Top or Bottom Half again within four seconds and the window steps through 1/2, 1/3 and 2/3 of the display. The first press always gives a half. Moving the window yourself or waiting longer starts at a half again. Quick presses all count, also during a move. An app that cannot be that small stays within the display. Restore returns to the frame from before the first press. Center keeps the window's size.
+
+Run **Save Window Arrangement** in the launcher and type a name to save the open windows. The name becomes a command that puts them back; give it an alias or hotkey like any other command. Saving under an existing name replaces that arrangement. The command holds its windows, so removing it removes the arrangement:
+
+```json
+{"id":"arrangement.work","title":"Work","kind":"window","target":"arrangement","windows":[
+  {"app":"com.example.editor","title":"Notes","frame":{"x":0,"y":0,"width":0.5,"height":1},"display":0}
+]}
+```
+
+`frame` is a fraction of the display's usable area. Saving also adds a `displayID`, which keeps the window on the same display when displays change places; without a match, `display` counts from the main display (0), and otherwise the window goes to the main one. For each saved window the launcher takes the open window of that app with the same title, then one with a related title. A window under another title is only used when it is the only one left for the only saved window left. It opens no apps, and says how many windows were not found. Dialogs, minimized and full-screen windows are not saved. A window hotkey pressed during a restore stops it. Window titles are stored in `config.json`; remove `title` if you prefer not to keep them.
+
 ## Snippets, inputs and quicklinks (0.2)
 
 `kind: "snippet"` uses `target` for its text and an optional `keyword` for automatic expansion. Keywords are unique, case-sensitive, at most 64 characters, without whitespace. Names and keywords are searchable. Snippet text is excluded from the normalized search haystack. `snippetExpansionEnabled` defaults to false; only this explicit flag enables a keystroke tap. Ruycast suspends expansion while Raycast runs, in secure entry, recognized password fields, excluded apps, or while its palette is visible. It requires Accessibility and possibly Input Monitoring. The Snippets tab shows the precise activation reason and a settings button. It never grants permission or quits Raycast automatically.
 
 URL quicklinks support `{query}`, `{argument}`, named `{Place}` and `{argument name="Name" options="One,Two" default="One"}` inputs. Values are percent-encoded individually. Snippets support named arguments, `{clipboard}`, `{cursor}`, `{date}`, `{time}`, `{day}`, `{datetime}` and `{date format="yyyyMMdd-HHmm"}`. `{datetime}` renders the current local date and time as `25 October 2025 19:35`, with the month in your system language. Use `{datetime:yyyy-MM-dd HH:mm}` for the previous numeric format. The existing imported token forms are covered. Automatic expansion uses defaults for argument fields; snippets needing a human value remain available in the launcher and prompt there.
+
+### Placeholders
+
+| Placeholder | Result |
+|---|---|
+| `{date}`, `{time}`, `{datetime}`, `{day}` | Now; add `format="…"` for another form |
+| `{date +3d}`, `{time -30m}`, `{date offset="+1M -1d"}` | Now with steps: `m` minutes, `h` hours, `d` days, `w` weeks, `M` months, `y` years. A month ends on the last day of a shorter month |
+| `{clipboard}` | Copied text |
+| `{clipboard offset=1}` | Text copied before the current one, from clipboard history |
+| `{selection}` | Text selected in the app in front; needs Accessibility. Never read from apps in `clipboard.excludedApps` or while a password is typed |
+| `{snippet name="Signature"}` | Another snippet, by title, keyword, alias or ID, at most 8 levels deep; its own placeholders work as if typed here |
+| `{uuid}` | A new random identifier |
+| `{cursor}` | Where the cursor ends up, in snippets |
+
+Add modifiers after a `|`, applied from left to right: `{clipboard | trim | uppercase}`. They are `uppercase`, `lowercase`, `trim`, `percent-encode`, `json` (a quoted JSON string) and `raw`. With `{snippet}` only `raw` can be used, in a quicklink.
+
+**In a quicklink**, `{clipboard}` and `{selection}` after a `?` or `#` are one value and are percent-encoded like typed text. Earlier in the address, characters that are valid there stay as they are. So `https://web.archive.org/web/{clipboard}` works with a copied address and `https://github.com/{clipboard}` with `owner/name`. The text of a nested snippet is encoded in the same way. Use `raw` to insert the text unchanged.
+
+**In a script**, an argument that is exactly `{input | modifier}`, or a date with a step, format or modifier such as `{date +1d}`, is filled in. Other text in braces, also a bare `{date}`, reaches the script as it is.
+
+**With a keyword**, typing replaces the selection and history is not read, so snippets with `{selection}` or `{clipboard offset=1}` run from the launcher only. Selected and copied text is never logged.
 
 Script commands can declare `inputPrompt` and include exact `{input}` or `{uuid}` argument tokens. Tokens substitute whole argv elements, with no shell expansion. `ruycast run ID --input '123'` preserves literal text; a JSON object supplies named fields, e.g. `--input '{"Query":"coffee & tea"}'`. Missing required values fail before execution. `--dry-run` resolves the definition without executing it.
 
@@ -314,6 +386,10 @@ Interaction durations are available through `ruycast performance`; `performance 
 Search supports title word starts (`mic tea` → Microsoft Teams), initials (`mt`) and ordered title subsequences (`mft`). Exact IDs, aliases and snippet keywords keep first priority, followed by exact titles. With no exact, prefix, word-start/initial or literal substring match, one alphanumeric query term of 4–64 Unicode scalars can recover a substituted, inserted, deleted or adjacent-transposed character in a title word. A corrected full single-word title precedes a corrected word inside a longer title; both precede weak ordered subsequences (`fnider` → Finder before Find Reminders). Any stronger existing match preserves the whole established result list. Queries containing punctuation or multiple terms, and shorter/longer tokens, keep ordinary matching. Execution IDs, aliases and argument text remain literal. Recent successful choices from the launcher break ties only within the same relevance tier. `ruycast search` without a query keeps its usage ordering.
 
 `ruycast search-ranking` shows the local entry count and bounds; `ruycast search-ranking reset --confirm` clears these choice timestamps. This does not reset existing usage counters. At most 512 IDs/timestamps are stored in the runtime profile's private `search-ranking.json`; 90-day retention is applied at load/save. CLI/hotkey execution, dry runs and failed actions do not add entries. Query and argument text are never recorded here. The configuration file does not change.
+
+Search also learns per query. The item you open after typing a query rises for that query and for longer versions of it. An exact alias stays first, and an exact title too until you have chosen the other item twice. For a longer version, the choice only decides between items that match equally well. Choosing another item twice is enough to change the order. A choice loses half its weight in 30 days and is dropped after 90; at most 512 queries are kept, of at most 64 characters.
+
+Typed queries are not stored as text. `search-queries.json` holds an HMAC-SHA-256 hash of each query with the chosen command IDs, and the random key is in `search-queries.key`; both are private files in the runtime profile. This keeps your text out of the file and its copies. Someone with both files could still test guesses. `ruycast search-ranking` reports the number of learned queries under `queries`, and the reset removes both files.
 
 
 Interaction diagnostics use schema 2 from 0.7.16: `input.reconcile` ends when the same native field shows the typed text; `host.drawCallback` counts an optional hosting draw override that normal layer-backed display may skip. Neither is result rendering or physical screen latency. The old input.draw/native.draw stages are retired.

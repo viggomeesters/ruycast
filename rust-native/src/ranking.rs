@@ -1,4 +1,5 @@
-//! Compatible successful-choice persistence. No query or argument recording.
+//! Compatible successful-choice persistence. No query or argument recording;
+//! choices per query are in `query_ranking`, as keyed hashes.
 use crate::{catalog::bounded_recency, private_storage, profile::SaveReceipt};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -18,6 +19,7 @@ pub struct RankingStore {
     file: PathBuf,
     entries: HashMap<String, f64>,
     pub revision: u64,
+    pub queries: crate::query_ranking::QueryRanking,
 }
 impl RankingStore {
     pub fn open(root: &Path, now: f64) -> Self {
@@ -32,6 +34,7 @@ impl RankingStore {
             file,
             entries,
             revision: 0,
+            queries: crate::query_ranking::QueryRanking::open(root, now),
         }
     }
     pub fn entries(&self) -> &HashMap<String, f64> {
@@ -56,6 +59,7 @@ impl RankingStore {
         self.publish(bounded_recency(entries, now))
     }
     pub fn reset(&mut self) -> Result<SaveReceipt, String> {
+        self.queries.reset()?;
         self.publish(HashMap::new())
     }
     fn publish(&mut self, entries: HashMap<String, f64>) -> Result<SaveReceipt, String> {
@@ -108,7 +112,7 @@ pub fn edited_snippets(
     edited
 }
 
-fn read_bytes(path: &Path) -> Option<Vec<u8>> {
+pub(crate) fn read_bytes(path: &Path) -> Option<Vec<u8>> {
     let file = OpenOptions::new()
         .read(true)
         .custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW | libc::O_CLOEXEC)

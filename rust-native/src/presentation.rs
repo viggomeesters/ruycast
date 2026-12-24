@@ -19,6 +19,13 @@ pub fn icon(command: &Command) -> Icon {
     if apple_shortcut(command) {
         return Icon::Symbol("square.stack.3d.up.fill");
     }
+    if crate::answers::is_answer(command) {
+        return Icon::Symbol("equal.circle");
+    }
+    // A symbol, not the website's icon: showing a row must stay offline.
+    if crate::fallback::command_id(command).is_some() || crate::fallback::is_shipped(command) {
+        return Icon::Symbol("magnifyingglass");
+    }
     for (prefix, symbol) in [
         ("system.tab:", "safari"),
         ("system.window:", "macwindow"),
@@ -35,6 +42,7 @@ pub fn icon(command: &Command) -> Icon {
     match command.kind.as_str() {
         "app" => Icon::Application(command.target.clone()),
         "path" => Icon::Path(command.target.clone()),
+        "window" if command.target == rustcast_core::ARRANGEMENT => Icon::Symbol("macwindow.on.rectangle"),
         "window" if rustcast_core::LAYOUTS.contains(&command.target.as_str()) => {
             Icon::Window(command.target.clone())
         }
@@ -125,6 +133,8 @@ pub fn resized_palette_frame(
 pub fn row_kind_label(id: &str, kind: &str) -> &'static str {
     if kind == "url" && id.starts_with(crate::system_settings::ID_PREFIX) {
         "System Settings"
+    } else if id == crate::answers::ID {
+        "Calculator"
     } else {
         kind_label(kind)
     }
@@ -153,6 +163,9 @@ pub fn action_title(command: &Command) -> &'static str {
     }
     if apple_shortcut(command) {
         return "Run Shortcut";
+    }
+    if crate::answers::is_answer(command) {
+        return "Copy";
     }
     if command.kind == "snippet" {
         return "Insert Snippet";

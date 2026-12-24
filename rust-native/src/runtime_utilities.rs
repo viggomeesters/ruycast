@@ -120,6 +120,7 @@ pub(super) fn show(
         return Err("Unknown Utility history.".into());
     }
     w.show(query.or(Some("")), received, ui)?;
+    w.session.allow_extras(false);
     w.utility.mode = Some(format!("utility-{}-history", kind(mode).unwrap()));
     w.utility.stamp = None;
     refresh(state, w, ui);

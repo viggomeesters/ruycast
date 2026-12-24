@@ -32,7 +32,24 @@ impl LauncherScope {
     }
 }
 
+/// What the main search adds around the catalog's results.
+#[derive(Default)]
+pub struct Extras {
+    pub calculator: bool,
+    pub fallbacks: Vec<Command>,
+}
 pub struct Session {
+    pub extras: Extras,
+    /// Extras belong to the main search only, not to files, windows or menus.
+    pub extras_allowed: bool,
+    answer: Option<Command>,
+    /// The typed text is also the exact name of the first result, which then
+    /// stays above the answer.
+    named: bool,
+    offers: Vec<Command>,
+    /// Every source has answered this query. Until then a fallback is shown
+    /// but not selected, so an early Return sends nothing.
+    sources_done: bool,
     pub navigation_revision: u64,
     pub clipboard_mode: bool,
     pub launcher_scope: Option<LauncherScope>,
@@ -55,6 +72,12 @@ pub struct Session {
 impl Session {
     pub fn new(commands: Vec<Command>) -> Self {
         let mut session = Self {
+            extras: Extras::default(),
+            extras_allowed: false,
+            answer: None,
+            named: false,
+            offers: Vec::new(),
+            sources_done: false,
             navigation_revision: 0,
             clipboard_mode: false,
             launcher_scope: None,
@@ -179,14 +202,56 @@ impl Session {
         }
         rows
     }
+    /// The answer to the query, and fallbacks when nothing matches it well.
+    fn refresh_extras(&mut self) {
+        self.answer = None;
+        self.named = false;
+        self.offers.clear();
+        if !self.extras_allowed || self.query.trim().is_empty() || self.library.is_some()
+            || self.clipboard_mode || self.launcher_scope.is_some()
+        {
+            return;
+        }
+        if self.extras.calculator {
+            self.answer = crate::answers::row(&self.query);
+            self.named = self.answer.is_some()
+                && self.results.first().is_some_and(|&index| self.catalog.is_exact(&self.query, index));
+        }
+        if self.answer.is_none() && self.catalog.matches_poorly(&self.query, &self.results) {
+            self.offers = self.extras.fallbacks.iter().map(|c| crate::fallback::row(c, &self.query)).collect();
+        }
+    }
+    fn first_row(&self) -> Option<usize> {
+        let waiting = !self.sources_done && self.answer.is_none() && self.found_count() == 0;
+        (self.row_count() > 0 && !waiting).then_some(0)
+    }
+    /// Call when no source can add results to this query any more. True when
+    /// that selects the fallback.
+    pub fn finish_sources(&mut self) -> bool {
+        if std::mem::replace(&mut self.sources_done, true) || self.selection.is_some() {
+            return false;
+        }
+        self.selection = self.first_row();
+        self.selection.is_some()
+    }
+    /// Follows a change of what is searched, without a new query.
+    pub fn allow_extras(&mut self, allowed: bool) {
+        if self.extras_allowed != allowed {
+            self.extras_allowed = allowed;
+            self.refresh_with_selection(None);
+            self.selection = self.first_row();
+        }
+    }
     pub fn set_query(&mut self, query: &str) {
         self.external = None;
         self.query.clear();
         self.query.push_str(query);
         self.results = self.search();
+        self.refresh_extras();
+        self.sources_done = false;
         self.local_rank_revision = self.local_rank_revision.wrapping_add(1);
         self.results_revision = self.results_revision.wrapping_add(1);
-        self.selection = (!self.results.is_empty()).then_some(0);
+        self.selection = self.first_row();
         self.selection_explicit = false;
         self.actions_open = false;
         self.activated_id = None;
@@ -198,6 +263,8 @@ impl Session {
         self.query.clear();
         self.query.push_str(query);
         self.results.clear();
+        self.answer = None;
+        self.offers.clear();
         self.results_revision = self.results_revision.wrapping_add(1);
         self.selection = None;
         self.selection_explicit = false;
@@ -237,6 +304,7 @@ impl Session {
     }
     fn refresh_with_selection(&mut self, selected: Option<String>) {
         self.results = self.search();
+        self.refresh_extras();
         self.local_rank_revision = self.local_rank_revision.wrapping_add(1);
         self.results_revision = self.results_revision.wrapping_add(1);
         self.selection = selected.and_then(|id| {
@@ -256,11 +324,16 @@ impl Session {
         self.local_rank_revision
     }
 
-    pub fn set_external_results(&mut self, rows: Vec<Command>, preserve: bool) {
+    pub fn set_external_results(&mut self, mut rows: Vec<Command>, preserve: bool) {
+        if let Some(name) = self.results.first().filter(|_| self.named).map(|&index| &self.catalog.command(index).id) {
+            if let Some(at) = rows.iter().position(|row| row.id == *name) {
+                rows[..=at].rotate_right(1);
+            }
+        }
         let selected = preserve.then(|| self.selected().map(|c|c.id.clone())).flatten();
         self.external = Some(rows);
         self.results_revision = self.results_revision.wrapping_add(1);
-        self.selection = if preserve { selected.and_then(|id|self.rows().position(|c|c.id==id)) } else { (self.row_count()>0).then_some(0) };
+        self.selection = if preserve { selected.and_then(|id|self.rows().position(|c|c.id==id)) } else { self.first_row() };
         self.selection_explicit &= preserve && self.selection.is_some();
         self.activated_id=None;
     }
@@ -271,9 +344,19 @@ impl Session {
         self.results_revision
     }
     pub fn row_count(&self) -> usize {
+        usize::from(self.answer.is_some()) + self.found_count() + self.offers.len()
+    }
+    fn found_count(&self) -> usize {
         self.external.as_ref().map_or(self.results.len(),Vec::len)
     }
     pub fn row(&self, index: usize) -> Option<&Command> {
+        let place = usize::from(self.named && self.found_count() > 0);
+        let index = match &self.answer {
+            Some(answer) if index == place => return Some(answer),
+            Some(_) if index > place => index - 1,
+            _ => index,
+        };
+        if index >= self.found_count() { return self.offers.get(index - self.found_count()); }
         if let Some(rows)=&self.external {rows.get(index)} else {self.results.get(index).map(|&i| self.catalog.command(i))}
     }
     pub fn select_row(&mut self, index: Option<usize>) {
@@ -356,6 +439,7 @@ pub fn fixture(size: usize) -> Vec<Command> {
             application_id: None,
             enabled: None,
             snippet_output: None,
+            windows: vec![],
         })
         .collect()
 }
@@ -364,6 +448,60 @@ pub fn fixture(size: usize) -> Vec<Command> {
 mod tests {
     use super::*;
     use rustcast_core::SearchIndex;
+    #[test]
+    fn main_search_puts_the_answer_first_and_fallbacks_below_weak_matches() {
+        let mut session = Session::new(fixture(8));
+        session.extras = Extras { calculator: true, fallbacks: vec![crate::fallback::web_search()] };
+        let ids = |session: &Session| session.rows().map(|c| c.id.clone()).collect::<Vec<_>>();
+        session.set_query("2 + 2");
+        assert_eq!(session.row_count(), 0, "only the main search has extras");
+        session.extras_allowed = true;
+        session.set_query("2 + 2");
+        assert_eq!(ids(&session), [crate::answers::ID]);
+        assert_eq!(session.selected().unwrap().title, "4");
+        // Late results of a provider keep both in place.
+        session.set_external_results(vec![fixture(1).remove(0)], false);
+        assert_eq!(ids(&session), [crate::answers::ID, "fixture.0"]);
+
+        session.set_query("nothing like this");
+        assert_eq!(ids(&session), ["system.fallback:quicklink.web-search"]);
+        assert_eq!(session.selection, None, "a tab may still turn up");
+        assert!(session.finish_sources() && !session.finish_sources());
+        assert_eq!(session.selection, Some(0));
+        session.set_query("nothing like that");
+        session.move_selection(1);
+        assert_eq!(session.selection, Some(0), "an arrow key chooses it at once");
+        // Letters in order are a weak match: it stays first.
+        session.set_query("mcrsft");
+        let rows = ids(&session);
+        assert!(rows.len() > 1 && rows[0].starts_with("fixture."), "{rows:?}");
+        assert_eq!(rows.last().unwrap(), "system.fallback:quicklink.web-search");
+        session.set_query("microsoft");
+        assert!(ids(&session).iter().all(|id| id.starts_with("fixture.")));
+        session.set_query("");
+        assert_eq!(session.row_count(), 0);
+        session.launcher_scope = Some(LauncherScope::Quicklinks);
+        session.set_query("nothing like this");
+        assert_eq!(session.row_count(), 0);
+    }
+    #[test]
+    fn an_item_with_the_typed_name_stays_above_the_answer() {
+        let mut commands = fixture(3);
+        commands[1].title = "2 * 4".into();
+        commands[2].aliases = vec!["3 * 3".into()];
+        let mut session = Session::new(commands);
+        session.extras.calculator = true;
+        session.extras_allowed = true;
+        let ids = |session: &Session| session.rows().map(|c| c.id.clone()).collect::<Vec<_>>();
+        for (query, id) in [("2 * 4", "fixture.1"), ("3 * 3", "fixture.2")] {
+            session.set_query(query);
+            assert_eq!(ids(&session), [id, crate::answers::ID]);
+            let tab = Command { id: "tab".into(), ..fixture(1).remove(0) };
+            let row = session.rows().next().unwrap().clone();
+            session.set_external_results(vec![tab, row], false);
+            assert_eq!(ids(&session), [id, crate::answers::ID, "tab"]);
+        }
+    }
     #[test]
     #[ignore = "manual benchmark for Settings and scoped empty ranks"]
     fn settings_and_scoped_rank_timing() {

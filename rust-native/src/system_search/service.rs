@@ -55,12 +55,14 @@ impl Lane {
                         self.0.store(false, Ordering::Release);
                     }
                 }
-                let _release = Release(busy);
+                let release = Release(busy);
                 let ticket = Ticket { deadline, live };
                 let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| job(ticket)))
                     .unwrap_or_else(|_| {
                         Err("System search stopped unexpectedly. Refresh to retry.".into())
                     });
+                // Free the lane first: whoever sees the result may start the next job.
+                drop(release);
                 let _ = tx.try_send(result);
                 wake();
             });
@@ -122,6 +124,7 @@ impl Service {
     pub fn layout(
         &self,
         layout: String,
+        presses: usize,
         previous: Option<Application>,
         foreground: Option<main_bridge::Client>,
         ticket: Ticket,
@@ -146,8 +149,39 @@ impl Service {
                 layouts
                     .lock()
                     .unwrap_or_else(|p| p.into_inner())
+                    .pressed(presses)
                     .move_window(&layout, previous.identity, &screens, &*platform, &ticket)
             })
+    }
+    /// Moves the windows of a saved arrangement, without using their focus.
+    pub fn arrange(
+        &self,
+        windows: Vec<rustcast_core::ArrangedWindow>,
+        foreground: Option<main_bridge::Client>,
+        ticket: Ticket,
+        wake: Arc<dyn Fn() + Send + Sync>,
+    ) -> Result<Pending<()>, String> {
+        let platform = self.dedicated.platform.clone();
+        self.effect(ticket, wake, move |ticket| {
+            let displays = foreground.ok_or("Native screen service unavailable.")?.displays(&ticket)?;
+            crate::window_arrangement::restore(&windows, &*platform, &displays, &ticket)
+        })
+    }
+    /// Reads the open windows into `windows` for a new arrangement.
+    pub fn capture(
+        &self,
+        windows: Arc<Mutex<Vec<rustcast_core::ArrangedWindow>>>,
+        foreground: Option<main_bridge::Client>,
+        ticket: Ticket,
+        wake: Arc<dyn Fn() + Send + Sync>,
+    ) -> Result<Pending<()>, String> {
+        let platform = self.dedicated.platform.clone();
+        self.effect(ticket, wake, move |ticket| {
+            let displays = foreground.ok_or("Native screen service unavailable.")?.displays(&ticket)?;
+            let found = crate::window_arrangement::capture(&*platform, &displays, &ticket)?;
+            *windows.lock().unwrap_or_else(|p| p.into_inner()) = found;
+            Ok(())
+        })
     }
     pub fn new(platform: Arc<dyn Platform>) -> Self {
         Self {
@@ -311,6 +345,9 @@ impl Service {
             .lock()
             .unwrap_or_else(|p| p.into_inner())
             .spawn(ticket, wake, move |t| provider.platform.safari_consent(&t))
+    }
+    pub(crate) fn action_idle(&self) -> bool {
+        !self.action_lane.lock().unwrap_or_else(|p| p.into_inner()).busy.load(Ordering::Acquire)
     }
     pub(crate) fn main_tabs_backing_off(&self) -> bool {
         self.main_retry.lock().unwrap_or_else(|p| p.into_inner())

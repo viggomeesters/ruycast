@@ -108,7 +108,7 @@ impl View {
         let command_row = |command: &rustcast_core::Command| Row {
             id: command.id.clone(),
             icon: presentation::icon(command),
-            detail: None,
+            detail: crate::answers::detail(command).map(str::to_owned),
             app: (command.kind == "app").then(|| command.target.clone()),
             keyword: command.keyword.clone(),
             title: if command.kind == "app" { rustcast_core::clean_title(&command.title) } else { command.title.clone() },

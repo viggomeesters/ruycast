@@ -138,7 +138,7 @@ fn real_owned_export_is_deterministic_private_free_and_bsdtar_extracts() {
         .map(|entry| entry.unwrap().file_name())
         .collect::<Vec<_>>();
     examples.sort();
-    assert_eq!(examples, ["clipboard_history_sdk_probe.rs", "snippet_effects_probe.rs", "ui_completion.rs"].map(std::ffi::OsString::from));
+    assert_eq!(examples, ["clipboard_history_sdk_probe.rs", "component_gallery.rs", "snippet_effects_probe.rs", "ui_completion.rs"].map(std::ffi::OsString::from));
     assert!(!a.join("rust-native/examples/stage_private.rs").exists());
 }
 #[test]

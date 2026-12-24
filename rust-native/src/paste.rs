@@ -49,7 +49,7 @@ impl Prepared {
     pub fn render(
         command: &rustcast_core::Command,
         values: &Value,
-        clipboard: Option<&str>,
+        sources: &crate::templates::Sources,
     ) -> Result<Self, String> {
         if command.kind != "snippet" {
             return Err("Command is not a snippet.".into());
@@ -79,7 +79,7 @@ impl Prepared {
             let plan =
                 crate::templates::Plan::parse(command, crate::templates::Limits::application())?;
             let (text, cursor) =
-                plan.render(&data, &crate::templates::Context::current(clipboard))?;
+                plan.render(&data, &crate::templates::Context::with(sources))?;
             let payload = crate::snippet_output::render(
                 &text,
                 command.snippet_output.as_deref(),

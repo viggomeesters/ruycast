@@ -188,6 +188,11 @@ rust-native/src/profile.rs
 rust-native/src/performance_trace.rs
 rust-native/src/performance_signposts.rs
 rust-native/src/ranking.rs
+rust-native/src/query_ranking.rs
+rust-native/src/answers.rs
+rust-native/src/fallback.rs
+rust-native/src/runtime_answers.rs
+rust-native/src/selection.rs
 rust-native/src/raycast_import.rs
 rust-native/src/recorder.rs
 rust-native/src/request_values.rs
@@ -390,7 +395,14 @@ rust/src/cli/mod.rs
 rust/src/cli/render.rs
 rust/src/cli/script_runner.rs
 rust/src/cli/table.rs
+rust/src/calculator.rs
+rust/src/calculator/dates.rs
+rust/src/calculator/number.rs
+rust/src/calculator/tests.rs
+rust/src/calculator/units.rs
+rust/src/calculator/zones.rs
 rust/src/lib.rs
+rust/src/placeholder.rs
 rust/src/private_storage.rs
 rust/src/product_version.rs
 rust/src/script.rs
@@ -424,6 +436,9 @@ rust-native/src/utility_jobs.rs
 rust-native/src/utility_storage.rs
 rust-native/src/webcam.rs
 rust-native/src/website_icons.rs
+rust-native/src/displays.rs
+rust-native/src/window_arrangement.rs
+rust-native/src/window_cycle.rs
 rust-native/src/window_layout.rs
 rust-native/src/window_placement.rs
 rust-native/tests/fixtures/utility_security_fixture.rs

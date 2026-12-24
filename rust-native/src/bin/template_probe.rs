@@ -30,7 +30,7 @@ fn run() -> Result<serde_json::Value, String> {
         return Err("Too many fixture cases.".into());
     }
     let output: Vec<_> = cases.into_iter().map(|case| {
-        let context = Context { clipboard: case.clipboard.as_deref(), now: case.now, locale: case.locale.as_deref(), time_zone: case.time_zone.as_deref() };
+        let context = Context { clipboard: case.clipboard.as_deref(), now: case.now, locale: case.locale.as_deref(), time_zone: case.time_zone.as_deref(), ..Default::default() };
         match Plan::parse(&case.command, case.limits.unwrap_or_else(Limits::application)) {
             Err(error) => json!({"ok":false,"error":error}),
             Ok(plan) => {

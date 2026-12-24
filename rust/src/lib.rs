@@ -1,4 +1,6 @@
 //! Shared Rustcast domain logic. The Mac host is a native platform adapter.
+pub mod calculator;
+pub mod placeholder;
 pub mod script;
 pub mod product_version;
 use chrono::DateTime;
@@ -22,7 +24,35 @@ pub const LAYOUTS: &[&str] = &[
     "restore",
     "next-screen",
     "previous-screen",
+    "top-half",
+    "bottom-half",
+    "top-left-quarter",
+    "top-right-quarter",
+    "bottom-left-quarter",
+    "bottom-right-quarter",
+    "center",
+    "almost-maximize",
 ];
+/// Target of a window command that restores its saved `windows`.
+pub const ARRANGEMENT: &str = "arrangement";
+/// One window of a saved arrangement.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ArrangedWindow {
+    /// Bundle identifier of the window's application.
+    pub app: String,
+    /// Part of the window title, used to tell windows of one app apart.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub title: String,
+    /// Position and size as fractions of the display's usable area.
+    pub frame: Frame,
+    /// Display number, counted from the main display.
+    #[serde(default)]
+    pub display: usize,
+    /// Lasting identity of that display; `display` is used without it.
+    #[serde(default, skip_serializing_if = "Option::is_none", rename = "displayID")]
+    pub display_id: Option<String>,
+}
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Command {
@@ -62,6 +92,8 @@ pub struct Command {
         rename = "snippetOutput"
     )]
     pub snippet_output: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub windows: Vec<ArrangedWindow>,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -107,6 +139,13 @@ pub struct Config {
     /// Missing entries are disabled. This configuration alone never quits apps.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub auto_quit: BTreeMap<String, AutoQuitSettings>,
+    /// Answers to sums, units, dates and time zones; on unless set to false.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub calculator: Option<bool>,
+    /// Command IDs offered with the typed text when nothing matches it well.
+    /// Absent means the default web search, an empty list turns it off.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fallbacks: Option<Vec<String>>,
     pub commands: Vec<Command>,
 }
 /// A title without invisible direction and format marks. Some apps put a
@@ -247,6 +286,13 @@ pub fn validate(value: &Value) -> Result<Config, String> {
     {
         return Err("Theme must be system, light, dark or graphite.".into());
     }
+    // An ID without a command is allowed: removing a command must stay possible.
+    if let Some(ids) = &c.fallbacks {
+        let mut seen = HashSet::new();
+        if ids.len() > 10 || ids.iter().any(|id| id.trim().is_empty() || !seen.insert(id.to_lowercase())) {
+            return Err("Fallbacks must be at most 10 different command IDs.".into());
+        }
+    }
     let mut keys = HashSet::new();
     let mut names = HashSet::new();
     let mut keywords = HashSet::new();
@@ -282,6 +328,9 @@ pub fn validate(value: &Value) -> Result<Config, String> {
         }
         if let Some(k) = &cmd.imported_hotkey {
             shortcut(k)?;
+        }
+        if !cmd.windows.is_empty() && (cmd.kind != "window" || cmd.target != ARRANGEMENT) {
+            return Err("Only a window arrangement can hold saved windows.".into());
         }
         match cmd.kind.as_str() {
             "app" => {}
@@ -328,6 +377,17 @@ pub fn validate(value: &Value) -> Result<Config, String> {
                     );
                 }
             }
+            "window" if cmd.target == ARRANGEMENT => {
+                let unit = |v: f64| (-1. ..=2.).contains(&v);
+                let valid = |w: &ArrangedWindow| {
+                    let f = w.frame;
+                    !w.app.trim().is_empty() && unit(f.x) && unit(f.y)
+                        && f.width > 0. && f.height > 0. && unit(f.width) && unit(f.height)
+                };
+                if cmd.windows.is_empty() || cmd.windows.len() > 50 || !cmd.windows.iter().all(valid) {
+                    return Err(format!("{} needs 1–50 saved windows with an app and a relative frame.", cmd.title));
+                }
+            }
             "window" => {
                 if !LAYOUTS.contains(&cmd.target.as_str()) {
                     return Err(format!("Unknown window layout: {}", cmd.target));
@@ -354,6 +414,7 @@ pub fn validate(value: &Value) -> Result<Config, String> {
                     "system-monitor",
                     "lock-screen",
                     "open-webcam",
+                    "save-window-arrangement",
                     "utility-set-text",
                     "utility-paste-text",
                     "utility-text-history",
@@ -461,50 +522,40 @@ impl SearchIndex {
         {
             return Err("Invalid catalog recency snapshot".into());
         }
-        Ok(self.search_ranked_limited(query, recency, limit))
+        Ok(self.search_ranked_limited(query, recency, &[], limit))
+    }
+    /// Ranked search in which choices learned for this query rise. Learned
+    /// entries never add a result, and an exact ID or alias stays first.
+    pub fn search_learned(&self, query: &str, recency: &[f64], learned: &[Learned], limit: usize) -> Vec<usize> {
+        self.search_ranked_limited(query, recency, learned, limit)
+    }
+    /// Whether an entry matches by title, word start or the start of an alias,
+    /// and not only by loose letters or by text inside its target.
+    pub fn matches_well(&self, query: &str, index: usize) -> bool {
+        let q = normalized(query);
+        self.entries.get(index).is_some_and(|e| e.tier(&q, &q.split_whitespace().collect::<Vec<_>>()).is_some_and(|tier| tier <= WORD_START)
+            || e.aliases.iter().any(|alias| alias.starts_with(&q)))
+    }
+    /// Whether the query is an entry's exact ID, alias or title.
+    pub fn is_exact(&self, query: &str, index: usize) -> bool {
+        let q = normalized(query);
+        self.entries.get(index).is_some_and(|e| e.id == q || e.title == q || e.aliases.contains(&q))
     }
     fn search_ranked(&self, query: &str, recency: &[f64]) -> Vec<usize> {
-        self.search_ranked_limited(query, recency, 0)
+        self.search_ranked_limited(query, recency, &[], 0)
     }
-    fn search_ranked_limited(&self, query: &str, recency: &[f64], limit: usize) -> Vec<usize> {
-        let q = clean_title(query).to_lowercase();
+    fn search_ranked_limited(&self, query: &str, recency: &[f64], learned: &[Learned], limit: usize) -> Vec<usize> {
+        let q = normalized(query);
         if q.is_empty() {
             let count = if limit == 0 { self.entries.len() } else { limit.min(self.entries.len()) };
             return (0..count).collect();
         }
         let terms = q.split_whitespace().collect::<Vec<_>>();
-        let fuzzy = q.chars().nth(1).is_some();
         let mut found = self
             .entries
             .iter()
             .enumerate()
-            .filter_map(|(i, e)| {
-                let score = if e.id == q || e.aliases.contains(&q) {
-                    0
-                } else if e.title == q {
-                    1
-                } else if e.title.starts_with(&q) {
-                    2
-                } else if terms
-                    .iter()
-                    .all(|w| e.words.iter().any(|word| word.starts_with(w)))
-                    || (fuzzy && e.initials.starts_with(&q))
-                {
-                    3
-                } else if terms.iter().all(|w| e.haystack.contains(w)) {
-                    4
-                } else if fuzzy && {
-                    let mut title = e.title.chars();
-                    q.chars()
-                        .filter(|c| !c.is_whitespace())
-                        .all(|needle| title.any(|c| c == needle))
-                } {
-                    5
-                } else {
-                    return None;
-                };
-                Some((score, i))
-            })
+            .filter_map(|(i, e)| Some((e.tier(&q, &terms)?, i)))
             .collect::<Vec<_>>();
         // Exact/prefix/literal matches keep the full established result list.
         // A weak subsequence must not hide a direct title-word typo.
@@ -533,8 +584,30 @@ impl SearchIndex {
                 Some((score, i))
             }));
         }
+        // Exact alias, chosen repeatedly for exactly this query, exact title,
+        // chosen once for this query, the rest. What was chosen for a shorter
+        // version of the query only orders items that match equally well.
+        let class = |&(tier, index): &(i32, usize)| {
+            let known = learned.iter().find(|l| l.index == index);
+            match (tier, known) {
+                (0, _) => (0, 0.),
+                (_, Some(l)) if l.exact && l.weight >= SETTLED => (1, l.weight),
+                (1, _) => (2, 0.),
+                (_, Some(l)) if l.exact => (3, l.weight),
+                (_, known) => (4, known.map_or(0., |l| l.weight)),
+            }
+        };
+        let choice = |a: &(i32, usize), b: &(i32, usize)| {
+            if learned.is_empty() {
+                return std::cmp::Ordering::Equal;
+            }
+            let (first, second) = (class(a), class(b));
+            let tier = if first.0 == 4 { a.0.cmp(&b.0) } else { std::cmp::Ordering::Equal };
+            first.0.cmp(&second.0).then(tier).then_with(|| second.1.total_cmp(&first.1))
+        };
         let compare = |a: &(i32, usize), b: &(i32, usize)| {
-            a.0.cmp(&b.0)
+            choice(a, b)
+                .then_with(|| a.0.cmp(&b.0))
                 .then_with(|| {
                     recency
                         .get(b.1)
@@ -553,6 +626,53 @@ impl SearchIndex {
         }
         if limit == 0 { found.sort_by(compare); } else { found.sort_unstable_by(compare); }
         found.into_iter().map(|(_, i)| i).collect()
+    }
+}
+/// The form in which a query is matched and learned.
+pub fn normalized(query: &str) -> String {
+    clean_title(query).to_lowercase()
+}
+/// The weakest tier that still means the title itself was typed.
+const WORD_START: i32 = 3;
+/// Weight above which a choice passes an exact title: more than one pick.
+const SETTLED: f64 = 1.5;
+/// An earlier choice for the typed query, or for the start of it.
+#[derive(Clone, Copy, Debug)]
+pub struct Learned {
+    pub index: usize,
+    pub weight: f64,
+    pub exact: bool,
+}
+impl SearchEntry {
+    /// 0 exact ID or alias, 1 title, 2 title start, 3 word starts or initials,
+    /// 4 literal text anywhere, 5 letters in order.
+    fn tier(&self, q: &str, terms: &[&str]) -> Option<i32> {
+        let e = self;
+        let fuzzy = q.chars().nth(1).is_some();
+        Some(if e.id == q || e.aliases.iter().any(|a| a == q) {
+            0
+        } else if e.title == q {
+            1
+        } else if e.title.starts_with(q) {
+            2
+        } else if terms
+            .iter()
+            .all(|w| e.words.iter().any(|word| word.starts_with(w)))
+            || (fuzzy && e.initials.starts_with(q))
+        {
+            WORD_START
+        } else if terms.iter().all(|w| e.haystack.contains(w)) {
+            4
+        } else if fuzzy && {
+            let mut title = e.title.chars();
+            q.chars()
+                .filter(|c| !c.is_whitespace())
+                .all(|needle| title.any(|c| c == needle))
+        } {
+            5
+        } else {
+            return None;
+        })
     }
 }
 // One substitution, insertion, deletion or adjacent transposition, in Unicode
@@ -748,7 +868,7 @@ pub fn history(
     kept.truncate(settings.limit);
     Ok(kept)
 }
-#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Frame {
     pub x: f64,
     pub y: f64,
@@ -756,22 +876,34 @@ pub struct Frame {
     pub height: f64,
 }
 pub fn layout(f: Frame, name: &str) -> Result<Frame, String> {
-    let (x, w) = match name {
-        "left-half" => (0., 0.5),
-        "right-half" => (0.5, 0.5),
-        "first-third" => (0., 1. / 3.),
-        "center-third" => (1. / 3., 1. / 3.),
-        "last-third" => (2. / 3., 1. / 3.),
-        "first-two-thirds" => (0., 2. / 3.),
-        "last-two-thirds" => (1. / 3., 2. / 3.),
-        "maximize" => (0., 1.),
+    let (x, y, w, h) = match name {
+        "left-half" => (0., 0., 0.5, 1.),
+        "right-half" => (0.5, 0., 0.5, 1.),
+        "top-half" => (0., 0., 1., 0.5),
+        "bottom-half" => (0., 0.5, 1., 0.5),
+        "top-left-quarter" => (0., 0., 0.5, 0.5),
+        "top-right-quarter" => (0.5, 0., 0.5, 0.5),
+        "bottom-left-quarter" => (0., 0.5, 0.5, 0.5),
+        "bottom-right-quarter" => (0.5, 0.5, 0.5, 0.5),
+        "first-third" => (0., 0., 1. / 3., 1.),
+        "center-third" => (1. / 3., 0., 1. / 3., 1.),
+        "last-third" => (2. / 3., 0., 1. / 3., 1.),
+        "first-two-thirds" => (0., 0., 2. / 3., 1.),
+        "last-two-thirds" => (1. / 3., 0., 2. / 3., 1.),
+        "maximize" => (0., 0., 1., 1.),
+        "almost-maximize" => (0.05, 0.05, 0.9, 0.9),
         _ => return Err(format!("Unknown layout: {name}")),
     };
-    Ok(Frame {
-        x: f.x + f.width * x,
-        width: f.width * w,
-        ..f
-    })
+    Ok(within(f, Frame { x, y, width: w, height: h }))
+}
+/// A frame given as fractions of `screen`, in screen coordinates (y points down).
+pub fn within(screen: Frame, part: Frame) -> Frame {
+    Frame {
+        x: screen.x + screen.width * part.x,
+        y: screen.y + screen.height * part.y,
+        width: screen.width * part.width,
+        height: screen.height * part.height,
+    }
 }
 pub fn dispatch(op: &str, v: Value) -> Result<Value, String> {
     match op {
@@ -842,6 +974,82 @@ pub unsafe extern "C" fn rustcast_free(ptr: *mut c_char) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn learned_choices_rise_for_their_query_below_an_exact_alias() {
+        let commands: Vec<Command> = [("safari", "Safari", ""), ("saf", "Safe Mode", "sm"), ("store", "App Store", ""), ("notes", "Notes", ""), ("archive", "Notes Archive", ""), ("find", "Find Reminders", "")]
+            .map(|(id, title, alias)| serde_json::from_value(json!({"id":format!("x.{id}"),"title":title,"kind":"app","target":"t","aliases":if alias.is_empty() {vec![]} else {vec![alias]}})).unwrap())
+            .into();
+        let index = SearchIndex::new(&commands);
+        let searcher = &index;
+        let weighted = |query: &str, index: usize, weight: f64| {
+            let learned = [Learned { index, weight, exact: true }];
+            commands[searcher.search_learned(query, &[], &learned, 1)[0]].id.clone()
+        };
+        let first = |query: &str, learned: &[(usize, bool)]| {
+            let learned: Vec<_> = learned.iter().map(|&(index, exact)| Learned { index, weight: 1., exact }).collect();
+            commands[index.search_learned(query, &[], &learned, 1)[0]].id.clone()
+        };
+        assert_eq!(first("s", &[]), "x.safari");
+        // Chosen for exactly this query: above stronger matches.
+        assert_eq!(first("s", &[(2, true)]), "x.store");
+        // An exact alias stays first.
+        assert_eq!(first("sm", &[(2, true)]), "x.saf");
+        // One pick stays below an exact title, a repeated one passes it.
+        assert_eq!(first("notes", &[(4, true)]), "x.notes");
+        assert_eq!(weighted("notes", 4, 2.), "x.archive");
+        // Learned from a shorter query: only among equally good matches.
+        assert_eq!(first("saf", &[(1, false)]), "x.saf");
+        assert_eq!(first("s", &[(2, false)]), "x.safari", "a weaker match stays below");
+        assert_eq!(first("note", &[(4, false)]), "x.archive");
+        assert_eq!(first("notes", &[(4, false)]), "x.notes");
+        // A loose match does not rise on a choice for a shorter query, and a
+        // learned item that does not match is never added.
+        assert_eq!(first("not", &[(5, false)]), "x.notes");
+        assert_eq!(index.search_learned("safari", &[], &[Learned { index: 3, weight: 9., exact: true }], 0), [0]);
+        assert!(index.matches_well("notes", 3) && index.matches_well("s", 1) && index.matches_well("arch", 4));
+        assert!(!index.matches_well("nts", 3) && !index.matches_well("otes", 3));
+    }
+    #[test]
+    fn layouts_cover_halves_quarters_and_offset_displays() {
+        let screen = Frame { x: -1000., y: 100., width: 1000., height: 800. };
+        for (name, x, y, width, height) in [
+            ("left-half", -1000., 100., 500., 800.),
+            ("right-half", -500., 100., 500., 800.),
+            ("top-half", -1000., 100., 1000., 400.),
+            ("bottom-half", -1000., 500., 1000., 400.),
+            ("top-right-quarter", -500., 100., 500., 400.),
+            ("bottom-left-quarter", -1000., 500., 500., 400.),
+            ("almost-maximize", -950., 140., 900., 720.),
+        ] {
+            assert_eq!(layout(screen, name).unwrap(), Frame { x, y, width, height }, "{name}");
+        }
+        assert!(layout(screen, "sideways").is_err());
+    }
+    #[test]
+    fn arrangements_fallbacks_and_calculator_are_optional_and_validated() {
+        let mut config = default_config();
+        let plain = validate(&config).unwrap();
+        assert!(plain.calculator.is_none() && plain.fallbacks.is_none());
+        assert!(!serde_json::to_string(&plain).unwrap().contains("\"windows\""));
+        config["calculator"] = json!(false);
+        config["fallbacks"] = json!(["app.safari", "no.longer.there"]);
+        let window = json!({"app":"com.example.editor","title":"Notes","frame":{"x":0.0,"y":0.0,"width":0.5,"height":1.0},"display":1});
+        let arrangement = json!({"id":"arrangement.work","title":"Work","kind":"window","target":"arrangement","windows":[window]});
+        let commands = config["commands"].as_array().unwrap().len();
+        config["commands"].as_array_mut().unwrap().push(arrangement);
+        let valid = validate(&config).unwrap();
+        assert_eq!(valid.commands[commands].windows[0].display, 1);
+        for (pointer, value) in [
+            ("/fallbacks".to_owned(), json!(["a", "A"])),
+            (format!("/commands/{commands}/windows"), json!([])),
+            (format!("/commands/{commands}/windows/0/frame/width"), json!(0)),
+            (format!("/commands/{commands}/target"), json!("left-half")),
+        ] {
+            let mut broken = config.clone();
+            *broken.pointer_mut(&pointer).unwrap() = value;
+            assert!(validate(&broken).is_err(), "{pointer}");
+        }
+    }
     #[test]
     fn clean_title_drops_invisible_marks_but_keeps_joined_emoji() {
         assert_eq!(clean_title("\u{200e}WhatsApp"), "WhatsApp");

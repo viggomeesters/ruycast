@@ -329,6 +329,23 @@ fn test_cli_text_copy_roundtrips_to_owned_named_board() {
 }
 
 #[test]
+fn return_on_a_calculator_answer_copies_it_without_a_log_entry() {
+    let _serial = HOST_SCENARIOS.lock().unwrap();
+    let h = host(json!({}));
+    fixture(&h, "Synthetic clipboard text");
+    h.wait(|s| s["clipboardCount"] == 1);
+    assert_eq!(h.rpc(&json!({"op":"show","mode":"commands","query":"120 * 1.5"}))["ok"], true);
+    h.wait(|s| s["nativeUI"]["selectedId"] == "system.calculator");
+    let _ = h.probe("key-event", json!({"code":36,"chars":"\r","flags":0}));
+    let end = Instant::now() + Duration::from_secs(4);
+    while h.probe("clipboard-fixture", json!({"readCopiedText":true}))["text"] != "180" {
+        assert!(Instant::now() < end, "{}", h.rpc(&json!({"op":"status"})));
+        thread::sleep(Duration::from_millis(20));
+    }
+    assert_eq!(h.rpc(&json!({"op":"logs"}))["result"], json!([]));
+}
+
+#[test]
 fn test_native_capture_skips_text_above_max_text_bytes_without_changing_history() {
     let _serial = HOST_SCENARIOS.lock().unwrap();
     let h = host(json!({"maxTextBytes": 1}));

@@ -185,7 +185,10 @@ fn superseded_discovery_config_change_and_cli_disconnect_cannot_publish() {
     );
     fixture(&h, "delay", json!({"milliseconds":0}));
     h.settled(|s| s["nativeUI"]["systemSearchBusy"] == false);
-    assert_eq!(h.probe("read", json!({}))["rows"], 0);
+    // No late window result: only the web search offered for unmatched text.
+    let view = h.probe("read", json!({}));
+    assert_eq!(view["rows"], 1);
+    assert_eq!(view["selectedId"], "system.fallback:quicklink.web-search");
     fixture(&h, "delay", json!({"milliseconds":200}));
     let mut stream = h.connect(Duration::from_secs(3));
     stream

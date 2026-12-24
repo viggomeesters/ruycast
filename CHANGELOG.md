@@ -12,6 +12,18 @@
 
 - Use the Mac's own time zone for natural dates in script inputs instead of Amsterdam's.
 
+- Get answers while you type. Sums (`20% of 80`, `100 + 19%`, `sqrt(2)`), units (`10 km in miles`), number bases (`255 in hex`), dates (`today + 45 days`, `dagen tot 1 maart`) and time zones (`15:00 in Tokyo`, `time in New York`) appear as the first result, and Return copies the answer. Everything is worked out on this Mac. Names, versions, phone numbers and dates you search for get no answer. Set `calculator` to false to turn it off.
+
+- Search learns what you choose. The item you open after typing a query rises for that query and longer versions of it; an exact alias stays first. Typed queries are stored only as keyed hashes on this Mac. `ruycast search-ranking` shows the count and `ruycast search-ranking reset --confirm` clears it.
+
+- Search the web when nothing matches. The typed text is offered as a web search below weak results, and nothing is sent until you press Return. Choose other commands or another order with `fallbacks`, or save your own quicklink with the ID `quicklink.web-search`.
+
+- Do more with placeholders in snippets and quicklinks: date steps (`{date +3d}`, `{date offset="-1M"}`), `{selection}`, `{snippet name="…"}`, `{uuid}`, older clipboard text (`{clipboard offset=1}`) and modifiers such as `{clipboard | trim | uppercase}`. Script arguments take dates and modifiers on `{input}`. In a quicklink, clipboard and selected text are now encoded as one value in the query part of the address; add `| raw` to insert them unchanged.
+
+- Place windows in more ways. Press Left, Right, Top or Bottom Half again within four seconds to step through 1/2, 1/3 and 2/3. Quarters, Top Half, Bottom Half, Center and Almost Maximize are new. Save Window Arrangement stores where your windows are under a name, and that name becomes a command that puts them back, also on more than one display.
+
+- Older versions reject a configuration that uses the new keys `calculator`, `fallbacks` or `windows`. Remove those keys before you go back to an earlier version.
+
 - Type an older text from Set Text's history. Paste Text's ⌘K menu has Type from History… (⌘Y). In Text History, Type Text (⌘Return) types the selected entry character by character without touching the clipboard, and Return still makes it the text Paste Text types. Long entries show their length.
 
 - See what went wrong over the past weeks. Failures are now kept for 30 days (configurable up to 90 with `ruycast logs retention`) in their own file next to the command log, so busy hotkeys no longer push them out and `ruycast logs --errors` reaches back that far. `ruycast logs summary --since 7d` gives per command the runs, failures, failure rate, first and last failure and the last error, and the analytics dashboard shows the same in a new "Errors this week" block.

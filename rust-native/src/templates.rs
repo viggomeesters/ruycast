@@ -1,8 +1,17 @@
 //! Shared URL/snippet template semantics. No pasteboard access or execution.
 //! Callers own interaction/origin and supply their clipboard/date context.
-use objc2::{rc::autoreleasepool, AnyThread};
-use objc2_foundation::{NSCharacterSet, NSDate, NSDateFormatter, NSLocale, NSString, NSTimeZone};
-use rustcast_core::Command;
+use objc2::{
+    rc::{autoreleasepool, Retained},
+    AnyThread, Message,
+};
+use objc2_foundation::{
+    NSCalendar, NSCalendarIdentifierGregorian, NSCalendarOptions, NSCalendarUnit, NSCharacterSet, NSDate,
+    NSDateFormatter, NSLocale, NSString, NSTimeZone, NSUUID,
+};
+use rustcast_core::{
+    placeholder::{self, DateUnit, Modifier},
+    Command,
+};
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -42,8 +51,12 @@ impl Limits {
         }
     }
 }
+#[derive(Default)]
 pub struct Context<'a> {
     pub clipboard: Option<&'a str>,
+    /// Text of clipboard history, newest first.
+    pub history: &'a [String],
+    pub selection: Option<&'a str>,
     pub now: f64,
     pub locale: Option<&'a str>,
     pub time_zone: Option<&'a str>,
@@ -53,8 +66,85 @@ impl<'a> Context<'a> {
         Self {
             clipboard,
             now: NSDate::date().timeIntervalSince1970(),
-            locale: None,
-            time_zone: None,
+            ..Default::default()
+        }
+    }
+    pub fn with(sources: &'a Sources) -> Self {
+        Self {
+            history: &sources.history,
+            selection: sources.selection.as_deref(),
+            ..Self::current(sources.clipboard.as_deref())
+        }
+    }
+}
+/// Values read for one run of a template. Never logged or kept.
+#[derive(Default)]
+pub struct Sources {
+    pub clipboard: Option<String>,
+    pub history: Vec<String>,
+    pub selection: Option<String>,
+}
+/// What a template must read before it can render.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Needs {
+    pub clipboard: bool,
+    pub history: bool,
+    pub selection: bool,
+}
+pub fn needs(source: &str) -> Needs {
+    let mut needs = Needs { clipboard: plain_clipboard(source), ..Default::default() };
+    for span in placeholder::spans(source) {
+        let (body, modifiers) = placeholder::modifiers(&source[span.start + 1..span.end - 1]);
+        match Kind::parse(body) {
+            // The plain form is `plain_clipboard`'s, with its older rules.
+            Kind::Clipboard(0) => needs.clipboard |= !modifiers.is_empty(),
+            Kind::Clipboard(_) => (needs.clipboard, needs.history) = (true, true),
+            Kind::Selection => needs.selection = true,
+            _ => {}
+        }
+    }
+    needs
+}
+/// The text copied `back` items before the current one. The current text may
+/// be missing from history, for example when it was copied while paused.
+fn older<'a>(history: &'a [String], current: Option<&str>, back: usize) -> Option<&'a str> {
+    let known = history.first().map(String::as_str) == current;
+    history.get(back - usize::from(!known)).map(String::as_str)
+}
+enum Kind {
+    Cursor,
+    Clipboard(usize),
+    Selection,
+    Uuid,
+    Date { style: String, format: Option<String>, offset: Vec<(i32, DateUnit)> },
+    /// The older date forms, `{date}` to `{datetime:HH:mm}`.
+    PlainDate,
+    Invalid(String),
+    Field,
+}
+impl Kind {
+    fn parse(body: &str) -> Self {
+        match body {
+            "cursor" => return Self::Cursor,
+            "selection" => return Self::Selection,
+            "uuid" => return Self::Uuid,
+            _ => {}
+        }
+        if let Some(back) = placeholder::clipboard(body) {
+            return Self::Clipboard(back);
+        }
+        if let Some(name) = placeholder::snippet(body) {
+            return Self::Invalid(format!("Snippet “{name}” could not be inserted here."));
+        }
+        match placeholder::date(body) {
+            Some(Ok(date)) => Self::Date {
+                style: date.style.into(),
+                format: date.format.map(Into::into),
+                offset: date.offset,
+            },
+            Some(Err(error)) => Self::Invalid(error),
+            None if automatic(body) => Self::PlainDate,
+            None => Self::Field,
         }
     }
 }
@@ -62,6 +152,41 @@ struct Token {
     start: usize,
     end: usize,
     value: String,
+    kind: Kind,
+    modifiers: Vec<Modifier>,
+}
+fn default_format(style: &str) -> Option<&'static str> {
+    Some(match style {
+        "date" => "yyyy-MM-dd",
+        "time" => "HH:mm",
+        "datetime" => "d MMMM yyyy HH:mm",
+        "day" => "EEEE",
+        _ => return None,
+    })
+}
+/// Calendar steps in the template's time zone, so a day stays a day when the
+/// clocks change and a month ends on the last day of a shorter one.
+fn shifted(now: &NSDate, zone: &NSTimeZone, offset: &[(i32, DateUnit)]) -> Option<Retained<NSDate>> {
+    let calendar = NSCalendar::calendarWithIdentifier(unsafe { NSCalendarIdentifierGregorian })?;
+    calendar.setTimeZone(zone);
+    let mut date = now.retain();
+    for &(count, unit) in offset {
+        let unit = match unit {
+            DateUnit::Minute => NSCalendarUnit::Minute,
+            DateUnit::Hour => NSCalendarUnit::Hour,
+            DateUnit::Day => NSCalendarUnit::Day,
+            DateUnit::Week => NSCalendarUnit::WeekOfYear,
+            DateUnit::Month => NSCalendarUnit::Month,
+            DateUnit::Year => NSCalendarUnit::Year,
+        };
+        date = calendar.dateByAddingUnit_value_toDate_options(
+            unit,
+            count as isize,
+            &date,
+            NSCalendarOptions::empty(),
+        )?;
+    }
+    Some(date)
 }
 pub struct Plan {
     source: String,
@@ -70,9 +195,12 @@ pub struct Plan {
     fields: Vec<Field>,
     limits: Limits,
 }
+pub fn needs_clipboard(source: &str) -> bool {
+    needs(source).clipboard
+}
 /// AppState's Swift String.contains literal demand check, including Character
 /// boundaries. Rendering itself intentionally uses the existing regex language.
-pub fn needs_clipboard(source: &str) -> bool {
+fn plain_clipboard(source: &str) -> bool {
     autoreleasepool(|_| {
         let native = NSString::from_str(source);
         let mut scanned = 0;
@@ -182,6 +310,33 @@ fn drop_characters(value: &str, count: usize) -> String {
     }
     value.substringFromIndex(at).to_string()
 }
+/// The value of a script argument that is exactly one placeholder: the typed
+/// input with modifiers, or a date with a step, format or modifier. Nothing for any other text, which a script
+/// receives as it is.
+pub fn script_argument(argument: &str, input: &str) -> Option<Result<String, String>> {
+    let body = argument.strip_prefix('{')?.strip_suffix('}')?;
+    if body.contains(['{', '}']) {
+        return None;
+    }
+    let (body, modifiers) = placeholder::modifiers(body);
+    if body == "input" {
+        return Some(Ok(placeholder::apply(input.into(), &modifiers)));
+    }
+    let date = match Kind::parse(body) {
+        Kind::Date { .. } => true,
+        // The bare words were ordinary argument text before; they stay that.
+        Kind::PlainDate => default_format(body).is_some() && !modifiers.is_empty(),
+        Kind::Invalid(_) => placeholder::date(body).is_some(),
+        _ => false,
+    };
+    date.then(|| {
+        let command: Command = serde_json::from_value(serde_json::json!({
+            "id": "argument", "title": "argument", "kind": "snippet", "target": argument
+        }))
+        .map_err(|e| e.to_string())?;
+        Plan::parse(&command, Limits::application())?.render(&[], &Context::current(None)).map(|r| r.0)
+    })
+}
 impl Plan {
     pub fn parse(command: &Command, limits: Limits) -> Result<Self, String> {
         if command
@@ -205,10 +360,14 @@ impl Plan {
                         if tokens.len() >= limits.tokens {
                             return Err("Template has too many fields.".into());
                         }
+                        let (body, modifiers) =
+                            placeholder::modifiers(&command.target[first + 1..at]);
                         tokens.push(Token {
                             start: first,
                             end: at + 1,
-                            value: command.target[first + 1..at].to_string(),
+                            value: body.to_string(),
+                            kind: Kind::parse(body),
+                            modifiers,
                         });
                     }
                 }
@@ -226,7 +385,7 @@ impl Plan {
             }
             if command.kind == "url" || command.kind == "snippet" {
                 for token in &tokens {
-                    if automatic(&token.value) {
+                    if !matches!(token.kind, Kind::Field) {
                         continue;
                     }
                     let id = name(&token.value);
@@ -268,7 +427,8 @@ impl Plan {
         if !context.now.is_finite() {
             return Err("Invalid template date.".into());
         }
-        let mut input_size = context.clipboard.map_or(0, str::len);
+        let mut input_size = context.clipboard.map_or(0, str::len)
+            + context.selection.map_or(0, str::len);
         for (key, value) in values {
             input_size = input_size
                 .checked_add(key.len())
@@ -308,29 +468,44 @@ impl Plan {
             // shifts/allocation in the old right-to-left replacement loop.
             for token in self.tokens.iter().rev() {
                 let t = token.value.as_str();
-                let replacement = match t {
-                    "cursor" => String::new(),
-                    "clipboard" => context
-                        .clipboard
-                        .ok_or("Clipboard text is unavailable.")?
-                        .to_string(),
-                    _ if automatic(t) => {
-                        let format = match t {
-                            "date" => "yyyy-MM-dd".to_string(),
-                            "time" => "HH:mm".into(),
-                            "datetime" => "d MMMM yyyy HH:mm".into(),
-                            "day" => "EEEE".into(),
-                            _ => attribute("format", t)
-                                .map(String::from)
-                                .unwrap_or_else(|| drop_characters(t, "datetime:".len())),
-                        };
-                        let formatter = NSDateFormatter::new();
-                        formatter.setLocale(Some(&locale));
-                        formatter.setTimeZone(Some(&zone));
-                        formatter.setDateFormat(Some(&NSString::from_str(&format)));
-                        formatter.stringFromDate(&now).to_string()
+                let format_date = |format: &str, date: &NSDate| {
+                    let formatter = NSDateFormatter::new();
+                    formatter.setLocale(Some(&locale));
+                    formatter.setTimeZone(Some(&zone));
+                    formatter.setDateFormat(Some(&NSString::from_str(format)));
+                    formatter.stringFromDate(date).to_string()
+                };
+                let mut in_url = false;
+                let value = match &token.kind {
+                    Kind::Cursor => String::new(),
+                    Kind::Clipboard(back) => {
+                        in_url = self.url;
+                        match back {
+                            0 => context.clipboard.ok_or("Clipboard text is unavailable.")?,
+                            back => older(context.history, context.clipboard, *back)
+                                .ok_or("Clipboard history has no text that far back.")?,
+                        }
+                        .to_string()
                     }
-                    _ => {
+                    Kind::Selection => {
+                        in_url = self.url;
+                        context.selection.ok_or("Selected text is unavailable here.")?.to_string()
+                    }
+                    Kind::Uuid => NSUUID::new().UUIDString().to_string(),
+                    Kind::Invalid(error) => return Err(error.clone()),
+                    Kind::Date { style, format, offset } => format_date(
+                        format.as_deref().or_else(|| default_format(style)).unwrap_or_default(),
+                        &*shifted(&now, &zone, offset).ok_or("This date offset is out of range.")?,
+                    ),
+                    Kind::PlainDate => {
+                        let format = default_format(t).map(String::from).unwrap_or_else(|| {
+                            attribute("format", t)
+                                .map(String::from)
+                                .unwrap_or_else(|| drop_characters(t, "datetime:".len()))
+                        });
+                        format_date(&format, &now)
+                    }
+                    Kind::Field => {
                         let field = name(t);
                         let value = data
                             .get(&canonical(field))
@@ -340,17 +515,25 @@ impl Plan {
                         if trim(value).is_empty() {
                             return Err(format!("Enter {field}."));
                         }
-                        if self.url {
-                            NSString::from_str(value)
-                                .stringByAddingPercentEncodingWithAllowedCharacters(
-                                    &NSCharacterSet::alphanumericCharacterSet(),
-                                )
-                                .map(|s| s.to_string())
-                                .unwrap_or_default()
-                        } else {
-                            value.to_string()
-                        }
+                        value.to_string()
                     }
+                };
+                let value = placeholder::apply(value, &token.modifiers);
+                let encoded = token
+                    .modifiers
+                    .iter()
+                    .any(|m| matches!(m, Modifier::Raw | Modifier::PercentEncode));
+                let replacement = if in_url {
+                    placeholder::encode_for_url(value, &token.modifiers, &self.source[..token.start])
+                } else if self.url && !encoded && matches!(token.kind, Kind::Field) {
+                    NSString::from_str(&value)
+                        .stringByAddingPercentEncodingWithAllowedCharacters(
+                            &NSCharacterSet::alphanumericCharacterSet(),
+                        )
+                        .map(|s| s.to_string())
+                        .unwrap_or_default()
+                } else {
+                    value
                 };
                 size = size
                     .checked_add(replacement.len())
@@ -369,7 +552,7 @@ impl Plan {
                 let prefix = &self.source[at..token.start];
                 text.push_str(prefix);
                 utf16 += prefix.encode_utf16().count();
-                if token.value == "cursor" && cursor.is_none() {
+                if matches!(token.kind, Kind::Cursor) && cursor.is_none() {
                     cursor = Some(utf16);
                 }
                 text.push_str(&replacement);
@@ -393,11 +576,89 @@ mod tests {
     }
     fn context() -> Context<'static> {
         Context {
-            clipboard: None,
             now: 0.,
             locale: Some("en_GB"),
             time_zone: Some("UTC"),
+            ..Default::default()
         }
+    }
+    fn link(target: &str) -> Command {
+        Command { kind: "url".into(), target: target.into(), ..command("x") }
+    }
+    fn rendered(command: &Command, context: &Context<'_>) -> Result<String, String> {
+        Plan::parse(command, Limits::application())?.render(&[], context).map(|r| r.0)
+    }
+    #[test]
+    fn date_offsets_follow_the_calendar_through_month_ends_and_summer_time() {
+        let mut context = context();
+        // 31 January 2027, 12:30 UTC.
+        context.now = 1_801_398_600.;
+        for (template, expected) in [
+            ("{date +1M}", "2027-02-28"),
+            ("{date offset=\"+1M +1d\"}", "2027-03-01"),
+            ("{date -2w}", "2027-01-17"),
+            ("{date +1y format=\"d MMM yyyy\"}", "31 Jan 2028"),
+            ("{day +1d}", "Monday"),
+            ("{time -45m}", "11:45"),
+            ("{date}", "2027-01-31"),
+        ] {
+            assert_eq!(rendered(&command(template), &context).unwrap(), expected, "{template}");
+        }
+        // The clocks go forward on 28 March 2027; the wall time stays.
+        context.time_zone = Some("Europe/Amsterdam");
+        assert_eq!(rendered(&command("{time +2M}"), &context).unwrap(), "13:30");
+        assert!(rendered(&command("{date +3x}"), &context).unwrap_err().contains("Unknown offset"));
+    }
+    #[test]
+    fn selection_history_uuid_and_modifiers_work_in_snippets_and_links() {
+        let history = ["second".to_owned(), "first".to_owned()];
+        let mut context = context();
+        context.clipboard = Some("second");
+        context.selection = Some(" a&b ");
+        context.history = &history;
+        let snippet = |target: &str| rendered(&command(target), &context);
+        assert_eq!(snippet("{clipboard offset=1 | uppercase}").unwrap(), "FIRST");
+        assert_eq!(snippet("[{selection | trim}]").unwrap(), "[a&b]");
+        assert_eq!(snippet("{uuid}").unwrap().len(), 36);
+        assert!(snippet("{clipboard offset=2}").unwrap_err().contains("that far back"));
+        let url = |target: &str| rendered(&link(target), &context).unwrap();
+        assert_eq!(url("https://example.com/?q={selection}"), "https://example.com/?q=%20a%26b%20");
+        assert_eq!(url("https://example.com/?{selection | trim | raw}"), "https://example.com/?a&b");
+        context.selection = None;
+        assert!(rendered(&command("{selection}"), &context).is_err());
+        // The current text is not in history: one back is the newest item.
+        context.clipboard = Some("not recorded");
+        assert_eq!(rendered(&command("{clipboard offset=1}"), &context).unwrap(), "second");
+
+        assert_eq!(needs("{clipboard | trim}"), Needs { clipboard: true, ..Default::default() });
+        assert_eq!(needs("{clipboard offset=1}"), Needs { clipboard: true, history: true, selection: false });
+        assert_eq!(needs("{selection}{x}"), Needs { selection: true, ..Default::default() });
+    }
+    #[test]
+    fn script_arguments_take_dates_and_changed_input_and_keep_other_braces() {
+        let value = |argument: &str| script_argument(argument, " Buy Milk ").map(|r| r.unwrap());
+        assert_eq!(value("{input}").unwrap(), " Buy Milk ");
+        assert_eq!(value("{input | trim | lowercase}").unwrap(), "buy milk");
+        assert_eq!(value("{date +1w}").unwrap().len(), 10);
+        assert_eq!(value("{date format=\"yyyy\"}").unwrap().len(), 4);
+        assert_eq!(value("{day | uppercase}").unwrap(), value("{day | uppercase}").unwrap().to_uppercase());
+        assert!(script_argument("{date +1x}", "").unwrap().is_err());
+        for literal in ["{print $1}", "{}", "x{date}", "{\"date\":1}", "{clipboard}", "{name}", "{date}{date}", "{date}", "{time}", "{day}", "{datetime}", "{datetime:HH:mm}"] {
+            assert!(value(literal).is_none(), "{literal}");
+        }
+    }
+    #[test]
+    fn a_link_that_opens_a_copied_address_keeps_working() {
+        let mut context = context();
+        context.clipboard = Some("https://example.com/a?x=1&y=2");
+        assert_eq!(
+            rendered(&link("https://web.archive.org/web/{clipboard}"), &context).unwrap(),
+            "https://web.archive.org/web/https://example.com/a?x=1&y=2"
+        );
+        assert_eq!(
+            rendered(&link("https://example.net/?u={clipboard}"), &context).unwrap(),
+            "https://example.net/?u=https%3A%2F%2Fexample%2Ecom%2Fa%3Fx%3D1%26y%3D2"
+        );
     }
     #[test]
     fn nonfinite_date_and_oversized_values_fail_before_native_formatting() {

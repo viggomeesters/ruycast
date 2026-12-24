@@ -44,6 +44,9 @@ pub struct Fixture {
     pub after_window_restore: Mutex<Option<SafariEffectHook>>,
     /// String reads that answer as an app that is too busy to respond.
     pub busy_strings: AtomicUsize,
+    /// Points of width the windows keep, like an app with a minimum size.
+    pub minimum_width: AtomicUsize,
+    pub secure_input: AtomicBool,
 }
 impl Default for Fixture {
     fn default() -> Self {
@@ -101,7 +104,7 @@ impl Default for Fixture {
         open.ints.insert("AXMenuItemCmdModifiers".into(), 0);
         let mut unavailable = node("Unavailable Owned", "AXMenuItem");
         unavailable.bools.insert("AXEnabled".into(), false);
-        Self{file_paths:Mutex::new(vec!["/owned/Fixture Document.txt".into(),"/owned/Fixture Folder".into()]),process_fixture:Default::default(),nodes:Mutex::new([(Element(1),application),(Element(2),first),(Element(3),second),(Element(4),bar),(Element(5),file),(Element(6),menu),(Element(7),open),(Element(8),unavailable)].into()),apps:Mutex::new(vec![app]),application_roots:Mutex::new([(id.pid,Element(1))].into()),application_reads:Default::default(),list_requests:Default::default(),trace_read_requests:AtomicBool::new(false),tabs:Mutex::new(vec![Tab{window:51,index:1,title:"Owned Tab".into(),url:"https://example.invalid/owned".into()}]),shortcuts:Mutex::new(apple_shortcuts::parse(b"Owned Shortcut (aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee)\nOwned Shortcut (11111111-2222-3333-4444-555555555555)\n").unwrap()),shortcuts_failure:AtomicBool::new(false),trusted:AtomicBool::new(true),safari_denied:AtomicBool::new(false),reads:AtomicUsize::new(0),effects:Default::default(),element_effects:Default::default(),delay_ms:AtomicUsize::new(0),before_identity:Default::default(),selected:Default::default(),after_safari_select:Default::default(),after_safari_front:Default::default(),restore_failure:AtomicBool::new(false),raise_failure:AtomicBool::new(false),after_window_restore:Default::default(),busy_strings:AtomicUsize::new(0)}
+        Self{file_paths:Mutex::new(vec!["/owned/Fixture Document.txt".into(),"/owned/Fixture Folder".into()]),process_fixture:Default::default(),nodes:Mutex::new([(Element(1),application),(Element(2),first),(Element(3),second),(Element(4),bar),(Element(5),file),(Element(6),menu),(Element(7),open),(Element(8),unavailable)].into()),apps:Mutex::new(vec![app]),application_roots:Mutex::new([(id.pid,Element(1))].into()),application_reads:Default::default(),list_requests:Default::default(),trace_read_requests:AtomicBool::new(false),tabs:Mutex::new(vec![Tab{window:51,index:1,title:"Owned Tab".into(),url:"https://example.invalid/owned".into()}]),shortcuts:Mutex::new(apple_shortcuts::parse(b"Owned Shortcut (aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee)\nOwned Shortcut (11111111-2222-3333-4444-555555555555)\n").unwrap()),shortcuts_failure:AtomicBool::new(false),trusted:AtomicBool::new(true),safari_denied:AtomicBool::new(false),reads:AtomicUsize::new(0),effects:Default::default(),element_effects:Default::default(),delay_ms:AtomicUsize::new(0),before_identity:Default::default(),selected:Default::default(),after_safari_select:Default::default(),after_safari_front:Default::default(),restore_failure:AtomicBool::new(false),raise_failure:AtomicBool::new(false),after_window_restore:Default::default(),busy_strings:AtomicUsize::new(0),minimum_width:AtomicUsize::new(0),secure_input:AtomicBool::new(false)}
     }
 }
 impl Fixture {
@@ -160,7 +163,7 @@ impl Platform for Fixture {
             .get_mut(&node)
             .and_then(|n| n.frame.as_mut())
             .ok_or(EXPIRED)?;
-        value.width = frame.width;
+        value.width = frame.width.max(self.minimum_width.load(Ordering::SeqCst) as f64);
         value.height = frame.height;
         self.effects.lock().unwrap().push("resize".into());
         Ok(())
@@ -196,6 +199,9 @@ impl Platform for Fixture {
     }
     fn trusted(&self) -> bool {
         self.trusted.load(Ordering::Acquire)
+    }
+    fn secure_input(&self) -> bool {
+        self.secure_input.load(Ordering::Acquire)
     }
     fn applications(&self, t: &Ticket) -> Result<Vec<Application>, String> {
         self.read(t)?;

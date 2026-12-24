@@ -382,6 +382,7 @@ mod link_editor_tests {
             now: 0.0,
             locale: Some("en_GB"),
             time_zone: Some("UTC"),
+            ..Default::default()
         };
         let values = model
             .submit(&context)

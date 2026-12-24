@@ -29,12 +29,20 @@ impl Prepared {
     /// Background configuration preparation; never parses templates in the tap.
     pub fn new(config: &rustcast_core::Config) -> Result<Self, String> {
         objc2::rc::autoreleasepool(|_| {
-            let catalog = Catalog::new(&config.commands)?;
+            // Nested snippets go in place here, never in a key tap. One with an
+            // error stays as it is and then does not expand.
+            let nested = rustcast_core::placeholder::Nested::new(&config.commands);
+            let commands: Vec<_> = config
+                .commands
+                .iter()
+                .map(|c| nested.expand(c).unwrap_or_else(|_| c.clone()))
+                .collect();
+            let catalog = Catalog::new(&commands)?;
             let mut choices: std::collections::HashMap<
                 String,
                 Vec<Arc<crate::snippet_choice::Prepared>>,
             > = Default::default();
-            for command in &config.commands {
+            for command in &commands {
                 if command.enabled != Some(false)
                     && command.kind == "snippet"
                     && catalog
@@ -53,8 +61,7 @@ impl Prepared {
                 theme: config.theme.clone(),
                 catalog,
                 choices,
-                clipboard: config
-                    .commands
+                clipboard: commands
                     .iter()
                     .filter(|c| templates::needs_clipboard(&c.target))
                     .map(|c| c.id.clone())
