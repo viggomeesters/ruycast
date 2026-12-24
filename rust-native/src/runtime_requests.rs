@@ -99,6 +99,11 @@ pub(super) fn handle(state: &mut SharedState, windows: Windows, observer: &Confi
         return false;
     }
     let request = if admitted { request } else { match outside::request(state, palette, ui, request) { Some(request) => request, None => return false } };
+    if request.value["outside"] == true {
+        if let Some((command, _)) = request.value["id"].as_str().and_then(|id| resolve_command(state, palette, id).ok()).map(|(command, origin)| (command.clone(), origin)) {
+            outside::opens_page(state, &command);
+        }
+    }
     let request = if request.value["op"] == "execute" {match system::cli_open_builtin(state,palette,ui,request){Ok(())=>return false,Err(r)=>r}}else{request};
     let request = if request.value["op"] == "execute" { match system::cli_execute(state,request) {Ok(())=>return false,Err(r)=>r} }else{request};
     if request.value["op"] == "execute" && request.value["dryRun"] != true {

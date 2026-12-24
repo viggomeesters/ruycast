@@ -361,18 +361,24 @@ pub fn literal(text: &str) -> String {
     }
     output + rest
 }
+/// The typed input, when a script argument is exactly that placeholder.
+pub fn typed_input(argument: &str, input: &str) -> Option<String> {
+    let body = argument.strip_prefix('{')?.strip_suffix('}')?;
+    let (body, modifiers) = placeholder::modifiers(body);
+    (body == "input").then(|| placeholder::apply(input.into(), &modifiers))
+}
 /// The value of a script argument that is exactly one placeholder: the typed
 /// input with modifiers, or a date with a step, format or modifier. Nothing for any other text, which a script
 /// receives as it is.
 pub fn script_argument(argument: &str, input: &str) -> Option<Result<String, String>> {
+    if let Some(text) = typed_input(argument, input) {
+        return Some(Ok(text));
+    }
     let body = argument.strip_prefix('{')?.strip_suffix('}')?;
     if body.contains(['{', '}']) {
         return None;
     }
     let (body, modifiers) = placeholder::modifiers(body);
-    if body == "input" {
-        return Some(Ok(placeholder::apply(input.into(), &modifiers)));
-    }
     let date = match Kind::parse(body) {
         Kind::Date { .. } => true,
         // The bare words were ordinary argument text before; they stay that.

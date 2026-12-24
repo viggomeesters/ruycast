@@ -41,10 +41,12 @@ fn retire_cancelled(state: &mut SharedState, window: &mut WindowRuntime, ui: &Ar
     }
     if let Some((intent, visible)) = window.execution_effect {
         if ui.latest_intent() != intent {
+            window.execution_effect = None;
             // Keys that do not count yet leave the message where it is.
             let waits = window.session.waits();
-            window.execution_effect = waits.then_some((ui.latest_intent(), visible));
-            window.session.visible = visible;
+            if !waits {
+                window.session.visible = visible;
+            }
             // A failure Return can still copy keeps its message on screen.
             // Once it no longer applies the report is gone for good, so moving
             // back to the failed row runs it again.
@@ -108,6 +110,7 @@ fn resume_save(state: &SharedState, window: &mut WindowRuntime, ui: &Connection,
 }
 /// Searches for what was typed, or starts to fill in a command.
 fn apply_query(state: &mut SharedState, window: &mut WindowRuntime, ui: &Arc<Connection>, (next, query, received, marked, result_token): QueryInput) {
+    window.settle();
     if window.session.clipboard_mode && window.session.visible { window.sync(state); }
     window.epoch = next;
     if window.session.clipboard_mode && !window.session.visible {
@@ -136,7 +139,7 @@ fn apply_query(state: &mut SharedState, window: &mut WindowRuntime, ui: &Arc<Con
         }
         let before = typed.map(|typed| (typed.command, typed.from_start))
             .or_else(|| window.field_request.as_ref().filter(|request| request.alias).map(|request| (request.command.id.clone(), request.from_start)));
-        if window.session.clipboard_mode { window.begin_clipboard_scan(&query, None); window.advance_clipboard_scan(ui); }
+        if window.session.clipboard_mode { window.session.join(received); window.begin_clipboard_scan(&query, None); window.advance_clipboard_scan(ui); }
         else {
             window.session.extras_allowed = !ui.is_management && window.utility.mode.is_none()
                 && window.system.scope == crate::system_search::Scope::MainTabs;
@@ -150,6 +153,7 @@ fn apply_query(state: &mut SharedState, window: &mut WindowRuntime, ui: &Arc<Con
 }
 /// One action of the user. The order of the checks decides what still counts.
 fn process_input(state: &mut SharedState, window: &mut WindowRuntime, ui: &Arc<Connection>, mut input: Input, cancelled_active: Option<u64>) {
+    window.settle();
     if let Action::ClipboardDeferred { action, show_serial, store_revision, results_revision } = &input.action {
         if !window.session.clipboard_mode || !window.session.visible || window.clipboard_unpublished
             || *show_serial != window.show_serial || *results_revision != window.session.results_revision()
@@ -204,6 +208,11 @@ fn process_input(state: &mut SharedState, window: &mut WindowRuntime, ui: &Arc<C
             window.session.ignore(input.received);
             return;
         }
+    }
+    if matches!(input.action, Action::Join) {
+        window.session.join(input.received);
+        window.stamp = None;
+        return;
     }
     if let Action::Result {
         token,
@@ -283,6 +292,7 @@ fn process_input(state: &mut SharedState, window: &mut WindowRuntime, ui: &Arc<C
             window.visibility_intent = Some(input.received);
             window.session.visible = false;
             window.session.actions_open = false;
+            window.execution_effect = None;
             window.editing.cancel_all();
             welcome::closed(state, window);
         }
@@ -391,7 +401,7 @@ fn process_input(state: &mut SharedState, window: &mut WindowRuntime, ui: &Arc<C
     if window.session.waits() {
         // A link opened this view. Only a choice of the user goes on.
         let choice = matches!(&input.action, Action::Key(key) if ["moveDown:", "moveUp:"].contains(&key.as_str()))
-            || matches!(&input.action, Action::Select { id: Some(_), .. } | Action::LauncherBack | Action::Join);
+            || matches!(&input.action, Action::Select { id: Some(_), .. } | Action::LauncherBack);
         if !choice { window.session.ignore(input.received); }
         if !choice || !window.session.join(input.received) { return; }
         window.stamp = None;
@@ -450,6 +460,7 @@ fn change_visibility(state: &mut SharedState, window: &mut WindowRuntime, ui: &A
             .is_none_or(|last| input.received >= last)
     {
         window.visibility_intent = Some(input.received);
+        let guest = ui.is_management && outside::take_page(state);
         if let Action::Page(page) = &input.action {
             if ui.is_management {
                 let _ = welcome::open_page(state, window, page, input.received, ui);
@@ -462,13 +473,7 @@ fn change_visibility(state: &mut SharedState, window: &mut WindowRuntime, ui: &A
                 && window.utility.mode.is_none() && window.session.library.is_none()
                 && window.system.scope == crate::system_search::Scope::MainTabs
             {
-                window.retire_creation();
-                window.field_preparation.cancel();
-                window.field_request = None;
-                window.editing.cancel_all();
-                window.session.actions_open = false;
-                window.session.visible = false;
-                ui.cancel_open_hide();
+                window.put_away(ui);
             } else if let Err(error) = window.show(Some(""), input.received, ui) {
                 window.message = error;
             } else {
@@ -482,6 +487,9 @@ fn change_visibility(state: &mut SharedState, window: &mut WindowRuntime, ui: &A
             }
             window.session.visible = true;
             window.show_serial = window.show_serial.wrapping_add(1);
+        }
+        if guest {
+            window.arrive();
         }
     }
 }

@@ -671,9 +671,22 @@ fn what_a_link_started_waits_for_the_person_in_every_shape() {
     until("the second choice did not run", || ran(&h).len() == 4);
     assert_eq!(ran(&h), ["own.pick ", "own.pick ", "own.pick one", "own.pick second two"]);
     quiet(&h);
+    // ⌘R is nothing until then either; the list it brings waits again.
+    outside(&h, json!({"link":"ruycast://run/own.pick"}));
+    until("the list did not come", || ran(&h).len() == 5);
+    list(Value::Null);
+    std::thread::sleep(Duration::from_millis(1100));
+    key(&h, 15, CMD, "r", false);
+    ignored(5);
+    take_part(&h);
+    list(json!(0));
+    key(&h, 15, CMD, "r", false);
+    until("the list was not loaded again", || ran(&h).len() == 6);
+    list(Value::Null);
+    ignored(6);
     outside(&h, json!({"link":"ruycast://run/own.report"}));
     view(&h, |v| text_contains(v, "A long report"));
-    ignored(5);
+    ignored(7);
     key(&h, 53, 0, "", false);
     // Something that opens at once.
     std::thread::sleep(Duration::from_secs(8));
@@ -684,7 +697,7 @@ fn what_a_link_started_waits_for_the_person_in_every_shape() {
     show(&h, "Title own.breaks");
     outside(&h, json!({"link":"ruycast://run/own.breaks"}));
     view(&h, |v| text_contains(v, "Script exited with status 3"));
-    ignored(6);
+    ignored(8);
     assert!(text_contains(&probe(&h, "read"), "Script exited with status 3"));
 }
 #[test]
@@ -728,6 +741,168 @@ fn a_configured_script_goes_on_with_the_values_it_began_with() {
         assert!(!String::from_utf8_lossy(&bytes).contains("own-secret-key"), "{:?} holds the password", file.file_name());
     }
     assert!(!h.rpc(&json!({"op":"logs"})).to_string().contains("own-secret-key"));
+}
+#[test]
+fn a_changed_command_and_a_choice_of_an_unknown_script_do_not_go_on() {
+    let mut h = Bridge::new(Config::current(), false);
+    let file = write(&h, "");
+    let log = h.base.join("steps");
+    let list = h.base.join("list.json");
+    fs::write(&list, json!({"ok":true,"choices":{"title":"Pick","placeholder":"","items":[{"id":"1","title":"One","subtitle":"","value":file}]}}).to_string()).unwrap();
+    let does = format!(r#"printf '%s\n' "$1|$2" >> {log:?}; if [ -n "$2" ]; then . "$2"; fi; cat {list:?}"#);
+    let mut value = default_config();
+    value["commands"].as_array_mut().unwrap().push(json!({"id":"own.steps","title":"Own steps","kind":"script","target":"/bin/sh","arguments":["-c", does, "sh", "{argument name=\"Token\"}", "{input}"]}));
+    h.replace(&value, None);
+    h.start();
+    h.settled(|_| true);
+    listed(&h);
+    let steps = || fs::read_to_string(&log).unwrap_or_default().lines().count();
+    let open = |before: usize| {
+        show(&h, "Own steps");
+        key(&h, 36, 0, "\r", false);
+        view(&h, |v| v["runInputInline"] == true || v["arguments"]["visible"] == true && v["arguments"]["enabled"] == true);
+        if probe(&h, "read")["runInputInline"] == true {
+            h.probe("run-inline-type", json!({"text":"first"}));
+        } else {
+            h.probe("argument-type", json!({"index":0,"text":"first"}));
+        }
+        key(&h, 36, 0, "\r", false);
+        until("the script did not run", || steps() == before + 1);
+        view(&h, |v| v["scriptResult"]["busy"] == false && v["scriptResult"]["selection"] == 0);
+    };
+    // The chosen value names a file of the folder that nobody approved.
+    open(0);
+    key(&h, 36, 0, "\r", false);
+    view(&h, |v| text_contains(v, "This script is new or was changed"));
+    quiet(&h);
+    assert_eq!((steps(), ran(&h).len()), (1, 0));
+    key(&h, 53, 0, "", false);
+    // Edited while its list is open: the values of before are for another command.
+    open(1);
+    save(&h, |value| {
+        let own = value["commands"].as_array_mut().unwrap().iter_mut().find(|c| c["id"] == "own.steps").unwrap();
+        own["arguments"][1] = json!(format!("printf 'changed %s\\n' \"$1\" >> {log:?}"));
+    });
+    key(&h, 36, 0, "\r", false);
+    quiet(&h);
+    for (code, text) in [(36, "\r"), (15, "r")] {
+        key(&h, code, if code == 15 { CMD } else { 0 }, text, false);
+        quiet(&h);
+    }
+    assert!(!fs::read_to_string(&log).unwrap().contains("changed") && steps() == 2, "{}", fs::read_to_string(&log).unwrap());
+}
+#[test]
+fn text_shortcuts_work_in_a_password_row_of_a_link() {
+    let mut h = Bridge::new(Config::current(), false);
+    let mut value = default_config();
+    value["commands"].as_array_mut().unwrap().push(json!({"id":"own.ask","title":"Ask me","kind":"script","target":"/bin/sh","arguments":["-c", format!("echo ran >> {:?}", h.base.join("ran")), "sh", "{argument name=\"Token\" type=\"password\"}", "{argument name=\"Name\"}"]}));
+    h.replace(&value, None);
+    h.start();
+    h.settled(|_| true);
+    assert_eq!(h.cli(&["links", "allow", "own.ask"])["ok"], true);
+    outside(&h, json!({"link":"ruycast://run/own.ask?Name=Eve"}));
+    view(&h, |v| v["arguments"]["visible"] == true && v["arguments"]["enabled"] == true);
+    let waits = || text_contains(&probe(&h, "read"), "Opened by a link");
+    let taken = |code, text: &str| {
+        key(&h, code, CMD, text, false);
+        h.settled(|_| true);
+        probe(&h, "read")["keyEventHandled"] == true
+    };
+    // In the first second they are for the other app.
+    assert!(taken(9, "v") && waits());
+    std::thread::sleep(Duration::from_millis(1100));
+    taken(0, "a");
+    assert!(waits(), "choosing all text is not taking part");
+    for (code, text) in [(36, "\r"), (40, "k"), (15, "r")] {
+        assert!(taken(code, text) && waits(), "{text}");
+    }
+    key(&h, 36, 0, "\r", false);
+    quiet(&h);
+    let shown = probe(&h, "read");
+    assert!(waits() && shown["arguments"]["visible"] == true && shown["actionsVisible"] == false && ran(&h).is_empty(), "{shown}");
+    // `guest_key` says the same for Paste; here nothing may read the clipboard.
+    key(&h, 124, 0, "\u{f703}", false);
+    view(&h, |v| !text_contains(v, "Opened by a link"));
+    h.probe("argument-type", json!({"index":0,"text":"own-secret-key"}));
+    key(&h, 36, 0, "\r", false);
+    until("the script did not run", || ran(&h).len() == 1);
+}
+#[test]
+fn a_page_that_a_link_opens_does_nothing_with_the_next_return() {
+    let mut h = Bridge::new(Config::current(), false);
+    h.env.insert("RUYCAST_NATIVE_TEST_SYSTEM_SEARCH".into(), "owned".into());
+    h.start();
+    h.settled(|_| true);
+    let settings = |action: &str, fields: Value| {
+        let mut request = json!({"op":"native.test","surface":"settings","action":action});
+        request.as_object_mut().unwrap().extend(fields.as_object().unwrap().clone());
+        let reply = h.rpc(&request);
+        assert_eq!(reply["ok"], true, "{reply}");
+        reply["result"].clone()
+    };
+    let press = |code: u32, flags: u64, chars: &str| { settings("key-event", json!({"code":code,"flags":flags,"chars":chars})); h.settled(|_| true); };
+    let visible = |wanted: bool| h.settled(|s| s["managementUI"]["visible"] == wanted);
+    let close = || { settings("window-close", json!({})); visible(false); };
+    for id in ["builtin.settings", "builtin.dashboard", "builtin.system-monitor"] {
+        assert_eq!(h.cli(&["links", "allow", id])["ok"], true);
+    }
+    let before = config(&h);
+    let returns = || {
+        for wait in [0, 1100] {
+            std::thread::sleep(Duration::from_millis(wait));
+            for flags in [0, CMD] { press(36, flags, "\r"); }
+            press(40, CMD, "k");
+        }
+        std::thread::sleep(Duration::from_millis(150));
+        h.settled(|_| true);
+    };
+    // The page that was open last comes back: a list, and then the guide.
+    assert_eq!(h.rpc(&json!({"op":"show","mode":"settings"}))["ok"], true);
+    visible(true);
+    settings("library-tab", json!({"tab":"commands"}));
+    h.settled(|_| true);
+    close();
+    outside(&h, json!({"link":"ruycast://run/builtin.settings"}));
+    visible(true);
+    returns();
+    let shown = settings("read", json!({}));
+    assert!(shown["selectedId"].is_null() && shown["formVisible"] == false && shown["actionsVisible"] == false, "{shown}");
+    press(125, 0, "\u{f701}");
+    until("an arrow chose nothing", || !settings("read", json!({}))["selectedId"].is_null());
+    close();
+    assert_eq!(h.rpc(&json!({"op":"show","mode":"welcome"}))["ok"], true);
+    visible(true);
+    let step = || settings("settings-read", json!({}))["surface"]["guide"]["step"].clone();
+    until("the guide did not open", || step() == 0);
+    outside(&h, json!({"link":"ruycast://run/builtin.settings"}));
+    quiet(&h);
+    returns();
+    assert_eq!(step(), 0);
+    press(48, 0, "\t");
+    press(36, 0, "\r");
+    until("the guide does not go on for the person", || step() != 0);
+    close();
+    // The dashboard, with the button for a reset in focus.
+    assert_eq!(h.rpc(&json!({"op":"show","mode":"analytics"}))["ok"], true);
+    visible(true);
+    settings("dashboard-focus", json!({"index":3}));
+    outside(&h, json!({"link":"ruycast://run/builtin.dashboard"}));
+    quiet(&h);
+    let dashboard = settings("dashboard-read", json!({}))["surface"].clone();
+    returns();
+    let after = settings("dashboard-read", json!({}))["surface"].clone();
+    for field in ["enabled", "confirming_reset", "confirmingReset", "retention_days", "retentionDays"] {
+        assert_eq!(dashboard[field], after[field], "{field}");
+    }
+    close();
+    outside(&h, json!({"link":"ruycast://run/builtin.system-monitor"}));
+    until("the monitor did not open", || h.rpc(&json!({"op":"native.test","action":"monitor-read"}))["ok"] == true);
+    let state = |h: &Bridge| { let read = h.probe("monitor-read", json!({})); json!([read["tab"], read["active"], read["shown"]]) };
+    let monitor = state(&h);
+    for flags in [0, CMD] { h.probe("monitor-return", json!({"flags":flags})); }
+    quiet(&h);
+    assert_eq!(state(&h), monitor);
+    assert_eq!(config(&h), before);
 }
 #[test]
 fn return_waits_until_every_source_has_answered() {

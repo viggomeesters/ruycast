@@ -595,9 +595,11 @@ fn a_name_of_more_words_opens_its_row_and_keeps_a_password_private() {
     assert!(!back.to_string().contains("s3cret"), "{back}");
     // Typed: the shorter name waits as long as the longer one can follow.
     show(&h, "");
-    h.probe("query", json!({"query":"sign "}));
-    h.settled(|_| true);
-    assert_eq!(probe(&h, "read")["arguments"]["visible"], false);
+    for end in 1.."sign in ".len() {
+        h.probe("query", json!({"query":&"sign in "[..end]}));
+        h.settled(|_| true);
+        assert_eq!(probe(&h, "read")["arguments"]["visible"], false, "after {end} letters");
+    }
     h.probe("query", json!({"query":"sign in "}));
     assert_eq!(arguments(&h)["names"], json!(["Token"]));
     key(&h, 53, 0, "", false);

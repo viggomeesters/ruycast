@@ -115,8 +115,7 @@ pub fn dashed<'a>(command: &'a Command, inputs: &'a [script_folder::Input], valu
                 return (text.starts_with('-') && !own).then_some(input.name.as_str());
             }
         }
-        let input = at == 0 && argument.starts_with("{input");
-        let text = crate::templates::script_argument(argument, typed).filter(|_| input)?.ok()?;
+        let text = crate::templates::typed_input(argument, typed).filter(|_| at == 0)?;
         text.starts_with('-').then_some("input")
     })
 }

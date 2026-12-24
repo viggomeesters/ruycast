@@ -378,8 +378,32 @@ mod tests {
             let result = values(&script, &inputs, &json!({(name.clone()):given}));
             assert_eq!(result.is_err(), refused, "{argument}: {result:?}");
         }
-        let trimmed = command(json!({"kind":"script","target":"/bin/x","inputPrompt":"Text","arguments":["{input | trim}"]}));
-        assert!(values(&trimmed, &inputs(&trimmed).unwrap(), &json!({"input":" -rf"})).unwrap_err().contains("dash"));
+        // Every spelling that the run itself reads as a value, and only those.
+        for (argument, given, refused) in [
+            ("{input}", "-rf", true),
+            ("{input | trim}", " -rf", true),
+            ("{input|trim}", " -rf", true),
+            ("{ input | trim }", " -rf", true),
+            ("{  input|trim | lowercase  }", " -RF", true),
+            ("{input | json}", " -rf", false),
+            ("{input | percent-encode}", " -rf", false),
+            ("{ input }", " -rf", false),
+            ("{INPUT}", " -rf", false),
+            ("to={input}", " -rf", false),
+            ("{ argument name=\"input text\" | trim }", " -rf", true),
+            ("{argument name='Who'}", "-rf", true),
+            ("{argument name=\"Who\"   |raw}", "-rf", true),
+            ("{argument name = \"Who\"}", "-rf", false),
+            ("{argument \"Who\"}", "-rf", false),
+            ("{argument}", "-rf", false),
+        ] {
+            let script = command(json!({"kind":"script","target":"/bin/x","inputPrompt":if argument.contains("argument") { Value::Null } else { json!("Text") },"arguments":[argument]}));
+            let inputs = inputs(&script).unwrap();
+            let given = inputs.first().map_or(json!({}), |input| json!({(input.name.clone()):given}));
+            let result = values(&script, &inputs, &given);
+            let passed = crate::execution::prepare(&script, &given).unwrap().arguments[0].starts_with('-');
+            assert_eq!((result.is_err(), passed), (refused, refused), "{argument}: {result:?}");
+        }
         let dashed = [Input { name: "Flags".into(), dash: true, ..Default::default() }, Input { name: "Mode".into(), options: vec!["-l".into()], ..Default::default() }];
         assert!(values(&script, &dashed, &json!({"Flags":"-x","Mode":"-l"})).is_ok());
         assert_eq!(snippet_text(&command(json!({"kind":"snippet","target":"Hi {argument name=\"Who\"}"})), &json!({"Who":"you"})).unwrap(), "Hi you");

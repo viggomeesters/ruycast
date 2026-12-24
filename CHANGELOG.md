@@ -50,7 +50,7 @@
 
 - Open Ruycast, search or run a command from a `ruycast://` link. A link asks before it runs anything, unless you allow links for that command. After a link opened the launcher, Return does nothing until you type or choose a row. ⌘K has Copy Ruycast Link.
 
-- What a link started waits for you in every shape: a choice list, a report, a failure or a row that asks for a password. Return does nothing there until you moved, typed or clicked. A script with a choice list that you allowed for links therefore no longer asks first.
+- What a link started waits for you in every shape: a choice list, a report, a failure or a row that asks for a password. Return does nothing there until you moved, typed or clicked, and a page in Settings waits the same way. What you start yourself never waits. A script with a choice list that you allowed for links therefore no longer asks first.
 
 - A script in the configuration that asks for values can show a choice list and goes on with the same values.
 

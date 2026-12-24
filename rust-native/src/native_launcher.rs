@@ -353,10 +353,11 @@ impl Controller {
     }
     /// What a link led to waits for the person: the next key or click may be
     /// meant for the app that had the keyboard a moment ago. True when this one
-    /// goes no further. Return and shortcuts never count as taking part, Escape
-    /// always closes. The search field tells the runtime itself what is typed.
+    /// goes no further. Return and shortcuts never count as taking part, except
+    /// Paste; the other shortcuts for text only work. Escape always closes. The
+    /// search field of the launcher tells the runtime itself what is typed.
     pub(crate) fn guest_event(&self, event: &NSEvent) -> bool {
-        use ruycast_native::connected::Action;
+        use ruycast_native::{connected::Action, session::GuestKey};
         let connection = match &*self.ivars().session.borrow() {
             Model::Live { connection, .. } => connection.clone(),
             Model::Fixture(_) => return false,
@@ -364,11 +365,17 @@ impl Controller {
         let shown = connection.view();
         let Some(since) = shown.waits.filter(|_| shown.visible) else { return false };
         let early = since.elapsed() < ruycast_native::session::GUEST_WAIT;
+        let page = connection.is_management;
         let takes_part = match event.r#type() {
             NSEventType::LeftMouseDown | NSEventType::RightMouseDown => true,
-            NSEventType::KeyDown if event.keyCode() != 53 && (shown.editor.is_some() || shown.script_result.is_some()) => {
-                let command = NSEventModifierFlags::Command | NSEventModifierFlags::Control;
-                ![36, 76].contains(&event.keyCode()) && !event.modifierFlags().intersects(command)
+            NSEventType::KeyDown if event.keyCode() != 53 && (page || shown.editor.is_some() || shown.script_result.is_some()) => {
+                let command = event.modifierFlags().intersects(NSEventModifierFlags::Command | NSEventModifierFlags::Control);
+                let letter = event.charactersIgnoringModifiers().map(|text| text.to_string().to_lowercase()).unwrap_or_default();
+                let form = shown.editor.is_some();
+                match ruycast_native::session::guest_key([36, 76].contains(&event.keyCode()), command, &letter, form, page) {
+                    GuestKey::Works if !early => return false,
+                    key => key == GuestKey::TakesPart,
+                }
             }
             _ => return false,
         };

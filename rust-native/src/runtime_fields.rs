@@ -54,14 +54,14 @@ impl InlineCommandKeys {
     }
     /// The longest name that the text starts with and that has a space behind
     /// it: its command and the place of that space. Nothing while a longer name
-    /// can still follow, such as "sign in" after "sign ".
+    /// is there or can still follow, such as "sign in" after "sign ".
     pub(super) fn typed(&self, query: &str) -> Option<(usize, usize)> {
         let spaces = query.char_indices().filter(|(_, c)| c.is_whitespace()).map(|(at, _)| at);
         let ends: Vec<_> = spaces.take(self.spaces + 1).collect();
         let found = ends.into_iter().rev().find_map(|at| Some((self.find(&command_key(&query[..at]))?, at)))?;
         let more = self.spaces > 0 && {
             let key = command_key(query);
-            self.by_key.keys().any(|name| name.len() > key.len() && name.starts_with(&key))
+            self.by_key.keys().any(|name| name.starts_with(&key))
         };
         (!more).then_some(found)
     }
@@ -511,6 +511,32 @@ pub(super) fn submit_template(
 mod tests {
     use super::inline_tests::*;
     use super::*;
+    #[test]
+    fn a_name_never_opens_while_a_longer_one_is_there_or_can_follow() {
+        let (_temp, mut state, _window, _ui, _target) = setup();
+        let mut config = serde_json::to_value(state.configuration.current()).unwrap();
+        config["commands"] = json!([
+            {"id":"own.sign","aliases":["sign"],"title":"Sign","kind":"url","target":"https://example.invalid/{a}"},
+            {"id":"own.key","aliases":["sign in"],"title":"Key","kind":"url","target":"https://example.invalid/{argument name=\"Token\" type=\"password\"}"},
+            {"id":"own.g","aliases":["g"],"title":"G","kind":"url","target":"https://example.invalid/{a}"},
+            {"id":"own.drive","aliases":["g drive"],"title":"Drive","kind":"url","target":"https://example.invalid/{a}"}
+        ]);
+        state.configuration.save(&config).unwrap();
+        let commands = &state.configuration.current().commands;
+        let mut keys = InlineCommandKeys::default();
+        keys.prepare(state.configuration.revision, commands);
+        let opens = |text: &str| keys.typed(text).map(|(command, end)| (commands[command].id.as_str(), end));
+        for (text, name, id) in [("sign in secret", "sign in ", "own.key"), ("g drive report", "g drive ", "own.drive"), ("Sign In secret", "Sign In ", "own.key")] {
+            for end in 1..=text.len() {
+                let expected = (end >= name.len()).then_some((id, name.len() - 1));
+                assert_eq!(opens(&text[..end]), expected, "{:?}", &text[..end]);
+            }
+        }
+        assert_eq!(opens("sign i"), None);
+        assert_eq!(opens("sign it"), Some(("own.sign", 4)));
+        assert_eq!(opens("sign inside"), Some(("own.sign", 4)));
+        assert_eq!(opens("g x"), Some(("own.g", 1)));
+    }
     #[test]
     fn inline_command_keys_match_config_order_unicode_and_reload() {
         let (_temp, mut state, _window, _ui, _target) = setup();

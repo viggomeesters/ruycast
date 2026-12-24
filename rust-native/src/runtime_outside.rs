@@ -44,6 +44,9 @@ pub(super) struct State {
     answered: bool,
     /// What starts now comes from a link, also after a question or a form.
     pub guest: bool,
+    /// When a link or an assistant asked for a page in the Settings window,
+    /// which opens there a moment later.
+    page: Option<Instant>,
     /// Something about the saved permissions that the user must know.
     notice: Option<String>,
     /// What a hidden fixture would have asked on screen.
@@ -376,6 +379,7 @@ fn resume(state: &mut SharedState, window: &mut WindowRuntime, ui: &Arc<Connecti
     if window.editing.token().is_some() {
         return Err(DRAFT.into());
     }
+    let before = window.shown();
     window.field_preparation.cancel();
     window.field_request = None;
     if let Some(token) = window.results.token() {
@@ -389,15 +393,29 @@ fn resume(state: &mut SharedState, window: &mut WindowRuntime, ui: &Arc<Connecti
     } else {
         command.clone()
     };
-    let before = window.shown();
+    if outside {
+        opens_page(state, &command);
+    } else {
+        window.session.go_on();
+    }
     (state.outside.answered, state.outside.guest) = (answered, outside);
     let started = begin_native_job(state, window, ui, ui.latest_dismissal(), command, prepared, values, None, None);
     (state.outside.answered, state.outside.guest) = (false, false);
     if outside && window.shown() != before {
-        // A view that is open at once.
+        // A view that is open at once, or what is left behind a closed one.
         window.arrive();
     }
     started
+}
+/// What starts now comes from outside; the Settings window waits as well when
+/// this opens it.
+pub(super) fn opens_page(state: &mut SharedState, command: &Command) {
+    use rustcast_core::builtins::{of, Run};
+    let opens = of(command).is_some_and(|builtin| matches!(builtin.run, Run::Settings | Run::Dashboard | Run::Welcome));
+    state.outside.page = opens.then(Instant::now);
+}
+pub(super) fn take_page(state: &mut SharedState) -> bool {
+    state.outside.page.take().is_some_and(|asked| asked.elapsed() < Duration::from_secs(5))
 }
 /// Makes the runtime's next message belong to this moment, not to an older view.
 fn attend(window: &mut WindowRuntime, ui: &Connection) {
