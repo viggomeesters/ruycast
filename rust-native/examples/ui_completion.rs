@@ -2315,7 +2315,7 @@ fn feedback_actions(root: &Path) {
         h.wait(|_| {let view=h.probe(false,"read",json!({}));view["rows"]==0&&view["selectedId"].is_null()&&view["input"]=="owned-feedback-no-match-7d09"});
         key(40,1<<20,"k");
         let empty=h.probe(false,"read",json!({}));
-        assert_eq!(empty["actionLabels"],json!(["Settings","New Snippet…","New Quicklink…","New Shell Command…","Refresh","Allow Safari Access…"]));
+        assert_eq!(empty["actionLabels"],json!(["Settings","New Snippet…","New Quicklink…","New Script…","Refresh","Allow Safari Access…"]));
         assert_eq!(empty["menuControls"].as_array().unwrap().len(),6);
         for control in empty["menuControls"].as_array().unwrap() {assert_eq!(control["hit"],true);assert_eq!(control["inside"],true);}
         h.capture(false,&format!("actions-empty-provider-{theme}"));
@@ -2372,7 +2372,7 @@ fn feedback_actions(root: &Path) {
             assert_eq!(h.probe(settings,"command-read",json!({}))["value"]["target"],"https://example.test/edited");
             h.probe(settings,"cancel-editor",json!({}));h.settled();
             assert_eq!(fs::read(h.profile.join("config.json")).unwrap(),before);
-            for (kind,label,expected) in [("snippet","New Snippet…",""),("script","New Shell Command…","/usr/bin/true")] {
+            for (kind,label,expected) in [("snippet","New Snippet…",""),("script","New Script…","/usr/bin/true")] {
                 if settings {h.probe(true,"library-add",json!({"kind":kind}));}
                 else {key(40,1<<20,"k");let m=h.probe(false,"read",json!({}));let index=m["actionLabels"].as_array().unwrap().iter().position(|v|v==label).unwrap();h.probe(false,"action-button",json!({"index":index}));}
                 h.wait(|_|h.probe(settings,"read",json!({}))["formVisible"]==true);

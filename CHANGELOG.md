@@ -2,6 +2,16 @@
 
 ## 0.9.0 — current development
 
+- Read the command line without JSON. In a terminal `ruycast` prints readable text and short tables; pipes, scripts and `--json` get the same single JSON line as before. `ruycast help COMMAND` and `--help` explain each command, `ruycast completion zsh|bash|fish` prints a completion script, and mistyped names get a suggestion. Write `--` before text that starts with two dashes, such as `ruycast search -- --json`. Wrong usage, including unknown options that used to be ignored, now exits with code 2; other failures keep code 1.
+
+- Add snippets and quicklinks with plain options, such as `ruycast snippets add --name 'Best regards' --keyword ';br' --text 'Best regards,'`, or pipe the text in. `snippets show ID` and `quicklinks show ID` print one item. `add` and `remove` refuse an item of another kind.
+
+- List everything. `ruycast quicklinks list` is no longer cut off at 100 search results and leaves out System Settings panes, `ruycast commands --all` adds the standard commands and discovered apps, and `ruycast search --limit N` works.
+
+- Say what happens. Reload Ruycast is now Restart Ruycast (its aliases stay), files and folders offer Copy Path instead of Copy Link, and a script is called Script everywhere.
+
+- Use the Mac's own time zone for natural dates in script inputs instead of Amsterdam's.
+
 - Type an older text from Set Text's history. Paste Text's ⌘K menu has Type from History… (⌘Y). In Text History, Type Text (⌘Return) types the selected entry character by character without touching the clipboard, and Return still makes it the text Paste Text types. Long entries show their length.
 
 - See what went wrong over the past weeks. Failures are now kept for 30 days (configurable up to 90 with `ruycast logs retention`) in their own file next to the command log, so busy hotkeys no longer push them out and `ruycast logs --errors` reaches back that far. `ruycast logs summary --since 7d` gives per command the runs, failures, failure rate, first and last failure and the last error, and the analytics dashboard shows the same in a new "Errors this week" block.

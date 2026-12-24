@@ -91,6 +91,11 @@ pub enum Contract {
     Capture,
 }
 impl Contract {
+    /// Scripts normally need no marker: any script may answer with the envelope
+    /// in docs/CONFIG.md. The two markers below predate that and stay, because
+    /// saved configurations carry them and they only make the reading stricter:
+    /// a `personal_bridge.py` argument requires the envelope, and an ID starting
+    /// with `capture.` requires a JSON object.
     pub fn for_command(command: &Command) -> Self {
         if command
             .arguments

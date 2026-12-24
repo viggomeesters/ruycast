@@ -78,7 +78,7 @@ struct ExecutionContext {
 enum ExecutionOrigin {
     Clipboard(u64),
     Saved,
-    /// Copy Link / Copy Template: the saved command whose raw target is copied.
+    /// Copy Link / Copy Path / Copy Template: the saved command whose raw target is copied.
     Copy(Box<rustcast_core::Command>),
     Discovered(u64),
     Utility,
@@ -5882,7 +5882,7 @@ fn dispatch(
                 )
             }
             Some("commands") => {
-                Ok(json!({"ok":true,"result":state.configuration.current().commands}))
+                Ok(json!({"ok":true,"result":system::cli_commands(state, request["all"] == true)}))
             }
             Some("search") => {
                 let mode = request["mode"].as_str().unwrap_or("commands");

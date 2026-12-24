@@ -1,0 +1,392 @@
+//! The single declaration of every command, argument and option.
+use rustcast_core::LAYOUTS;
+
+/// What a value may be. `OneOf` is enforced; `Known` only feeds completion,
+/// because the running app owns the full list.
+#[derive(Clone, Copy, Debug)]
+pub enum Values {
+    Any,
+    File,
+    /// JSON, or a file written as @FILE.
+    AtFile,
+    Command,
+    OneOf(&'static [&'static str]),
+    Known(&'static [&'static str]),
+}
+impl Values {
+    pub fn listed(self) -> &'static [&'static str] {
+        match self {
+            Self::OneOf(values) | Self::Known(values) => values,
+            _ => &[],
+        }
+    }
+}
+#[derive(Clone, Copy, Debug)]
+pub struct Argument {
+    pub name: &'static str,
+    pub help: &'static str,
+    pub required: bool,
+    /// Takes all remaining words as one value.
+    pub words: bool,
+    pub values: Values,
+}
+#[derive(Clone, Copy, Debug)]
+pub struct Opt {
+    pub name: &'static str,
+    /// Name of the value it takes; a switch has none.
+    pub value: Option<&'static str>,
+    pub help: &'static str,
+    pub required: bool,
+    pub repeat: bool,
+    pub values: Values,
+}
+/// How a successful reply reads in a terminal.
+#[derive(Clone, Copy, Debug)]
+pub enum View {
+    /// Aligned names and values.
+    Fields,
+    /// Columns as (heading, dotted path in each row).
+    Table(&'static [(&'static str, &'static str)]),
+    /// Indented JSON, for documents people save or edit.
+    Document,
+    /// One sentence; the reply itself holds nothing more to say.
+    Done(&'static str),
+    /// Output of the command that ran.
+    Run,
+}
+#[derive(Clone, Copy, Debug)]
+pub struct Spec {
+    pub path: &'static str,
+    pub help: &'static str,
+    pub arguments: &'static [Argument],
+    pub options: &'static [Opt],
+    pub examples: &'static [&'static str],
+    pub view: View,
+}
+impl Spec {
+    pub fn group(&self) -> &'static str {
+        self.path.split(' ').next().unwrap_or(self.path)
+    }
+    pub fn action(&self) -> Option<&'static str> {
+        self.path.split_once(' ').map(|(_, action)| action)
+    }
+    pub fn option(&self, name: &str) -> Option<&'static Opt> {
+        self.options.iter().find(|option| option.name == name)
+    }
+}
+const fn required(name: &'static str, help: &'static str) -> Argument {
+    Argument { name, help, required: true, words: false, values: Values::Any }
+}
+const fn optional(name: &'static str, help: &'static str) -> Argument {
+    Argument { required: false, ..required(name, help) }
+}
+const fn query(help: &'static str) -> Argument {
+    Argument { words: true, ..optional("QUERY", help) }
+}
+const fn of(argument: Argument, values: Values) -> Argument {
+    Argument { values, ..argument }
+}
+const fn switch(name: &'static str, help: &'static str) -> Opt {
+    Opt { name, value: None, help, required: false, repeat: false, values: Values::Any }
+}
+const fn value(name: &'static str, value: &'static str, help: &'static str) -> Opt {
+    Opt { value: Some(value), ..switch(name, help) }
+}
+const fn option_of(option: Opt, values: Values) -> Opt {
+    Opt { values, ..option }
+}
+const fn must(option: Opt) -> Opt {
+    Opt { required: true, ..option }
+}
+const fn repeated(option: Opt) -> Opt {
+    Opt { repeat: true, ..option }
+}
+const fn spec(path: &'static str, help: &'static str, view: View) -> Spec {
+    Spec { path, help, arguments: &[], options: &[], examples: &[], view }
+}
+
+const EXPECT: Opt = value("--expect-sha256", "SHA", "Only apply when the configuration still has this hash (see config get)");
+const CONFIRM: Opt = must(switch("--confirm", "Confirm; there is no undo"));
+const DRY_RUN: Opt = switch("--dry-run", "Show what would happen without doing it");
+const HEADLESS: Opt = switch("--headless", "Run without the interface, hotkeys or clipboard capture");
+const NAME: Opt = value("--name", "NAME", "Title shown in the launcher");
+const ALIAS: Opt = repeated(value("--alias", "ALIAS", "Extra name to find it by; repeat for more"));
+const HOTKEY: Opt = value("--hotkey", "KEYS", "Global shortcut, such as ctrl+alt+m");
+const ID: Opt = value("--id", "ID", "Command ID; made from the name when omitted");
+const JSON_COMMAND: Argument = of(optional("JSON_OR_@FILE", "A complete command object instead of options"), Values::AtFile);
+const COMMAND_ROWS: View = View::Table(&[("ID", "id"), ("TITLE", "title"), ("KIND", "kind"), ("TARGET", "target")]);
+const LIBRARY_SAVED: View = View::Done("Removed.");
+
+/// Names that only group other commands, with their one-line help.
+pub const GROUPS: &[(&str, &str)] = &[
+    ("snippets", "List, show, add and remove snippets"),
+    ("quicklinks", "List, show, add and remove quicklinks"),
+    ("clipboard", "Search and manage clipboard history"),
+    ("config", "Read and change the configuration"),
+    ("utilities", "Import data for the built-in utilities"),
+];
+
+pub const COMMANDS: &[Spec] = &[
+    Spec {
+        arguments: &[of(optional("COMMAND", "Command to explain; add its action for more detail"), Values::Command), optional("ACTION", "Action of that command")],
+        examples: &["ruycast help snippets add"],
+        ..spec("help", "Explain a command", View::Fields)
+    },
+    spec("version", "Show the version of this command-line tool", View::Fields),
+    spec("status", "Show whether Ruycast runs and what needs attention", View::Fields),
+    Spec {
+        arguments: &[query("Words to find")],
+        options: &[
+            option_of(value("--mode", "MODE", "What to search; commands when omitted"), Values::Known(&[
+                "commands", "snippets", "quicklinks", "clipboard", "files", "windows", "menus", "tabs", "shortcuts", "processes",
+            ])),
+            value("--limit", "N", "At most N results; 0 for all, 100 when omitted"),
+        ],
+        examples: &["ruycast search safari", "ruycast search --mode windows notes --limit 5"],
+        ..spec("search", "Search commands, apps and other sources", COMMAND_ROWS)
+    },
+    Spec {
+        options: &[switch("--all", "Also list standard commands, discovered apps and System Settings panes")],
+        examples: &["ruycast commands --all"],
+        ..spec("commands", "List the configured commands", COMMAND_ROWS)
+    },
+    Spec {
+        arguments: &[required("ID", "Command ID or alias")],
+        options: &[
+            value("--input", "JSON_OR_TEXT", "Text for the input field, or a JSON object with named fields"),
+            DRY_RUN,
+            switch("--confirm", "Accepted for older scripts; has no effect"),
+            value("--foreground", "JSON", "Original app identity from a menu search"),
+        ],
+        examples: &["ruycast run window.left-half", "ruycast run my.script --input 'coffee & tea'"],
+        ..spec("run", "Run a command", View::Run)
+    },
+    Spec {
+        arguments: &[of(required("LAYOUT", "Where to put the window"), Values::OneOf(LAYOUTS))],
+        examples: &["ruycast window left-half"],
+        ..spec("window", "Move the window of the frontmost app", View::Done("Window moved."))
+    },
+    Spec {
+        arguments: &[of(optional("MODE", "What to open; the launcher when omitted"), Values::Known(&[
+            "commands", "clipboard", "snippets", "quicklinks", "files", "menus", "windows", "tabs", "shortcuts", "processes", "settings", "analytics",
+        ]))],
+        examples: &["ruycast show clipboard"],
+        ..spec("show", "Open the launcher or one of its views", View::Done("Opened."))
+    },
+    Spec {
+        arguments: &[query("Words to find")],
+        ..spec("snippets list", "List all enabled snippets", View::Table(&[("ID", "id"), ("TITLE", "title"), ("KEYWORD", "keyword"), ("TEXT", "target")]))
+    },
+    Spec {
+        arguments: &[required("ID", "Snippet ID or alias")],
+        ..spec("snippets show", "Show one snippet", View::Fields)
+    },
+    Spec {
+        arguments: &[JSON_COMMAND],
+        options: &[
+            NAME,
+            value("--text", "TEXT", "Snippet text; read from standard input when omitted or -"),
+            value("--keyword", "KEYWORD", "Typing this inserts the snippet"),
+            option_of(value("--output", "FORMAT", "How the text is pasted; plain when omitted"), Values::OneOf(&["plain", "teams", "html"])),
+            ALIAS, HOTKEY, ID, EXPECT,
+        ],
+        examples: &[
+            "ruycast snippets add --name 'Best regards' --keyword ';br' --text 'Best regards,'",
+            "pbpaste | ruycast snippets add --name 'Meeting notes'",
+        ],
+        ..spec("snippets add", "Add a snippet", View::Done("Snippet added."))
+    },
+    Spec {
+        arguments: &[required("ID", "Snippet ID")],
+        options: &[EXPECT],
+        ..spec("snippets remove", "Remove a snippet", LIBRARY_SAVED)
+    },
+    Spec {
+        arguments: &[query("Words to find")],
+        ..spec("quicklinks list", "List all enabled quicklinks", View::Table(&[("ID", "id"), ("TITLE", "title"), ("TARGET", "target")]))
+    },
+    Spec {
+        arguments: &[required("ID", "Quicklink ID or alias")],
+        ..spec("quicklinks show", "Show one quicklink", View::Fields)
+    },
+    Spec {
+        arguments: &[JSON_COMMAND],
+        options: &[
+            NAME,
+            value("--url", "URL", "Link to open; {query} asks for text"),
+            option_of(value("--path", "PATH", "File or folder to open instead of a URL"), Values::File),
+            value("--app", "BUNDLE_ID", "App to open it with, such as com.apple.Safari"),
+            ALIAS, HOTKEY, ID, EXPECT,
+        ],
+        examples: &["ruycast quicklinks add --name 'Search maps' --url 'https://example.com/maps?q={query}' --alias maps"],
+        ..spec("quicklinks add", "Add a quicklink", View::Done("Quicklink added."))
+    },
+    Spec {
+        arguments: &[required("ID", "Quicklink ID")],
+        options: &[EXPECT],
+        ..spec("quicklinks remove", "Remove a quicklink", LIBRARY_SAVED)
+    },
+    Spec {
+        arguments: &[query("Words to find")],
+        ..spec("clipboard list", "List clipboard history", View::Table(&[("ID", "id"), ("DATE", "date"), ("TEXT", "text")]))
+    },
+    Spec {
+        arguments: &[query("Words to find")],
+        ..spec("clipboard export", "Print clipboard history as JSON", View::Document)
+    },
+    Spec {
+        arguments: &[of(required("JSON_OR_@FILE", "Items in the export format"), Values::AtFile)],
+        examples: &["ruycast clipboard import @history.json"],
+        ..spec("clipboard import", "Add items to clipboard history", View::Fields)
+    },
+    Spec { arguments: &[required("ID", "Item ID")], ..spec("clipboard copy", "Copy an item again", View::Done("Copied.")) },
+    Spec { arguments: &[required("ID", "Item ID")], ..spec("clipboard paste", "Paste an item in the frontmost app", View::Done("Pasted.")) },
+    Spec { arguments: &[required("ID", "Item ID")], ..spec("clipboard delete", "Delete one item", View::Done("Deleted.")) },
+    spec("clipboard clear", "Delete the whole clipboard history", View::Done("Clipboard history cleared.")),
+    spec("clipboard pause", "Stop recording the clipboard", View::Done("Clipboard history is paused.")),
+    spec("clipboard resume", "Record the clipboard again", View::Done("Clipboard history is recording.")),
+    spec("config path", "Show where the configuration file is", View::Fields),
+    Spec {
+        arguments: &[of(optional("ABSOLUTE_PATH", "Folder to use from now on"), Values::File)],
+        ..spec("config directory", "Show or change the configuration folder", View::Fields)
+    },
+    spec("config get", "Print the configuration and its hash", View::Document),
+    spec("config init", "Create a configuration when there is none", View::Fields),
+    Spec {
+        arguments: &[of(optional("PATH", "File to check; the active one when omitted"), Values::File)],
+        ..spec("config validate", "Check a configuration file", View::Done("The configuration is valid."))
+    },
+    Spec {
+        arguments: &[required("KEY", "Setting, with dots for nested ones"), required("JSON", "New value as JSON or @FILE")],
+        options: &[EXPECT],
+        examples: &["ruycast config set theme '\"dark\"'", "ruycast config set clipboard.limit 500"],
+        ..spec("config set", "Change one setting", View::Done("Saved."))
+    },
+    Spec {
+        arguments: &[of(required("JSON_OR_@FILE", "Complete command object"), Values::AtFile)],
+        options: &[EXPECT],
+        ..spec("config add", "Add a command", View::Done("Command added."))
+    },
+    Spec {
+        arguments: &[required("ID", "Command ID")],
+        options: &[EXPECT],
+        ..spec("config remove", "Remove a command", View::Done("Removed."))
+    },
+    Spec {
+        arguments: &[of(required("@FILE", "Complete configuration"), Values::AtFile)],
+        options: &[must(EXPECT)],
+        ..spec("config replace", "Replace the whole configuration", View::Done("Saved."))
+    },
+    spec("config reload", "Read the configuration again", View::Done("Configuration reloaded.")),
+    Spec {
+        arguments: &[of(required("SOURCE", "Another Ruycast config.json"), Values::File)],
+        options: &[DRY_RUN, switch("--without-hotkeys", "Import shortcuts as inactive"), EXPECT],
+        ..spec("config import-commands", "Import quicklinks and scripts from another configuration", View::Fields)
+    },
+    Spec {
+        options: &[DRY_RUN, EXPECT],
+        ..spec("config activate-imported-hotkeys", "Turn on shortcuts imported as inactive", View::Fields)
+    },
+    Spec {
+        arguments: &[of(required("SOURCE", "Another Ruycast config.json"), Values::File)],
+        options: &[DRY_RUN, EXPECT],
+        ..spec("config import-window-hotkeys", "Import window shortcuts from another configuration", View::Fields)
+    },
+    Spec {
+        arguments: &[of(required("JSON_OR_@FILE", "Utilities profile object"), Values::AtFile)],
+        ..spec("utilities import", "Import text and username history", View::Fields)
+    },
+    Spec {
+        options: &[
+            value("--command", "ID", "Only this command"),
+            switch("--errors", "Only failures; reaches further back"),
+            value("--limit", "N", "At most N entries, 1-500; 50 when omitted"),
+        ],
+        examples: &["ruycast logs --errors --limit 20"],
+        ..spec("logs", "Show recent command runs", View::Table(&[
+            ("DATE", "date"), ("COMMAND", "commandID"), ("SOURCE", "source"), ("OK", "success"), ("MS", "durationMS"), ("MESSAGE", "message"),
+        ]))
+    },
+    Spec {
+        options: &[value("--since", "PERIOD", "1d-90d, such as 7d or 2w; 7d when omitted")],
+        ..spec("logs summary", "Count runs and failures per command", View::Fields)
+    },
+    Spec {
+        arguments: &[optional("DAYS", "Keep failures this long, 30-90")],
+        ..spec("logs retention", "Show or change how long failures are kept", View::Fields)
+    },
+    spec("logs path", "Show where the log file is", View::Fields),
+    Spec { options: &[CONFIRM], ..spec("logs clear", "Delete the command log", View::Done("Command log cleared.")) },
+    spec("usage", "Show how often each command ran", View::Fields),
+    spec("analytics", "Show usage analytics", View::Fields),
+    spec("analytics summary", "Show usage analytics", View::Fields),
+    spec("analytics export", "Print analytics as JSON", View::Document),
+    spec("analytics pause", "Stop recording analytics", View::Done("Analytics are paused.")),
+    spec("analytics resume", "Record analytics again", View::Done("Analytics are recording.")),
+    Spec {
+        arguments: &[required("DAYS", "1-90")],
+        ..spec("analytics retention", "Change how long analytics are kept", View::Done("Saved."))
+    },
+    Spec { options: &[CONFIRM], ..spec("analytics reset", "Delete analytics", View::Done("Analytics cleared.")) },
+    spec("performance", "Show response times of the interface", View::Fields),
+    spec("performance summary", "Show response times of the interface", View::Fields),
+    Spec { options: &[CONFIRM], ..spec("performance reset", "Clear the response times", View::Done("Response times cleared.")) },
+    spec("search-ranking", "Show how many recent choices rank search results", View::Fields),
+    spec("search-ranking summary", "Show how many recent choices rank search results", View::Fields),
+    Spec { options: &[CONFIRM], ..spec("search-ranking reset", "Forget recent choices", View::Done("Search ranking cleared.")) },
+    spec("monitor", "Show processor, memory and disk use", View::Fields),
+    Spec {
+        arguments: &[query("Words to find")],
+        ..spec("processes", "List running processes", View::Table(&[
+            ("PROCESS", "command.title"), ("CPU %", "metrics.cpuPercent"), ("MEMORY", "metrics.memoryBytes"), ("ID", "command.id"),
+        ]))
+    },
+    Spec { options: &[HEADLESS], ..spec("start", "Start Ruycast", View::Done("Ruycast is running.")) },
+    Spec { options: &[HEADLESS], ..spec("restart", "Stop Ruycast and start it again", View::Done("Ruycast restarted.")) },
+    spec("reload", "Read the configuration again without restarting", View::Done("Configuration reloaded.")),
+    spec("quit", "Stop Ruycast", View::Done("Ruycast is stopping.")),
+    Spec {
+        arguments: &[of(required("SHELL", "Your shell"), Values::OneOf(&["zsh", "bash", "fish"]))],
+        examples: &["source <(ruycast completion zsh)", "ruycast completion fish > ~/.config/fish/completions/ruycast.fish"],
+        ..spec("completion", "Print a completion script for your shell", View::Fields)
+    },
+];
+
+/// Top-level names in table order, each with its one-line help.
+pub fn top_level() -> Vec<(&'static str, &'static str)> {
+    let mut names: Vec<(&str, &str)> = Vec::new();
+    for spec in COMMANDS {
+        let name = spec.group();
+        if names.iter().any(|(known, _)| *known == name) {
+            continue;
+        }
+        let help = GROUPS.iter().find(|(group, _)| *group == name).map_or(spec.help, |(_, help)| help);
+        names.push((name, help));
+    }
+    names
+}
+pub fn actions(group: &str) -> impl Iterator<Item = &'static Spec> + '_ {
+    COMMANDS.iter().filter(move |spec| spec.group() == group && spec.action().is_some())
+}
+pub fn find(path: &str) -> Option<&'static Spec> {
+    COMMANDS.iter().find(|spec| spec.path == path)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn every_group_is_described_and_every_name_is_unique() {
+        for (index, spec) in COMMANDS.iter().enumerate() {
+            assert!(COMMANDS[..index].iter().all(|other| other.path != spec.path), "{}", spec.path);
+            assert!(!spec.help.is_empty());
+            // One optional or word-taking argument at most, and only at the end.
+            for argument in spec.arguments.iter().rev().skip(1) {
+                assert!((argument.required || spec.path == "help") && !argument.words, "{}", spec.path);
+            }
+            if find(spec.group()).is_none() {
+                assert!(GROUPS.iter().any(|(name, _)| *name == spec.group()), "{}", spec.path);
+            }
+        }
+    }
+}

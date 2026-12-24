@@ -32,7 +32,8 @@ The remaining sections describe the previous shipped Swift host and its measurem
 | Layer | Responsibility |
 |---|---|
 | `rust/src/lib.rs` | Strict config validation, normalized shortcut syntax, search ranking, clipboard retention/deduplication and window geometry |
-| `rust/src/bin/ruycast.rs` | JSON CLI, config locking/atomic editing, SHA-256 conflict checks, Unix-socket client and bounded process-group script execution |
+| `rust/src/bin/ruycast.rs` | CLI entry point: profile paths and Unix-socket client |
+| `rust/src/cli/` | One command table (`table.rs`) that drives parsing, help and shell completion; readable or JSON output; config locking/atomic editing with SHA-256 conflict checks; starting and restarting the host; bounded script supervision |
 | `Sources/LauncherModels/` | Portable Codable/Sendable value types, independently compiled in Swift 6 mode; no platform or runtime dependencies |
 | `Sources/CRuycastCore/` | Clang-imported C declarations, explicit ownership/length/count rules and ABI version |
 | `Sources/LauncherCore/` | Rust bridge, prepared search snapshots, templates and explicitly separate file/ranking persistence |
