@@ -134,7 +134,7 @@ fn repository_owned_inline_interpreter_programs_are_refused() {
             r#"fn helper() { std::process::Command::new("/usr/bin/osascript").arg("-e").arg("return 42"); }"#,
         ),
         (
-            "bench/f1-runner/src/helper.rs",
+            "scripts/helper.rs",
             r#"fn helper() { std::process::Command::new(concat!("/bin/", "sh")).arg("-c").arg(format!("printf {}", 42)); }"#,
         ),
         (
@@ -206,8 +206,8 @@ fn non_rust_executable_source_fails_in_every_scope() {
         ("rust/scripts/check.py", "tooling"),
         ("Tests/fixtures/oracle.swift", "tooling"),
         ("scripts/check.py", "tooling"),
-        ("bench/f1-runner/examples/helper.sh", "tooling"),
-        ("bench/unowned/target/oracle.swift", "tooling"),
+        ("scripts/nested/helper.sh", "tooling"),
+        ("scripts/unowned/target/oracle.swift", "tooling"),
         ("rust-native/NewHost.swift", "product"),
         ("rust-native/web/runtime.js", "product"),
         ("rust/NewHost.go", "product"),
@@ -253,7 +253,6 @@ fn only_real_known_build_outputs_are_skipped() {
         ".dist",
         "rust/target",
         "rust-native/target",
-        "bench/f1-runner/target",
     ] {
         fixture.write(&format!("{output}/generated.py"), "generated fixture\n");
     }

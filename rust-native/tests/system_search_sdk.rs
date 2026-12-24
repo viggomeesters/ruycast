@@ -510,7 +510,8 @@ impl Host {
         assert_eq!(after["nativeUI"]["systemSearchBusy"],variant=="loading","actual capture completed after loading: {variant}");
         let png=fs::read(self.profile.join("native-probe.png")).unwrap();assert!(png.starts_with(b"\x89PNG\r\n\x1a\n"));
         let pixels=u32::from_be_bytes(png[16..20].try_into().unwrap());assert!(pixels==width||pixels==width*2);
-        let height=u32::from_be_bytes(png[20..24].try_into().unwrap());assert!(height==490||height==980,"unexpected native panel height {height}");
+        let layout=self.probe("launcher-layout-read");let scale=f64::from(pixels)/layout["width"].as_f64().unwrap();
+        let height=u32::from_be_bytes(png[20..24].try_into().unwrap());assert_eq!(f64::from(height),layout["height"].as_f64().unwrap()*scale,"the capture is not the whole panel");
         let name=format!("{mode}-{theme}-{width}-{variant}");fs::write(output.join(format!("{name}.png")),&png).unwrap();
         let value=json!({"view":view,"capture":capture,"status":status,"after":after,"mode":mode,"theme":theme,"width":width,"variant":variant,"pngSHA256":format!("{:x}",Sha256::digest(&png))});
         fs::write(output.join(format!("{name}.json")),serde_json::to_vec_pretty(&value).unwrap()).unwrap();value

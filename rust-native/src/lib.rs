@@ -34,12 +34,8 @@ pub mod keyword_matcher;
 pub mod keyword_target;
 pub mod native_text;
 pub mod observe;
-#[cfg(feature = "test-tools")]
-pub mod owned_host_entry;
 pub mod presentation;
 pub mod profile;
-pub mod profile_io_abi;
-pub mod profile_io;
 pub mod permissions;
 pub mod performance_trace;
 mod performance_signposts;
@@ -48,7 +44,9 @@ pub mod recorder;
 mod request_values;
 pub mod runtime;
 pub mod runtime_health;
+pub mod components;
 pub mod session;
+pub mod theme;
 pub mod snippet_days;
 pub mod state;
 pub mod startup;
@@ -109,12 +107,12 @@ pub mod snippet_choice_window;
 pub mod clipboard_preview;
 pub mod website_icons;
 pub mod task_date;
-#[cfg(feature = "test-tools")]
-pub mod native_f1;
-#[cfg(feature = "test-tools")]
-pub mod native_callback_roster;
 #[cfg(any(test, feature = "test-tools"))]
 pub mod test_fixtures;
+#[cfg(feature = "test-tools")]
+pub mod layout_parts;
+#[cfg(any(test, feature = "test-tools"))]
+pub mod layout_rules;
 
 pub mod raycast_import;
 

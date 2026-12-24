@@ -97,3 +97,19 @@ pub fn update(
     document[key] = value;
     Ok(store.save(&document)?.warning)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::Palette;
+    use crate::layout_rules::{contrast, MIN_CONTRAST};
+    #[test]
+    fn every_theme_is_readable_on_its_own_background() {
+        for (dark, graphite) in [(false, false), (true, false), (true, true)] {
+            let palette = Palette::new(dark, graphite);
+            assert!(contrast(palette.ink, palette.background) >= 7., "text, dark {dark}, graphite {graphite}");
+            for (name, color) in [("muted", palette.muted), ("accent", palette.accent)] {
+                assert!(contrast(color, palette.background) >= MIN_CONTRAST, "{name}, dark {dark}, graphite {graphite}");
+            }
+        }
+    }
+}

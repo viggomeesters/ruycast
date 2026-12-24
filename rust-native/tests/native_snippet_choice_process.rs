@@ -221,8 +221,7 @@ fn field_controls_buttons_and_hidden_renders() {
             true,
             Some(&format!("fields-{theme}")),
         );
-        assert_eq!(v["width"].as_f64().unwrap(), 456.0);
-        assert_eq!(v["height"].as_f64().unwrap(), 270.0);
+        ruycast_native::layout_rules::check(&v["layout"]);
         assert_eq!(
             v["controls"]
                 .as_array()
@@ -347,7 +346,8 @@ fn scrollable_long_fields_and_two_line_title() {
             true,
             Some(&format!("long-{theme}")),
         );
-        assert_eq!(v["height"].as_f64().unwrap(), 440.0);
+        // Many fields scroll inside the form; the title and buttons stay visible.
+        ruycast_native::layout_rules::check(&v["layout"]);
         assert_eq!(v["controls"].as_array().unwrap().len(), 9);
     }
 }

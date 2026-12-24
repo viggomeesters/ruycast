@@ -8,29 +8,7 @@ The Rust probes measure software and process behavior. They do not establish phy
 
 Script cleanup retains its bounded signal schedule before reaping the process-group leader. The owned `closed_pipes_do_not_prove_term_resistant_descendant_is_gone` process test demonstrates why EOF is not enough to end cleanup: a ready descendant can ignore TERM while both output pipes are closed. A control confirms that the descendant otherwise continues; the protected run checks kernel lock release and absence of its side effect. This does not prove every descendant or scheduler case, nor a hard deadline for kernel reap. See [#1933](https://github.com/viggomeesters/ruycast/issues/1933) for the latency investigation.
 
-### Optional retrospective F1 dataset validator
-
-The Rust build tool retains an opt-in validator for a completed full F1 dataset. This validates supplied evidence; it does not launch the installed app or collect workloads. It is not required for current issue or release acceptance. Invoke the Rust entrypoint directly when an independently reviewed authority and complete preserved dataset are available:
-
-```sh
-cargo run --quiet --locked --offline --manifest-path rust-native/Cargo.toml \
-  --target-dir .build/delivery-tools --bin ruycast-build -- \
-  compat build-receipt --repo "$PWD" -- performance \
-  --runner "$F1_RUNNER" --runner-sha "$REVIEWED_RUNNER_SHA256" \
-  --authority "$F1_AUTHORITY" --authority-sha "$INDEPENDENT_AUTHORITY_SHA256" \
-  --dataset "$F1_DATASET" --out "$NEW_ABSOLUTE_REPORT"
-cargo run --quiet --locked --offline --manifest-path rust-native/Cargo.toml \
-  --target-dir .build/delivery-tools --bin ruycast-build -- \
-  compat build-receipt --repo "$PWD" -- verify-performance
-```
-
-`cargo run --quiet --locked --offline --target-dir .build/delivery-tools --manifest-path rust-native/Cargo.toml --bin ruycast-build -- compat build-receipt --repo "$PWD" -- performance` invokes the Rust CLI directly. With no validator arguments it refuses before acquiring a lease, starting a workload or creating authority. Append validator arguments after `performance`; no shell wrapper is involved.
-
-All paths must be absolute and output must be new. Pins come from independent review, not from self-generating authority from a dataset. Missing complete authority fails closed. Validation binds runner, authority, raw dataset, current build/source inventory and the actual new report before/after. Revalidation checks retained report integrity and recomputes the full comparison in an owned temporary stage.
-
-For this retrospective validator, the authority must include all functional scopes, complete pre-entry SDK audits and the same full workloads/instrumentation for frozen 0.8.26 baseline and final Rust candidate. It checks AB/BA ordering, warmups, raw observations, ordered functional outputs, diagnostics and 10,000-cycle checkpoints against the retained historical budgets. These requirements describe only the optional F1 dataset validator, not current issue or release acceptance.
-
-Raw historical Swift-host performance commands are not an automatic measurement route because they lack a complete SDK guard installed before initialization. No complete Rust F1 comparison is accepted or documented; its absence does not block the current focused issue work.
+The campaign's runner, dataset validator and app endpoint are no longer in the tree; Git history before issue #2072 keeps them.
 
 ## Historical measurements and commands
 
@@ -87,7 +65,7 @@ Record the app version and bundle build number, macOS version and build, hardwar
 
 Report p50, p95, maximum and sample count for each latency set. Name the percentile convention. Retain individual observations for manually timed trials and state which measurements could be performed.
 
-## Retained F1 measurement contract
+## Historical measurement contract
 
 Release comparisons use500,1000,5000 and 10000 commands, fixed queries/seed,200 approximately8kB clipboard items,1000 synthetic processes, a960k-pixel image and a native Finder icon. Paired baseline/current runs alternate on the same Apple M4 Mac with16GiB RAM, on mains power. Counts and timings are fixtures, not personal usage data.
 

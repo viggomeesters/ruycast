@@ -14,21 +14,19 @@ const RETIRED: [&str; 4] = [
     "Tests/LauncherCoreTests",
 ];
 const RUNTIME: [&str; 2] = ["rust/src", "rust-native/src"];
-const TOOLING: [&str; 7] = [
+const TOOLING: [&str; 6] = [
     "Tests",
     "scripts",
-    "bench",
     "rust/tests",
     "rust/scripts",
     "rust-native/tests",
     "rust-native/scripts",
 ];
-const OUTPUT_DIRS: [&str; 5] = [
+const OUTPUT_DIRS: [&str; 4] = [
     ".build",
     ".dist",
     "rust/target",
     "rust-native/target",
-    "bench/f1-runner/target",
 ];
 const METADATA: [&str; 7] = [
     "Cargo.toml",

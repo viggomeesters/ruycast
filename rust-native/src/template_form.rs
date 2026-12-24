@@ -67,11 +67,6 @@ pub struct Preparation {
     fixture: Option<std::path::PathBuf>,
 }
 impl Preparation {
-    #[cfg(feature = "test-tools")]
-    pub(crate) fn owned_pending(&self) -> serde_json::Value {
-        let state=self.shared.state.lock().unwrap_or_else(|p|p.into_inner());
-        serde_json::json!({"active":state.active,"desired":state.desired.is_some(),"ready":state.ready.is_some(),"worker_retained":self.worker.is_some()})
-    }
     pub fn new(events: SyncSender<HostEvent>) -> Self {
         Self {
             shared: Arc::new(Shared {

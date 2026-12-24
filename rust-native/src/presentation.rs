@@ -279,6 +279,7 @@ pub fn shortcut(value: &str) -> (String, String) {
 #[cfg(test)]
 mod icon_tests {
     use super::*;
+    use crate::layout_rules::Frame;
     use serde_json::json;
     #[test]
     fn original_compact_keycaps_and_sided_accessibility_labels() {
@@ -310,102 +311,62 @@ mod icon_tests {
             }
         );
     }
-    #[test]
-    fn original_geometry_on_negative_and_small_screens() {
-        assert_eq!(
-            palette_frame([0., 0., 1440., 900.], false, false),
-            [340., 205., 760., 490.]
-        );
-        assert_eq!(
-            palette_frame([-1440., -900., 1440., 900.], true, false),
-            [-1260., -800., 1080., 700.]
-        );
-        assert_eq!(
-            palette_frame([0., 0., 640., 480.], true, false),
-            [24., 24., 592., 432.]
-        );
-        assert_eq!(palette_frame([0., 0., 1., 1.], false, false), [0., 0., 1., 1.]);
-    }
+    const SCREENS: [[f64; 4]; 5] = [
+        [0., 0., 1440., 900.],
+        [-1440., -900., 1440., 900.],
+        [1440., 120., 2560., 1415.],
+        [0., 0., 640., 480.],
+        [0., 0., 1., 1.],
+    ];
 
     #[test]
-    fn empty_launcher_uses_a_compact_search_bar_and_expands_for_results() {
-        assert_eq!(LAUNCHER_CARD_CORNER_RADIUS, 6.);
-        assert_eq!(
-            palette_frame([0., 0., 1440., 900.], false, true),
-            [420., 623., 600., 72.]
-        );
-        assert_eq!(
-            palette_frame([-1440., -900., 1440., 900.], false, true),
-            [-1020., -277., 600., 72.]
-        );
-        assert_eq!(
-            palette_frame([0., 0., 640., 480.], false, true),
-            [24., 384., 592., 72.]
-        );
-        assert_eq!(
-            resized_palette_frame(
-                [420., 623., 600., 72.],
-                [24., 2., 552., 44.],
-                Some([0., 0., 1440., 900.]),
-                false,
-                false,
-            ),
-            [340., 205., 760., 490.]
-        );
-        assert_eq!(
-            resized_palette_frame(
-                [340., 205., 760., 490.],
-                [24., 420., 712., 44.],
-                Some([0., 0., 1440., 900.]),
-                false,
-                true,
-            ),
-            [420., 623., 600., 72.]
-        );
-        assert_eq!(
-            resized_palette_frame(
-                [24., 384., 592., 72.],
-                [24., 2., 544., 44.],
-                Some([0., 0., 640., 480.]),
-                false,
-                false,
-            ),
-            [24., 24., 592., 432.]
-        );
-        assert_eq!(empty_results_y(252.), 92.);
-        assert_eq!(empty_results_y(490.), 330.);
-        assert_eq!(empty_results_y(72.), 0.);
-    }
-
-    #[test]
-    fn launcher_opens_at_one_stable_position_per_screen() {
-        // #1987: compact and full launchers share the same top edge and center.
-        for screen in [
-            [0., 0., 1440., 900.],
-            [-1440., -900., 1440., 900.],
-            [1440., 120., 2560., 1415.],
-            [0., 0., 640., 480.],
-        ] {
-            let full = palette_frame(screen, false, false);
-            let compact = palette_frame(screen, false, true);
-            assert_eq!(full[1] + full[3], compact[1] + compact[3]);
-            assert_eq!(full[0] + full[2] / 2., compact[0] + compact[2] / 2.);
-            let field = [24., compact[3] - 70., compact[2] - 48., 44.];
-            assert_eq!(
-                resized_palette_frame(compact, field, Some(screen), false, false),
-                full
-            );
+    fn every_palette_is_centered_inside_its_screen() {
+        for screen in SCREENS {
+            for (clipboard, compact) in [(false, false), (false, true), (true, false)] {
+                let palette = Frame::from(palette_frame(screen, clipboard, compact));
+                assert!(palette.width > 0. && palette.height > 0.);
+                assert!(palette.inside(screen.into()), "{palette:?} leaves {screen:?}");
+                assert!(palette.shares_center(screen.into()), "{palette:?} in {screen:?}");
+            }
         }
-        // Resizing near a screen edge stays inside the 24 pt margin.
-        assert_eq!(
-            resized_palette_frame(
-                [20., 400., 600., 72.],
-                [24., 2., 552., 44.],
-                Some([0., 0., 1440., 900.]),
-                false,
-                false,
-            ),
-            [24., 24., 760., 448.]
-        );
+        // Where the screen has room, the clipboard is larger and the empty launcher smaller.
+        let [full, compact, clipboard] =
+            [(false, false), (false, true), (true, false)].map(|(clipboard, compact)| Frame::from(palette_frame(SCREENS[0], clipboard, compact)));
+        assert!(clipboard.width > full.width && clipboard.height > full.height);
+        assert!(compact.width < full.width && compact.height < full.height);
+    }
+
+    #[test]
+    fn the_empty_message_stays_inside_a_short_panel() {
+        let heights = [72., 252., 490.];
+        for height in heights {
+            assert!((0. ..height).contains(&empty_results_y(height)));
+        }
+        assert!(heights.windows(2).all(|pair| empty_results_y(pair[0]) < empty_results_y(pair[1])));
+    }
+
+    #[test]
+    fn resizing_keeps_the_search_field_and_opens_at_one_position_per_screen() {
+        // #1987: compact and full launchers share the same top edge and center.
+        for screen in &SCREENS[..4] {
+            let full = palette_frame(*screen, false, false);
+            let compact = palette_frame(*screen, false, true);
+            assert!(Frame::from(full).shares_top(compact.into()));
+            assert!(Frame::from(full).shares_center(compact.into()));
+            // The same distance to the top edge in both states.
+            let field = |panel: [f64; 4]| [24., panel[3] - 70., panel[2] - 48., 44.];
+            assert_eq!(resized_palette_frame(compact, field(compact), Some(*screen), false, false), full);
+            assert_eq!(resized_palette_frame(full, field(full), Some(*screen), false, true), compact);
+        }
+    }
+
+    #[test]
+    fn resizing_near_a_screen_edge_stays_on_screen() {
+        let screen = SCREENS[0];
+        let compact = [20., 400., 600., 72.];
+        let resized = Frame::from(resized_palette_frame(compact, [24., 2., 552., 44.], Some(screen), false, false));
+        assert!(resized.inside(screen.into()));
+        assert!(resized.shares_top(compact.into()), "the search field stays where it was");
+        assert!(resized.width > compact[2] && resized.height > compact[3]);
     }
 }

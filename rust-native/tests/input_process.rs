@@ -7,6 +7,7 @@ use actions::native_bridge::{
     runtime_host::{default_config, Config},
     Bridge,
 };
+use ruycast_native::layout_rules::Frame;
 use serde_json::{json, Value};
 use std::fs;
 fn host() -> Bridge {
@@ -1563,7 +1564,12 @@ fn input_sync_host() -> Bridge {
     inline_type(&host, "PRIVATE literal Ω");
     host
 }
-fn warning_pixels(path: &std::path::Path) -> (usize, usize) {
+/// The distinct colors a capture draws in the heading and the footer line.
+fn warning_pixels(host: &Bridge) -> (usize, usize) {
+    let layout = actions::probe(host, "launcher-layout-read");
+    let window = Frame::of(&layout["window"]);
+    let lines = [Frame::of(&layout["headingFrame"]), Frame::of(&layout["footer"])];
+    let path = host.profile.join("native-probe.png");
     use std::collections::HashSet;
     #[link(name = "z")]
     unsafe extern "C" {
@@ -1642,9 +1648,11 @@ fn warning_pixels(path: &std::path::Path) -> (usize, usize) {
             };
             row[x] = row[x].wrapping_add(prediction);
         }
-        for (index, (top, bottom)) in [(86, 106), (454, 476)].into_iter().enumerate() {
-            if top * height <= y * 490 && y * 490 < bottom * height {
-                for x in (24 * width / 760)..(400 * width / 760) {
+        let scale = height as f64 / window.height;
+        let from_bottom = window.height - y as f64 / scale;
+        for (index, line) in lines.iter().enumerate() {
+            if line.y < from_bottom && from_bottom <= line.top() {
+                for x in (line.x * scale) as usize..(line.center_x() * scale) as usize {
                     let i = x * 4;
                     colors[index].insert([row[i], row[i + 1], row[i + 2]]);
                 }
@@ -1675,7 +1683,7 @@ fn postpublication_sync_warning_resumes_without_retry() {
         .contains("disk confirmation failed")));
     assert_eq!(host.rpc(&json!({"op":"logs"}))["result"], json!([]));
     host.capture("warning-input");
-    let (heading, footer) = warning_pixels(&host.profile.join("native-probe.png"));
+    let (heading, footer) = warning_pixels(&host);
     assert!(
         heading > 8 && footer > 8,
         "heading {heading}, footer {footer}"
@@ -1710,7 +1718,7 @@ fn disable_and_remove_postpublication_warning_do_not_offer_retry() {
                 .iter()
                 .any(|s| s == "Disabled · Expand ⌘↵"));
             host.capture("warning-disabled");
-            let (heading, footer) = warning_pixels(&host.profile.join("native-probe.png"));
+            let (heading, footer) = warning_pixels(&host);
             assert!(
                 heading > 8 && footer > 8,
                 "heading {heading}, footer {footer}"

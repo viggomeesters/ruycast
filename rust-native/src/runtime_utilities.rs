@@ -36,10 +36,6 @@ pub(super) struct State {
     pub changes: HashMap<String, Arc<AtomicU8>>,
 }
 impl State {
-    #[cfg(feature = "test-tools")]
-    pub(super) fn owned_pending(&self) -> Value {
-        self.jobs.owned_pending()
-    }
     pub fn new(
         paths: &ProfilePaths,
         fixture: bool,

@@ -1,8 +1,6 @@
 mod keyboard_environment;
 mod main_loop;
 mod native;
-#[cfg(feature = "test-tools")]
-use ruycast_native::native_f1;
 mod native_dashboard;
 mod native_settings;
 mod native_menu_bar;
@@ -30,49 +28,9 @@ mod native_surface;
 mod native_template;
 use ruycast_native::session;
 
-#[cfg(feature = "test-tools")]
-#[used]
-static OWNED_HOST_SINK: ruycast_native::profile_io_abi::HostSink =
-    ruycast_native::owned_host_entry::ruycast_owned_host_bind_v1;
-
-#[cfg(feature = "test-tools")]
-#[used]
-#[no_mangle]
-#[link_section = "__DATA_CONST,__ruycast_input"]
-pub static RUYCAST_NATIVE_INPUT_CALLBACKS_V1: ruycast_native::owned_host_entry::NativeInputCallbacksV1 =
-    ruycast_native::owned_host_entry::NativeInputCallbacksV1 {
-        magic: 0xF1000026494E5054,
-        abi: 1,
-        count: 5,
-        carbon_pressed: ruycast_native::carbon_hotkeys::callback_entrypoints(),
-        hid_input: ruycast_native::hid_service::callback_entrypoints().0,
-        hid_removed: ruycast_native::hid_service::callback_entrypoints().1,
-        hid_filter: ruycast_native::hid_service::callback_entrypoints().2,
-        keyword_filter: ruycast_native::keyword_capture::callback_entrypoints(),
-    };
-
 fn main() {
     ruycast_native::performance_trace::note_process_start();
     let args: Vec<_> = std::env::args().skip(1).collect();
-    #[cfg(feature = "test-tools")]
-    if args.first().map(String::as_str) == Some("__f1-owned-host") {
-        if args.len() != 1 {
-            std::process::exit(86);
-        }
-        let host = match ruycast_native::owned_host_entry::take_bound_host() {
-            Ok(host) => host,
-            Err(_) => std::process::exit(86),
-        };
-        // The constructor must already have admitted the complete source/SDK
-        // graph. Exercise the production service graph with its attached IO.
-        match native::run_owned(host) {
-            // The owned endpoint writes its framed protocol itself. Ordinary
-            // runtime JSON here would be an extra, invalid protocol message.
-            Ok(_) => {},
-            Err(_) => std::process::exit(86),
-        }
-        return;
-    }
     let result = match args.first().map(String::as_str) {
         None => production_paths().and_then(|paths|native::run(paths,false)),
         Some("--version") if args.len() == 1 => Ok(serde_json::json!({"ok":true,"result":{"name":"Ruycast","version":rustcast_core::product_version::CURRENT,"implementation":"rust","component":"host","localPreview":cfg!(feature = "local-preview")}})),

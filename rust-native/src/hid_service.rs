@@ -41,26 +41,8 @@ pub(crate) struct Callback {
     sink: Rc<dyn Fn(Press) -> bool>,
     interrupt_notifier: RefCell<Option<Rc<dyn Fn()>>>,
     before_manager_close: RefCell<Option<Rc<dyn Fn()>>>,
-    #[cfg(feature = "test-tools")]
-    source_ticket: Cell<Option<crate::owned_host_entry::NativeInputSourceTicket>>,
-    #[cfg(feature = "test-tools")]
-    source_uncertain: Cell<bool>,
 }
 impl Callback {
-    #[cfg(feature = "test-tools")]
-    fn publish_source_ticket(owner: Rc<Self>) -> Result<(), String> {
-        let (owner, ticket) = crate::owned_host_entry::NativeInputSourceTicket::for_hid(owner);
-        match ticket {
-            Ok(ticket) => { owner.source_ticket.set(ticket); Ok(()) }
-            Err(error) => { owner.source_uncertain.set(true); Err(error) }
-        }
-    }
-    #[cfg(feature = "test-tools")]
-    fn revoke_source_ticket(&self) -> bool {
-        if self.source_uncertain.get() { return false; }
-        let Some(mut ticket) = self.source_ticket.take() else { return true; };
-        if ticket.revoke().is_ok() { true } else { self.source_ticket.set(Some(ticket)); false }
-    }
     fn gate(&self) -> Gate {
         let gate = (self.gate)();
         if self.epoch.replace(gate.epoch) != gate.epoch {
@@ -442,11 +424,6 @@ unsafe fn retained(context: Ptr) -> Option<Rc<Callback>> {
         Some(Rc::from_raw(pointer))
     }
 }
-/// Actual typed input/removal/filter entries, not a source or lifetime grant.
-#[cfg(feature = "test-tools")]
-pub const fn callback_entrypoints() -> (HidCallback, HidCallback, crate::hid_io::TapCallback) {
-    (input, removed, filter)
-}
 unsafe extern "C" fn input(context: Ptr, result: i32, _sender: Ptr, value: Ptr) {
     let Some(callback) = (unsafe { retained(context) }) else {
         return;
@@ -581,10 +558,6 @@ impl Service {
                 sink,
                 interrupt_notifier: RefCell::new(None),
                 before_manager_close: RefCell::new(None),
-                #[cfg(feature = "test-tools")]
-                source_ticket: Cell::new(None),
-                #[cfg(feature = "test-tools")]
-                source_uncertain: Cell::new(false),
             }),
             resources: RefCell::new(Resources::default()),
             busy: Cell::new(false),
@@ -721,11 +694,7 @@ impl Service {
             }
         }
         let caps = callback.caps.retire().is_ok();
-        #[cfg(feature = "test-tools")]
-        let source = callback.revoke_source_ticket();
-        #[cfg(not(feature = "test-tools"))]
-        let source = true;
-        resources.empty() && caps && balance.get().is_none() && source
+        resources.empty() && caps && balance.get().is_none()
     }
     pub fn stop(&self) -> bool {
         self.callback.interrupt();
@@ -834,10 +803,6 @@ impl Service {
                     .map_err(|_| "Caps Lock control unavailable".to_string())?;
                 ready!();
             }
-            #[cfg(feature = "test-tools")]
-            Callback::publish_source_ticket(callback.clone())?;
-            #[cfg(feature = "test-tools")]
-            ready!();
             unsafe {
                 resources.runloop = (api.runloop)();
                 resources.mode = (api.common)();

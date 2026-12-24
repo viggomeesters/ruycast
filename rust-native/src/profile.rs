@@ -21,14 +21,8 @@ pub struct ProfilePaths {
     pub root: PathBuf,
     pub home: PathBuf,
     pub config_override: Option<String>,
-    io: Option<BoundIo>,
     #[cfg(test)]
     read_counter: Option<(PathBuf, std::sync::Arc<std::sync::atomic::AtomicU64>)>,
-}
-#[derive(Clone, Debug)]
-struct BoundIo {
-    profile: PathBuf,
-    binding: crate::profile_io::Binding,
 }
 #[derive(Serialize, Deserialize)]
 struct Selection {
@@ -41,7 +35,6 @@ impl ProfilePaths {
             root,
             home,
             config_override,
-            io: None,
             #[cfg(test)]
             read_counter: None,
         }
@@ -55,128 +48,38 @@ impl ProfilePaths {
         self.read_counter = Some((path, counter.clone()));
         counter
     }
-    /// # Safety
-    /// The caller must qualify and retain the exact loaded SDK image/table and
-    /// its live profile authority as required by Binding::bind_pinned_api.
-    /// Header/version matching or an environment marker is insufficient.
-    #[cfg(feature = "test-tools")]
-    pub unsafe fn with_pinned_io(
-        mut self,
-        api: &'static crate::profile_io_abi::Api,
-    ) -> Result<Self> {
-        let binding = unsafe { crate::profile_io::Binding::bind_pinned_api(api, &self.root)? };
-        self.io = Some(BoundIo {
-            profile: self.root.clone(),
-            binding,
-        });
-        Ok(self)
-    }
-    pub(crate) fn io(&self) -> Result<Option<&crate::profile_io::Binding>> {
-        match &self.io {
-            Some(io) if io.profile != self.root => {
-                Err("Profile IO authority does not match this profile.".into())
-            }
-            Some(io) => Ok(Some(&io.binding)),
-            None => Ok(None),
-        }
-    }
     fn read(&self, path: &Path, limit: Option<usize>) -> Result<Vec<u8>> {
-        let io = self.io()?;
         #[cfg(test)]
         if let Some((counted_path, counter)) = &self.read_counter {
             if counted_path == path {
                 counter.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             }
         }
-        match io {
-            Some(io) => io
-                .read_optional(path, limit.unwrap_or(32_000_000))?
-                .ok_or_else(|| "Configuration is unavailable.".into()),
-            None => read_regular_limited(path, limit),
-        }
+        read_regular_limited(path, limit)
     }
     fn exists(&self, path: &Path) -> Result<bool> {
-        match self.io()? {
-            Some(io) => Ok(io.metadata(path)?.is_some()),
-            None => path.try_exists().map_err(|e| e.to_string()),
-        }
+        path.try_exists().map_err(|e| e.to_string())
     }
     fn secure_root(&self) -> Result<()> {
-        match self.io()? {
-            Some(io) => io.secure_directory(&self.root),
-            None => private_storage::secure_directory(&self.root),
-        }
+        private_storage::secure_directory(&self.root)
     }
     fn write(&self, path: &Path, bytes: &[u8], replace: bool) -> Result<WriteOutcome> {
-        match self.io()? {
-            Some(io) => io.write_outcome(path, bytes, replace),
-            None => private_storage::write_outcome(path, bytes, replace),
-        }
+        private_storage::write_outcome(path, bytes, replace)
     }
     fn create_directory(&self, path: &Path) -> Result<()> {
-        match self.io()? {
-            Some(io) => io.create_directory(path, true),
-            None => fs::DirBuilder::new()
-                .recursive(true)
-                .mode(0o700)
-                .create(path)
-                .map_err(|e| e.to_string()),
-        }
+        fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(path)
+            .map_err(|e| e.to_string())
     }
     fn same_directory(&self, left: &Path, right: Option<&Path>) -> Result<bool> {
-        match self.io()? {
-            Some(io) => {
-                // Match native canonicalize's best-effort equality check. A
-                // missing intermediate directory still reaches guarded MKDIR;
-                // no failed attached request falls back to native filesystem IO.
-                let left = io.metadata(left).ok().flatten();
-                let right = right.and_then(|path| io.metadata(path).ok().flatten());
-                Ok(left.zip(right).is_some_and(|(a, b)| {
-                    a.mode & libc::S_IFMT as u32 == libc::S_IFDIR as u32
-                        && b.mode & libc::S_IFMT as u32 == libc::S_IFDIR as u32
-                        && (a.device, a.inode) == (b.device, b.inode)
-                }))
-            }
-            None => Ok(fs::canonicalize(left).ok().as_ref()
-                == right.and_then(|p| fs::canonicalize(p).ok()).as_ref()
-                && left.exists()),
-        }
-    }
-    fn owns_copy(&self, path: &Path, bytes: &[u8], identity: Publication) -> Result<bool> {
-        match self.io()? {
-            Some(io) => {
-                let Some(info) = io.metadata(path)? else {
-                    return Ok(false);
-                };
-                let owner = io
-                    .metadata(&self.root)?
-                    .ok_or("Profile is unavailable.")?
-                    .uid;
-                Ok(info.mode & libc::S_IFMT as u32 == libc::S_IFREG as u32
-                    && info.links == 1
-                    && info.uid == owner
-                    && (info.device, info.inode) == (identity.device, identity.inode)
-                    && self.read(path, None)? == bytes)
-            }
-            None => Ok(owned_copy(path, bytes, identity)),
-        }
-    }
-    fn remove_copy(&self, path: &Path, bytes: &[u8], identity: Publication) {
-        match self.io() {
-            Ok(Some(io)) => {
-                let _ = io.remove_owned(path, bytes, identity);
-            }
-            Ok(None) => remove_owned_copy(path, bytes, identity),
-            Err(_) => (),
-        }
+        Ok(fs::canonicalize(left).ok().as_ref()
+            == right.and_then(|p| fs::canonicalize(p).ok()).as_ref()
+            && left.exists())
     }
     pub fn absolute(&self, value: &str) -> Result<PathBuf> {
-        self.absolute_with_named_home(value, |user| {
-            if self.io()?.is_some() {
-                return Err("Named configuration homes are unavailable in an owned profile.".into());
-            }
-            named_home(user)
-        })
+        self.absolute_with_named_home(value, named_home)
     }
     fn absolute_with_named_home(
         &self,
@@ -206,16 +109,6 @@ impl ProfilePaths {
             return Ok(self.absolute(value)?.join("config.json"));
         }
         let selector = self.root.join("config-location.json");
-        if let Some(io) = self.io()? {
-            return match io.read_optional(&selector, 1_000_000)? {
-                Some(bytes) => {
-                    let selection: Selection = serde_json::from_slice(&bytes)
-                        .map_err(|_| "Invalid configuration location; fix config-location.json.")?;
-                    Ok(self.absolute(&selection.directory)?.join("config.json"))
-                }
-                None => Ok(self.root.join("config.json")),
-            };
-        }
         match read_regular_limited(&selector, Some(1_000_000)) {
             Ok(bytes) => {
                 let selection: Selection = serde_json::from_slice(&bytes)
@@ -305,18 +198,9 @@ unsafe fn named_home_with(
 
 /// Nonblocking native/CLI configuration lock, including no-follow and descriptor
 /// checks. The root is secured before any file is created inside it.
-enum ConfigLock {
-    Native(File),
-    Attached { _lock: crate::profile_io::Lock },
-}
+struct ConfigLock(File);
 impl ConfigLock {
     fn acquire(paths: &ProfilePaths) -> Result<Self> {
-        if let Some(io) = paths.io()? {
-            paths.secure_root()?;
-            return Ok(Self::Attached {
-                _lock: io.lock(&paths.root.join("config.lock"))?,
-            });
-        }
         let root = &paths.root;
         private_storage::secure_directory(root)?;
         let file = OpenOptions::new()
@@ -335,15 +219,13 @@ impl ConfigLock {
         if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
             return Err("Configuration is being saved. Try again.".into());
         }
-        Ok(Self::Native(file))
+        Ok(Self(file))
     }
 }
 impl Drop for ConfigLock {
     fn drop(&mut self) {
-        if let Self::Native(file) = self {
-            unsafe {
-                libc::flock(file.as_raw_fd(), libc::LOCK_UN);
-            }
+        unsafe {
+            libc::flock(self.0.as_raw_fd(), libc::LOCK_UN);
         }
     }
 }
@@ -740,14 +622,14 @@ impl ConfigStore {
         let identity = match self.paths.write(&target, &self.bytes, false)? {
             WriteOutcome::Durable(identity) => identity,
             WriteOutcome::Published { identity, error } => {
-                self.paths.remove_copy(&target, &self.bytes, identity);
+                remove_owned_copy(&target, &self.bytes, identity);
                 return Err(format!("Destination durability is unconfirmed: {error}"));
             }
         };
         let result = (|| {
             before_selector()?;
             self.check_snapshot()?;
-            if !self.paths.owns_copy(&target, &self.bytes, identity)? {
+            if !owned_copy(&target, &self.bytes, identity) {
                 return Err("Destination configuration changed during the move.".into());
             }
             let selection = serde_json::to_value(Selection {
@@ -771,7 +653,7 @@ impl ConfigStore {
         match result {
             Ok(outcome) => {
                 if self.paths.config_file()? != target
-                    || !self.paths.owns_copy(&target, &self.bytes, identity)?
+                    || !owned_copy(&target, &self.bytes, identity)
                 {
                     // Selector publication already happened. Keep both original
                     // and copy for recovery; never remove an externally chosen target.
@@ -784,7 +666,7 @@ impl ConfigStore {
                 Ok(receipt)
             }
             Err(error) => {
-                self.paths.remove_copy(&target, &self.bytes, identity);
+                remove_owned_copy(&target, &self.bytes, identity);
                 Err(error)
             }
         }
@@ -1156,7 +1038,6 @@ mod tests {
                 root: self.0.join("profile"),
                 home: self.0.clone(),
                 config_override: None,
-                io: None,
                 read_counter: None,
             }
         }
@@ -1292,7 +1173,6 @@ mod tests {
             root: "/owned/profile".into(),
             home: "/owned/current".into(),
             config_override: None,
-            io: None,
             read_counter: None,
         };
         let mut calls = 0;

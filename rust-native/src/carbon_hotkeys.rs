@@ -149,21 +149,6 @@ pub(crate) struct Callback {
     failed: Arc<AtomicBool>,
     alive: AtomicBool,
     sink: Arc<dyn Fn(Press) + Send + Sync>,
-    #[cfg(feature = "test-tools")]
-    source_ticket: std::cell::Cell<Option<crate::owned_host_entry::NativeInputSourceTicket>>,
-}
-#[cfg(feature = "test-tools")]
-impl Callback {
-    fn revoke_source_ticket(&self) -> bool {
-        let Some(mut ticket) = self.source_ticket.take() else { return true; };
-        if ticket.revoke().is_ok() { true } else { self.source_ticket.set(Some(ticket)); false }
-    }
-}
-/// Actual typed entrypoint for the fixed Input5 compiler/source join.
-/// The pointer alone grants neither callback nor userdata authority.
-#[cfg(feature = "test-tools")]
-pub const fn callback_entrypoints() -> unsafe extern "C" fn(*mut c_void, *mut c_void, *mut c_void) -> i32 {
-    pressed
 }
 unsafe extern "C" fn pressed(_call: *mut c_void, event: *mut c_void, data: *mut c_void) -> i32 {
     if data.is_null() || event.is_null() || MainThreadMarker::new().is_none() {
@@ -237,11 +222,6 @@ thread_local! {static QUARANTINE:RefCell<Quarantine>=RefCell::default();}
 fn finish_callback_removal(callback: Box<Callback>, removal_uncertain: bool) {
     callback.enabled.store(false, Ordering::Release);
     callback.alive.store(false, Ordering::Release);
-    #[cfg(feature = "test-tools")]
-    let removal_uncertain = {
-        let revoked = callback.revoke_source_ticket();
-        removal_uncertain || !revoked
-    };
     if removal_uncertain {
         QUARANTINE.with(|q| q.borrow_mut().callbacks.push(callback));
     }
@@ -276,23 +256,7 @@ impl Carbon {
             failed: Arc::new(AtomicBool::new(false)),
             alive: AtomicBool::new(true),
             sink,
-            #[cfg(feature = "test-tools")]
-            source_ticket: std::cell::Cell::new(None),
         });
-        #[cfg(feature = "test-tools")]
-        {
-            let (owner, ticket) = crate::owned_host_entry::NativeInputSourceTicket::for_carbon(callback);
-            callback = owner;
-            match ticket {
-                Ok(ticket) => callback.source_ticket.set(ticket),
-                Err(error) => {
-                    callback.enabled.store(false, Ordering::Release);
-                    callback.alive.store(false, Ordering::Release);
-                    QUARANTINE.with(|q| q.borrow_mut().callbacks.push(callback));
-                    return Err(error);
-                }
-            }
-        }
         let mut handler = std::ptr::null_mut();
         let kind = EventType {
             class: KEYBOARD,
@@ -427,127 +391,5 @@ impl Drop for Carbon {
         for handle in std::mem::take(&mut self.orphans) {
             QUARANTINE.with(|q| q.borrow_mut().handles.push((self.api, handle)));
         }
-    }
-}
-
-#[cfg(all(test, feature = "test-tools"))]
-mod source_owner_tests {
-    use super::*;
-    use crate::profile_io_abi as wire;
-    struct Backend {
-        key: Box<[u64; 2]>, busy: bool, reenter: bool, shape_ok: bool,
-        published: usize, revoked: usize, returned: usize, held_during_reentry: bool,
-        userdata: usize, drops: Arc<std::sync::atomic::AtomicUsize>,
-    }
-    thread_local! { static BACKEND: RefCell<Option<Backend>> = const { RefCell::new(None) }; }
-    unsafe extern "C" fn bind(_: wire::Bytes) -> wire::Reply { wire::Reply::denied() }
-    extern "C" fn release(_: wire::Handle) -> i32 { wire::DENIED }
-    extern "C" fn returned(owner: wire::Handle, token: u64) -> i32 {
-        BACKEND.with(|state| {
-            let mut state = state.borrow_mut();
-            let Some(state) = state.as_mut() else { return wire::DENIED; };
-            if owner != (wire::Handle { slot: 17, generation: 1 }) || token != 41 { state.shape_ok = false; return wire::DENIED; }
-            state.returned += 1;
-            wire::OK
-        })
-    }
-    unsafe extern "C" fn request(owner: wire::Handle, input: wire::Request) -> wire::Reply {
-        BACKEND.with(|state| {
-            let mut state = state.borrow_mut();
-            let Some(state) = state.as_mut() else { return wire::Reply::denied(); };
-            if owner != (wire::Handle { slot: 17, generation: 1 }) || input.flags != 0 || input.limit != 0
-                || !input.path.pointer.is_null() || input.path.length != 0 || input.expected_device != 0 || input.expected_inode != 0
-                || input.data.pointer.is_null() || input.data.length != 48 || !matches!(input.operation, 0x1001 | 0x1002) {
-                state.shape_ok = false; return wire::Reply::denied();
-            }
-            // The test owns the actual boxed Callback and the synchronous48B
-            // request for this whole call. No Box/Rc is adopted from userdata.
-            let bytes = unsafe { input.data.pointer.cast::<[u8; 48]>().read_unaligned() };
-            let word = |at| u32::from_ne_bytes(bytes[at..at + 4].try_into().unwrap());
-            let wide = |at| u64::from_ne_bytes(bytes[at..at + 8].try_into().unwrap());
-            if word(0) != 1 || word(4) != 48 || word(8) != 1 || word(12) != 1 || wide(24) != 1 {
-                state.shape_ok = false; return wire::Reply::denied();
-            }
-            let mut reply = wire::Reply::denied();
-            if input.operation == 0x1001 {
-                if wide(32) != 0 || wide(40) != 0 { state.shape_ok = false; return reply; }
-                state.published += 1;
-                state.userdata = wide(16) as usize;
-                if state.reenter {
-                    state.held_during_reentry = state.drops.load(Ordering::Acquire) == 0;
-                    let callback = unsafe { &*(state.userdata as *const Callback) };
-                    callback.enabled.store(false, Ordering::Release);
-                    callback.alive.store(false, Ordering::Release);
-                    return reply;
-                }
-                reply.status = wire::OK;
-                reply.buffer = wire::Buffer { token: 41, pointer: state.key.as_ptr().cast(), length: 16 };
-            } else {
-                if wide(16) as usize != state.userdata || wide(32) != 1 || wide(40) != 41 { state.shape_ok = false; return reply; }
-                state.revoked += 1;
-                if !state.busy { reply.status = wire::OK; }
-            }
-            reply
-        })
-    }
-    static API: wire::Api = wire::Api { version: 1, bytes: 56, reserved: [0; 2], bind, request, release_handle: release, return_buffer: returned };
-    struct Probe(Arc<std::sync::atomic::AtomicUsize>);
-    impl Drop for Probe { fn drop(&mut self) { self.0.fetch_add(1, Ordering::AcqRel); } }
-    fn owner(drops: &Arc<std::sync::atomic::AtomicUsize>) -> Box<Callback> {
-        let probe = Probe(drops.clone());
-        Box::new(Callback {
-            // Addresses only: none of these original Carbon functions is called.
-            api: Api { target: GetApplicationEventTarget, install: InstallEventHandler, remove: RemoveEventHandler,
-                register: RegisterEventHotKey, unregister: UnregisterEventHotKey, parameter: GetEventParameter,
-                class: GetEventClass, kind: GetEventKind },
-            routes: Mutex::new(BTreeMap::new()), enabled: Arc::new(AtomicBool::new(true)), failed: Arc::new(AtomicBool::new(false)),
-            alive: AtomicBool::new(true), sink: Arc::new(move |_| { std::hint::black_box(&probe); }),
-            source_ticket: std::cell::Cell::new(None),
-        })
-    }
-    fn backend(drops: Arc<std::sync::atomic::AtomicUsize>, busy: bool, reenter: bool) {
-        BACKEND.with(|state| *state.borrow_mut() = Some(Backend { key: Box::new([1, 41]), busy, reenter, shape_ok: true,
-            published: 0, revoked: 0, returned: 0, held_during_reentry: false, userdata: 0, drops }));
-        assert!(QUARANTINE.with(|q| q.borrow().callbacks.is_empty()));
-    }
-    #[test]
-    fn actual_box_survives_busy_revoke_until_exact_key_cleanup() {
-        let drops = Arc::new(std::sync::atomic::AtomicUsize::new(0));
-        backend(drops.clone(), true, false);
-        let boxed = owner(&drops);
-        let address = std::ptr::from_ref(&*boxed) as usize;
-        let (boxed, ticket) = crate::owned_host_entry::NativeInputSourceTicket::fixture_carbon_owner(boxed, &API);
-        boxed.source_ticket.set(ticket.unwrap());
-        finish_callback_removal(boxed, false);
-        assert_eq!(drops.load(Ordering::Acquire), 0);
-        let boxed = QUARANTINE.with(|q| q.borrow_mut().callbacks.pop().unwrap());
-        assert_eq!(std::ptr::from_ref(&*boxed) as usize, address);
-        assert!(!boxed.alive.load(Ordering::Acquire));
-        BACKEND.with(|state| state.borrow_mut().as_mut().unwrap().busy = false);
-        finish_callback_removal(boxed, false);
-        assert_eq!(drops.load(Ordering::Acquire), 1);
-        BACKEND.with(|state| { let state = state.borrow(); let state = state.as_ref().unwrap();
-            assert!(state.shape_ok); assert_eq!((state.published, state.revoked, state.returned), (1, 2, 1)); });
-        assert!(QUARANTINE.with(|q| q.borrow().callbacks.is_empty()));
-    }
-    #[test]
-    fn publish_reentry_keeps_actual_box_until_uncertain_owner_is_quarantined() {
-        let drops = Arc::new(std::sync::atomic::AtomicUsize::new(0));
-        backend(drops.clone(), false, true);
-        let boxed = owner(&drops);
-        let address = std::ptr::from_ref(&*boxed) as usize;
-        let (boxed, ticket) = crate::owned_host_entry::NativeInputSourceTicket::fixture_carbon_owner(boxed, &API);
-        assert!(ticket.is_err());
-        assert!(!boxed.alive.load(Ordering::Acquire));
-        finish_callback_removal(boxed, true);
-        assert_eq!(drops.load(Ordering::Acquire), 0);
-        let boxed = QUARANTINE.with(|q| q.borrow_mut().callbacks.pop().unwrap());
-        assert_eq!(std::ptr::from_ref(&*boxed) as usize, address);
-        BACKEND.with(|state| { let state = state.borrow(); let state = state.as_ref().unwrap();
-            assert!(state.shape_ok && state.held_during_reentry); assert_eq!((state.published, state.revoked, state.returned), (1, 0, 0)); });
-        // This controlled mock never registered a C handler; only its known
-        // test owner can now release the retained box after preserving proof.
-        drop(boxed);
-        assert_eq!(drops.load(Ordering::Acquire), 1);
     }
 }

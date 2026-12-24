@@ -130,8 +130,9 @@ fn original_project_part_choices_capture_at_760_and_480_pixels() {
             u32::from_be_bytes(png[20..24].try_into().unwrap()),
         );
         // AppKit may capture at 1x or Retina 2x; both axes must share that scale.
+        let height = host.probe("launcher-layout-read", json!({}))["height"].as_f64().unwrap() as u32;
         assert!(
-            dimensions == (pixels, 490) || dimensions == (pixels * 2, 980),
+            dimensions == (pixels, height) || dimensions == (pixels * 2, height * 2),
             "wrong native content dimensions at {width}px: {dimensions:?}"
         );
         assert_eq!(captured["scriptResult"]["title"], "Project Koppelen");

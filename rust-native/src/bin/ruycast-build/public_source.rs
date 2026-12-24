@@ -119,89 +119,6 @@ fn bind_policy(root: &Path, allowlist: std::collections::BTreeSet<String>) -> Re
     Ok(format!("{:x}", Sha256::digest(bytes)))
 }
 
-const ORACLES: &str = "rust-native/src/bin/ruycast-build/oracles.rs";
-/// One `("path", include_bytes!(..), "sha256")` pin in the oracle tables,
-/// with the byte range of its 64-character digest.
-pub(super) fn oracle_pins(text: &str) -> Result<Vec<(String, std::ops::Range<usize>)>> {
-    let bytes = text.as_bytes();
-    let space = |mut at: usize, forward: bool| {
-        while (forward && at < bytes.len() && bytes[at].is_ascii_whitespace())
-            || (!forward && at > 0 && bytes[at - 1].is_ascii_whitespace())
-        {
-            if forward { at += 1 } else { at -= 1 }
-        }
-        at
-    };
-    let mut pins = vec![];
-    for (start, _) in text.match_indices("include_bytes!(") {
-        // Backwards: `("path",` before the macro; anything else is not a pin.
-        let comma = space(start, false);
-        if comma == 0 || bytes[comma - 1] != b',' {
-            continue;
-        }
-        let close = space(comma - 1, false);
-        if close == 0 || bytes[close - 1] != b'"' {
-            continue;
-        }
-        let Some(open) = text[..close - 1].rfind('"') else { continue };
-        if bytes[..open].iter().rev().find(|b| !b.is_ascii_whitespace()) != Some(&b'(') {
-            continue;
-        }
-        let path = &text[open + 1..close - 1];
-        // Forwards: the macro's literal has no parentheses, then `, "digest"`.
-        let Some(end) = text[start..].find(')').map(|at| start + at + 1) else { continue };
-        let literal = text[start + "include_bytes!(".len()..end - 1].trim().trim_matches('"');
-        if !embeds(literal, path) {
-            return Err(format!("Oracle pin {path} embeds a different file: {literal}"));
-        }
-        let comma = space(end, true);
-        if bytes.get(comma) != Some(&b',') {
-            continue;
-        }
-        let mut quote = space(comma + 1, true);
-        if bytes.get(quote).is_some_and(|b| b.is_ascii_uppercase()) {
-            // A pin may name a `const NAME: &str = "digest";` shared by tables.
-            let name_end = text[quote..]
-                .find(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
-                .map_or(text.len(), |at| quote + at);
-            let declaration = format!("const {}: &str = \"", &text[quote..name_end]);
-            let mut found = text.match_indices(&declaration).map(|(at, _)| at);
-            let (Some(at), None) = (found.next(), found.next()) else {
-                return Err(format!("Oracle pin constant for {path} must be declared once."));
-            };
-            quote = at + declaration.len() - 1;
-        }
-        let digest = quote + 1..quote + 65;
-        if bytes.get(quote) != Some(&b'"')
-            || bytes.get(quote + 65) != Some(&b'"')
-            || !text.get(digest.clone()).is_some_and(|value| {
-                value.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
-            })
-        {
-            return Err(format!("Malformed oracle pin for {path}."));
-        }
-        pins.push((path.to_owned(), digest));
-    }
-    Ok(pins)
-}
-/// Whether `include_bytes!(literal)` in the oracle file embeds `path`, a
-/// repository-relative path. The gate hashes the embedded bytes.
-fn embeds(literal: &str, path: &str) -> bool {
-    let mut parts: Vec<&str> = ORACLES.split('/').collect();
-    parts.pop();
-    for part in literal.split('/') {
-        match part {
-            ".." => {
-                if parts.pop().is_none() {
-                    return false;
-                }
-            }
-            "." | "" => {}
-            name => parts.push(name),
-        }
-    }
-    parts.join("/") == path
-}
 /// Writes `bytes` to `path` through a 0644 sibling, renamed into place later.
 fn stage(path: &Path, bytes: &[u8]) -> Result<PathBuf> {
     use std::os::unix::fs::PermissionsExt;
@@ -217,46 +134,19 @@ fn stage(path: &Path, bytes: &[u8]) -> Result<PathBuf> {
     fs::set_permissions(&temporary, fs::Permissions::from_mode(0o644)).map_err(error)?;
     Ok(temporary)
 }
-/// Rewrites stale source fingerprints in the oracle pins and in
-/// PUBLIC-SOURCE.json from the current files, or with `check` only lists
-/// them. Nothing is written when a pinned file is missing or unsafe.
+/// Rewrites the stale digests in PUBLIC-SOURCE.json from the current files, or
+/// with `check` only lists them. Nothing is written when a listed file is
+/// missing or unsafe. The oracle tables name live sources by path only.
 pub(super) fn pins(root: &Path, check: bool) -> Result<serde_json::Value> {
-    let oracles_path = root.join(ORACLES);
-    let original = String::from_utf8(regular_bytes(&oracles_path)?).map_err(error)?;
-    let mut oracles = original.clone();
-    let mut stale = std::collections::BTreeSet::new();
-    // A digest constant shared by several pins must bind one file's bytes.
-    let mut wanted: BTreeMap<usize, (String, String)> = BTreeMap::new();
-    for (path, range) in oracle_pins(&original)? {
-        if !safe(&path) {
-            return Err(format!("Unsafe oracle pin path: {path}"));
-        }
-        let current = digest(&root.join(&path)).map_err(|e| format!("{path}: {e}"))?;
-        if let Some((other, digest)) = wanted.get(&range.start) {
-            if *digest != current {
-                return Err(format!("One oracle digest pins different files: {other} and {path}"));
-            }
-            continue;
-        }
-        if oracles[range.clone()] != current {
-            oracles.replace_range(range.clone(), &current);
-            stale.insert(format!("{ORACLES}: {path}"));
-        }
-        wanted.insert(range.start, (path, current));
-    }
-    let manifest_path = root.join("PUBLIC-SOURCE.json");
-    let bytes = regular_bytes(&manifest_path)?;
+    let path = root.join("PUBLIC-SOURCE.json");
+    let bytes = regular_bytes(&path)?;
     let mut manifest: Manifest = serde_json::from_slice(&bytes).map_err(error)?;
+    let mut stale = std::collections::BTreeSet::new();
     for (name, expected) in manifest.files.iter_mut() {
         if !safe(name) {
             return Err(format!("Unsafe public-source path: {name}"));
         }
-        // The manifest binds the oracle file as it will be after this run.
-        let current = if name == ORACLES {
-            format!("{:x}", Sha256::digest(oracles.as_bytes()))
-        } else {
-            digest(&root.join(name)).map_err(|e| format!("{name}: {e}"))?
-        };
+        let current = digest(&root.join(name)).map_err(|e| format!("{name}: {e}"))?;
         if *expected != current {
             *expected = current;
             stale.insert(format!("PUBLIC-SOURCE.json: {name}"));
@@ -276,23 +166,8 @@ pub(super) fn pins(root: &Path, check: bool) -> Result<serde_json::Value> {
             stale.into_iter().collect::<Vec<_>>().join("\n")
         ));
     }
-    // Stage both files before replacing either, so a failed write leaves both.
-    let mut staged = vec![];
-    if oracles != original {
-        staged.push((stage(&oracles_path, oracles.as_bytes())?, oracles_path));
-    }
     if canonical != bytes {
-        match stage(&manifest_path, &canonical) {
-            Ok(temporary) => staged.push((temporary, manifest_path)),
-            Err(message) => {
-                for (temporary, _) in staged {
-                    let _ = fs::remove_file(temporary);
-                }
-                return Err(message);
-            }
-        }
-    }
-    for (temporary, path) in staged {
+        let temporary = stage(&path, &canonical)?;
         fs::rename(&temporary, &path).map_err(error)?;
     }
     Ok(serde_json::json!({"ok":true,"updated":stale}))
@@ -302,19 +177,12 @@ pub(super) fn pins(root: &Path, check: bool) -> Result<serde_json::Value> {
 mod tests {
     use super::*;
 
-    fn pin_fixture() -> (super::super::tests::Fixture, Vec<u8>) {
+    fn manifest_fixture() -> (super::super::tests::Fixture, Vec<u8>) {
         let f = super::super::tests::Fixture::new();
-        let oracle = f.0.join(ORACLES);
-        fs::create_dir_all(oracle.parent().unwrap()).unwrap();
-        let lib = digest(&f.0.join("rust/src/lib.rs")).unwrap();
-        let config = digest(&f.0.join("config/default.json")).unwrap();
-        fs::write(&oracle, format!(
-            "const A: &[(&str, &[u8], &str)] = &[(\"rust/src/lib.rs\", include_bytes!(\"../../../../rust/src/lib.rs\"), \"{lib}\")];\nconst B: &[(&str, &[u8], &str)] = &[\n    (\n        \"config/default.json\",\n        include_bytes!(\"../../../../config/default.json\"),\n        \"{config}\",\n    ),\n];\nconst C: &[u8] = include_bytes!(\"unpinned.bin\");\nconst LIB_SHA256: &str = \"{lib}\";\nconst D: &[(&str, &[u8], &str)] = &[(\n    \"rust/src/lib.rs\",\n    include_bytes!(\"../../../../rust/src/lib.rs\"),\n    LIB_SHA256,\n)];\n"
-        )).unwrap();
-        let mut files = BTreeMap::new();
-        for name in ["rust/src/lib.rs", "config/default.json", ORACLES] {
-            files.insert(name.to_owned(), digest(&f.0.join(name)).unwrap());
-        }
+        let files: BTreeMap<String, String> = ["rust/src/lib.rs", "config/default.json"]
+            .iter()
+            .map(|name| ((*name).to_owned(), digest(&f.0.join(name)).unwrap()))
+            .collect();
         let manifest = Manifest {
             schema: "ruycast.public-source.v2".into(),
             version: rustcast_core::product_version::CURRENT.into(),
@@ -331,63 +199,28 @@ mod tests {
         (f, bytes)
     }
     #[test]
-    fn pins_rewrite_only_stale_single_and_multiline_fingerprints() {
-        let (f, manifest) = pin_fixture();
-        let oracle = fs::read(f.0.join(ORACLES)).unwrap();
-        assert_eq!(oracle_pins(std::str::from_utf8(&oracle).unwrap()).unwrap().len(), 3);
+    fn pins_rewrite_only_stale_manifest_digests() {
+        let (f, manifest) = manifest_fixture();
         // An unchanged tree is clean and nothing is written.
         assert_eq!(pins(&f.0, true).unwrap()["stale"], serde_json::json!([]));
         assert_eq!(pins(&f.0, false).unwrap()["updated"], serde_json::json!([]));
-        assert_eq!(fs::read(f.0.join(ORACLES)).unwrap(), oracle);
         assert_eq!(fs::read(f.0.join("PUBLIC-SOURCE.json")).unwrap(), manifest);
-        // A changed file makes both pins stale; check lists and writes nothing.
+        // Check lists a changed file and writes nothing.
         fs::write(f.0.join("config/default.json"), b"{\"changed\":true}\n").unwrap();
         let listed = pins(&f.0, true).unwrap_err();
-        assert!(listed.contains(&format!("{ORACLES}: config/default.json")), "{listed}");
         assert!(listed.contains("PUBLIC-SOURCE.json: config/default.json"), "{listed}");
-        assert!(listed.contains(&format!("PUBLIC-SOURCE.json: {ORACLES}")), "{listed}");
         assert!(!listed.contains("rust/src/lib.rs"), "{listed}");
-        assert_eq!(fs::read(f.0.join(ORACLES)).unwrap(), oracle);
+        assert_eq!(fs::read(f.0.join("PUBLIC-SOURCE.json")).unwrap(), manifest);
         let updated = pins(&f.0, false).unwrap();
-        assert_eq!(updated["updated"].as_array().unwrap().len(), 3, "{updated}");
+        assert_eq!(updated["updated"], serde_json::json!(["PUBLIC-SOURCE.json: config/default.json"]));
         assert_eq!(pins(&f.0, true).unwrap()["stale"], serde_json::json!([]));
-        let text = fs::read_to_string(f.0.join(ORACLES)).unwrap();
-        let config = digest(&f.0.join("config/default.json")).unwrap();
-        assert!(text.contains(&format!("        \"{config}\",\n    ),")), "layout kept");
-        fs::write(f.0.join("rust/src/lib.rs"), b"pub fn changed() {}\n").unwrap();
-        pins(&f.0, false).unwrap();
-        let lib = digest(&f.0.join("rust/src/lib.rs")).unwrap();
-        let text = fs::read_to_string(f.0.join(ORACLES)).unwrap();
-        assert!(text.contains(&format!("const LIB_SHA256: &str = \"{lib}\";")), "shared constant updated");
-        assert_eq!(text.matches(&lib).count(), 2);
         let written: Manifest = serde_json::from_slice(&fs::read(f.0.join("PUBLIC-SOURCE.json")).unwrap()).unwrap();
-        assert_eq!(written.files[ORACLES], digest(&f.0.join(ORACLES)).unwrap());
-        assert_eq!(written.files["config/default.json"], config);
+        assert_eq!(written.files["config/default.json"], digest(&f.0.join("config/default.json")).unwrap());
     }
     #[test]
-    fn the_real_oracle_pins_parse_and_embed_their_declared_files() {
-        let pins = oracle_pins(include_str!("oracles.rs")).unwrap();
-        assert!(pins.len() > 600, "{}", pins.len());
-        assert!(pins.iter().all(|(path, _)| safe(path) && path != ORACLES));
-    }
-    #[test]
-    fn pins_refuse_conflicting_constants_and_foreign_embeds_and_keep_modes() {
+    fn pins_restore_a_canonical_layout_and_keep_the_mode() {
         use std::os::unix::fs::{MetadataExt, PermissionsExt};
-        let (f, _) = pin_fixture();
-        let oracle = f.0.join(ORACLES);
-        let text = fs::read_to_string(&oracle).unwrap();
-        let shared = text.replace("const C: &[u8]", "const E: &[(&str, &[u8], &str)] = &[(\"config/default.json\", include_bytes!(\"../../../../config/default.json\"), LIB_SHA256)];\nconst C: &[u8]");
-        fs::write(&oracle, &shared).unwrap();
-        assert!(pins(&f.0, false).unwrap_err().contains("different files"));
-        let foreign = text.replace("include_bytes!(\"../../../../rust/src/lib.rs\"), \"", "include_bytes!(\"other.rs\"), \"");
-        fs::write(&oracle, &foreign).unwrap();
-        assert!(pins(&f.0, true).unwrap_err().contains("embeds a different file"));
-        let twice = format!("{text}const LIB_SHA256: &str = \"{}\";\n", "0".repeat(64));
-        fs::write(&oracle, &twice).unwrap();
-        assert!(pins(&f.0, true).unwrap_err().contains("declared once"));
-        fs::write(&oracle, &text).unwrap();
-        assert_eq!(pins(&f.0, true).unwrap()["stale"], serde_json::json!([]));
-        // A noncanonical manifest counts as stale, and a rewrite keeps 0644.
+        let (f, _) = manifest_fixture();
         let manifest = f.0.join("PUBLIC-SOURCE.json");
         let compact: serde_json::Value = serde_json::from_slice(&fs::read(&manifest).unwrap()).unwrap();
         fs::write(&manifest, serde_json::to_vec(&compact).unwrap()).unwrap();
@@ -400,12 +233,10 @@ mod tests {
     }
     #[test]
     fn pins_to_a_missing_file_fail_without_writing() {
-        let (f, manifest) = pin_fixture();
+        let (f, manifest) = manifest_fixture();
         fs::write(f.0.join("config/default.json"), b"{}\n").unwrap();
-        let oracle = fs::read(f.0.join(ORACLES)).unwrap();
         fs::remove_file(f.0.join("rust/src/lib.rs")).unwrap();
         assert!(pins(&f.0, false).unwrap_err().contains("rust/src/lib.rs"));
-        assert_eq!(fs::read(f.0.join(ORACLES)).unwrap(), oracle);
         assert_eq!(fs::read(f.0.join("PUBLIC-SOURCE.json")).unwrap(), manifest);
     }
     #[test]

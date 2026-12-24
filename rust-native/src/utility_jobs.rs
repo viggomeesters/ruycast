@@ -63,10 +63,6 @@ pub struct Jobs<C> {
     wake: SyncSender<HostEvent>,
 }
 impl<C> Jobs<C> {
-    #[cfg(feature = "test-tools")]
-    pub(crate) fn owned_pending(&self) -> Value {
-        serde_json::json!({"retained_jobs":self.jobs.len(),"active_contexts":self.jobs.iter().filter(|j|j.context.is_some()).count(),"global_workers":WORKERS.load(Ordering::Acquire)})
-    }
     pub fn new(store: Store, wake: SyncSender<HostEvent>) -> Self {
         Self {
             jobs: vec![],
