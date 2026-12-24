@@ -21,6 +21,9 @@ const COMMANDS_SEARCH_PROMPT: &str = "Search commands…";
 const LAUNCHER_PROMPT: &str = "Search apps, tabs or commands…";
 #[path = "native_launcher.rs"]
 mod launcher;
+#[path = "native_empty.rs"]
+mod empty_list;
+pub(crate) use empty_list::{show as show_empty, Shown};
 
 define_class!(
     // SAFETY: NSView drawing remains on AppKit's main thread.
@@ -774,6 +777,8 @@ define_class!(
         fn select_tab(&self,sender:&NSButton){self.guard_callback(||{if let Some(tab)=crate::native_library::TABS.get(sender.tag() as usize){self.ivars().surface.stop();self.library_navigate("tab",tab);}});}
         #[unsafe(method(launcherBack:))]
         fn launcher_back(&self, _: &NSButton) { self.guard_callback(|| self.leave_scope()); }
+        #[unsafe(method(emptyAction:))]
+        fn empty_pressed(&self, _: &NSButton) { self.guard_callback(|| self.empty_clicked()); }
         #[unsafe(method(runPrimary:))]
         fn primary(&self, _: &NSButton) { self.guard_callback(|| self.run_primary()); }
         #[unsafe(method(filterLibrary:))]
@@ -801,6 +806,8 @@ define_class!(
         fn save_action(&self,_:Option<&NSObject>){self.save_editor();}
         #[unsafe(method(managementResized:))]
         fn management_resized(&self,_:&NSNotification){self.guard_callback(||{if !self.ivars().reconciling.get(){self.reconcile();}});}
+        #[unsafe(method(guideUncovered:))]
+        fn guide_uncovered(&self,_:&NSNotification){self.guard_callback(||self.look_at_guide());}
         #[unsafe(method(recordSetting:))]
         fn record_setting(&self,sender:&NSButton){self.guard_callback(||{self.ivars().settings.record(self,sender.tag() as usize);});}
         #[unsafe(method(recordShortcut:))]
@@ -1386,6 +1393,7 @@ impl Controller {
         }
         if management {
             unsafe { NSNotificationCenter::defaultCenter().addObserver_selector_name_object(&controller,sel!(managementResized:),Some(ns_string!("NSWindowDidResizeNotification")),Some(&*controller.ivars().panel)); }
+            unsafe { NSNotificationCenter::defaultCenter().addObserver_selector_name_object(&controller,sel!(guideUncovered:),Some(ns_string!("NSWindowDidChangeOcclusionStateNotification")),Some(&*controller.ivars().panel)); }
         }
 
         controller
@@ -1819,7 +1827,7 @@ impl Controller {
         state.process_controls.apply(self,state.session.borrow().process_state());
         state.dashboard.apply(self,dashboard.clone());
         let settings=match &*state.session.borrow(){Model::Live{view,..}=>view.settings.clone(),_=>None};
-        state.settings.apply(self,settings.clone().filter(|s|["general","advanced"].contains(&s.tab.as_str())));
+        state.settings.apply(self,settings.clone().filter(|s|["general","advanced","welcome"].contains(&s.tab.as_str())));
         if !state.session.borrow().management(){let menu=match &*state.session.borrow(){Model::Live{view,..}=>view.menu_bar.clone(),_=>None};state.menu_bar.apply(self,menu,!state.panel.ivars().ordering_allowed);}
         if dashboard.is_some() || settings.is_some() {
             state.input.setHidden(true);state.heading.setHidden(true);state.scroll.setHidden(true);
@@ -1896,8 +1904,7 @@ impl Controller {
             let model = state.session.borrow();
             let list = dashboard.is_none() && settings.is_none() && !editing;
             let empty = list && count == 0 && model.script_result().is_none();
-            let title = state.empty.stringValue().to_string();
-            toolbar.empty(model.library_info().filter(|_| empty), &title, !model.query().is_empty(), size);
+            toolbar.show_empty(self, model.library_info().filter(|_| empty), !model.query().trim().is_empty(), size);
             state.empty.setHidden(true);
             toolbar.columns(list.then_some(&*state.table), size);
             // The bar holds one line: a message goes before the shortcuts.
@@ -1914,7 +1921,7 @@ impl Controller {
                 toolbar.key_loop(if dashboard.is_some() { state.dashboard.order() }
                     else if tab == "clipboard" { state.clipboard_preferences.controls() }
                     else if settings.is_some() { state.settings.controls() }
-                    else { vec![state.input.clone().into_super().into_super()] });
+                    else { std::iter::once(state.input.clone().into_super().into_super()).chain(toolbar.empty_button()).collect() });
             }
             // Type to search right after choosing a list, however it was chosen.
             let entered = *state.shown_tab.borrow() != tab;
@@ -3964,6 +3971,8 @@ fn apply_view(
                     state.result_panel.focus_query();
                 } else if next.dashboard.is_some() {
                     state.panel.makeFirstResponder(Some(&state.dashboard.scroll));
+                } else if next.settings.as_ref().is_some_and(|settings| settings.guide.is_some()) {
+                    state.settings.focus_guide();
                 } else if next.editor.is_none() {
                     open_ready = if !connection.is_management && next.clipboard.is_none() {
                         let focus_search = || {
@@ -6508,6 +6517,9 @@ fn native_probe(
             Some("settings-theme")=>{if !state.settings.theme(request["index"].as_i64().unwrap_or(0) as isize){return Err("Theme unavailable".into());}},
             Some("settings-focus")=>{if !state.settings.focus_on(request["label"].as_str().unwrap_or("")){return Err("Setting cannot take the keyboard".into());}},
             Some("settings-menu")=>{if !state.settings.choose_from(request["label"].as_str().unwrap_or(""),request["index"].as_i64().unwrap_or(0) as isize){return Err("Setting unavailable".into());}},
+            Some("empty-press")=>{if !controller.press_empty(){return Err("Nothing to do here".into());}},
+            Some("empty-focus")=>{if !controller.focus_empty(){return Err("Nothing to do here".into());}},
+            Some("guide-allowed")=>{state.settings.set_allowed(request["accessibility"]==true,request["inputMonitoring"]==true);controller.look_at_guide();},
             Some("settings-record")=>state.settings.record(controller,request["index"].as_u64().unwrap_or(0) as usize),
             Some("settings-folder-complete")=>{
                 let accepted=state.settings.finish_dialog(request["serial"].as_u64().unwrap_or(0));
@@ -7256,7 +7268,7 @@ impl Controller {
             let current = latest.settings.as_ref()?;
             if !state.settings.visible() || state.settings.dialog_open()
                 || state.settings.records.iter().any(|button| button.active())
-                || surface.tab != "general" || surface.busy || current.busy
+                || !["general", "welcome"].contains(&surface.tab.as_str()) || surface.busy || current.busy
                 || current.tab != surface.tab || current.revision != surface.revision
                 || current.epoch != surface.epoch || current.dismissal != surface.dismissal
                 || current.navigation_revision != surface.navigation_revision
@@ -7462,6 +7474,7 @@ impl Controller {
                     if flags==NSEventModifierFlags::Command && event.charactersIgnoringModifiers().is_some_and(|s|s.to_string().eq_ignore_ascii_case("w")){
                         if !event.isARepeat(){self.ivars().panel.close();}return true;
                     }
+                    if (flags & !NSEventModifierFlags::NumericPad).is_empty() && [36,76].contains(&event.keyCode()) && self.ivars().settings.surface().is_some_and(|s|s.tab=="welcome") {if !event.isARepeat() {self.ivars().settings.guide_return();}return true;}
                     if event.keyCode()==53 {self.ivars().session.borrow_mut().hide_palette();self.reconcile();self.ivars().panel.orderOut(None);return true;}
                     if [36,76].contains(&event.keyCode()) || flags.contains(NSEventModifierFlags::Command)&&event.charactersIgnoringModifiers().is_some_and(|s|s.to_string().eq_ignore_ascii_case("k")){return true;}
                 }
@@ -7478,6 +7491,7 @@ impl Controller {
                 }
                 return false;
             }
+            if self.empty_key(event) { return true; }
             if self.ivars().surface.command.app_list.key(event)
                 || self.ivars().surface.template.choice_key(event)
             {
@@ -7869,10 +7883,38 @@ impl Controller {
                 "feedback"=>ruycast_native::settings_surface::Operation::Feedback(value.as_str().unwrap_or_default().into()),
                 "failure-days"=>{let Some(days)=value.as_i64()else{return;};ruycast_native::settings_surface::Operation::FailureDays(days)},
                 "reload"=>ruycast_native::settings_surface::Operation::Reload,
-                "open-config"|"accessibility"|"input-monitoring"=>ruycast_native::settings_surface::Operation::Feedback(self.ivars().settings.open(self,key,&s,connection.hidden_tests)),
+                "guide-step"=>ruycast_native::settings_surface::Operation::Guide(value.as_u64().map(|step|step as usize)),
+                "guide-done"=>{self.ivars().panel.close();return;},
+                "guide-launcher"=>{if let Some(peer)=connection.peer(){peer.action(ruycast_native::connected::Action::Open);}return;},
+                "guide-open"=>{self.library_navigate("tab","welcome");return;},
+                "open-config"|"accessibility"|"input-monitoring"|"ask-accessibility"|"ask-input-monitoring"|"keyboard-settings"=>ruycast_native::settings_surface::Operation::Feedback(self.ivars().settings.open(self,key,&s,connection.hidden_tests)),
                 _=>ruycast_native::settings_surface::Operation::Set{key:key.into(),value},
             };
             connection.action(ruycast_native::connected::Action::Setting{revision:s.revision,navigation_revision:s.navigation_revision,operation});
+        });
+    }
+    /// While the guide shows what System Settings can change. Only a change
+    /// does anything; a covered window looks again when it is uncovered.
+    pub(crate) fn look_at_guide(&self) {
+        self.guard_callback(|| {
+            let settings = &self.ivars().settings;
+            // This look is done; the next is planned below or by the page.
+            settings.stop_watching();
+            let Some(s) = settings.surface().filter(|s| self.settings_live(s)) else { return };
+            let hidden = self.settings_hidden();
+            let covered = !hidden && !self.ivars().panel.occlusionState().contains(NSWindowOcclusionState::Visible);
+            if covered {
+                return;
+            }
+            if !ruycast_native::clipboard_pace::locked() {
+                if settings.permission_changed(hidden) {
+                    self.reconcile();
+                }
+                if settings.recording_token().is_none() && settings.hotkey_changed(&s, hidden) {
+                    self.settings_control(s.revision, "guide-step", serde_json::Value::Null);
+                }
+            }
+            settings.look_later(self);
         });
     }
     pub(crate) fn settings_folder_completed(&self,serial:u64,accepted:bool,panel:Option<&NSOpenPanel>){

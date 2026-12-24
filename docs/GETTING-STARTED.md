@@ -1,6 +1,8 @@
 # Getting started
 
-After [installing Ruycast](INSTALLATION.md), press **Control–Option–Space**, search for an app and press Return. Ruycast discovers installed apps and displays their native icons.
+After [installing Ruycast](INSTALLATION.md), a short guide opens: your hotkey, the permissions and clipboard history. You can skip each step or all of it, and open it again with **Settings → Advanced → Open Guide** or `ruycast welcome`.
+
+Then press **Control–Option–Space** (or your own hotkey), search for an app and press Return. Ruycast discovers installed apps and displays their native icons.
 
 ## Make a command yours
 

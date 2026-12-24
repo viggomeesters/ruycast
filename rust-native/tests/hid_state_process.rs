@@ -153,7 +153,12 @@ fn compare(method: &str) {
                 .zip(after.as_array().unwrap())
                 .enumerate()
             {
-                assert_eq!(a, b, "{method} case{i} step{j} input={}", positives[i][j]);
+                // The reference is older than the one word for them.
+                let mut a = a.clone();
+                if a["readiness"] == "Quit Raycast to use keyboard shortcuts" {
+                    a["readiness"] = "Quit Raycast to use hotkeys".into();
+                }
+                assert_eq!(&a, b, "{method} case{i} step{j} input={}", positives[i][j]);
             }
         }
         if method.starts_with("multiple_") {

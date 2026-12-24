@@ -421,7 +421,12 @@ fn placeholders_go_in_at_the_cursor_with_the_sample_to_type_over() {
     let chosen = insert("{clipboard}");
     assert_eq!(chosen["text"], "Dear {clipboard}", "{chosen}");
     assert!(insert(" {snippet}")["note"].as_str().unwrap().contains("needs a name"));
-    h.probe("snippet-link", json!({"command":"undo"}));
+    // One step or two: AppKit joins what follows each other closely.
+    for _ in 0..2 {
+        if p(&h, "command-read")["value"]["target"] != "Dear reader" {
+            h.probe("snippet-link", json!({"command":"undo"}));
+        }
+    }
     assert_eq!(p(&h, "command-read")["value"]["target"], "Dear reader");
     // A warning is not a refusal: this may be the text that is meant.
     insert("{clipbord}");

@@ -8,9 +8,15 @@ fn run(command: &rustcast_core::Command) -> Option<Run> {
 /// Runs here. The Dashboard, the utilities and the layouts have owners of their own.
 pub(crate) fn known(command: &rustcast_core::Command) -> bool {
     match run(command) {
-        Some(Run::Open(_) | Run::Search(_) | Run::Settings | Run::Monitor | Run::Effect(_) | Run::SaveArrangement) => true,
+        Some(Run::Open(_) | Run::Search(_) | Run::Settings | Run::Welcome | Run::Monitor | Run::Effect(_) | Run::SaveArrangement) => true,
         Some(Run::Dashboard | Run::Utility(_) | Run::Layout) | None => false,
     }
+}
+/// Settings as it was, or on one of its pages.
+pub(crate) fn show_settings(ui: &Connection, page: Option<&str>) -> Result<(), String> {
+    let peer = ui.peer().ok_or("Settings window is unavailable.")?;
+    peer.action(page.map_or(Action::Show, |page| Action::Page(page.into())));
+    Ok(())
 }
 fn navigate(state: &SharedState, w: &mut WindowRuntime, ui: &Arc<Connection>, view: View) -> Result<(), String> {
     match view {
@@ -106,7 +112,7 @@ pub(crate) fn native(
         }
         return open_monitor(state, w, &command);
     }
-    if matches!(run, Run::Settings | Run::Search(_)) {
+    if matches!(run, Run::Settings | Run::Welcome | Run::Search(_)) {
         let record = record_start(state, &command, w.native_source, values);
         let result = (|| -> Result<(), String> {
             if let Some(token) = input_token {
@@ -119,8 +125,7 @@ pub(crate) fn native(
                     consent(state, w, ui, ConsentOrigin::Explicit)?;
                 }
             } else {
-                let peer = ui.peer().ok_or("Settings window is unavailable.")?;
-                peer.action(Action::Show);
+                show_settings(ui, (run == Run::Welcome).then_some("welcome"))?;
                 w.session.visible = false;
             }
             Ok(())
@@ -132,7 +137,7 @@ pub(crate) fn native(
     let background = match run {
         Run::Effect(effect) => Some(effect),
         Run::SaveArrangement => None,
-        Run::Open(_) | Run::Search(_) | Run::Settings | Run::Monitor | Run::Dashboard | Run::Utility(_) | Run::Layout => return Err("This command runs somewhere else.".into()),
+        Run::Open(_) | Run::Search(_) | Run::Settings | Run::Welcome | Run::Monitor | Run::Dashboard | Run::Utility(_) | Run::Layout => return Err("This command runs somewhere else.".into()),
     };
     let captured = background.is_none().then(|| (values["input"].as_str().unwrap_or("").to_owned(), Captured::default()));
     let epoch = ui.latest_epoch();
@@ -292,10 +297,8 @@ pub(crate) fn cli(
                 state.system.monitor.open()?;
                 w.session.visible = false;
             }
-            Some(Run::Settings) => {
-                ui.peer()
-                    .ok_or("Settings window is unavailable.")?
-                    .action(Action::Show);
+            Some(Run::Settings | Run::Welcome) => {
+                show_settings(ui, (run == Some(Run::Welcome)).then_some("welcome"))?;
                 w.session.visible = false;
             }
             Some(Run::Search(search)) => {

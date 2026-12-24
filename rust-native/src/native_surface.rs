@@ -22,6 +22,7 @@ pub struct SurfaceData {
     pub launcher_scope: Option<ruycast_native::session::LauncherScope>,
     pub system_scope: Option<ruycast_native::system_search::Scope>,
     pub system_busy: bool,
+    pub denied: Option<ruycast_native::system_search::Denied>,
     pub app_choices: ruycast_native::app_choice::Choices,
     pub app_choices_pending: bool,
     pub visible: bool,

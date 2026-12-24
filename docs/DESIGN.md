@@ -19,7 +19,7 @@ A screen arranges components. It does not choose a font size, a corner or a colo
 4. **One bar at the bottom.** Feedback on the left, what Return does and Actions on the right, on every launcher screen. Anything else that can be done is an action in the menu, with a shortcut, not a button.
 5. **As tall as the content.** The launcher keeps one width and grows down with its results up to its maximum. No empty space below a short list. An open actions menu makes just enough room for itself.
 6. **No waiting.** Opening, typing and moving the selection are not animated.
-7. **Every empty list helps.** It says why it is empty and offers the next step.
+7. **Every empty list helps.** It says why it is empty and has one button for the next step, which ⌘Return presses too. Plain Return does not: it may be held down or meant for rows that are still on their way. A list is empty only when every source has answered; until then it says Loading…. The words and actions are in `empty_states.rs`; a new list adds its case there.
 8. **Text never disappears.** It ends in an ellipsis or wraps; it does not overlap or get cut off. The subtitle gives way first.
 9. **Accessible by default.** Text has a contrast of at least 4.5 to 1, and 7 to 1 with Increase Contrast. Reduce Transparency gives solid grounds. Every control has a VoiceOver label.
 10. **Same words everywhere.** A button says what happens, in sentence case for text and title case for commands, and its result uses the same verb.

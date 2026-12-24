@@ -61,11 +61,46 @@ fn host_with(clipboard: Value, width: u64, theme: &str, switches: &[&str]) -> Br
     }
     for name in switches {
         h.env.insert((*name).into(), "1".into());
+        if *name == GUIDE {
+            // A first start that was interrupted at the permissions.
+            fs::write(h.profile.join("welcome-pending"), "1").unwrap();
+        }
     }
     binding(&h, &artifact, &private);
     h.start();
     h.settled(|_| true);
     h
+}
+const GUIDE: &str = "RUYCAST_NATIVE_TEST_WELCOME";
+#[test]
+fn nothing_is_kept_before_the_guide_came_to_clipboard_history() {
+    let _serial = HOST_SCENARIOS.lock().unwrap();
+    for ways in [&["Continue", "Continue"][..], &["Skip Guide"]] {
+        let h = host_with(json!({}), 760, "light", &[GUIDE]);
+        let click = |label: &str| {
+            let read = || h.probe("settings-read", json!({"surface":"settings"}));
+            let until = std::time::Instant::now() + Duration::from_secs(5);
+            let index = loop {
+                let page = read();
+                if let Some(index) = page["buttons"].as_array().unwrap().iter().position(|button| button["label"] == label && button["enabled"] == true) { break index; }
+                assert!(std::time::Instant::now() < until, "no {label}: {page}");
+                thread::sleep(Duration::from_millis(20));
+            };
+            h.probe("settings-control", json!({"surface":"settings","index":index}));
+            thread::sleep(Duration::from_millis(200));
+        };
+        fixture(&h, "before the guide");
+        for (index, way) in ways.iter().enumerate() {
+            assert_eq!(items(&h), json!([]), "kept before {way}");
+            if index == 1 { fixture(&h, "at the step itself"); }
+            click(way);
+        }
+        thread::sleep(Duration::from_millis(700));
+        assert_eq!(items(&h), json!([]), "an old copy was kept afterwards");
+        fixture(&h, "after");
+        let kept = items(&h);
+        assert!(kept.as_array().unwrap().len() == 1 && kept[0]["text"] == "after", "{kept}");
+    }
 }
 fn fixture(h: &Bridge, text: &str) {
     fixture_payload(h, json!({"Text":text}));

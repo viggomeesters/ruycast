@@ -198,7 +198,7 @@ impl Provider {
         if self.platform.trusted() {
             Ok(())
         } else {
-            Err("Allow Ruycast in System Settings → Privacy & Security → Accessibility, then refresh.".into())
+            Err(ACCESSIBILITY_PERMISSION.into())
         }
     }
     fn windows(&self, q: &str, t: &Ticket) -> Result<Results, String> {

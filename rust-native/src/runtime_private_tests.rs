@@ -2006,3 +2006,26 @@ fn quitting_ends_undo_and_leaves_no_image_behind() {
     clipboard::finish(&mut state);
     assert!(!asset.exists() && state.undo.latest().is_none());
 }
+
+#[test]
+fn an_empty_list_is_pending_until_every_source_answered_for_this_text() {
+    let (_temp, mut state, mut window, ui, _) = private_fixture("pending.fixture", false);
+    window.show(Some("zzqx"), Instant::now(), &ui).unwrap();
+    window.system.enter(crate::system_search::Scope::Windows);
+    window.publish(&state, &ui);
+    let view = ui.view();
+    assert!(view.pending, "the search has only started: {:?} {:?} {} {}", view.query, view.rows, view.visible, state.config_busy());
+    let until = Instant::now() + Duration::from_secs(5);
+    while ui.view().pending {
+        assert!(Instant::now() < until, "the search did not end");
+        std::thread::sleep(Duration::from_millis(5));
+        window.publish(&state, &ui);
+    }
+    // While the configuration is written or read again nothing is known.
+    state.config_dirty = true;
+    window.publish(&state, &ui);
+    assert!(ui.view().pending);
+    state.config_dirty = false;
+    window.publish(&state, &ui);
+    assert!(ui.view().pending, "the search starts again");
+}

@@ -1202,7 +1202,7 @@ pub fn message_height(message: &str, width: f64) -> f64 {
     (need + 2. * space::M).max(size::ACTION_BAR)
 }
 /// What a list shows when it has nothing: why, what to do, and a way to do it.
-pub fn empty_state(main: MainThreadMarker, symbol: &str, title: &str, hint: &str, action: Option<&PushButton>, frame: NSRect) -> Retained<Shape> {
+pub fn empty_state(main: MainThreadMarker, symbol: &str, title: &str, hint: &str, action: Option<&NSButton>, frame: NSRect) -> Retained<Shape> {
     let root = Shape::group(main, frame);
     let width = (frame.size.width - 2. * space::XL).clamp(0., 380.);
     let heading = paragraph(main, title, Type::Heading, Role::Ink, width);
@@ -1225,7 +1225,6 @@ pub fn empty_state(main: MainThreadMarker, symbol: &str, title: &str, hint: &str
         parts.push((&body, space::L));
     }
     if let Some(action) = action {
-        action.setFrameSize(NSSize::new(action.fitting_width(), size::CONTROL));
         parts.push((action, 0.));
     }
     let total: f64 = parts.iter().map(|(view, gap)| view.frame().size.height + gap).sum();

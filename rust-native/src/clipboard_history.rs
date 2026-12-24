@@ -71,6 +71,8 @@ pub struct CapturePort {
     switched: Arc<Mutex<Option<Wake>>>,
     switches: Arc<Mutex<Switches>>,
     asked: Arc<AtomicBool>,
+    /// The first start has not come to clipboard history yet.
+    held: Arc<AtomicBool>,
 }
 #[derive(Clone, Copy, Default)]
 pub struct Switches {
@@ -97,7 +99,13 @@ impl CapturePort {
             .unwrap_or_else(|p| p.into_inner())
             .clone()
     }
+    /// Works as a pause from the next `publish` on, so what was copied until
+    /// then is never kept, also not afterwards.
+    pub fn hold(&self, held: bool) {
+        self.held.store(held, Ordering::SeqCst);
+    }
     pub fn publish(&self, settings: &ClipboardSettings, paused: bool) {
+        let paused = paused || self.held.load(Ordering::SeqCst);
         let switched = {
             let mut switches = self.switches.lock().unwrap_or_else(|p| p.into_inner());
             let was = self.wanted();
@@ -1210,6 +1218,9 @@ pub fn preview_asset(root: &Path, path: &str) -> Result<Vec<u8>> {
 }
 #[derive(Clone, Debug, PartialEq)]
 pub struct Surface {
+    pub enabled: bool,
+    /// Waits for the welcome guide.
+    pub held: bool,
     pub searching: bool,
     pub revision: u64,
     pub selected_id: Option<String>,

@@ -225,6 +225,7 @@ fn main() {
         set_graphite(graphite);
         MORE_CONTRAST.store(name == "contrast", std::sync::atomic::Ordering::Relaxed);
         let action = PushButton::new(main, "Create quicklink", "⌘N", Emphasis::Primary);
+        action.setFrameSize(objc2_foundation::NSSize::new(action.fitting_width(), size::CONTROL));
         let empty = empty_state(main, "link", "No quicklinks yet", "Save a link once and open it from anywhere with a few letters.", Some(&action), rect(0., 0., 520., 260.));
         let ground = Shape::new(main, rect(0., 0., 520., 260.), Paint { fill: Some(Role::Window), line: Some(Role::Line), radius: radius::WINDOW });
         problems.extend(layout_problems(&empty).into_iter().map(|problem| format!("empty: {problem}")));

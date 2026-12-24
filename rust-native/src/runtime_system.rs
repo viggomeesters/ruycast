@@ -387,6 +387,10 @@ impl Owner {
             .chain(self.queued.as_ref().map(|q| q.at + QUEUE_LIMIT))
             .min()
     }
+    /// Whether the search for exactly this query is over, also when it failed.
+    pub fn answered(&self, stamp: SearchStamp) -> bool {
+        self.completed.as_ref() == Some(&stamp)
+    }
     pub fn refresh(&mut self) {
         self.search = None;
         self.completed = None;
@@ -518,6 +522,9 @@ fn combine_local_rows(catalog: &crate::catalog::Catalog, rows: &[usize], query: 
     let local = |rows: Vec<usize>| rows.into_iter().map(|i| catalog.command(i));
     local(first).chain(tabs.iter()).chain(local(other)).take(if limit == 0 { usize::MAX } else { limit }).cloned().collect()
 }
+pub(super) fn search_stamp(state: &SharedState, w: &WindowRuntime) -> SearchStamp {
+    (w.epoch, state.configuration.revision, state.applications_revision, w.show_serial, w.session.query.clone())
+}
 pub(super) fn tick(w: &mut WindowRuntime, state: &SharedState, ui: &Arc<Connection>) {
     let revision = state.configuration.revision;
     state.system.pin(revision);
@@ -537,13 +544,7 @@ pub(super) fn tick(w: &mut WindowRuntime, state: &SharedState, ui: &Arc<Connecti
         w.system.next_refresh=Some(Instant::now()+Duration::from_secs(2));
         if !w.session.actions_open&&w.editing.token().is_none()&&w.system.action.is_none(){w.system.completed=None;w.system.refreshing=true;}
     }
-    let stamp = (
-        w.epoch,
-        revision,
-        state.applications_revision,
-        w.show_serial,
-        w.session.query.clone(),
-    );
+    let stamp = search_stamp(state, w);
     if w.system.scope == Scope::MainTabs && w.session.query.is_empty() {
         let cancel_search = w.system.search.is_some()
             || w.system.completed.is_some()
@@ -951,6 +952,12 @@ fn start_action(
 /// The user confirmed this process in the Force Quit form.
 pub(super) fn force_quit(state: &mut SharedState, w: &mut WindowRuntime, ui: &Arc<Connection>, c: &rustcast_core::Command) -> Result<(), String> {
     start_action(state, w, ui, c, &json!({}), None, true)
+}
+/// Opening the launcher may ask for Safari, but not while the guide is open.
+pub(super) fn consent_on_open(state: &SharedState, w: &mut WindowRuntime, ui: &Arc<Connection>) {
+    if !state.welcome.unfinished() {
+        let _ = consent(state, w, ui, ConsentOrigin::LauncherOpen);
+    }
 }
 pub(super) fn consent(
     state: &SharedState,

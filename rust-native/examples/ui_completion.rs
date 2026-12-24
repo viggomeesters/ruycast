@@ -3051,7 +3051,7 @@ fn polish_original(root: &Path) {
             }
             h.rpc(json!({"op":"clipboard.clear"}));h.wait(|s|s["clipboardCount"]==0);
             h.probe(false,"palette-geometry",json!({"visible":[-20000.,-20000.,1128.,748.],"clipboard":true}));
-            capture(false,&format!("polish-clipboard-cleared-{theme}"),&["Select an item"],&["Readable clipboard text"]);captures+=1;
+            capture(false,&format!("polish-clipboard-cleared-{theme}"),&["Clipboard history is off", "Clipboard Settings"],&["Readable clipboard text"]);captures+=1;
             let normal=h.probe(false,"palette-geometry",json!({"visible":[-1920.,0.,1920.,1080.],"clipboard":false}));
             let clip=h.probe(false,"palette-geometry",json!({"visible":[-1920.,0.,1920.,1080.],"clipboard":true}));
             let n=normal["frame"].as_array().unwrap().iter().map(|v|v.as_f64().unwrap()).collect::<Vec<_>>();

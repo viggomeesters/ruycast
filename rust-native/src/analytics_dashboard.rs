@@ -342,6 +342,7 @@ pub enum Operation {
     Shortcut { id: String },
     /// Shows the enabled commands without any recorded use.
     ShowUnused,
+    OpenLauncher,
 }
 
 const DAYS_SHOWN: i64 = 14;
@@ -542,7 +543,7 @@ impl Owner {
                 client.reset();
                 self.flush(client);
             }
-            Operation::CancelReset { .. } | Operation::Export(_) | Operation::Shortcut { .. } | Operation::ShowUnused => {}
+            Operation::CancelReset { .. } | Operation::Export(_) | Operation::Shortcut { .. } | Operation::ShowUnused | Operation::OpenLauncher => {}
         }
         Ok(())
     }

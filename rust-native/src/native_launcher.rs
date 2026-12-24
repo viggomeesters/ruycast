@@ -7,7 +7,6 @@ use objc2::Message;
 use ruycast_native::components::{self as ui, Tone};
 use ruycast_native::connected::InputOperation;
 use ruycast_native::launcher_layout::{self, Content, Middle};
-use ruycast_native::system_search::Scope;
 use ruycast_native::theme::{size, space};
 
 /// The width of the sort control behind the search field.
@@ -51,7 +50,8 @@ fn message(model: &Model, data: &SurfaceData) -> (String, Tone) {
         return (date.map(|date| date.label.clone()).unwrap_or_default(), Tone::Plain);
     }
     let progress = text == "Loading…" || text == "Searching…" || (text == "Running…" && model.execution_running());
-    let tone = if progress { Tone::Plain } else { Tone::Failure };
+    let notice = progress || text == ruycast_native::session::LINK_NOTICE;
+    let tone = if notice { Tone::Plain } else { Tone::Failure };
     (text, tone)
 }
 /// The bar, unless a form or an empty search field has the window.
@@ -83,53 +83,12 @@ fn bar(model: &Model, data: &SurfaceData) -> Option<Bar> {
     (!resting).then_some(Bar { feedback, tone, primary, actions: !data.items.is_empty() })
 }
 fn empty(model: &Model, data: &SurfaceData) -> Empty {
-    let query = model.query().trim();
+    let running = model.script_result().is_some_and(|result| result.busy && result.error.is_empty());
+    if running || data.system_busy || model.utility_busy() || model.clipboard().is_some_and(|clipboard| clipboard.searching) {
+        return ruycast_native::empty_states::loading();
+    }
     let (problem, tone) = message(model, data);
-    let say = |symbol: &'static str, title: String, hint: &str| Empty { symbol, title, hint: hint.into() };
-    if data.system_busy || model.utility_busy() || model.clipboard().is_some_and(|clipboard| clipboard.searching) {
-        return say("hourglass", "Loading…".into(), "");
-    }
-    if model.script_result().is_some() && tone != Tone::Failure {
-        return say("magnifyingglass", "No results".into(), "Try another word, or reload with ⌘R.");
-    }
-    if let Some(clipboard) = model.clipboard().filter(|_| tone != Tone::Failure) {
-        let filtered = clipboard.filter != ruycast_native::clipboard_items::Filter::All;
-        let hint = if !query.is_empty() { "Try fewer letters or another word." } else if filtered { "Press ⌘F to show something else." } else { "What you copy appears here." };
-        return say("doc.on.clipboard", clipboard.empty(query), hint);
-    }
-    let (symbol, things, none) = if model.script_result().is_some() {
-        ("magnifyingglass", "results", "")
-    } else if model.clipboard().is_some() {
-        ("doc.on.clipboard", "clipboard items", "What you copy appears here.")
-    } else if let Some(mode) = model.utility_scope() {
-        match rustcast_core::builtins::history(&mode) {
-            Some(rustcast_core::builtins::History::Password) => ("key", "passwords", "Passwords you generate appear here."),
-            Some(rustcast_core::builtins::History::Username) => ("person", "usernames", "Usernames you generate appear here."),
-            _ => ("clock", "texts", "Text you save with Set Text appears here."),
-        }
-    } else {
-        match (data.launcher_scope, data.system_scope) {
-            (Some(ruycast_native::session::LauncherScope::Snippets), _) => ("text.quote", "snippets", "Search for “New Snippet” to make the first one."),
-            (Some(ruycast_native::session::LauncherScope::Quicklinks), _) => ("link", "quicklinks", "Search for “New Quicklink” to make the first one."),
-            (None, Some(Scope::Tabs)) => ("safari", "Safari tabs", "Open a page in Safari, then refresh with ⌘R."),
-            (None, Some(Scope::Windows)) => ("macwindow", "windows", "Open a window, then refresh with ⌘R."),
-            (None, Some(Scope::Menus)) => ("menubar.rectangle", "menu actions", "Go to an app with a menu, then refresh with ⌘R."),
-            (None, Some(Scope::Shortcuts)) => ("square.stack.3d.up", "shortcuts", "Make one in the Shortcuts app, then refresh with ⌘R."),
-            (None, Some(Scope::Files)) => ("doc.text.magnifyingglass", "files", "Type a part of the name of a file or folder."),
-            (None, Some(Scope::Processes)) => ("cpu", "processes", "Refresh with ⌘R."),
-            (None, _) => ("magnifyingglass", "commands", ""),
-        }
-    };
-    if tone == Tone::Failure {
-        return say("exclamationmark.triangle", format!("Could not show {things}"), &problem);
-    }
-    if query.is_empty() {
-        if data.system_scope == Some(Scope::Files) && data.launcher_scope.is_none() {
-            return say(symbol, "Search files and folders".into(), none);
-        }
-        return say(symbol, format!("No {things} yet"), none);
-    }
-    say(symbol, format!("No {things} found"), "Try fewer letters or another word.")
+    empty_list::launcher(model, data, (tone == Tone::Failure).then_some(problem.as_str()))
 }
 fn middle(model: &Model, data: &SurfaceData) -> Middle {
     if let Some(editor) = data.editor.as_ref().filter(|editor| !editor.run_inline) {
@@ -301,17 +260,15 @@ impl Controller {
         drop(hint);
         chrome.show_bar(bar.as_ref());
         let window = state.panel.contentView().map_or(NSSize::new(0., 0.), |view| view.bounds().size);
-        // Beside an open menu or the clipboard preview the message has less room.
+        // Beside an open menu the message has less room.
         let width = if data.actions_open {
             window.width - size::MENU_WIDTH - space::S
-        } else if model.clipboard().is_some() {
-            state.scroll.frame().size.width + 2. * space::S
         } else {
             window.width
         };
         let blank = model.visible() && middle(&model, data) == Middle::Empty && width >= size::MENU_WIDTH / 2.;
         let height = (window.height - size::SEARCH_BAR - size::ACTION_BAR).max(1.);
-        chrome.show_empty(blank.then(|| empty(&model, data)), [0., size::ACTION_BAR, width, height]);
+        chrome.show_empty(self, blank.then(|| empty(&model, data)), [0., size::ACTION_BAR, width, height]);
         state.scroll.setHidden(form || detail || model.run_inline() || model.row_count() == 0);
         drop(model);
         self.speak(data, bar.as_ref());

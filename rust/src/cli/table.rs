@@ -184,6 +184,7 @@ pub const COMMANDS: &[Spec] = &[
         examples: &["ruycast show clipboard"],
         ..spec("show", "Open the launcher or one of its views", View::Done("Opened."))
     },
+    spec("welcome", "Open the guide with the first steps: hotkey, permissions and clipboard history", View::Done("Opened.")),
     Spec {
         arguments: &[query("Words to find")],
         ..spec("snippets list", "List all enabled snippets", View::Table(&[("ID", "id"), ("TITLE", "title"), ("KEYWORD", "keyword"), ("TEXT", "target")]))

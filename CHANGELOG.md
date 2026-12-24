@@ -26,6 +26,12 @@
 
 - One word for keys that work in any app: hotkey.
 
+- A short guide at the first start: choose your hotkey (it says when macOS or another command already uses it), see what each permission is for and whether it is on, decide about clipboard history, and try it. Skip a step or all of it. macOS only asks for a permission after you click, except for Safari: that question comes the first time the launcher opens while Safari runs, after the guide. Nothing you copy is kept until you pass the clipboard step or close the guide. Users who already have Ruycast do not get it; open it with **Settings → Advanced → Open Guide**, the command Welcome Guide or `ruycast welcome`.
+
+- An empty list says why it is empty and has one button that helps, such as New Snippet, Clear Search or Clipboard Settings. ⌘Return does the same.
+
+- Clipboard Settings in the clipboard view opens the Clipboard page of Settings instead of the page you saw last.
+
 - Do more with the clipboard history. Pin items so they outlive the limits, show only text, links, images, files or colors, edit a text, save it as a snippet, choose several items and paste them in that order, and delete the last hour or day. Clearing keeps pinned items and says so.
 
 - Find text in copied images. Ruycast reads it on this Mac in the background; search finds it and Copy Text from Image copies it. Set `clipboard.recognizeText` to `false` to switch it off.

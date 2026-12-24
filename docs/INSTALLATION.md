@@ -28,6 +28,8 @@ The two fetch commands fill Cargo's cache for the locked offline build. The inst
 
 ## 3. Open the launcher and enable what you use
 
+The first start opens a guide for the hotkey, the permissions below and clipboard history. macOS asks for a permission only after you click its button. Safari is the exception: macOS asks for it the first time the launcher opens while Safari runs, once the guide is closed. Clipboard history starts when you pass its step or close the guide. Without the guide:
+
 Press **Control–Option–Space**, type an app name, and press Return. If this hotkey does not open the launcher, open Ruycast from Finder and check **Settings → General** for the configured hotkey.
 
 - Enable **Accessibility** under **System Settings → Privacy & Security** for window management and pasting into other apps.
