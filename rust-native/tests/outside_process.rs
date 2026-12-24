@@ -1,0 +1,437 @@
+//! Script folder, links and assistants against a hidden host and the real CLI.
+#![cfg(feature = "test-tools")]
+#[allow(dead_code)]
+#[path = "support/native_actions.rs"]
+mod actions;
+use actions::{
+    native_bridge::{
+        runtime_host::{default_config, Config},
+        Bridge,
+    },
+    *,
+};
+use serde_json::{json, Value};
+use std::{
+    fs,
+    io::{BufRead, BufReader, Write},
+    os::unix::fs::PermissionsExt,
+    path::PathBuf,
+    process::Stdio,
+    time::{Duration, Instant},
+};
+
+const ID: &str = "scripts/mark.sh";
+fn until(what: &str, mut ready: impl FnMut() -> bool) {
+    let end = Instant::now() + Duration::from_secs(4);
+    while !ready() {
+        assert!(Instant::now() < end, "{what}");
+        std::thread::sleep(Duration::from_millis(15));
+    }
+}
+/// A script that adds a line to `ran` each time it runs.
+fn write(h: &Bridge, header: &str) -> PathBuf {
+    let folder = h.profile.join("scripts");
+    fs::create_dir_all(&folder).unwrap();
+    fs::set_permissions(&folder, fs::Permissions::from_mode(0o700)).unwrap();
+    let path = folder.join("mark.sh");
+    fs::write(&path, format!("#!/bin/sh\n# ruycast: title = Mark it\n{header}printf '%s\\n' \"$*\" >> {:?}\nprintf 'marked %s' \"$1\"\n", h.base.join("ran"))).unwrap();
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o700)).unwrap();
+    path
+}
+fn ran(h: &Bridge) -> Vec<String> {
+    fs::read_to_string(h.base.join("ran")).unwrap_or_default().lines().map(str::to_owned).collect()
+}
+fn known(h: &Bridge) -> Option<Value> {
+    let commands = h.rpc(&json!({"op":"commands"}));
+    commands["result"].as_array().unwrap().iter().find(|c| c["id"] == ID).cloned()
+}
+fn listed(h: &Bridge) -> Value {
+    until("the script did not appear by itself", || known(h).is_some());
+    known(h).unwrap()
+}
+fn outside(h: &Bridge, fields: Value) -> Value {
+    let mut request = json!({"op":"outside.fixture"});
+    request.as_object_mut().unwrap().extend(fields.as_object().unwrap().clone());
+    let reply = h.rpc(&request);
+    assert_eq!(reply["ok"], true, "{reply}");
+    reply["result"].clone()
+}
+fn question(h: &Bridge) -> Value {
+    until("nothing was asked", || !outside(h, json!({})).is_null());
+    outside(h, json!({}))
+}
+fn answer(h: &Bridge, allowed: bool) {
+    question(h);
+    outside(h, json!({"allowed":allowed}));
+    until("the answer was not taken", || outside(h, json!({})).is_null());
+}
+fn quiet(h: &Bridge) {
+    h.settled(|_| true);
+    std::thread::sleep(Duration::from_millis(150));
+    h.wait(|s| s["scriptsRunning"] == 0);
+}
+fn save(h: &Bridge, change: impl FnOnce(&mut Value)) {
+    let mut config = config(h);
+    change(&mut config);
+    h.replace(&config, None);
+    let reply = h.rpc(&json!({"op":"reload"}));
+    assert_eq!(reply["ok"], true, "{reply}");
+}
+
+#[test]
+fn a_script_appears_by_itself_and_runs_only_after_its_exact_bytes_are_approved() {
+    let mut h = Bridge::new(Config::current(), false);
+    h.start();
+    h.settled(|_| true);
+    write(&h, "");
+    assert_eq!(listed(&h)["title"], "Mark it");
+    show(&h, "Mark it");
+    key(&h, 36, 0, "\r", false);
+    let asked = question(&h);
+    assert!(asked["title"].as_str().unwrap().contains("Allow “Mark it”"), "{asked}");
+    assert!(asked["detail"].as_str().unwrap().contains("mark.sh"));
+    answer(&h, false);
+    quiet(&h);
+    assert!(ran(&h).is_empty());
+    show(&h, "Mark it");
+    key(&h, 36, 0, "\r", false);
+    answer(&h, true);
+    until("the approved script did not run", || ran(&h).len() == 1);
+    quiet(&h);
+    // Approved now: no question, from the launcher and from the terminal.
+    let reply = h.cli(&["run", ID]);
+    assert_eq!(reply["result"]["stdout"], "marked ", "{reply}");
+    let before = known(&h).unwrap()["boundFiles"][0]["digest"].clone();
+    write(&h, "# ruycast: subtitle = Changed\n");
+    until("the change was not seen", || known(&h).is_some_and(|c| c["boundFiles"][0]["digest"] != before));
+    show(&h, "Mark it");
+    key(&h, 36, 0, "\r", false);
+    question(&h);
+    answer(&h, false);
+    quiet(&h);
+    assert_eq!(ran(&h).len(), 2);
+    // Approval belongs to this Mac's profile and names the file.
+    let kept: Vec<_> = fs::read_dir(h.base.join("Library/Application Support/Ruycast")).unwrap().flatten().map(|item| item.path()).filter(|path| path.extension().is_some_and(|ending| ending == "json")).collect();
+    assert_eq!(kept.len(), 1, "one file for this profile, outside it");
+    assert!(!h.profile.join("trust.json").exists());
+    let approvals = fs::read_to_string(&kept[0]).unwrap();
+    assert!(approvals.contains("mark.sh"));
+    assert_eq!(h.cli(&["scripts", "approve", "mark.sh"])["ok"], true);
+    assert_eq!(h.cli(&["run", ID])["ok"], true);
+    // A command of the user's own cannot run the file around its approval.
+    save(&h, |value| value["commands"].as_array_mut().unwrap().push(json!({"id":"own.sh","title":"Own way","kind":"script","target":"/bin/sh","arguments":["~/p/scripts/mark.sh"]})));
+    write(&h, "# ruycast: subtitle = Changed again\n");
+    until("the binding was not seen", || h.rpc(&json!({"op":"commands"}))["result"].as_array().unwrap().iter().any(|c| c["id"] == "own.sh" && c["boundFiles"][0]["digest"] != before && c["boundFiles"][0]["digest"].is_string()));
+    show(&h, "Own way");
+    key(&h, 36, 0, "\r", false);
+    let asked = question(&h);
+    assert!(asked["title"].as_str().unwrap().contains("Allow") && asked["detail"].as_str().unwrap().contains("Runs: \"/bin/sh\""), "{asked}");
+    answer(&h, false);
+    assert_eq!(ran(&h).len(), 3);
+    save(&h, |value| { value["commands"].as_array_mut().unwrap().pop(); });
+    listed(&h);
+    // A file others can change is no command at all, whatever was approved.
+    fs::set_permissions(h.profile.join("scripts/mark.sh"), fs::Permissions::from_mode(0o722)).unwrap();
+    until("an unsafe script stayed", || known(&h).is_none());
+    assert_eq!(h.rpc(&json!({"op":"execute","id":ID}))["ok"], false);
+}
+
+#[test]
+fn a_script_that_writes_its_data_in_the_folder_asks_once_and_one_that_cannot_be_checked_says_why() {
+    let mut h = Bridge::new(Config::current(), false);
+    write(&h, "");
+    let folder = h.profile.join("scripts");
+    fs::write(folder.join("own.sh"), "echo \"$1\" >> \"$1\"\necho ran\n").unwrap();
+    fs::write(folder.join("log.csv"), "").unwrap();
+    std::os::unix::fs::symlink(folder.join("own.sh"), folder.join("way.sh")).unwrap();
+    fs::File::create(folder.join("huge.sh")).unwrap().set_len(300 << 20).unwrap();
+    let mut value = default_config();
+    let own = |id: &str, file: &str| json!({"id":id,"title":id,"kind":"script","target":"/bin/sh","arguments":[folder.join(file),folder.join("log.csv")]});
+    value["commands"].as_array_mut().unwrap().extend([own("own.log", "own.sh"), own("own.link", "way.sh"), own("own.huge", "huge.sh")]);
+    h.replace(&value, None);
+    h.start();
+    h.settled(|_| true);
+    show(&h, "own.log");
+    key(&h, 36, 0, "\r", false);
+    answer(&h, true);
+    let written = || fs::read_to_string(folder.join("log.csv")).unwrap().lines().count();
+    until("the own command did not run", || written() == 1);
+    quiet(&h);
+    for (id, count) in [("own.log", 2), ("own.log", 3), ("own.link", 4)] {
+        assert_eq!(h.cli(&["run", id])["result"]["stdout"], "ran\n", "{id}");
+        assert_eq!(written(), count);
+    }
+    let reply = h.rpc(&json!({"op":"execute","id":"own.huge"}));
+    assert!(reply["ok"] == false && reply["error"].as_str().unwrap().contains("256 MiB"), "{reply}");
+    assert!(outside(&h, json!({})).is_null(), "no question that cannot be answered");
+}
+
+#[test]
+fn arguments_open_a_form_and_the_result_follows_the_header() {
+    let mut h = Bridge::new(Config::current(), false);
+    write(&h, "# ruycast: subtitle = Adds a line\n# ruycast: icon = hand.wave\n# ruycast: argument = Who\n# ruycast: argument = Tone; type=choice; options=warm, short\n# ruycast: output = detail\n");
+    h.start();
+    h.settled(|_| true);
+    listed(&h);
+    assert_eq!(h.cli(&["scripts", "approve", ID])["ok"], true);
+    for (values, reason) in [(json!({}), "Enter Who"), (json!({"Who":"a","Tone":"loud"}), "one of"), (json!({"Who":"a","Tone":"warm","X":"1"}), "Unknown argument")] {
+        let reply = h.rpc(&json!({"op":"execute","id":ID,"values":values}));
+        assert!(reply["error"].as_str().unwrap().contains(reason), "{reply}");
+    }
+    let reply = h.cli(&["run", ID, "--input", r#"{"Who":"a; $(id)","Tone":"short"}"#]);
+    assert_eq!(reply["result"]["stdout"], "marked a; $(id)", "{reply}");
+    assert_eq!(ran(&h), ["a; $(id) short"]);
+    show(&h, "Mark it");
+    view(&h, |v| text_contains(v, "Adds a line") && text_contains(v, "Script"));
+    h.capture("script-folder-row");
+    key(&h, 36, 0, "\r", false);
+    let form = view(&h, |v| v["formVisible"] == true);
+    assert!(text_contains(&form, "Who") && text_contains(&form, "Tone"), "{form}");
+    h.capture("script-folder-form");
+}
+
+#[test]
+fn a_link_asks_unless_the_command_allows_links_and_can_never_approve_a_script() {
+    let mut h = Bridge::new(Config::current(), false);
+    write(&h, "# ruycast: argument = Who; optional\n");
+    h.start();
+    h.settled(|_| true);
+    listed(&h);
+    let run = "ruycast://run/scripts/mark.sh?Who=A%20B";
+    let refused = |link: &str| {
+        outside(&h, json!({"link":link}));
+        quiet(&h);
+        assert!(outside(&h, json!({})).is_null() && ran(&h).is_empty(), "{link}");
+    };
+    refused(run);
+    assert_eq!(h.cli(&["scripts", "approve", ID])["ok"], true);
+    refused("ruycast://run/builtin.reload-config");
+    refused("ruycast://open?scope=settings");
+    assert_eq!(h.rpc(&json!({"op":"status"}))["result"]["managementUI"]["visible"], false);
+    refused("ruycast://run/scripts/mark.sh?Other=1");
+    std::thread::sleep(Duration::from_secs(10));
+    outside(&h, json!({"link":run}));
+    let asked = question(&h);
+    let detail = asked["detail"].as_str().unwrap();
+    assert!(asked["title"] == "Run “Mark it”?" && detail.contains("outside Ruycast") && detail.contains("Who: \"A B\""), "{asked}");
+    answer(&h, true);
+    until("the confirmed link did not run", || ran(&h) == ["A B"]);
+    quiet(&h);
+    assert_eq!(h.cli(&["links", "allow", ID])["ok"], true);
+    outside(&h, json!({"link":run}));
+    until("the allowed link did not run", || ran(&h).len() == 2);
+    quiet(&h);
+    // The limit counts every link, so this burst is cut off.
+    for _ in 0..10 {
+        outside(&h, json!({"link":run}));
+        quiet(&h);
+    }
+    let count = ran(&h).len();
+    assert!((2..=5).contains(&count), "{:?}", ran(&h));
+    // The permission was for the script as it was, and an option is no text.
+    std::thread::sleep(Duration::from_secs(10));
+    let before = known(&h).unwrap()["boundFiles"][0]["digest"].clone();
+    write(&h, "# ruycast: argument = Who; optional\n# ruycast: confirm = true\n");
+    until("the change was not seen", || known(&h).is_some_and(|c| c["boundFiles"][0]["digest"] != before));
+    assert_eq!(h.cli(&["scripts", "approve", ID])["ok"], true);
+    outside(&h, json!({"link":"ruycast://run/scripts/mark.sh?Who=--all"}));
+    quiet(&h);
+    assert!(outside(&h, json!({})).is_null());
+    assert_eq!(h.cli(&["links", "allow", ID])["ok"], true);
+    outside(&h, json!({"link":run}));
+    let asked = question(&h);
+    assert!(asked["detail"].as_str().unwrap().contains("outside Ruycast"), "an allowed link that must ask says it is one: {asked}");
+    answer(&h, false);
+    quiet(&h);
+    // After Cancel the page does not get another try.
+    outside(&h, json!({"link":run}));
+    quiet(&h);
+    assert!(outside(&h, json!({})).is_null() && ran(&h).len() == count);
+}
+
+#[test]
+fn a_link_cannot_make_the_next_return_run_something() {
+    let mut h = Bridge::new(Config::current(), false);
+    write(&h, "");
+    let mut value = default_config();
+    value["fallbacks"] = json!(["own.fall"]);
+    let ran_with = |id: &str, prompt: bool| {
+        let mut command = json!({"id":id,"title":format!("Title {id}"),"kind":"script","target":env!("CARGO_BIN_EXE_private-results-fixture"),"aliases":[format!("alias-{id}")],"arguments":["fake","write",h.base.join("marker"),"x"],"timeout":3});
+        if prompt { command["inputPrompt"] = json!("Text"); }
+        command
+    };
+    value["commands"].as_array_mut().unwrap().extend([ran_with("own.plain", false), ran_with("own.fall", true)]);
+    h.replace(&value, None);
+    h.start();
+    h.settled(|_| true);
+    let marker = h.base.join("marker");
+    let link = |query: &str| {
+        outside(&h, json!({"link":format!("ruycast://search?query={query}")}));
+        view(&h, |v| v["input"] == query.replace("%20", " "));
+    };
+    let nothing = |why: &str| {
+        std::thread::sleep(Duration::from_millis(200));
+        h.settled(|_| true);
+        assert!(!marker.exists() && probe(&h, "read")["formVisible"] == false, "{why}");
+    };
+    // Return and ⌘Return that were meant for the browser.
+    h.settled(|_| true);
+    link("Title%20own.plain");
+    for flags in [0, CMD] { key(&h, 36, flags, "\r", false); }
+    nothing("Return right after the link");
+    let shown = probe(&h, "read");
+    assert!(shown["selectedId"].is_null() && text_contains(&shown, "Opened by a link"), "{shown}");
+    std::thread::sleep(Duration::from_millis(1100));
+    key(&h, 36, 0, "\r", false);
+    nothing("Return without taking part");
+    // Text of a link never becomes the input of a fallback or an alias.
+    link("nothing%20like%20this");
+    std::thread::sleep(Duration::from_millis(1100));
+    key(&h, 36, 0, "\r", false);
+    nothing("fallback");
+    link("alias-own.fall%20evil");
+    std::thread::sleep(Duration::from_millis(1100));
+    h.probe("query", json!({"query":"alias-own.fall evil!"}));
+    view(&h, |v| v["input"] == "alias-own.fall evil!");
+    nothing("inline capture after one more character");
+    // Choosing a row is taking part.
+    link("Title%20own.plain");
+    std::thread::sleep(Duration::from_millis(1100));
+    key(&h, 125, 0, "\u{f701}", false);
+    view(&h, |v| v["selectedId"] == "own.plain");
+    key(&h, 36, 0, "\r", false);
+    until("the chosen row did not run", || marker.exists());
+}
+
+#[test]
+fn a_link_leaves_an_open_draft_alone() {
+    let h = host();
+    show(&h, "finder");
+    alias(&h);
+    for link in ["ruycast://open", "ruycast://search?query=x", "ruycast://run/app.safari"] {
+        outside(&h, json!({"link":link}));
+        std::thread::sleep(Duration::from_millis(150));
+        let now = probe(&h, "read");
+        assert!(now["formVisible"] == true && now["input"] == "finder", "{link}: {now}");
+        assert!(outside(&h, json!({})).is_null());
+    }
+}
+
+struct Client {
+    child: std::process::Child,
+    input: std::process::ChildStdin,
+    output: BufReader<std::process::ChildStdout>,
+    serial: u64,
+}
+impl Client {
+    fn new(h: &Bridge) -> Self {
+        let mut child = h.command(&h.settings.cli).arg("mcp").stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
+        let (input, output) = (child.stdin.take().unwrap(), BufReader::new(child.stdout.take().unwrap()));
+        Self { child, input, output, serial: 0 }
+    }
+    fn send(&mut self, method: &str, params: Value) {
+        self.serial += 1;
+        writeln!(self.input, "{}", json!({"jsonrpc":"2.0","id":self.serial,"method":method,"params":params})).unwrap();
+    }
+    fn reply(&mut self) -> Value {
+        let mut line = String::new();
+        self.output.read_line(&mut line).unwrap();
+        let reply: Value = serde_json::from_str(&line).unwrap();
+        assert_eq!(reply["id"], self.serial, "{reply}");
+        reply
+    }
+    fn ask(&mut self, method: &str, params: Value) -> Value {
+        self.send(method, params);
+        self.reply()
+    }
+}
+#[test]
+fn an_assistant_sees_and_runs_only_what_is_allowed() {
+    let mut h = Bridge::new(Config::current(), false);
+    write(&h, "# ruycast: argument = Who\n");
+    let mut value = default_config();
+    value["commands"].as_array_mut().unwrap().extend([
+        json!({"id":"snippet.sig","title":"Signature","kind":"snippet","target":"Regards, {argument name=\"Who\"}"}),
+        json!({"id":"snippet.private","title":"Private","kind":"snippet","target":"PRIVATE TEXT"}),
+        json!({"id":"link.clip","title":"Clip","kind":"url","target":"https://a.invalid/{clipboard}"}),
+        json!({"id":"builtin.kill","title":"Kill","kind":"builtin","target":"kill-process"}),
+    ]);
+    h.replace(&value, None);
+    h.start();
+    h.settled(|_| true);
+    listed(&h);
+    let mut client = Client::new(&h);
+    let opened = client.ask("initialize", json!({"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"test","version":"1"}}));
+    assert_eq!(opened["result"]["serverInfo"]["name"], "ruycast");
+    assert_eq!(client.ask("tools/list", json!({}))["result"]["tools"], json!([]), "nothing is offered by default");
+    for (name, arguments) in [("scripts_mark_sh", json!({"Who":"x"})), ("ruycast_search", json!({"query":"a"})), ("snippet_private", json!({}))] {
+        assert!(client.ask("tools/call", json!({"name":name,"arguments":arguments}))["error"].is_object(), "{name}");
+    }
+    // The app checks too: this client is not the only way to its socket.
+    for id in [ID, "snippet.private", "link.clip", "builtin.kill"] {
+        assert_eq!(h.rpc(&json!({"op":"mcp.call","id":id,"values":{}}))["ok"], false, "{id}");
+    }
+    assert_eq!(h.rpc(&json!({"op":"mcp.search","query":"private"}))["ok"], false);
+    // Allowed, but the script is not approved yet: not even its title is told.
+    for id in [ID, "snippet.sig", "link.clip", "builtin.kill"] {
+        assert_eq!(h.cli(&["mcp", "allow", id])["ok"], true);
+    }
+    assert!(!config(&h).to_string().contains("allowMcp"), "permissions stay out of the configuration");
+    for id in ["link.clip", "builtin.kill"] {
+        assert_eq!(h.rpc(&json!({"op":"mcp.call","id":id,"values":{}}))["ok"], false, "{id}");
+    }
+    let offered = |client: &mut Client| {
+        let tools = client.ask("tools/list", json!({}))["result"]["tools"].clone();
+        tools.as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap().rsplit_once('_').unwrap().0.to_owned()).collect::<Vec<_>>()
+    };
+    assert_eq!(offered(&mut client), ["snippet_sig"]);
+    let new = h.rpc(&json!({"op":"mcp.call","id":ID,"values":{"Who":"x"}}));
+    assert!(new["error"].as_str().unwrap().contains("approve"), "{new}");
+    assert_eq!(h.cli(&["scripts", "approve", ID])["ok"], true);
+    assert_eq!(offered(&mut client), ["snippet_sig", "scripts_mark_sh"]);
+    let tools = client.ask("tools/list", json!({}))["result"]["tools"].clone();
+    let name = |at: usize| tools[at]["name"].as_str().unwrap().to_owned();
+    let call = json!({"name":name(1),"arguments":{"Who":"x"}});
+    assert_eq!(client.ask("tools/call", call.clone())["result"], json!({"content":[{"type":"text","text":"marked x"}],"isError":false}));
+    let option = client.ask("tools/call", json!({"name":name(1),"arguments":{"Who":"-rf"}}));
+    assert!(option["result"]["isError"] == true && option.to_string().contains("dash"), "{option}");
+    let text = client.ask("tools/call", json!({"name":name(0),"arguments":{"Who":"me"}}));
+    assert_eq!(text["result"]["content"][0]["text"], "Regards, me");
+    // A command that is marked to ask waits for the person at the screen.
+    save(&h, |value| {
+        value["commands"].as_array_mut().unwrap().push(json!({"id":ID,"title":"Mark it","kind":"script","target":"~/x","confirm":true}));
+        for command in value["commands"].as_array_mut().unwrap() {
+            if command["id"] == "snippet.sig" { command["target"] = json!("Something else"); }
+        }
+    });
+    // Both are not the commands that were allowed any more.
+    assert_eq!(offered(&mut client), Vec::<String>::new());
+    let changed = h.rpc(&json!({"op":"mcp.call","id":"snippet.sig","values":{}}));
+    assert!(changed["error"].as_str().unwrap().contains("changed after"), "{changed}");
+    for id in [ID, "read-tools"] {
+        assert_eq!(h.cli(&["mcp", "allow", id])["ok"], true);
+    }
+    let long = client.ask("tools/call", json!({"name":name(1),"arguments":{"Who":"y".repeat(5000)}}));
+    assert!(long.to_string().contains("too long"), "{long}");
+    client.send("tools/call", call.clone());
+    assert!(question(&h)["detail"].as_str().unwrap().contains("assistant"));
+    answer(&h, false);
+    assert!(client.reply()["result"].to_string().contains("Cancelled"));
+    client.send("tools/call", call.clone());
+    answer(&h, true);
+    assert_eq!(client.reply()["result"]["content"][0]["text"], "marked x");
+    // A cancelled call takes its question along.
+    client.send("tools/call", call.clone());
+    question(&h);
+    writeln!(client.input, "{}", json!({"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":client.serial}})).unwrap();
+    until("the question outlived its caller", || outside(&h, json!({})).is_null());
+    assert_eq!(ran(&h), ["x", "x"]);
+    let found = client.ask("tools/call", json!({"name":"ruycast_search","arguments":{"query":"private"}})).to_string();
+    assert!(found.contains("snippet.private") && !found.contains("PRIVATE TEXT"), "{found}");
+    drop(client.input);
+    let end = Instant::now() + Duration::from_secs(3);
+    while client.child.try_wait().unwrap().is_none() {
+        assert!(Instant::now() < end, "the server outlived its client");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}

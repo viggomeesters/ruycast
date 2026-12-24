@@ -7,6 +7,8 @@ pub const LAUNCHER_CARD_CORNER_RADIUS: f64 = 6.;
 #[derive(Clone, Debug, PartialEq)]
 pub enum Icon {
     Symbol(&'static str),
+    /// A symbol a script names itself; it may not exist.
+    Named(String),
     Window(String),
     Application(String),
     Path(String),
@@ -18,6 +20,9 @@ pub enum Icon {
 pub fn icon(command: &Command) -> Icon {
     if apple_shortcut(command) {
         return Icon::Symbol("square.stack.3d.up.fill");
+    }
+    if let Some(icon) = command.folder_script.as_ref().and_then(|script| script.icon.clone()) {
+        return Icon::Named(icon);
     }
     if crate::answers::is_answer(command) {
         return Icon::Symbol("equal.circle");

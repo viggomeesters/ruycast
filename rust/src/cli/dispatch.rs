@@ -2,7 +2,7 @@
 use super::{
     arguments::{self, wrong, Parsed, Request},
     clipboard_import::clipboard_import_request,
-    completion, config, help, host, library, Failure, Reply,
+    completion, config, help, host, library, mcp, scripts, Failure, Reply,
 };
 use crate::{config_directory, config_override, parse, private_dir, private_storage, read, relocate_config, root, rpc, Result};
 use rustcast_core::{default_config, product_version, validate};
@@ -45,6 +45,8 @@ fn run(parsed: &Parsed) -> std::result::Result<Value, Failure> {
         }
         "config reload" => op("reload"),
         path if path.starts_with("config ") => config::edit(parsed),
+        "mcp allow" | "mcp deny" | "links allow" | "links deny" => Ok(scripts::permit(parsed)?),
+        path if path.starts_with("scripts ") => scripts::run(parsed),
         "snippets add" | "snippets remove" | "quicklinks add" | "quicklinks remove" => config::edit(parsed),
         path @ ("snippets show" | "quicklinks show") => Ok(library::show(path, &parse(&read(&config_file()?)?)?, parsed.argument(0))?),
         path @ ("snippets list" | "quicklinks list") => {
@@ -194,6 +196,11 @@ fn logs_request(parsed: &Parsed) -> std::result::Result<Value, Failure> {
 pub fn main(args: &[String]) -> i32 {
     use std::io::{IsTerminal, Write};
     let request = arguments::parse(args);
+    if matches!(&request, Ok(Request::Run(parsed)) if parsed.spec.path == "mcp") {
+        // Standard output belongs to the protocol from here on.
+        mcp::serve(std::io::stdin().lock(), std::io::stdout(), &crate::RunningApp);
+        return 0;
+    }
     let json = !std::io::stdout().is_terminal() || asks_json(args);
     let reply = request.and_then(|request| Ok((execute(&request)?, request)));
     let style = super::render::Style::terminal();

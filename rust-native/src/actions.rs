@@ -184,8 +184,8 @@ impl Editing {
             alive: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true)),
             discovered_app: command.kind == "app"
                 && !store.current().commands.iter().any(|c| c.id == command.id),
-            discovered_service: service_binding(command)
-                && !store.current().commands.iter().any(|c|c.id==command.id),
+            discovered_service: (service_binding(command) || command.folder_script.is_some())
+                && !store.saves(&command.id),
             view: EditorView {
                 saving: false,
                 template_fields: None,
@@ -479,6 +479,7 @@ impl Editing {
             snippet_output: None,
             windows: vec![],
             imported_hotkey: None,
+            ..Default::default()
         };
         self.open(store, &command, Mode::Edit);
         self.editor.as_mut().unwrap().view.is_new = true;
@@ -683,6 +684,9 @@ impl Editing {
             }
             if draft.discovered_service && draft.view.mode==Mode::Remove {
                 return Err("Generated commands cannot be removed. Disable them instead.".into());
+            }
+            if draft.base.folder_script.is_some() && matches!(draft.view.mode, Mode::Edit | Mode::Remove) {
+                return Err("This command is a file in the script folder. Edit or remove the file itself.".into());
             }
             if draft.view.is_new {
                 if draft.view.mode != Mode::Edit {
@@ -920,6 +924,8 @@ pub fn binding_identity(a: &Command, b: &Command) -> bool {
         && a.input_prompt == b.input_prompt
         && a.application_id == b.application_id
         && a.enabled == b.enabled
+        && a.folder_script == b.folder_script
+        && a.bound_files == b.bound_files
 }
 fn auto_quit_preference(store: &ConfigStore, application: &str) -> Value {
     store.current().auto_quit.iter()
@@ -1066,7 +1072,10 @@ pub fn items(command: Option<&Command>, saved: bool) -> Vec<Item> {
             // An application's bundle is its identity: it gets small editors
             // for its name and Auto Quit instead of the full form.
             let app = c.kind == "app";
-            let edits: &[(&'static str, &'static str, Option<&'static str>)] = if app {
+            let edits: &[(&'static str, &'static str, Option<&'static str>)] = if c.folder_script.is_some() {
+                // Its file is the definition; only bindings live elsewhere.
+                &[]
+            } else if app {
                 &[("rename", "Rename…", Some("cmd+e")), ("auto-quit", "Auto Quit…", Some("cmd+alt+q"))]
             } else {
                 &[("edit", "Edit", Some("cmd+e"))]
@@ -1089,7 +1098,10 @@ pub fn items(command: Option<&Command>, saved: bool) -> Vec<Item> {
                     shortcut,
                 });
             }
-            if saved {
+            if crate::outside::refused(c, crate::outside::Caller::Link).is_none() && crate::fallback::command_id(c).is_none() {
+                items.push(Item { id: "copy-ruycast-link", title: "Copy Ruycast Link".into(), shortcut: Some("cmd+alt+c") });
+            }
+            if saved && c.folder_script.is_none() {
                 items.push(Item {
                     id: "remove",
                     title: "Remove".into(),
@@ -1190,7 +1202,7 @@ fn set_enabled_inner(
     // Fix origin before reload: a saved app deleted elsewhere must stay deleted.
     let discovered =
         command.kind == "app" && !store.current().commands.iter().any(|c| c.id == command.id);
-    let discovered_shortcut = service_binding(command) && !store.current().commands.iter().any(|c|c.id==command.id);
+    let discovered_shortcut = (service_binding(command) || command.folder_script.is_some()) && !store.saves(&command.id);
     let original_file = store.file.clone();
     store.reload_limited(Some(32_000_000))?;
     if store.file != original_file {
@@ -1560,7 +1572,7 @@ mod tests {
     fn selected_row_menu_only_offers_actions_for_that_row() {
         let ids = |c: Option<&Command>| items(c, true).into_iter().map(|i| i.id).collect::<Vec<_>>();
         let app = discovered();
-        assert_eq!(ids(Some(&app)), ["open", "rename", "auto-quit", "set-alias", "set-hotkey", "disable", "remove"]);
+        assert_eq!(ids(Some(&app)), ["open", "rename", "auto-quit", "set-alias", "set-hotkey", "disable", "copy-ruycast-link", "remove"]);
         let none = ids(None);
         assert_eq!(none, ["settings", "new-snippet", "new-quicklink", "new-script"]);
     }

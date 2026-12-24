@@ -21,6 +21,8 @@ fn normalize(value: &mut Value) {
         Value::Array(values) => values.iter_mut().for_each(normalize),
         Value::Object(values) => {
             values.remove("id");
+            // Ruycast's own field, which the Swift reference never had.
+            values.remove("pauses");
             values.values_mut().for_each(normalize);
         }
         _ => {}

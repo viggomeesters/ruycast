@@ -1,6 +1,7 @@
 //! Coalesced vnode notifications with a five-second metadata fallback. One
 //! worker owns registrations; it never sends native objects or config payloads.
 use crate::{control::HostEvent, profile::ProfilePaths};
+use rustcast_core::script_folder;
 use std::{
     fs::{self, File, OpenOptions},
     os::{
@@ -17,6 +18,17 @@ use std::{
     time::Duration,
 };
 
+/// Files watched one by one; each takes a descriptor.
+const WATCHED: usize = 128;
+/// The script folder this configuration names; the default one when unreadable.
+fn scripts_beside(config: &Path, home: &Path) -> std::path::PathBuf {
+    let value = fs::metadata(config).ok()
+        .filter(|m| m.is_file() && m.len() <= 32_000_000)
+        .and_then(|_| fs::read(config).ok())
+        .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok());
+    let setting = value.as_ref().and_then(|value| value["scriptFolder"].as_str());
+    script_folder::location(setting, config, home)
+}
 type Stamp = Option<(u64, u64, u64, i64, i64, i64, i64)>;
 fn stamp(path: &Path) -> Stamp {
     let m = fs::metadata(path).ok()?;
@@ -122,6 +134,7 @@ impl ConfigurationObserver {
                 let mut registrations: Vec<File> = vec![];
                 let mut registered = vec![];
                 let mut previous = None;
+                let mut script_folder = (None, None);
                 let mut use_queue = worker_queue.0.is_some();
                 while worker_state.running.load(Ordering::Acquire) {
                     let config = match paths.config_file() {
@@ -134,6 +147,15 @@ impl ConfigurationObserver {
                             directories.push(parent.into());
                         }
                     }
+                    let config_stamp = config.as_ref().and_then(|file| stamp(file));
+                    let source = Some((config.clone(), config_stamp));
+                    if let Some(file) = config.as_ref().filter(|_| script_folder.0 != source) {
+                        script_folder = (source, Some(scripts_beside(file, &paths.home)));
+                    }
+                    let scripts = script_folder.1.as_deref().map(script_folder::Signature::of);
+                    // An edit in place changes the file, not its folder. The
+                    // rest is seen by the timed check when there are many.
+                    directories.extend(scripts.iter().flat_map(|scripts| scripts.paths()).take(WATCHED));
                     let identities: Vec<_> = directories
                         .iter()
                         .map(|p| (p.clone(), stamp(p).map(|s| (s.0, s.1))))
@@ -167,11 +189,11 @@ impl ConfigurationObserver {
                             }
                         }
                     }
-                    let config_stamp = config.as_ref().and_then(|file| stamp(file));
                     let current = (
                         config,
                         config_stamp,
                         stamp(&paths.root.join("config-location.json")),
+                        scripts,
                     );
                     let changed = previous.as_ref() != Some(&current);
                     let mut retry = false;

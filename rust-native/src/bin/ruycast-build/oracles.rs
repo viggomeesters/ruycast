@@ -817,7 +817,7 @@ const SETTINGS: &[SettingsGate] = &[
         "native_menu_bar::tests::genuine_health_images_preserve_template_state_and_accessible_description",
         "runtime_health::tests::actual_hook_and_keyword_state_are_required_without_fabricating_permissions",
         "runtime::inline_tests::settings_presentation_ignores_palette_navigation_and_clears_configuration_error",
-        "management_commands::catalog_tests::original_nine_defaults_keep_source_order_and_saved_overrides",
+        "management_commands::catalog_tests::defaults_keep_their_order_and_saved_overrides",
         "clipboard_preview::tests::cancelled_same_id_reopen_cannot_publish_old_error_or_asset",
         "clipboard_preview::tests::equal_metadata_different_id_replaces_preview_owner_and_releases_old_image",
         "clipboard_preview::tests::decoded_preview_cancelled_before_poll_is_not_published_and_released",
@@ -1421,7 +1421,6 @@ fn settings_sources(id: &str) -> &'static [&'static str] {
             "rust-native/src/native_rows.rs",
             "rust-native/src/native_services.rs",
             "rust-native/src/native_settings.rs",
-            "rust-native/src/native_library.rs",
             "rust-native/src/optional_commands.rs",
             "rust-native/src/fallback.rs",
             "rust-native/src/components.rs",
@@ -2037,7 +2036,7 @@ pub(super) fn inventory(kind: &str) -> Result<serde_json::Value> {
             "status": format!("{polish_mapping}; duplicate Swift default management-command assertion retired"),
             "scope": "Earlier incremental retirement: Only the Swift assertion that the default systemCommands contain four built-in IDs is retired. The custom system-monitor override assertion has its own retirement crosswalk. The managementBuiltins output, captures, and the Rust historical --check-polish gate selector and Rust case bindings are retained; configuration-error health is covered by the Rust settings-presentation unit case. Current state: this change removes the Swift helper, its fixtures and result fields, and every remaining Swift capture; it retains the Rust historical selector and Rust validation cases.",
             "nativeSteps": ["unit"],
-            "nativeCases": ["management_commands::catalog_tests::original_nine_defaults_keep_source_order_and_saved_overrides"],
+            "nativeCases": ["management_commands::catalog_tests::defaults_keep_their_order_and_saved_overrides"],
             "originalAssertions": ["Default system commands include builtin.settings.", "Default system commands include builtin.open-config.", "Default system commands include builtin.reload-config.", "Default system commands include builtin.system-monitor."],
             "productionAccepted": false
         });
@@ -2046,7 +2045,7 @@ pub(super) fn inventory(kind: &str) -> Result<serde_json::Value> {
             "status": format!("{polish_mapping}; duplicate Swift system-monitor override assertion retired"),
             "scope": "Earlier incremental retirement: Only the Swift custom system-monitor target override fixture/assertion is retired. The Rust catalog test now covers this exact target collision; default command ordering, managementBuiltins output, captures, and the Rust historical --check-polish gate selector and Rust case bindings are retained. Configuration-error health is covered by the Rust settings-presentation unit case. Current state: this change removes the Swift helper, its fixtures and result fields, and every remaining Swift capture; it retains the Rust historical selector and Rust validation cases.",
             "nativeSteps": ["unit"],
-            "nativeCases": ["management_commands::catalog_tests::original_nine_defaults_keep_source_order_and_saved_overrides"],
+            "nativeCases": ["management_commands::catalog_tests::defaults_keep_their_order_and_saved_overrides"],
             "originalAssertions": ["A custom builtin targeting system-monitor suppresses the default builtin.system-monitor entry."],
             "productionAccepted": false
         });

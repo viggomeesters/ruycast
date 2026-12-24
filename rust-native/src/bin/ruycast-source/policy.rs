@@ -42,6 +42,7 @@ docs/DIAGNOSTICS.md
 docs/GETTING-STARTED.md
 docs/IMPLEMENTATION-REFERENCES.md
 docs/INSTALLATION.md
+docs/OUTSIDE.md
 docs/PERFORMANCE.md
 docs/RELEASING.md
 docs/SOURCE-EXPORT.md
@@ -189,6 +190,7 @@ rust-native/src/native_surface.rs
 rust-native/src/native_template.rs
 rust-native/src/native_text.rs
 rust-native/src/observe.rs
+rust-native/src/outside.rs
 rust-native/src/paste.rs
 rust-native/src/presentation.rs
 rust-native/src/profile.rs
@@ -201,6 +203,7 @@ rust-native/src/answers.rs
 rust-native/src/fallback.rs
 rust-native/src/runtime_answers.rs
 rust-native/src/runtime_clipboard.rs
+rust-native/src/runtime_outside.rs
 rust-native/src/selection.rs
 rust-native/src/raycast_import.rs
 rust-native/src/recorder.rs
@@ -360,6 +363,7 @@ rust-native/tests/fixtures/script_fault_shim.rs
 rust-native/tests/script_basic_process.rs
 rust-native/tests/script_fault_process.rs
 rust-native/tests/script_result_basic_process.rs
+rust-native/tests/outside_process.rs
 rust-native/tests/script_result_native_process.rs
 rust-native/tests/settings_keyboard_process.rs
 rust-native/tests/settings_preferences_process.rs
@@ -405,9 +409,11 @@ rust/src/cli/dispatch.rs
 rust/src/cli/help.rs
 rust/src/cli/host.rs
 rust/src/cli/library.rs
+rust/src/cli/mcp.rs
 rust/src/cli/mod.rs
 rust/src/cli/render.rs
 rust/src/cli/script_runner.rs
+rust/src/cli/scripts.rs
 rust/src/cli/table.rs
 rust/src/calculator.rs
 rust/src/calculator/dates.rs
@@ -416,10 +422,13 @@ rust/src/calculator/tests.rs
 rust/src/calculator/units.rs
 rust/src/calculator/zones.rs
 rust/src/lib.rs
+rust/src/link.rs
 rust/src/placeholder.rs
 rust/src/private_storage.rs
 rust/src/product_version.rs
 rust/src/script.rs
+rust/src/script_folder.rs
+rust/src/trust.rs
 scripts/perf-probe.rs
 rust-native/src/bin/macos_effects_probe.rs
 rust-native/src/bin/private_results_fixture.rs

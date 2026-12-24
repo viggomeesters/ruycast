@@ -381,6 +381,9 @@ pub fn run_with_admission(
         .strip_prefix("~/")
         .map(|tail| home.join(tail))
         .unwrap_or_else(|| PathBuf::from(&command.target));
+    for file in &command.bound_files {
+        file.verify()?;
+    }
     let check_path = if let Some(expected) = writer_identity {
         let meta = std::fs::symlink_metadata(&path).map_err(|_| "The writer changed after capability verification.")?;
         if !meta.is_file() || meta.file_type().is_symlink() || meta.dev() != expected.dev || meta.ino() != expected.ino {
@@ -414,6 +417,11 @@ pub fn run_with_admission(
             }
             Ok(())
         });
+    }
+    if !command.bound_files.is_empty() {
+        // Python must read the approved source of a module, not compiled code
+        // from beside it, which can differ from that source.
+        launcher.env("PYTHONPYCACHEPREFIX", "/var/empty/ruycast").env("PYTHONDONTWRITEBYTECODE", "1");
     }
     let child = launcher
         .args(&command.arguments)

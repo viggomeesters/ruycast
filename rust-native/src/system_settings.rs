@@ -163,6 +163,7 @@ fn pane(path: &Path) -> Option<Command> {
         application_id: None,
         snippet_output: None,
         windows: vec![],
+        ..Default::default()
     })
 }
 

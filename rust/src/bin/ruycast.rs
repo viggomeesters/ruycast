@@ -133,12 +133,23 @@ fn atomically(p: &Path, bytes: &[u8]) -> Result<()> {
 fn rpc(payload: Value) -> Result<Value> {
     rpc_within(payload, Duration::from_secs(312))
 }
+/// The app behind the private socket, for a server that ends its own calls.
+struct RunningApp;
+impl cli::mcp::App for RunningApp {
+    fn ask(&self, request: Value, opened: &dyn Fn(UnixStream)) -> Result<Value> {
+        rpc_opened(request, Duration::from_secs(312), opened)
+    }
+}
 fn rpc_within(payload: Value, timeout: Duration) -> Result<Value> {
+    rpc_opened(payload, timeout, &|_| ())
+}
+fn rpc_opened(payload: Value, timeout: Duration, opened: &dyn Fn(UnixStream)) -> Result<Value> {
     let mut s = UnixStream::connect(root()?.join("control.sock")).map_err(|e| {
         format!("Ruycast is not running or its socket is unavailable ({e}). Run: ruycast start")
     })?;
     s.set_read_timeout(Some(timeout))
         .map_err(|e| e.to_string())?;
+    opened(s.try_clone().map_err(|e| e.to_string())?);
     writeln!(s, "{payload}").map_err(|e| e.to_string())?;
     let mut line = String::new();
     BufReader::new(s)

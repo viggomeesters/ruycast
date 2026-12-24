@@ -32,7 +32,7 @@ The destination filesystem must support these private permissions and ACL checks
 
 The private Unix socket is restricted to the profile owner. It is not a network API or an authentication boundary against other processes running as your user.
 
-Scripts receive literal arguments without shell interpolation, have deadlines and bounded captured output, and run in an owned process group. Only configure executables you trust. Process actions recheck the selected PID, owner and start time before acting.
+Scripts receive literal arguments without shell interpolation, have deadlines and bounded captured output, and run in an owned process group. Only configure executables you trust. Scripts from the script folder run after you approved their exact contents; links and assistants reach only what you allow. [Threat model](docs/OUTSIDE.md#threat-model). Process actions recheck the selected PID, owner and start time before acting.
 
 Accessibility enables window control and text/key delivery. Ruycast does not edit macOS's permission database or grant itself access. Updates preserve the signing identity; changing your identity or moving to another distribution identity can require new permission approval.
 

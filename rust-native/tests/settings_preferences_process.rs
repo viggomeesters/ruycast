@@ -195,7 +195,8 @@ fn calculator_and_fallbacks_are_chosen_and_ordered_in_settings() {
     saved("fallbacks", json!([]));
     click("Search the Web");
     saved("fallbacks", json!(["quicklink.web-search"]));
-    probe(&h, "settings-menu", json!({"label":"Add Command","index":1}));
+    // After Search Files, which the defaults list first.
+    probe(&h, "settings-menu", json!({"label":"Add Command","index":2}));
     saved("fallbacks", json!(["quicklink.web-search", "maps"]));
     click("Move Up Search Maps");
     saved("fallbacks", json!(["maps", "quicklink.web-search"]));

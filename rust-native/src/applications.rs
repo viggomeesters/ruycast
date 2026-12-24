@@ -243,6 +243,7 @@ fn metadata(url: &NSURL) -> Option<Command> {
         application_id: None,
         snippet_output: None,
         windows: vec![],
+        ..Default::default()
     })
 }
 // Only the explicit synthetic test mode uses this stricter tree policy.
