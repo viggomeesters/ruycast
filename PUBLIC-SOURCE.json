@@ -236,7 +236,7 @@
     "rust-native/src/native_notice.rs": "2d44ff58181132c2981bba4539d95b9ca9cf07e893cbe01a4d132589052fe360",
     "rust-native/src/native_os_controls.rs": "edf5d61a9d25505bc08537a2f99ec5d6fef985a78b9afe4afc0588886584ea90",
     "rust-native/src/native_outside.rs": "ab00e2d3ee1d6e2131e741cc0b59547a24ddd9ed5df0e35776960df57640430d",
-    "rust-native/src/native_pages.rs": "d2499822d0aca5fa8397667a8fbb3cffe0065ab9b98acbad4811f90b1a4fa126",
+    "rust-native/src/native_pages.rs": "c27819397a2653b862b4033a5872fd578b9a034d68a5d997fcca9928cc04fb2e",
     "rust-native/src/native_panel.rs": "fa8cd2ad784376226cdc36de3d94753382697381b11a848ccfd95bcd9ed567a5",
     "rust-native/src/native_paste.rs": "10a4c1751f9e185eaca93f34c8ed3e74db993715d409c524b533652ca6d48a0e",
     "rust-native/src/native_placeholder.rs": "099f4b4bd2287ec8002f6dc2b94074963e330e2aba95e17b9c052ed6731e5d61",
