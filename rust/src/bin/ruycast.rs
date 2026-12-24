@@ -494,7 +494,15 @@ fn main() {
         let run=|command:&mut Command,stdout:Stdio| command.stdin(Stdio::null()).stdout(stdout).stderr(Stdio::piped()).output().unwrap();
         let target=PathBuf::from(env::var_os("RUYCAST_NATIVE_TEST_FIXTURE_DIR").expect("Owned fixture parent required")).join(format!("cli-full-{}",std::process::id()));
         // A file that may not grow refuses the write like a full disk does.
-        let full=run(Command::new("/bin/sh").args(["-c","trap '' XFSZ; ulimit -f 0; exec \"$0\" completion bash"]).arg(&cli),fs::File::create(&target).unwrap().into());
+        let mut limited=Command::new(&cli);
+        limited.args(["completion","bash"]);
+        // SAFETY: only async-signal-safe calls between fork and exec.
+        unsafe{std::os::unix::process::CommandExt::pre_exec(&mut limited,||{
+            let none=libc::rlimit{rlim_cur:0,rlim_max:0};
+            if libc::signal(libc::SIGXFSZ,libc::SIG_IGN)==libc::SIG_ERR||libc::setrlimit(libc::RLIMIT_FSIZE,&none)!=0{return Err(std::io::Error::last_os_error());}
+            Ok(())
+        });}
+        let full=run(&mut limited,fs::File::create(&target).unwrap().into());
         let _=fs::remove_file(&target);
         assert_eq!(full.status.code(),Some(1));
         assert!(String::from_utf8_lossy(&full.stderr).contains("Cannot write the output"));
@@ -608,7 +616,7 @@ fn main() {
         assert!(["healthy","needs-attention"].iter().any(|s|status["result"]["health"]==*s));
         assert_eq!(status["result"]["profile"],owned.0.join("p").to_string_lossy().as_ref());
         assert_eq!(run(&["config","set","theme","\"dark\""])["ok"],true,"Healthy live activation still uses the one owner");
-        let expected_ranking = json!({"entries":0,"limit":512,"retentionDays":90});
+        let expected_ranking = json!({"entries":0,"limit":512,"retentionDays":90,"queries":{"entries":0,"limit":512,"retentionDays":90}});
         for args in [vec!["search-ranking"], vec!["search-ranking", "summary"]] {
             let summary = run(&args);
             assert_eq!(summary["ok"], true);

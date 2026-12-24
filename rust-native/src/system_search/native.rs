@@ -128,6 +128,41 @@ pub struct Native {
     handles: Mutex<Handles>,
 }
 impl Native {
+    fn text(
+        &self,
+        node: Element,
+        key: &str,
+        limit: usize,
+        too_large: &str,
+        t: &Ticket,
+    ) -> Result<Option<String>, String> {
+        let Some(value) = self.value(node, key, t)? else {
+            return Ok(None);
+        };
+        if unsafe { CFGetTypeID(value.0) != CFStringGetTypeID() } {
+            return Ok(None);
+        }
+        let n = unsafe { CFStringGetLength(value.0) };
+        if !(0..=limit as isize).contains(&n) {
+            return Err(too_large.into());
+        }
+        let mut units = vec![0u16; n as usize];
+        unsafe {
+            CFStringGetCharacters(
+                value.0,
+                Range {
+                    location: 0,
+                    length: n,
+                },
+                units.as_mut_ptr(),
+            );
+        }
+        let text = String::from_utf16(&units).map_err(|_| "Could not read app metadata.")?;
+        if text.len() > limit {
+            return Err(too_large.into());
+        }
+        Ok(Some(text))
+    }
     pub fn new() -> Self {
         Self::default()
     }
@@ -462,32 +497,18 @@ impl Platform for Native {
         }
     }
     fn string(&self, node: Element, key: &str, t: &Ticket) -> Result<Option<String>, String> {
-        let Some(value) = self.value(node, key, t)? else {
-            return Ok(None);
-        };
-        if unsafe { CFGetTypeID(value.0) != CFStringGetTypeID() } {
-            return Ok(None);
+        self.text(node, key, 8192, "App metadata is too large to load.", t)
+    }
+    fn secure_input(&self) -> bool {
+        #[link(name = "Carbon", kind = "framework")]
+        extern "C" {
+            fn IsSecureEventInputEnabled() -> u8;
         }
-        let n = unsafe { CFStringGetLength(value.0) };
-        if !(0..=8192).contains(&n) {
-            return Err("App metadata is too large to load.".into());
-        }
-        let mut units = vec![0u16; n as usize];
-        unsafe {
-            CFStringGetCharacters(
-                value.0,
-                Range {
-                    location: 0,
-                    length: n,
-                },
-                units.as_mut_ptr(),
-            );
-        }
-        let text = String::from_utf16(&units).map_err(|_| "Could not read app metadata.")?;
-        if text.len() > 8192 {
-            return Err("App metadata is too large to load.".into());
-        }
-        Ok(Some(text))
+        // SAFETY: a query without arguments or side effects.
+        unsafe { IsSecureEventInputEnabled() != 0 }
+    }
+    fn selected_text(&self, node: Element, t: &Ticket) -> Result<Option<String>, String> {
+        self.text(node, "AXSelectedText", 1_000_000, "The selected text is too long.", t)
     }
     fn boolean(&self, node: Element, key: &str, t: &Ticket) -> Result<Option<bool>, String> {
         Ok(cf_boolean(self.value(node, key, t)?))

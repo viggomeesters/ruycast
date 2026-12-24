@@ -22,6 +22,7 @@ impl HostState {
             .as_secs_f64();
         let ranking = RankingStore::open(&configuration.paths.root, now);
         session.catalog.prepare_recency(ranking.entries());
+        session.catalog.learn_from(ranking.queries.reader());
         Ok(Self {
             editing: crate::actions::Editing::default(),
             configuration,

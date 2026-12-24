@@ -205,6 +205,11 @@ pub trait Platform: Send + Sync {
     fn application(&self, pid: i32, ticket: &Ticket) -> Result<Element, String>;
     fn pid(&self, node: Element) -> Option<i32>;
     fn string(&self, node: Element, key: &str, ticket: &Ticket) -> Result<Option<String>, String>;
+    /// Some app is reading a password, so no text may be collected.
+    fn secure_input(&self) -> bool { false }
+    fn selected_text(&self, node: Element, ticket: &Ticket) -> Result<Option<String>, String> {
+        self.string(node, "AXSelectedText", ticket)
+    }
     fn boolean(&self, node: Element, key: &str, ticket: &Ticket) -> Result<Option<bool>, String>;
     fn integer(&self, node: Element, key: &str, ticket: &Ticket) -> Result<Option<i64>, String>;
     fn elements(

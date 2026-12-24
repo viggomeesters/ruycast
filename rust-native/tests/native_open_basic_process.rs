@@ -175,6 +175,37 @@ fn typing_only_creates_shortcut_cells_for_bound_results() {
     }
 }
 
+#[test]
+fn answers_fallbacks_and_learned_choices_work_from_the_search_field() {
+    let mut search = command("url", "ruycast-fixture://search?q={query}");
+    search["id"] = json!("quicklink.web-search");
+    search["title"] = json!("Find It");
+    let h = host(search);
+    show(&h, "2 + 2 * 3");
+    let answer = h.settled(|s| s["nativeUI"]["selectedId"] == "system.calculator");
+    assert_eq!(answer["nativeUI"]["rows"], 1);
+    let text = probe(&h, "read")["screenText"].clone();
+    assert!(text.as_array().unwrap().contains(&json!("8")), "{text}");
+    assert!(text.as_array().unwrap().contains(&json!("2 + 2 × 3")), "{text}");
+
+    show(&h, "zzyzx & more");
+    let offered = h.settled(|s| s["nativeUI"]["selectedId"] == "system.fallback:quicklink.web-search");
+    assert_eq!(offered["nativeUI"]["rows"], 1);
+    assert!(opens(&h).is_empty(), "nothing opens before Return");
+    key(&h, 36, 0, "\r", false);
+    done(&h);
+    let trace = serde_json::to_string(&rows(&h.base.join("workspace-trace.jsonl"))).unwrap();
+    assert!(trace.contains("search?q=zzyzx%20%26%20more"), "{trace}");
+    let ranking = || h.rpc(&json!({"op":"search-ranking"}))["result"]["queries"]["entries"].clone();
+    assert_eq!(ranking(), 0, "a fallback is not a match to learn");
+
+    show(&h, "find i");
+    key(&h, 36, 0, "\r", false);
+    h.wait(|_| ranking() == 1);
+    assert_eq!(h.rpc(&json!({"op":"search-ranking.reset","confirmed":true}))["ok"], true);
+    assert_eq!(ranking(), 0);
+}
+
 fn host_with_picker(command: Value, picker: bool) -> Bridge {
     host_with_apps(command, picker, false, None)
 }
@@ -1510,7 +1541,7 @@ fn new_quicklink_prefill_uses_real_named_main_service_without_execution() {
             false,
             Some(text),
         );
-        show(&h, "not-found-Ω");
+        show(&h, "");
         let before = fs::read(&h.config).unwrap();
         action(&h, "New Quicklink");
         view(&h, |v| v["formVisible"] == true);

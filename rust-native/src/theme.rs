@@ -278,6 +278,6 @@ mod tests {
         assert!(Type::Body.line() + space::S <= size::CONTROL);
         assert!(Type::Caption.line() + space::XS <= size::CAP);
         assert!(Type::Search.line() + 2. * space::M <= size::SEARCH_BAR);
-        assert!(size::ICON + space::S <= size::MENU_ROW);
+        const { assert!(size::ICON + space::S <= size::MENU_ROW) };
     }
 }

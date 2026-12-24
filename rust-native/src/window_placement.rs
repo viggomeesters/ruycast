@@ -82,6 +82,34 @@ pub fn apply(target: Frame, io: &mut impl Transport) -> Result<Frame> {
     }
     Err(CONSTRAINED.into())
 }
+/// The frame moved back so that a window larger than asked for ends at the
+/// screen edge, when the target did too. Nothing when it already fits.
+pub fn pulled_in(actual: Frame, target: Frame, screen: Frame) -> Option<Frame> {
+    let axis = |at: f64, size: f64, end: f64, low: f64, high: f64| {
+        let over = (at + size) - high;
+        if (end - high).abs() < 1. && over >= 8. { (at - over).max(low) } else { at }
+    };
+    let moved = Frame {
+        x: axis(actual.x, actual.width, target.x + target.width, screen.x, screen.x + screen.width),
+        y: axis(actual.y, actual.height, target.y + target.height, screen.y, screen.y + screen.height),
+        ..actual
+    };
+    (moved != actual).then_some(moved)
+}
+/// Waits for a position that was just written, and returns the real frame.
+pub fn settled(target: Frame, io: &mut impl Transport) -> Result<Frame> {
+    let mut last = target;
+    for delay in SETTLE {
+        if let Some(seconds) = delay {
+            io.pause(seconds)?;
+        }
+        last = io.read()?;
+        if placed_at(last, target) {
+            break;
+        }
+    }
+    Ok(last)
+}
 fn placed_at(actual: Frame, target: Frame) -> bool {
     valid(actual) && (actual.x - target.x).abs() < 8. && (actual.y - target.y).abs() < 8.
 }
@@ -131,6 +159,15 @@ pub fn destination(window: Frame, screens: &[Frame], layout: &str) -> Result<Fra
             y: (b.y + (window.y - a.y) / a.height * b.height)
                 .max(b.y)
                 .min(b.y + b.height - height),
+            width,
+            height,
+        })
+    } else if layout == "center" {
+        let screen = screens[index];
+        let (width, height) = (window.width.min(screen.width), window.height.min(screen.height));
+        Ok(Frame {
+            x: screen.x + (screen.width - width) / 2.,
+            y: screen.y + (screen.height - height) / 2.,
             width,
             height,
         })
@@ -395,6 +432,19 @@ mod tests {
         }
     }
     #[test]
+    fn an_oversized_window_ends_at_the_edge_it_was_sent_to() {
+        let screen = frame(100., 50., 1200., 900.);
+        let right = frame(900., 50., 400., 900.);
+        assert_eq!(pulled_in(frame(900., 50., 700., 900.), right, screen), Some(frame(600., 50., 700., 900.)));
+        let bottom = frame(100., 650., 1200., 300.);
+        assert_eq!(pulled_in(frame(100., 650., 1200., 500.), bottom, screen), Some(frame(100., 450., 1200., 500.)));
+        // Wider than the screen: the near edge stays visible.
+        assert_eq!(pulled_in(frame(900., 50., 1500., 900.), right, screen).unwrap().x, 100.);
+        assert_eq!(pulled_in(right, right, screen), None);
+        let left = frame(100., 50., 400., 900.);
+        assert_eq!(pulled_in(frame(100., 50., 700., 900.), left, screen), None);
+    }
+    #[test]
     fn overlap_and_screen_transfer_keep_relative_position_and_clamp_size() {
         let screens = [frame(0., 0., 1000., 800.), frame(1000., -200., 500., 600.)];
         let window = frame(400., 200., 900., 700.);
@@ -404,6 +454,10 @@ mod tests {
         let previous =
             destination(frame(1100., -100., 200., 300.), &screens, "previous-screen").unwrap();
         assert!(matches(previous, frame(200., 800. / 6., 200., 300.)));
+        // Center keeps the size, on the display the window is on.
+        let centered = destination(frame(1100., -100., 200., 300.), &screens, "center").unwrap();
+        assert!(matches(centered, frame(1150., -50., 200., 300.)));
+        assert!(matches(destination(window, &screens, "center").unwrap(), frame(50., 50., 900., 700.)));
         assert!(destination(window, &screens[..1], "next-screen")
             .unwrap_err()
             .contains("Only one"));

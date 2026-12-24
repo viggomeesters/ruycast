@@ -17,7 +17,7 @@ use std::{
     time::Duration,
 };
 const GOLDEN: &str = "rust-native/tests/template_reference.json";
-const SHA: &str = "5525ab96d374e81259e0b4b94cd6c85f62764da931868c5b57f132573283cb38";
+const SHA: &str = "83512440442bb568d0c34792ef50096576496220d14daaaf073e43e926fad41e";
 const BATCHES: &[(&str, usize)] = &[
     (
         "application_data_is_not_bounded_by_socket_or_fixture_limits",
@@ -197,8 +197,20 @@ fn compare(method: &str) {
         assert!(batch["cases"][0]["locale"].is_null() && batch["cases"][0]["timeZone"].is_null());
         assert_eq!(context(),corpus()["defaultContext"],"Foundation context changed; recapture/review this actual default-context case, never silently skip or fill its nulls");
     }
+    // The reference inserts clipboard text in a URL unchanged. That is now what
+    // `raw` does, so the same cases prove that `raw` keeps the old result.
+    let mut cases = batch["cases"].clone();
+    if method != "clipboard_demand_matches_current_appstate_character_semantics" {
+        for case in cases.as_array_mut().unwrap() {
+            let command = &mut case["command"];
+            if command["kind"] == "url" {
+                let target = command["target"].as_str().unwrap();
+                command["target"] = json!(target.replace("{clipboard}", "{clipboard | raw}"));
+            }
+        }
+    }
     let actual = invoke(
-        &batch["cases"],
+        &cases,
         method == "application_data_is_not_bounded_by_socket_or_fixture_limits",
     );
     assert_eq!(

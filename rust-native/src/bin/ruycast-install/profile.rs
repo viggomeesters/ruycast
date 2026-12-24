@@ -75,6 +75,8 @@ pub fn data(
         "paused.json",
         "utilities.json",
         "search-ranking.json",
+        "search-queries.json",
+        "search-queries.key",
     ] {
         let path = profile.join(name);
         if std::fs::symlink_metadata(&path).is_ok() {

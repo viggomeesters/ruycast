@@ -33,6 +33,12 @@ impl Catalog {
             let Some(keyword) = &command.keyword else {
                 continue;
             };
+            let needs = templates::needs(&command.target);
+            if needs.selection || needs.history {
+                // Typing the keyword replaces the selection, and history is
+                // only read for the launcher. These snippets run from there.
+                continue;
+            }
             let plan = Plan::parse(command, Limits::application())?;
             if !plan
                 .fields()

@@ -19,11 +19,13 @@ enum Operation {
     Foreground,
     Activate(Identity),
     Screens,
+    Displays,
 }
 enum Reply {
     Foreground(Option<Application>),
     Activated,
     Screens(Vec<rustcast_core::Frame>),
+    Displays(Vec<Option<String>>),
 }
 struct Request {
     op: Operation,
@@ -84,6 +86,16 @@ impl Client {
             Reply::Screens(s) => Ok(s),
             _ => Err("Invalid screen reply.".into()),
         }
+    }
+    /// Usable areas in screen order, each with its display's lasting identity.
+    pub fn displays(&self, t: &Ticket) -> Result<Vec<crate::displays::Display>, String> {
+        let ids = match self.request(Operation::Displays, t)? {
+            Reply::Displays(ids) => ids,
+            _ => return Err("Invalid display reply.".into()),
+        };
+        let mut ids = ids.into_iter();
+        let areas = self.screens(t)?.into_iter();
+        Ok(areas.map(|area| crate::displays::Display { area, id: ids.next().flatten() }).collect())
     }
     pub fn attach_wake(&self, wake: Wake) {
         *self.wake.lock().unwrap_or_else(|p| p.into_inner()) = Some(wake.clone());
@@ -274,7 +286,7 @@ impl Main {
                 if self.fixture.load(Ordering::Acquire) {
                     let label = match &r.op {
                         Operation::Foreground => "foreground",
-                        Operation::Screens => "screens",
+                        Operation::Screens | Operation::Displays => "screens",
                         Operation::Activate(_) => "activate",
                         Operation::Effect(crate::system_actions::Effect::ActivityMonitor) => {
                             "activity-monitor"
@@ -299,6 +311,11 @@ impl Main {
                 Operation::Foreground => foreground().map(Reply::Foreground),
                 Operation::Activate(id) => activate(id, &r.ticket).map(|_| Reply::Activated),
                 Operation::Screens => screens().map(Reply::Screens),
+                Operation::Displays => Ok(Reply::Displays(if self.fixture.load(Ordering::Acquire) || cfg!(test) {
+                    vec![]
+                } else {
+                    crate::displays::identities()
+                })),
             };
             if r.ticket.check().is_ok() {
                 let _ = r.reply.try_send(reply);

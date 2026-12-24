@@ -39,6 +39,9 @@ pub mod profile;
 pub mod permissions;
 pub mod performance_trace;
 mod performance_signposts;
+pub mod answers;
+pub mod fallback;
+pub mod query_ranking;
 pub mod ranking;
 pub mod recorder;
 mod request_values;
@@ -77,6 +80,9 @@ pub mod utility_storage;
 pub mod utility_jobs;
 pub mod workspace;
 pub mod window_placement;
+pub mod displays;
+pub mod window_arrangement;
+pub mod window_cycle;
 pub mod window_layout;
 pub mod os_command;
 pub mod file_search;
@@ -90,6 +96,7 @@ pub mod webcam;
 pub mod builtin_effects;
 
 pub mod main_services;
+pub mod selection;
 pub mod templates;
 
 pub mod template_form;

@@ -4,7 +4,7 @@ pub(crate) fn known(target: &str) -> bool {
     matches!(
         target,
         "settings" | "open-config" | "reload-config" | "restart" | "system-monitor" | "lock-screen" | "open-webcam"
-            | "clipboard" | "snippets" | "quicklinks" | "create-snippet" | "create-quicklink"
+            | "save-window-arrangement" | "clipboard" | "snippets" | "quicklinks" | "create-snippet" | "create-quicklink"
     ) || builtin_scope(target).is_some()
 }
 fn navigation_target(target: &str) -> bool {
@@ -134,6 +134,8 @@ pub(crate) fn native(
         let _ = record_finish(state, record, &mut response, true);
         return result;
     }
+    let captured = (command.target == "save-window-arrangement")
+        .then(|| (values["input"].as_str().unwrap_or("").to_owned(), Captured::default()));
     let epoch = ui.latest_epoch();
     let intent = ui.latest_intent();
     let dismissal = ui.latest_dismissal();
@@ -158,7 +160,14 @@ pub(crate) fn native(
         }),
     };
     let record = record_start(state, &command, w.native_source, values);
-    let pending = match effect(state, &command, ticket) {
+    let started = match &captured {
+        Some((_, windows)) => {
+            let foreground = state.services.as_ref().map(|s| s.system.clone());
+            state.system.service.capture(windows.clone(), foreground, ticket, wake(state))
+        }
+        None => effect(state, &command, ticket),
+    };
+    let pending = match started {
         Ok(p) => p,
         Err(e) => {
             let _ = record_finish(state, record, &mut json!({"ok":false,"error":e}), true);
@@ -177,6 +186,8 @@ pub(crate) fn native(
         record: Some(record),
         hide_key: None,
         hidden: Arc::new(AtomicBool::new(false)),
+        superseded: false,
+        captured,
         process_title: None,
         allow_revision,
         keep_palette: allow_revision,
@@ -213,6 +224,10 @@ pub(crate) fn cli(
         .unwrap_or_else(|| json!({}));
     if let Err(error) = crate::builtin_effects::validate(&command, &values) {
         let _ = request.respond(json!({"ok":false,"error":error}));
+        return Ok(());
+    }
+    if command.target == "save-window-arrangement" {
+        let _ = request.respond(json!({"ok":false,"error":"Save an arrangement from the launcher."}));
         return Ok(());
     }
     if matches!(

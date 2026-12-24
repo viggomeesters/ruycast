@@ -705,7 +705,11 @@ fn expand(command: &Command, input: &str, require_input: bool) -> Result<Command
         match argument.as_str() {
             "{input}" => *argument = input.to_string(),
             "{uuid}" => *argument = shared_id.clone().unwrap_or_else(uuid),
-            _ => {}
+            text => {
+                if let Some(value) = crate::templates::script_argument(text, input) {
+                    *argument = value?;
+                }
+            }
         }
     }
     Ok(ready)

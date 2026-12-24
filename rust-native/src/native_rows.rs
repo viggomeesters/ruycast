@@ -317,8 +317,8 @@ define_class!(
    let line=|points:&[(f64,f64)]|{let p=NSBezierPath::bezierPath();p.setLineWidth(1.4);p.setLineCapStyle(NSLineCapStyle::Round);p.setLineJoinStyle(NSLineJoinStyle::Round);for(i,(x,y))in points.iter().enumerate(){if i==0{p.moveToPoint(NSPoint::new(*x,*y));}else{p.lineToPoint(NSPoint::new(*x,*y));}}p.stroke();};
    let bounds=if self.ivars()=="restore"{rect(2.5,8.5,14.,11.)}else{rect(2.5,4.5,19.,15.)};
    let p=NSBezierPath::bezierPathWithRoundedRect_xRadius_yRadius(bounds,2.,2.);p.setLineWidth(1.4);p.stroke();
-   let region=match self.ivars().as_str(){"left-half"=>Some((0.,0.5)),"right-half"=>Some((0.5,0.5)),"first-third"=>Some((0.,1./3.)),"center-third"=>Some((1./3.,1./3.)),"last-third"=>Some((2./3.,1./3.)),"first-two-thirds"=>Some((0.,2./3.)),"last-two-thirds"=>Some((1./3.,2./3.)),_=>None};
-   if let Some((x,w))=region{NSBezierPath::bezierPathWithRoundedRect_xRadius_yRadius(rect(4.5+15.*x,6.5,15.*w,11.),0.8,0.8).fill();}
+   let region=match self.ivars().as_str(){"left-half"=>Some((0.,0.5)),"right-half"=>Some((0.5,0.5)),"first-third"=>Some((0.,1./3.)),"center-third"=>Some((1./3.,1./3.)),"last-third"=>Some((2./3.,1./3.)),"first-two-thirds"=>Some((0.,2./3.)),"last-two-thirds"=>Some((1./3.,2./3.)),_=>None}.map(|(x,w)|(x,0.,w,1.)).or(match self.ivars().as_str(){"top-half"=>Some((0.,0.,1.,0.5)),"bottom-half"=>Some((0.,0.5,1.,0.5)),"top-left-quarter"=>Some((0.,0.,0.5,0.5)),"top-right-quarter"=>Some((0.5,0.,0.5,0.5)),"bottom-left-quarter"=>Some((0.,0.5,0.5,0.5)),"bottom-right-quarter"=>Some((0.5,0.5,0.5,0.5)),"center"=>Some((0.25,0.25,0.5,0.5)),"almost-maximize"=>Some((0.1,0.1,0.8,0.8)),_=>None});
+   if let Some((x,y,w,h))=region{NSBezierPath::bezierPathWithRoundedRect_xRadius_yRadius(rect(4.5+15.*x,6.5+11.*y,15.*w,11.*h),0.8,0.8).fill();}
    else{match self.ivars().as_str(){
     "restore"=>line(&[(7.5,6.),(7.5,4.5),(21.5,4.5),(21.5,15.5),(19.,15.5)]),
     "maximize"=>{line(&[(7.,10.),(7.,8.),(10.,8.)]);line(&[(14.,8.),(17.,8.),(17.,10.)]);line(&[(7.,14.),(7.,16.),(10.,16.)]);line(&[(14.,16.),(17.,16.),(17.,14.)]);},

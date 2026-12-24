@@ -17,7 +17,7 @@ use std::{
     time::Duration,
 };
 const GOLDEN: &str = "rust-native/tests/keyword_reference.json";
-const SHA256: &str = "b3ad168109a4712a792756f6227a730cec365fae7399824803034131ce956119";
+const SHA256: &str = "e97caacfc15356947d680e4da24c1ff8dc0087dcb1c7b73cd8041fcc90612368";
 const BATCHES: &[(&str, u64, usize, usize)] = &[
     ("all_valid_unicode_scalars_word_boundary_union", 0, 1, 1),
     (
@@ -328,6 +328,7 @@ fn focus_secure_precedence() {
         now: 1_761_420_900.,
         locale: Some("en_GB"),
         time_zone: Some("GMT"),
+        ..Default::default()
     };
     let (rendered, _) = catalog
         .plan("snippet.now")
@@ -385,6 +386,7 @@ fn choice_single_use_retries_cancel_and_target_guards() {
         now: 1_761_420_900.,
         locale: Some("en_GB"),
         time_zone: Some("GMT"),
+        ..Default::default()
     };
     let beta = [("Contact".to_owned(), "Beta".to_owned())];
     let rendered = plan.render(&beta, &context).unwrap().0;

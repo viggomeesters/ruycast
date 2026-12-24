@@ -112,6 +112,7 @@ fn run() -> Result<Value, String> {
                         now: 0.,
                         locale: Some("en_US_POSIX"),
                         time_zone: Some("UTC"),
+                        ..Default::default()
                     };
                     let result = choice.replacement(
                         &values,

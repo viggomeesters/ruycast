@@ -108,6 +108,14 @@ impl Shared {
             .get(id)
             .cloned()
     }
+    pub(super) fn selection(&self, state: &SharedState) -> crate::selection::Source {
+        crate::selection::Source {
+            platform: self.service.dedicated.platform.clone(),
+            previous: self.previous(),
+            foreground: state.services.as_ref().map(|s| s.system.clone()),
+            excluded: state.configuration.current().clipboard.excluded_apps.clone(),
+        }
+    }
     fn previous(&self) -> Option<Application> {
         #[cfg(any(test, feature = "test-tools"))]
         if let Some(f) = &self.fixture {
@@ -160,9 +168,14 @@ pub(super) enum ConsentOrigin {
     Explicit,
 }
 
+type Captured = Arc<Mutex<Vec<rustcast_core::ArrangedWindow>>>;
 struct ActionJob {
     allow_revision:bool,
     keep_palette:bool,
+    /// A window hotkey was pressed during an arrangement.
+    superseded: bool,
+    /// Name and windows of an arrangement that is being saved.
+    captured: Option<(String, Captured)>,
     process_title:Option<String>,
     pending: ActionPending,
     scope_live: Arc<AtomicBool>,
@@ -177,8 +190,8 @@ struct ActionJob {
     hidden: Arc<AtomicBool>,
     input_token: Option<u64>,
 }
-enum ActionPending { Action(Pending<()>), Layout(Pending<rustcast_core::Frame>) }
-impl ActionPending { fn poll(&self)->Option<Result<(),String>>{match self{Self::Action(p)=>p.poll(),Self::Layout(p)=>p.poll().map(|r|r.map(|_|()))}} fn deadline(&self)->Instant{match self{Self::Action(p)=>p.deadline,Self::Layout(p)=>p.deadline}} }
+enum ActionPending { Action(Pending<()>), Layout(Pending<rustcast_core::Frame>), Arrange(Pending<()>) }
+impl ActionPending { fn poll(&self)->Option<Result<(),String>>{match self{Self::Action(p)|Self::Arrange(p)=>p.poll(),Self::Layout(p)=>p.poll().map(|r|r.map(|_|()))}} fn deadline(&self)->Instant{match self{Self::Action(p)|Self::Arrange(p)=>p.deadline,Self::Layout(p)=>p.deadline}} }
 struct ActionRecord {
     trace: String,
     id: String,
@@ -308,7 +321,19 @@ pub(super) struct Owner {
     retry: Option<SearchRetry>,
     local_projection: Option<(SearchStamp, u64)>,
     scope_live: Arc<AtomicBool>,
+    /// The window hotkey pressed while another move was still running.
+    queued: Option<Queued>,
+    /// Presses that the layout being started stands for.
+    presses: usize,
 }
+struct Queued {
+    command: rustcast_core::Command,
+    presses: usize,
+    at: Instant,
+}
+/// A press that could not run by then is dropped: a window that moves long
+/// after the key would surprise.
+const QUEUE_LIMIT: Duration = Duration::from_secs(3);
 impl Default for Owner {
     fn default() -> Self {
         Self {
@@ -321,6 +346,8 @@ impl Default for Owner {
             retry: None,
             local_projection: None,
             scope_live: Arc::new(AtomicBool::new(true)),
+            queued: None,
+            presses: 1,
         }
     }
 }
@@ -330,6 +357,20 @@ impl Owner {
     }
     pub fn action_running(&self) -> bool {
         self.action.is_some()
+    }
+    /// Keeps a window hotkey for when the running move is done; the latest
+    /// one wins and repeats of it are counted. An arrangement gives way at
+    /// once. False when something else is running.
+    pub fn queue_window(&mut self, command: rustcast_core::Command) -> bool {
+        let Some(action) = &mut self.action else { return false };
+        match action.pending {
+            ActionPending::Layout(_) => {}
+            ActionPending::Arrange(_) => action.superseded = true,
+            ActionPending::Action(_) => return false,
+        }
+        let presses = self.queued.as_ref().filter(|q| q.command.id == command.id).map_or(1, |q| q.presses + 1);
+        self.queued = Some(Queued { command, presses, at: Instant::now() });
+        true
     }
     pub fn background_tab_consent_pending(&self) -> bool {
         self.scope == Scope::MainTabs && self.action.as_ref().is_some_and(|action| action.consent == Some(ConsentOrigin::LauncherOpen))
@@ -342,6 +383,7 @@ impl Owner {
             .chain(self.action.as_ref().map(|a| a.pending.deadline()))
             .chain(self.retry.as_ref().map(|retry| retry.deadline))
             .chain(self.next_refresh)
+            .chain(self.queued.as_ref().map(|q| q.at + QUEUE_LIMIT))
             .min()
     }
     pub fn refresh(&mut self) {
@@ -383,6 +425,7 @@ fn with_local<T>(state: &SharedState, query: &str, limit: usize, use_rows: impl 
     let prepared = slot.get_or_insert_with(|| {
         let mut catalog = crate::catalog::Catalog::new(base(state));
         catalog.prepare_recency(state.ranking.entries());
+        catalog.learn_from(state.ranking.queries.reader());
         catalog.set_usage(state.activity.counts.clone());
         LocalCatalog { catalog, config_revision: state.configuration.revision,
             applications_revision: state.applications_revision,
@@ -467,11 +510,12 @@ fn combine(
 }
 fn combine_local_rows(catalog: &crate::catalog::Catalog, rows: &[usize], query: &str, tabs: &[rustcast_core::Command], limit: usize) -> Vec<rustcast_core::Command> {
     let ids: std::collections::HashSet<_> = tabs.iter().map(|c| &c.id).collect();
-    let exact_query = query.trim().to_lowercase();
-    let (aliases, other): (Vec<_>, Vec<_>) = rows.iter().map(|&i| catalog.command(i))
-        .filter(|command| !ids.contains(&command.id))
-        .partition(|command| !exact_query.is_empty() && command.aliases.iter().any(|alias| alias.to_lowercase() == exact_query));
-    aliases.into_iter().chain(tabs.iter()).chain(other).take(if limit == 0 { usize::MAX } else { limit }).cloned().collect()
+    let leads = catalog.leading(query);
+    let (first, other): (Vec<usize>, Vec<usize>) = rows.iter()
+        .filter(|&&i| !ids.contains(&catalog.command(i).id))
+        .partition(|&&i| leads(i));
+    let local = |rows: Vec<usize>| rows.into_iter().map(|i| catalog.command(i));
+    local(first).chain(tabs.iter()).chain(local(other)).take(if limit == 0 { usize::MAX } else { limit }).cloned().collect()
 }
 pub(super) fn tick(w: &mut WindowRuntime, state: &SharedState, ui: &Arc<Connection>) {
     let revision = state.configuration.revision;
@@ -598,6 +642,9 @@ pub(super) fn tick(w: &mut WindowRuntime, state: &SharedState, ui: &Arc<Connecti
             w.stamp = None;
         }
     }
+    if w.system.completed.as_ref() == Some(&stamp) && w.session.finish_sources() {
+        w.stamp = None;
+    }
     if w.system.search.is_some()
         || w.system.completed.as_ref() == Some(&stamp)
         || w.system.action.is_some()
@@ -621,6 +668,9 @@ pub(super) fn tick(w: &mut WindowRuntime, state: &SharedState, ui: &Arc<Connecti
         && state.system.service.main_tabs_backing_off()
     {
         w.system.completed = Some(stamp);
+        if w.session.finish_sources() {
+            w.stamp = None;
+        }
         return;
     }
     let empty = Results::default();
@@ -706,6 +756,9 @@ pub(super) fn start_native_input(
     start_native_values(state, w, ui, c, &json!({}), input_token)
 }
 fn action_budget(command: &rustcast_core::Command) -> Result<Duration, String> {
+    if arrangement(command) {
+        return Ok(crate::window_arrangement::BUDGET);
+    }
     if os::apple_shortcuts::recognizes(command) {
         let seconds = command.timeout.unwrap_or(30.);
         if !seconds.is_finite() || !(0.1..=300.).contains(&seconds) {
@@ -721,6 +774,13 @@ fn action_budget(command: &rustcast_core::Command) -> Result<Duration, String> {
             },
         ))
     }
+}
+fn arrangement(command: &rustcast_core::Command) -> bool {
+    command.kind == "window" && command.target == rustcast_core::ARRANGEMENT
+}
+fn arrange(state: &SharedState, command: &rustcast_core::Command, ticket: Ticket) -> Result<Pending<()>, String> {
+    let foreground = state.services.as_ref().map(|s| s.system.clone());
+    state.system.service.arrange(command.windows.clone(), foreground, ticket, wake(state))
 }
 pub(super) fn start_native_values(
     state: &mut SharedState,
@@ -741,13 +801,9 @@ pub(super) fn start_native_values(
         .command(&c.id)
         .filter(|k| execution_identity(c, k))
         .or_else(|| {
-            state
-                .configuration
-                .current()
-                .commands
-                .iter()
+            crate::management_commands::catalog(&state.configuration.current().commands)
+                .into_iter()
                 .find(|k| execution_identity(c, k))
-                .cloned()
         })
         .ok_or("Selection changed. Try again.")?;
     crate::management_commands::validate_input(&known, values)?;
@@ -814,8 +870,10 @@ pub(super) fn start_native_values(
     } else {
         (None, None)
     };
-    let pending = if c.kind=="window" {
-        state.system.service.layout(c.target.clone(),state.system.previous(),state.services.as_ref().map(|s|s.system.clone()),ticket,wake(state)).map(ActionPending::Layout)
+    let pending = if arrangement(&known) {
+        arrange(state, &known, ticket).map(ActionPending::Arrange)
+    } else if c.kind=="window" {
+        state.system.service.layout(c.target.clone(),w.system.presses,state.system.previous(),state.services.as_ref().map(|s|s.system.clone()),ticket,wake(state)).map(ActionPending::Layout)
     } else if shortcut {
         state.system.service.run_shortcut_prepared(
             known.arguments[1].clone(),
@@ -853,6 +911,8 @@ pub(super) fn start_native_values(
     let record = record_start(state, &known, w.native_source, values);
     w.system.action = Some(ActionJob {
         allow_revision:false,keep_palette:false,
+        superseded:false,
+        captured:None,
         process_title:c.target.starts_with("system.kill:").then(||c.title.clone()),
         pending,
         scope_live,
@@ -914,6 +974,8 @@ pub(super) fn consent(
     w.system.search = None;
     w.system.action = Some(ActionJob {
         allow_revision:false,keep_palette:false,
+        superseded:false,
+        captured:None,
         process_title:None,
         pending:ActionPending::Action(pending),
         scope_live,
@@ -933,6 +995,19 @@ pub(super) fn consent(
     Ok(())
 }
 pub(super) fn poll_native(state: &mut SharedState, w: &mut WindowRuntime, ui: &Arc<Connection>) {
+    finish_native(state, w, ui);
+    // The worker of a cancelled move may still be in its last request.
+    if w.system.queued.is_none() || w.system.action.is_some() || !state.system.service.action_idle() {
+        w.system.queued.take_if(|q| q.at.elapsed() >= QUEUE_LIMIT);
+        return;
+    }
+    if let Some(queued) = w.system.queued.take().filter(|q| q.at.elapsed() < QUEUE_LIMIT && !ui.stop_requested()) {
+        w.system.presses = queued.presses;
+        super::admit_hotkey_command(state, w, ui, queued.command);
+        w.system.presses = 1;
+    }
+}
+fn finish_native(state: &mut SharedState, w: &mut WindowRuntime, ui: &Arc<Connection>) {
     let Some(action) = &w.system.action else {
         return;
     };
@@ -940,12 +1015,12 @@ pub(super) fn poll_native(state: &mut SharedState, w: &mut WindowRuntime, ui: &A
     let interaction_clear=!w.session.actions_open && w.editing.token().is_none() && w.results.token().is_none() && w.creation_request.is_none() && w.field_request.is_none();
     // A global layout can run while an earlier palette mode is still cached.
     let background_layout = !w.session.visible
-        && matches!(action.pending, ActionPending::Layout(_))
+        && matches!(action.pending, ActionPending::Layout(_) | ActionPending::Arrange(_))
         && action.record.as_ref().is_some_and(|r| r.source == "hotkey");
     let dismissed = action.dismissal != ui.latest_dismissal();
     let changes = [
         ("scope", !action.scope_live.load(Ordering::Acquire) || !(background_layout || (w.utility.mode.is_none() && !w.session.clipboard_mode && w.session.launcher_scope.is_none()))),
-        ("superseded", !main_consent && (action.epoch != ui.latest_epoch() || (!dismissed && action.intent != ui.latest_intent()))),
+        ("superseded", action.superseded || !main_consent && (action.epoch != ui.latest_epoch() || (!dismissed && action.intent != ui.latest_intent()))),
         ("visibility", main_consent && !w.session.visible),
         ("dismissed", dismissed),
         ("configuration", !action.allow_revision && action.revision != state.configuration.revision),
@@ -980,6 +1055,20 @@ pub(super) fn poll_native(state: &mut SharedState, w: &mut WindowRuntime, ui: &A
                         w.system.refreshing=w.system.scope==Scope::MainTabs && (action.epoch!=ui.latest_epoch()||action.consent_selection_revision!=ui.consent_selection_revision());
                     } else if let Some(title)=action.process_title {
                         w.system.refresh();w.system.refreshing=true;w.notify(format!("Killed {title}"),true);
+                    } else if let Some((name, windows)) = action.captured {
+                        let windows = std::mem::take(&mut *windows.lock().unwrap_or_else(|p| p.into_inner()));
+                        let label = name.trim().to_owned();
+                        let saved = start_configuration_edit(state, w, ui, Instant::now() + Duration::from_secs(10), move |store, _, _, _| {
+                            crate::window_arrangement::save(store, &name, &windows).map(|warning| (warning, ConfigAfter::None))
+                        });
+                        match saved {
+                            Ok(()) => w.notify(format!("Saving “{label}”"), true),
+                            Err(error) => {
+                                w.message = error;
+                                w.stamp = None;
+                                return;
+                            }
+                        }
                     } else if action.keep_palette {
                         w.notify("Configuration reloaded".into(),true);
                     } else {
@@ -1172,11 +1261,11 @@ pub(super) fn cli_execute(
             return Ok(());
         }
     };
-    if command.kind=="window" {
+    if command.kind=="window" && !arrangement(&command) {
         if let Err(e)=crate::builtin_effects::validate(&command,&request.value["values"]){let _=request.respond(json!({"ok":false,"error":e}));return Ok(());}
         let revision=state.configuration.revision;let config=state.system.pin(revision);let context=request.context.clone();
         let ticket=Ticket{deadline:context.deadline().min(Instant::now()+Duration::from_secs(3)),live:Arc::new(move||context.is_live()&&config.load(Ordering::Acquire)==revision)};
-        let result=if state.system.cli.len()>=8{Err("System action is busy. Try again.".into())}else{state.system.service.layout(command.target.clone(),state.system.previous(),state.services.as_ref().map(|s|s.system.clone()),ticket,wake(state))};
+        let result=if state.system.cli.len()>=8{Err("System action is busy. Try again.".into())}else{state.system.service.layout(command.target.clone(),1,state.system.previous(),state.services.as_ref().map(|s|s.system.clone()),ticket,wake(state))};
         match result{Ok(pending)=>{let record=record_start(state,&command,"cli",&values);state.system.cli.push(Cli{request,pending:CliPending::Layout(pending),scope:Scope::MainTabs,revision,record:Some(record)});},Err(e)=>{let _=request.respond(json!({"ok":false,"error":e}));}}
         return Ok(());
     }
@@ -1201,6 +1290,8 @@ pub(super) fn cli_execute(
             .system
             .service
             .run_shortcut(command.arguments[1].clone(), ticket, wake(state))
+    } else if arrangement(&command) {
+        arrange(state, &command, ticket)
     } else {
         // The request must explicitly carry the original captured foreground
         // identity for menu effects. No caller PID or title grants authority.
@@ -1777,15 +1868,18 @@ mod shortcut_budget_tests {
     }
     #[test]
     fn window_hotkey_survives_closed_clipboard() {
-        check_window_hotkey(true);
+        assert_eq!(check_window_hotkey(true, 1), 500);
     }
 
     #[test]
-    fn window_hotkey_survives_rejected_repeat() {
-        check_window_hotkey(false);
+    fn quick_repeats_of_a_half_all_count_without_an_error() {
+        for (presses, width) in [(1, 500), (2, 333), (3, 667), (4, 500)] {
+            assert_eq!(check_window_hotkey(false, presses), width, "{presses} presses");
+        }
     }
 
-    fn check_window_hotkey(clipboard_closed: bool) {
+    /// The width in the end of a window that got this many quick presses.
+    fn check_window_hotkey(clipboard_closed: bool, presses: usize) -> i64 {
         let (_temp, mut state, _, _, _) = super::super::inline_tests::setup();
         let fixture = Arc::new(os::fixture::Fixture::default());
         state.system.service = os::service::Service::new(fixture.clone());
@@ -1811,17 +1905,18 @@ mod shortcut_budget_tests {
         super::super::admit_hotkey_command(&mut state, &mut window, &ui, command.clone());
         assert!(window.system.action_running(), "layout hotkey must be admitted");
 
-        if !clipboard_closed {
-            let intent = ui.latest_intent();
-            super::super::admit_hotkey_command(&mut state, &mut window, &ui, command);
-            assert_eq!(ui.latest_intent(), intent, "rejected repeat changed the accepted intent");
+        let intent = ui.latest_intent();
+        for _ in 1..presses {
+            super::super::admit_hotkey_command(&mut state, &mut window, &ui, command.clone());
+            assert_eq!(ui.latest_intent(), intent, "a queued repeat changed the running move");
         }
+        assert!(window.passive_notice.is_none());
         poll_native(&mut state, &mut window, &ui);
         assert!(window.system.action_running(), "pending layout was cancelled");
 
         let screen = rustcast_core::Frame { x: 0., y: 0., width: 1000., height: 800. };
-        let deadline = Instant::now() + Duration::from_secs(1);
-        while window.system.action_running() {
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while window.system.action_running() || window.system.queued.is_some() {
             main.system.drain_with_screens(
                 || panic!("fixture already supplies foreground identity"),
                 |_, _| panic!("layout should not activate an app"),
@@ -1831,9 +1926,50 @@ mod shortcut_budget_tests {
             assert!(Instant::now() < deadline, "owned layout failed to settle");
             std::thread::sleep(Duration::from_millis(1));
         }
-        assert_eq!(*fixture.effects.lock().unwrap(), ["resize", "position", "resize"]);
-        assert!(window.message.is_empty());
+        assert_eq!(fixture.effects.lock().unwrap().len(), if presses == 1 { 3 } else { 6 });
+        assert!(window.message.is_empty() && window.passive_notice.is_none());
         assert!(!window.session.visible);
+        let nodes = fixture.nodes.lock().unwrap();
+        nodes[&os::Element(2)].frame.unwrap().width.round() as i64
+    }
+
+    #[test]
+    fn a_window_hotkey_takes_over_from_a_running_arrangement() {
+        let (_temp, mut state, _, _, _) = super::super::inline_tests::setup();
+        let fixture = Arc::new(os::fixture::Fixture::default());
+        state.system.service = os::service::Service::new(fixture.clone());
+        state.system.fixture = Some(fixture.clone());
+        let (services, main) = crate::main_services::channel();
+        state.services = Some(services);
+        let (events, _receive) = mpsc::sync_channel(8);
+        let ui = Connection::new(events, true);
+        let mut config = serde_json::to_value(state.configuration.current()).unwrap();
+        config["commands"] = json!([
+            {"id":"fixture.arrange","title":"Work","kind":"window","target":"arrangement","windows":[
+                {"app":"invalid.ruycast.owned","frame":{"x":0.5,"y":0.5,"width":0.25,"height":0.25}}]},
+            {"id":"fixture.half","title":"Half","kind":"window","target":"left-half"}
+        ]);
+        state.configuration.save(&config).unwrap();
+        let commands = state.configuration.current().commands.clone();
+        let mut window = WindowRuntime::new(crate::session::Session::new(vec![]), Default::default(), &state);
+        window.session.visible = false;
+        // Each read is slow, so the arrangement is still busy at the hotkey.
+        fixture.delay_ms.store(20, Ordering::Release);
+        super::super::admit_hotkey_command(&mut state, &mut window, &ui, commands[0].clone());
+        assert!(matches!(window.system.action.as_ref().unwrap().pending, ActionPending::Arrange(_)));
+        let pressed = Instant::now();
+        super::super::admit_hotkey_command(&mut state, &mut window, &ui, commands[1].clone());
+        fixture.delay_ms.store(0, Ordering::Release);
+        let screen = rustcast_core::Frame { x: 0., y: 0., width: 1000., height: 800. };
+        while window.system.action_running() || window.system.queued.is_some() {
+            main.system.drain_with_screens(|| Ok(None), |_, _| Ok(()), || Ok(vec![screen]));
+            poll_native(&mut state, &mut window, &ui);
+            assert!(pressed.elapsed() < Duration::from_secs(3), "the hotkey waited for the arrangement");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        assert!(window.passive_notice.is_none(), "giving way is not an error");
+        let frame = fixture.nodes.lock().unwrap()[&os::Element(2)].frame.unwrap();
+        assert_eq!((frame.x, frame.width, frame.height), (0., 500., 800.));
     }
 
     #[test]
@@ -2027,7 +2163,7 @@ mod shortcut_budget_tests {
         case.state.applications_revision += 1;
 
         let quicklinks = cli_local_search(&case.state, &json!({"op":"search","query":"","mode":"quicklinks","limit":0}));
-        assert_eq!(quicklinks.len(), 141, "every quicklink, no System Settings pane");
+        assert_eq!(quicklinks.len(), 142, "every quicklink and the shipped web search, no System Settings pane");
         assert_eq!(cli_local_search(&case.state, &json!({"mode":"quicklinks","limit":3})).len(), 3);
 
         let ids = |all| cli_commands(&case.state, all).into_iter().map(|c| c.id).collect::<Vec<_>>();
