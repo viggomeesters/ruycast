@@ -191,6 +191,8 @@ pub(super) fn start_cli_open(
     let revoked = services_permit.live();
     let services = state.services.clone();
     let context = ExecutionContext {
+        outside: state.outside.guest,
+        values: Value::Null,
         diagnostic_id: None,
         capture_result: None,
         initial_result: None,
@@ -340,6 +342,8 @@ pub(super) fn start_native_open(
     let logged_id =
         crate::activity::Activity::log_id(analytics_id(&command), &values, &state.configuration.paths.home);
     let context = ExecutionContext {
+        outside: state.outside.guest,
+        values: Value::Null,
         diagnostic_id: None,
         capture_result: None,
         initial_result: None,

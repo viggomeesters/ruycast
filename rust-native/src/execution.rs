@@ -665,10 +665,16 @@ pub fn prepare(command: &Command, values: &serde_json::Value) -> Result<Command,
         let (arguments, secrets) = rustcast_core::script_folder::split(&script.inputs, rustcast_core::script_folder::fill(&script.inputs, values)?);
         return Ok(Command { arguments, secrets, ..command.clone() });
     }
-    let input = values["input"].as_str().unwrap_or("");
-    let Some(fields) = crate::script_arguments::fields(command)? else { return expand(command, input, true) };
+    prepare_configured(command, values["input"].as_str().unwrap_or(""), values, true)
+}
+/// `input` stands where `{input}` does; `values` are what the command asks for.
+fn prepare_configured(command: &Command, input: &str, values: &serde_json::Value, require_input: bool) -> Result<Command, String> {
+    let Some(mut fields) = crate::script_arguments::fields(command)? else { return expand(command, input, require_input) };
+    for field in fields.iter_mut().filter(|field| field.id == "input") {
+        field.optional |= !require_input;
+    }
     // Checks the command and its input; the arguments are filled in below.
-    let ready = expand(&Command { arguments: vec![], ..command.clone() }, input, true)?;
+    let ready = expand(&Command { arguments: vec![], ..command.clone() }, input, require_input)?;
     let marked = invocation_arguments(command);
     let shared_id = marked.map(|_| uuid());
     let own = Command { arguments: marked.unwrap_or(&command.arguments).to_vec(), ..command.clone() };
@@ -679,16 +685,36 @@ pub fn prepare(command: &Command, values: &serde_json::Value) -> Result<Command,
 }
 /// Result selection/reload already owns the interaction. Empty literal values
 /// and the empty reload input must not reopen the ordinary input prompt.
-pub(crate) fn prepare_result(command: &Command, input: Option<&str>) -> Result<Command, String> {
-    if crate::script_arguments::asks(command) {
-        return Err("A script that asks for arguments cannot run again for a result.".into());
+/// `first` holds the values of the run that opened the result: a script in the
+/// configuration gets them again, with the chosen value as its input.
+pub(crate) fn prepare_result(command: &Command, input: Option<&str>, first: &serde_json::Value) -> Result<(Command, serde_json::Value), String> {
+    let mut values = serde_json::json!({});
+    if let Some(input) = input {
+        values["input"] = input.into();
     }
     if command.folder_script.is_some() {
         eligible(command)?;
         // The script runs again with the chosen value as its only argument.
-        return Ok(Command { arguments: input.map(str::to_owned).into_iter().collect(), ..command.clone() });
+        return Ok((Command { arguments: input.map(str::to_owned).into_iter().collect(), ..command.clone() }, values));
     }
-    expand(command, input.unwrap_or(""), false)
+    let text = input.unwrap_or("");
+    let Some(fields) = crate::script_arguments::fields(command)? else {
+        return Ok((expand(command, text, false)?, values));
+    };
+    let mut given = serde_json::json!({});
+    for (name, value) in first.as_object().into_iter().flatten() {
+        // The only value may have come under the name of a prompt.
+        match fields.as_slice() {
+            [only] if name == "input" => given[&only.id] = value.clone(),
+            _ => given[name] = value.clone(),
+        }
+    }
+    if command.input_prompt.is_some() {
+        given["input"] = text.into();
+    }
+    let ready = prepare_configured(command, text, &given, false)?;
+    given["input"] = text.into();
+    Ok((ready, given))
 }
 const INVOCATION_MARKER: &str = "{invocation-provenance}";
 

@@ -16,6 +16,10 @@ pub(super) struct ExecutionContext {
     pub(super) started: Instant,
     pub(super) origin: ExecutionOrigin,
     pub(super) requested_key: Option<String>,
+    /// A link started this, so what it shows waits for the person.
+    pub(super) outside: bool,
+    /// What a script of this window was run with, for its next step. Private.
+    pub(super) values: Value,
     pub(super) _services: crate::main_services::Permit,
 }
 #[derive(Clone)]
@@ -129,6 +133,8 @@ fn start_execution(
         started: Instant::now(),
         origin: ExecutionOrigin::Saved,
         requested_key: None,
+        outside: state.outside.guest,
+        values: if source == "cli" { Value::Null } else { values.clone() },
     };
     match state
         .execution
@@ -380,8 +386,29 @@ pub(super) fn admit_native_command(
         state, window, ui, dismissal, command, prepared, &values, None, None,
     )
 }
+/// Starts a command in a window. What a link began stays from outside, also
+/// after its form or its list of choices.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn begin_native_job(
+    state: &mut SharedState,
+    window: &mut WindowRuntime,
+    ui: &Arc<Connection>,
+    dismissal: u64,
+    command: rustcast_core::Command,
+    prepared: rustcast_core::Command,
+    values: &Value,
+    input_token: Option<u64>,
+    result_origin: Option<crate::script_session::Origin>,
+) -> Result<(), String> {
+    let before = state.outside.guest;
+    state.outside.guest |= input_token.is_some_and(|token| window.editing.is_from_link(token))
+        || result_origin.as_ref().is_some_and(crate::script_session::Origin::outside);
+    let started = start_native_job(state, window, ui, dismissal, command, prepared, values, input_token, result_origin);
+    state.outside.guest = before;
+    started
+}
+#[allow(clippy::too_many_arguments)]
+fn start_native_job(
     state: &mut SharedState,
     window: &mut WindowRuntime,
     ui: &Arc<Connection>,

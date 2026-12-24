@@ -74,14 +74,8 @@ pub(super) fn handle_hotkey(
             && window.utility.mode.is_none() && window.session.library.is_none()
             && window.system.scope == crate::system_search::Scope::MainTabs
         {
-            window.retire_creation();
-            window.field_preparation.cancel();
-            window.field_request = None;
-            window.editing.cancel_all();
-            window.session.actions_open = false;
-            window.session.visible = false;
+            window.put_away(ui);
             window.visibility_intent = Some(event.received);
-            ui.cancel_open_hide();
         } else if let Err(error) = window.show(Some(""), event.received, ui) {
             window.message = error;
         } else if !ui.is_management {
@@ -150,6 +144,7 @@ pub(super) fn admit_hotkey_command(
         window.notify("A system action is already running.".into(), false);
         return;
     }
+    window.session.go_on();
     window.input_intent = ui.global_action();
     window.dismissal = ui.latest_dismissal();
     window.retire_creation();

@@ -524,6 +524,13 @@ fn always_open_with_saves_the_app_on_the_quicklink() {
     action(&h, "Always Open With…");
     let menu = view(&h, |v| v["actionLabels"].as_array().unwrap().len() == 1);
     assert!(menu["screenText"].as_array().unwrap().iter().any(|text| text == "Always Open With…"));
+    // The second of two Returns saves nothing: no app is chosen yet.
+    assert!(menu["actionSelection"].is_null(), "{menu}");
+    key(&h, 36, 0, "\r", false);
+    h.settled(|_| true);
+    assert!(probe(&h, "read")["actionsVisible"] == true && saved_command(&h).get("applicationID").is_none());
+    key(&h, 125, 0, "", false);
+    view(&h, |v| v["actionSelection"] == 0);
     key(&h, 36, 0, "\r", false);
     h.wait(|_| saved_command(&h)["applicationID"] == "dev.fixture.success");
     h.settled(|_| true);
@@ -539,10 +546,68 @@ fn always_open_with_saves_the_app_on_the_quicklink() {
     key(&h, 36, 0, "\r", true);
     h.settled(|_| true);
     assert_eq!(h.probe("read", json!({}))["actionsVisible"], true);
-    key(&h, 125, 0, "", false);
-    view(&h, |v| v["actionSelection"] == 1);
+    let before = fs::read(&h.config).unwrap();
+    key(&h, 36, 0, "\r", false);
+    view(&h, |v| v["actionsVisible"] == false);
+    h.settled(|_| true);
+    assert_eq!(fs::read(&h.config).unwrap(), before);
+    // Also when macOS does not list the saved app any more.
+    let mut config = config(&h);
+    config["commands"].as_array_mut().unwrap().last_mut().unwrap()["applicationID"] = json!("dev.fixture.gone");
+    h.replace(&config, None);
+    h.cli(&["reload"]);
+    let open = || {
+        show(&h, "nativeopen");
+        action(&h, "Always Open With…");
+        let menu = view(&h, |v| v["actionLabels"][0] == "dev.fixture.gone (Not Installed)");
+        assert_eq!(menu["actionSelection"], 0, "{menu}");
+    };
+    open();
+    let before = fs::read(&h.config).unwrap();
+    key(&h, 36, 0, "\r", false);
+    view(&h, |v| v["actionsVisible"] == false);
+    h.settled(|_| true);
+    assert_eq!(fs::read(&h.config).unwrap(), before);
+    open();
+    for step in 1..=2 {
+        key(&h, 125, 0, "", false);
+        view(&h, |v| v["actionSelection"] == step);
+    }
     key(&h, 36, 0, "\r", false);
     h.wait(|_| saved_command(&h).get("applicationID").is_none());
+}
+#[test]
+fn a_name_of_more_words_opens_its_row_and_keeps_a_password_private() {
+    let mut link = command("url", "https://example.invalid/?key={argument name=\"Token\" type=\"password\"}");
+    link["aliases"] = json!(["sign in"]);
+    let h = host(link);
+    let mut config = config(&h);
+    config["commands"].as_array_mut().unwrap().push(json!({"id":"own.sign","title":"Sign","kind":"url","target":"https://example.invalid/sign/{a}/{b}","aliases":["sign"]}));
+    h.replace(&config, None);
+    h.cli(&["reload"]);
+    show(&h, "");
+    // Pasted at once: the row opens, and what was a search is dropped.
+    h.probe("query", json!({"query":"sign in s3cret"}));
+    let shown = arguments(&h);
+    assert_eq!((&shown["names"], &shown["values"]), (&json!(["Token"]), &json!([""])));
+    key(&h, 53, 0, "", false);
+    let back = view(&h, |v| v["arguments"]["visible"] == false);
+    assert!(!back.to_string().contains("s3cret"), "{back}");
+    // Typed: the shorter name waits as long as the longer one can follow.
+    show(&h, "");
+    for end in 1.."sign in ".len() {
+        h.probe("query", json!({"query":&"sign in "[..end]}));
+        h.settled(|_| true);
+        assert_eq!(probe(&h, "read")["arguments"]["visible"], false, "after {end} letters");
+    }
+    h.probe("query", json!({"query":"sign in "}));
+    assert_eq!(arguments(&h)["names"], json!(["Token"]));
+    key(&h, 53, 0, "", false);
+    view(&h, |v| v["arguments"]["visible"] == false);
+    show(&h, "");
+    h.probe("query", json!({"query":"sign here"}));
+    let shown = arguments(&h);
+    assert_eq!((&shown["names"], &shown["values"]), (&json!(["a", "b"]), &json!(["here", ""])));
 }
 #[test]
 fn an_app_chosen_for_a_cancelled_form_is_forgotten() {
@@ -1179,6 +1244,14 @@ fn a_refused_run_marks_the_empty_fields_until_they_are_filled_in() {
     shown(true);
     capture(&h, "template-refused");
     assert!(opens(&h).is_empty());
+    // Refused again it still says so, with what was typed.
+    h.probe("template-type", json!({"index":0,"text":"Oslo"}));
+    probe(&h, "save-editor");
+    h.settled(|_| true);
+    shown(true);
+    assert!(opens(&h).is_empty());
+    assert_eq!(template_fields(&h, |_| true)["values"], json!(["Oslo", ""]));
+    h.probe("template-type", json!({"index":0,"text":"Rome"}));
     h.probe("template-type", json!({"index":1,"text":"Monday"}));
     shown(false);
     probe(&h, "save-editor");

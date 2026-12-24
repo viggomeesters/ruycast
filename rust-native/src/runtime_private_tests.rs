@@ -598,6 +598,18 @@ fn clipboard_pending_search_keeps_pause_and_back_available() {
     assert_eq!(window.session.query, "finder");
 }
 #[test]
+fn typing_in_the_clipboard_history_takes_part() {
+    let (_temp, mut state, mut window, ui, _) = private_fixture("script.fixture", false);
+    let settings = state.configuration.current().clipboard.clone();
+    state.clipboard = Some(crate::clipboard_history::Store::open(&state.configuration.paths.root, &settings).unwrap());
+    show_clipboard(&state, &mut window, &ui, Instant::now()).unwrap();
+    for (age, waits, text) in [(100, true, "early"), (2_000, false, "later")] {
+        window.session.wait(Instant::now() - Duration::from_millis(age), window.on_screen());
+        ui.query(text); process_inputs(&mut state, &mut window, &ui);
+        assert_eq!(window.session.waits(), waits, "{age}");
+    }
+}
+#[test]
 fn clipboard_hidden_reopen_preserves_identity_and_empty_query_selects_new_match() {
     let (_temp, mut state, mut window, ui, _) = private_fixture("script.fixture", false);
     let settings = state.configuration.current().clipboard.clone();
@@ -1193,6 +1205,8 @@ fn private_finished(
         id: 1,
         run: None,
         context: ExecutionContext {
+            outside: false,
+            values: Value::Null,
             diagnostic_id: None,
             capture_result: None,
             initial_result,

@@ -29,6 +29,8 @@ pub(super) struct TypedEditor {
 pub(super) struct InlineCommandKeys {
     pub(super) revision: Option<u64>,
     pub(super) by_key: std::collections::HashMap<String, usize>,
+    /// The most spaces in one name.
+    spaces: usize,
 }
 impl InlineCommandKeys {
     pub(super) fn prepare(&mut self, revision: u64, commands: &[rustcast_core::Command]) {
@@ -36,10 +38,12 @@ impl InlineCommandKeys {
             return;
         }
         self.by_key.clear();
+        self.spaces = 0;
         for (index, command) in commands.iter().enumerate() {
             for name in std::iter::once(&command.id).chain(&command.aliases) {
                 // The original scan always returned the first saved match.
                 self.by_key.entry(command_key(name)).or_insert(index);
+                self.spaces = self.spaces.max(name.chars().filter(|c| c.is_whitespace()).count());
             }
         }
         self.revision = Some(revision);
@@ -48,6 +52,26 @@ impl InlineCommandKeys {
     pub(super) fn find(&self, key: &str) -> Option<usize> {
         self.by_key.get(key).copied()
     }
+    /// The longest name that the text starts with and that has a space behind
+    /// it: its command and the place of that space. Nothing while a longer name
+    /// is there or can still follow, such as "sign in" after "sign ".
+    pub(super) fn typed(&self, query: &str) -> Option<(usize, usize)> {
+        let spaces = query.char_indices().filter(|(_, c)| c.is_whitespace()).map(|(at, _)| at);
+        let ends: Vec<_> = spaces.take(self.spaces + 1).collect();
+        let found = ends.into_iter().rev().find_map(|at| Some((self.find(&command_key(&query[..at]))?, at)))?;
+        let more = self.spaces > 0 && {
+            let key = command_key(query);
+            self.by_key.keys().any(|name| name.starts_with(&key))
+        };
+        (!more).then_some(found)
+    }
+}
+/// Where the name of this command ends in the text, when a space follows it.
+pub(super) fn name_end(command: &rustcast_core::Command, query: &str) -> Option<usize> {
+    let names = std::iter::once(&command.id).chain(&command.aliases);
+    let longest = names.clone().map(|name| name.chars().filter(|c| c.is_whitespace()).count()).max()?;
+    let ends: Vec<_> = query.char_indices().filter(|(_, c)| c.is_whitespace()).map(|(at, _)| at).take(longest + 1).collect();
+    ends.into_iter().rev().find(|at| name_matches(command, &command_key(&query[..*at])))
 }
 /// Opens the fields of a command whose name was typed with a space behind it.
 /// Typed text goes on in the first one; a list has to be chosen from. Text that
@@ -94,23 +118,21 @@ pub(super) fn launch_typed(state: &mut SharedState, window: &mut WindowRuntime, 
 pub(super) fn capture_inline_query(state: &SharedState, window: &mut WindowRuntime, ui: &Connection, before: Option<(String, bool)>) {
     if ui.is_management || !window.session.visible || window.editing.token().is_some() || state.execution.any(|c|matches!(&c.destination,ExecutionDestination::Native{ui:owner,..} if std::ptr::eq(owner.as_ptr(),ui))) { return; }
     let query = &window.session.query;
-    let Some((index, ch)) = query.char_indices().find(|(_, c)| c.is_whitespace()) else {
-        return;
-    };
-    let alias = command_key(&query[..index]);
-    let value = &query[index + ch.len_utf8()..];
+    let Some(first) = query.find(char::is_whitespace) else { return };
     let commands = &state.configuration.current().commands;
     #[cfg(feature = "test-tools")]
     let linear_lookup = state.fixture && std::env::var_os("RUYCAST_INLINE_TIMING_LINEAR").is_some();
     #[cfg(not(feature = "test-tools"))]
     let linear_lookup = false;
-    let command = if linear_lookup {
-        commands.iter().find(|command| name_matches(command, &alias))
+    let found = if linear_lookup {
+        let alias = command_key(&query[..first]);
+        commands.iter().find(|command| name_matches(command, &alias)).map(|command| (command, first))
     } else {
         window.inline_command_keys.prepare(state.configuration.revision, commands);
-        window.inline_command_keys.find(&alias).and_then(|index| commands.get(index))
+        window.inline_command_keys.typed(query).and_then(|(command, index)| Some((commands.get(command)?, index)))
     };
-    let Some(command) = command else { return };
+    let Some((command, index)) = found else { return };
+    let value = query[index..].strip_prefix(char::is_whitespace).unwrap_or_default();
     let from_start = value.is_empty() || before.is_some_and(|(id, from_start)| from_start && id == command.id);
     if matches!(command.kind.as_str(), "url" | "snippet") {
         let command = command.clone();
@@ -150,7 +172,7 @@ pub(super) fn capture_inline_query(state: &SharedState, window: &mut WindowRunti
     window.editing.set_run_inline(token, true);
     window.editing.capture_input(token);
     window.typed_editor = Some(TypedEditor { token, command: command.id.clone(), from_start });
-    let alias = alias.to_string();
+    let alias = command_key(&query[..index]);
     window.session.set_query(&alias);
     ui.adopt_query(&alias, window.epoch);
 }
@@ -294,14 +316,7 @@ pub(super) fn finish_fields(state: &mut SharedState, window: &mut WindowRuntime,
     }
     window.input_intent = request.intent;
     let tail = if request.alias {
-        let Some((at, ch)) = window
-            .session
-            .query
-            .char_indices()
-            .find(|(_, c)| c.is_whitespace())
-        else {
-            return;
-        };
+        let Some(at) = name_end(&request.command, &window.session.query) else { return };
         let alias = &window.session.query[..at];
         let key = command_key(alias);
         let current = state
@@ -317,7 +332,7 @@ pub(super) fn finish_fields(state: &mut SharedState, window: &mut WindowRuntime,
         }
         Some((
             alias.to_string(),
-            window.session.query[at + ch.len_utf8()..].to_string(),
+            window.session.query[at..].strip_prefix(char::is_whitespace).unwrap_or_default().to_string(),
         ))
     } else {
         if ui.latest_epoch() != request.epoch
@@ -496,6 +511,32 @@ pub(super) fn submit_template(
 mod tests {
     use super::inline_tests::*;
     use super::*;
+    #[test]
+    fn a_name_never_opens_while_a_longer_one_is_there_or_can_follow() {
+        let (_temp, mut state, _window, _ui, _target) = setup();
+        let mut config = serde_json::to_value(state.configuration.current()).unwrap();
+        config["commands"] = json!([
+            {"id":"own.sign","aliases":["sign"],"title":"Sign","kind":"url","target":"https://example.invalid/{a}"},
+            {"id":"own.key","aliases":["sign in"],"title":"Key","kind":"url","target":"https://example.invalid/{argument name=\"Token\" type=\"password\"}"},
+            {"id":"own.g","aliases":["g"],"title":"G","kind":"url","target":"https://example.invalid/{a}"},
+            {"id":"own.drive","aliases":["g drive"],"title":"Drive","kind":"url","target":"https://example.invalid/{a}"}
+        ]);
+        state.configuration.save(&config).unwrap();
+        let commands = &state.configuration.current().commands;
+        let mut keys = InlineCommandKeys::default();
+        keys.prepare(state.configuration.revision, commands);
+        let opens = |text: &str| keys.typed(text).map(|(command, end)| (commands[command].id.as_str(), end));
+        for (text, name, id) in [("sign in secret", "sign in ", "own.key"), ("g drive report", "g drive ", "own.drive"), ("Sign In secret", "Sign In ", "own.key")] {
+            for end in 1..=text.len() {
+                let expected = (end >= name.len()).then_some((id, name.len() - 1));
+                assert_eq!(opens(&text[..end]), expected, "{:?}", &text[..end]);
+            }
+        }
+        assert_eq!(opens("sign i"), None);
+        assert_eq!(opens("sign it"), Some(("own.sign", 4)));
+        assert_eq!(opens("sign inside"), Some(("own.sign", 4)));
+        assert_eq!(opens("g x"), Some(("own.g", 1)));
+    }
     #[test]
     fn inline_command_keys_match_config_order_unicode_and_reload() {
         let (_temp, mut state, _window, _ui, _target) = setup();

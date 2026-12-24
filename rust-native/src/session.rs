@@ -37,7 +37,7 @@ impl LauncherScope {
 pub struct Extras {
     pub calculator: bool,
     pub fallbacks: Vec<Command>,
-    /// First words, as `command_key` writes them, with which nothing is offered.
+    /// Names, as `command_key` writes them, behind which nothing is offered.
     pub passwords: std::collections::HashSet<String>,
     /// The favorites, when an empty search shows something at all.
     pub home: Option<Vec<String>>,
@@ -76,28 +76,68 @@ pub struct Session {
     pub actions_open: bool,
     pub activated_id: Option<String>,
     guest: Option<Guest>,
+    /// The search field still holds text of a link.
+    foreign_text: bool,
 }
 /// Shown until somebody takes part.
-pub const LINK_NOTICE: &str = "Opened by a link. Type or choose a row to go on.";
-/// Text that a link put in the search field. Until the person at the keyboard
-/// takes part no row is chosen, because the next Return may be meant for the
-/// app that had the keyboard a moment ago.
+pub const LINK_NOTICE: &str = "Opened by a link or assistant. Type or choose a row to go on.";
+/// What a window shows, as far as something can take its place: the serial of
+/// its last opening, the open result and the open form.
+pub type OnScreen = (u64, Option<u64>, Option<u64>);
+/// One thing that came from outside and is on screen. Until the person at the
+/// keyboard takes part nothing in it is chosen, because the next Return may be
+/// meant for the app that had the keyboard a moment ago.
 struct Guest {
     since: std::time::Instant,
-    /// Someone typed, moved or clicked after the first moment.
-    joined: bool,
-    /// Text of the link is still in the field.
-    text: bool,
+    thing: OnScreen,
+}
+/// What a key does in a list, a form or a page that still waits.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GuestKey {
+    TakesPart,
+    /// It works on the text and says nothing about the person.
+    Works,
+    Blocked,
+}
+/// Return and shortcuts never count, except Paste in a field. In a list ⌘C
+/// belongs to the list, not to text; a page has its own shortcuts.
+pub fn guest_key(returns: bool, command: bool, letter: &str, form: bool, page: bool) -> GuestKey {
+    match letter {
+        _ if returns => GuestKey::Blocked,
+        _ if !command => GuestKey::TakesPart,
+        "k" => GuestKey::Blocked,
+        "v" => GuestKey::TakesPart,
+        "a" | "c" | "x" | "z" if form => GuestKey::Works,
+        _ if page => GuestKey::TakesPart,
+        _ => GuestKey::Blocked,
+    }
 }
 pub const GUEST_WAIT: std::time::Duration = std::time::Duration::from_secs(1);
 
 impl Session {
     /// Shows what a link asked for; `None` when the user opens the launcher.
-    pub fn receive(&mut self, query: Option<&str>, now: std::time::Instant) {
-        self.guest = query.map(|query| Guest { since: now, joined: false, text: !query.is_empty() });
+    pub fn receive(&mut self, query: Option<&str>, now: std::time::Instant, thing: OnScreen) {
+        self.guest = query.map(|_| Guest { since: now, thing });
+        self.foreign_text = query.is_some_and(|query| !query.is_empty());
         if let Some(query) = query {
             self.set_query(query);
         }
+    }
+    /// The same for what a run from outside shows, whatever is in the field.
+    pub fn wait(&mut self, now: std::time::Instant, thing: OnScreen) {
+        self.guest = Some(Guest { since: now, thing });
+        self.selection = None;
+    }
+    /// The wait belongs to one thing. It is over when that was closed, hidden
+    /// or replaced, whatever did so.
+    pub fn settle(&mut self, thing: OnScreen) {
+        if !self.visible || self.guest.as_ref().is_some_and(|guest| guest.thing != thing) {
+            self.guest = None;
+        }
+    }
+    /// The person starts something, so what is on screen is theirs now.
+    pub fn go_on(&mut self) {
+        self.guest = None;
     }
     /// A sign of the user. False while it may still belong to another app.
     pub fn join(&mut self, now: std::time::Instant) -> bool {
@@ -107,7 +147,7 @@ impl Session {
             guest.since = now;
             return false;
         }
-        guest.joined = true;
+        self.guest = None;
         true
     }
     /// Any other key while the field waits. An early one starts it again.
@@ -118,25 +158,25 @@ impl Session {
     }
     /// The field still waits for the user; nothing may start from it.
     pub fn waits(&self) -> bool {
-        self.guest.as_ref().is_some_and(|guest| !guest.joined)
+        self.guest.is_some()
     }
     /// Since when it waits.
     pub fn waits_since(&self) -> Option<std::time::Instant> {
-        self.guest.as_ref().filter(|guest| !guest.joined).map(|guest| guest.since)
+        self.guest.as_ref().map(|guest| guest.since)
     }
     /// The query holds text of a link, so it is never handed to a command.
     pub fn foreign_text(&self) -> bool {
-        self.guest.as_ref().is_some_and(|guest| guest.text)
+        self.foreign_text
     }
     /// A typed query. What stays of the old text at both ends is the link's;
     /// one or two letters are what a replacement has in common by chance.
     pub fn typed(&mut self, query: &str, now: std::time::Instant) {
         self.join(now);
-        if let Some(guest) = &mut self.guest {
+        if self.foreign_text {
             let (old, new): (Vec<_>, Vec<_>) = (self.query.chars().collect(), query.chars().collect());
             let start = old.iter().zip(&new).take_while(|(a, b)| a == b).count();
             let end = old[start..].iter().rev().zip(new[start..].iter().rev()).take_while(|(a, b)| a == b).count();
-            guest.text &= start + end > 2;
+            self.foreign_text = start + end > 2;
         }
         self.set_query(query);
     }
@@ -168,6 +208,7 @@ impl Session {
             actions_open: false,
             activated_id: None,
             guest: None,
+            foreign_text: false,
         };
         session.set_query("");
         session
@@ -298,10 +339,20 @@ impl Session {
             self.named = self.answer.is_some()
                 && self.results.first().is_some_and(|&index| self.catalog.is_exact(&self.query, index));
         }
-        let private = self.query.split_whitespace().next().is_some_and(|name| self.extras.passwords.contains(&crate::runtime::command_key(name)));
+        let private = !self.extras.passwords.is_empty() && self.is_private();
         if self.answer.is_none() && !private && !self.foreign_text() && self.catalog.matches_poorly(&self.query, &self.results) {
             self.offers = self.extras.fallbacks.iter().map(|c| crate::fallback::row(c, &self.query)).collect();
         }
+    }
+    /// The text starts with the name of a command that asks for a password.
+    /// Names can hold spaces, and what is typed any number of them.
+    fn is_private(&self) -> bool {
+        let words = |text: &str| crate::runtime::command_key(text).split_whitespace().map(str::to_owned).collect::<Vec<_>>();
+        let typed = words(&self.query);
+        self.extras.passwords.iter().any(|name| {
+            let name = words(name);
+            !name.is_empty() && typed.starts_with(&name)
+        })
     }
     fn first_row(&self) -> Option<usize> {
         let waiting = !self.sources_done && self.answer.is_none() && self.found_count() == 0;
@@ -551,7 +602,7 @@ mod tests {
         let at = |ms| start + std::time::Duration::from_millis(ms);
         session.extras = Extras { calculator: false, fallbacks: vec![crate::fallback::web_search()], ..Default::default() };
         session.extras_allowed = true;
-        session.receive(Some("notes"), start);
+        session.receive(Some("notes"), start, Default::default());
         assert!(session.row_count() > 0 && session.selection.is_none() && session.waits());
         session.finish_sources();
         session.set_external_results(fixture(2), false);
@@ -573,9 +624,38 @@ mod tests {
         assert!(!session.foreign_text(), "all replaced, though the first letter is the same");
         session.typed("nothing I know", at(3600));
         assert!(!session.foreign_text() && session.row_count() == 1);
-        session.receive(None, at(3700));
+        session.receive(None, at(3700), Default::default());
         session.set_query("notes");
         assert_eq!(session.selection, Some(0));
+    }
+    #[test]
+    fn only_shortcuts_for_text_work_while_something_waits() {
+        use GuestKey::*;
+        for (letter, form, list, page) in [("v", TakesPart, TakesPart, TakesPart), ("a", Works, Blocked, TakesPart), ("c", Works, Blocked, TakesPart), ("x", Works, Blocked, TakesPart),
+            ("z", Works, Blocked, TakesPart), ("k", Blocked, Blocked, Blocked), ("r", Blocked, Blocked, TakesPart), ("d", Blocked, Blocked, TakesPart)] {
+            assert_eq!((guest_key(false, true, letter, true, false), guest_key(false, true, letter, false, false), guest_key(false, true, letter, false, true)), (form, list, page), "{letter}");
+            assert_eq!(guest_key(false, false, letter, true, false), TakesPart, "typed {letter}");
+        }
+        for command in [false, true] {
+            assert_eq!(guest_key(true, command, "\r", true, true), Blocked);
+        }
+    }
+    #[test]
+    fn the_wait_ends_with_the_one_thing_that_came_from_outside() {
+        let now = std::time::Instant::now();
+        let list = (1, Some(7), None);
+        for (visible, next, waits) in [(true, list, true), (false, list, false), (true, (1, None, None), false), (true, (1, Some(8), None), false), (true, (2, Some(7), None), false), (true, (1, Some(7), Some(1)), false)] {
+            let mut session = Session::new(fixture(2));
+            session.visible = visible;
+            session.wait(now, list);
+            session.settle(next);
+            assert_eq!(session.waits(), waits, "{visible} {next:?}");
+        }
+        // The text of a link stays its text, also when the wait is over.
+        let mut session = Session::new(fixture(2));
+        session.receive(Some("notes"), now, list);
+        session.go_on();
+        assert!(!session.waits() && session.foreign_text());
     }
     #[test]
     fn text_behind_a_command_that_asks_for_a_password_is_offered_to_nobody() {
@@ -615,7 +695,7 @@ mod tests {
         session.set_query("fixture");
         assert_eq!(session.home(), None);
         // A link opened it: shown, but nothing is chosen.
-        session.receive(Some(""), std::time::Instant::now());
+        session.receive(Some(""), std::time::Instant::now(), Default::default());
         assert!(session.row_count() > 0 && session.selection.is_none());
         session.extras.home = None;
         session.set_query("");

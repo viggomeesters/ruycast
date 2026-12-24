@@ -1105,6 +1105,7 @@ impl CommandFields {
         button.setBordered(false);
         button.setFocusRingType(NSFocusRingType::None);
         button.setTitle(ns_string!("Advanced"));
+        button.setFont(Some(&ui::font(Type::Heading)));
         button.setAccessibilityLabel(Some(ns_string!("Advanced")));
         unsafe {
             button.setAccessibilityRole(Some(NSAccessibilityDisclosureTriangleRole));

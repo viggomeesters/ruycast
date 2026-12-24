@@ -238,6 +238,11 @@ pub fn edit(parsed: &Parsed) -> std::result::Result<Value, Failure> {
             parse(s.as_bytes())
         }
     };
+    // JSON on the command line that is none is wrong usage; a file is not.
+    let given = |s: &str| load(s).map_err(|error| match s.strip_prefix('@') {
+        Some(path) => Failure::from(format!("{path}: {error}")),
+        None => wrong(parsed.spec, &format!("{error}. Give the value as JSON; text needs quotes, such as '\"dark\"'.")),
+    });
     let mut import = None;
     let mut added = None;
     match path {
@@ -272,7 +277,7 @@ pub fn edit(parsed: &Parsed) -> std::result::Result<Value, Failure> {
             }
             import = Some(report);
         }
-        "config replace" => value = load(parsed.argument(0))?,
+        "config replace" => value = given(parsed.argument(0))?,
         "config set" => {
             // Parsing only lets known settings through.
             let key = parsed.argument(0);
@@ -281,9 +286,7 @@ pub fn edit(parsed: &Parsed) -> std::result::Result<Value, Failure> {
                 None => value.as_object_mut().ok_or("The configuration must be an object.")?.entry(key),
             }
             .or_insert(Value::Null);
-            *slot = load(parsed.argument(1)).map_err(|error| {
-                format!("{error}. Give the value as JSON; text needs quotes, such as '\"dark\"'.")
-            })?;
+            *slot = given(parsed.argument(1))?;
         }
         "config add" | "snippets add" | "quicklinks add" => {
             let commands = value["commands"].as_array_mut().ok_or("commands must be an array")?;
@@ -293,7 +296,7 @@ pub fn edit(parsed: &Parsed) -> std::result::Result<Value, Failure> {
                     added = Some(command["id"].clone());
                     command
                 }
-                None => load(parsed.argument(0))?,
+                None => given(parsed.argument(0))?,
             };
             library::require_kind(path, &command)?;
             commands.push(command);

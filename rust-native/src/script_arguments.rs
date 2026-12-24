@@ -90,6 +90,35 @@ pub fn fill(command: &Command, fields: &[Field], values: &Value, rest: impl Fn(&
     Ok((arguments, Secrets(secrets)))
 }
 
+/// The value that would make an argument start with a dash, so that the program
+/// reads it as an option. Modifiers count, and so does a value with more text
+/// behind it. What the author of the command wrote is left alone, as are the
+/// values that `inputs` allow by themselves.
+pub fn dashed<'a>(command: &'a Command, inputs: &'a [script_folder::Input], values: &Value) -> Option<&'a str> {
+    if command.kind != "script" || command.folder_script.is_some() {
+        return None;
+    }
+    let typed = values["input"].as_str().unwrap_or("");
+    command.arguments.iter().find_map(|argument| {
+        let mut at = 0;
+        for token in tokens(argument) {
+            if token.range.start != at {
+                return None;
+            }
+            at = token.range.end;
+            let name = canonical(field_name(token.body));
+            let input = inputs.iter().find(|input| canonical(&input.name) == name)?;
+            let given = values[&input.name].as_str().unwrap_or("");
+            let text = placeholder::apply(given.into(), &token.modifiers);
+            if !text.is_empty() {
+                let own = !input.options.is_empty() || input.default.as_deref() == Some(given);
+                return (text.starts_with('-') && !own).then_some(input.name.as_str());
+            }
+        }
+        let text = crate::templates::typed_input(argument, typed).filter(|_| at == 0)?;
+        text.starts_with('-').then_some("input")
+    })
+}
 pub fn reads(command: &Command) -> bool {
     command.kind == "script" && command.folder_script.is_none() && command.arguments.iter().any(|argument| placeholder::is_read(argument))
 }

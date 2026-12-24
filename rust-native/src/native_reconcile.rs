@@ -184,7 +184,7 @@ impl Controller {
         };
         if management {
             let message = state.session.borrow().message().to_string();
-            let progress = message == "Loading…" || (message == "Running…" && state.session.borrow().execution_running());
+            let progress = message == "Loading…" || message == ruycast_native::session::LINK_NOTICE || (message == "Running…" && state.session.borrow().execution_running());
             state.notice.setTextColor(Some(&ui::color(if progress { ui::Role::Muted } else { ui::Role::Danger })));
             state.notice.setStringValue(&NSString::from_str(&message));
             state.notice.setHidden(message.is_empty());

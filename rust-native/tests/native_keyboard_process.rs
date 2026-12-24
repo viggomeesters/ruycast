@@ -346,6 +346,113 @@ fn launcher_from_hotkey_report_returns_to_commands_before_toggle_hides() {
     h.settled(|s| s["nativeUI"]["visible"] == false);
 }
 
+fn follow(h: &Bridge, link: &str) {
+    assert_eq!(h.rpc(&json!({"op":"outside.fixture","link":link}))["ok"], true);
+}
+fn choices(id: &str, hotkey: Option<&str>, log: &str) -> Value {
+    let does = format!(r#"printf '%s\n' "{id} $1" >> {log:?}; [ -n "$1" ] && printf '{{"ok":true}}' || printf '{{"ok":true,"choices":{{"title":"Pick {id}","placeholder":"","items":[{{"id":"1","title":"One","subtitle":"","value":"one"}},{{"id":"2","title":"Two","subtitle":"","value":"two"}}]}}}}'"#);
+    json!({"id":id,"title":format!("Title {id}"),"kind":"script","target":"/bin/sh","arguments":["-c", does, "sh", "{input}"],"hotkey":hotkey})
+}
+#[test]
+fn a_hotkey_of_the_person_never_waits_for_what_a_link_opened() {
+    let mut h = host(&[], false, true, true, None);
+    let log = marker_path(&h, "ran");
+    let mut cfg = default_config();
+    cfg["commands"].as_array_mut().unwrap().extend([choices("own.link", None, &log), choices("own.key", Some("cmd+a"), &log)]);
+    h.replace(&cfg, None);
+    h.start();
+    h.settled(|s| s["keyboardGeneration"].as_u64().unwrap_or(0) > 0);
+    assert_eq!(h.cli(&["links", "allow", "own.link"])["ok"], true);
+    let ran = || fs::read_to_string(&log).unwrap_or_default().lines().map(str::to_owned).collect::<Vec<_>>();
+    let linked = || {
+        follow(&h, "ruycast://run/own.link");
+        actions::view(&h, |v| v["scriptResult"]["title"] == "Pick own.link" && v["scriptResult"]["busy"] == false && v["scriptResult"]["selection"].is_null() && actions::text_contains(v, "Opened by a link"));
+    };
+    let own = || {
+        assert_eq!(emit(&h, 0, 256, json!({})), json!([0]));
+        let shown = actions::view(&h, |v| v["scriptResult"]["title"] == "Pick own.key" && v["scriptResult"]["busy"] == false && v["scriptResult"]["selection"] == 0);
+        assert!(!actions::text_contains(&shown, "Opened by a link"), "{shown}");
+    };
+    // After Escape, once for the list and once for the launcher behind it.
+    for escapes in [1, 2] {
+        linked();
+        for _ in 0..escapes { actions::key(&h, 53, 0, "\u{1b}", false); h.settled(|_| true); }
+        own();
+        actions::key(&h, 36, 0, "\r", false);
+        h.wait(|s| s["scriptsRunning"] == 0);
+        actions::view(&h, |v| v["scriptResult"].is_null());
+        assert_eq!(ran().last().unwrap(), "own.key one", "after {escapes}");
+    }
+    // While the list of the link is still open.
+    linked();
+    own();
+    actions::key(&h, 15, actions::CMD, "r", false);
+    let before = ran().len();
+    actions::view(&h, |v| ran().len() >= before && v["scriptResult"]["busy"] == false && v["scriptResult"]["selection"] == 0);
+    actions::key(&h, 40, actions::CMD, "k", false);
+    actions::view(&h, |v| v["actionsVisible"] == true);
+    actions::key(&h, 53, 0, "\u{1b}", false);
+    actions::view(&h, |v| v["actionsVisible"] == false);
+    actions::key(&h, 36, 0, "\r", false);
+    actions::view(&h, |v| v["scriptResult"].is_null());
+    assert_eq!(ran().last().unwrap(), "own.key one");
+    assert!(!ran().iter().any(|line| line.starts_with("own.link ") && line.len() > "own.link ".len()), "{:?}", ran());
+}
+#[test]
+fn a_failed_link_run_never_moves_the_launcher_later() {
+    let mut h = host(&[], false, true, true, None);
+    h.env.insert("RUYCAST_NATIVE_TEST_SYSTEM_SEARCH".into(), "owned".into());
+    let mut cfg = default_config();
+    cfg["commands"].as_array_mut().unwrap().extend([
+        json!({"id":"own.breaks","title":"Breaks","kind":"script","target":"/bin/sh","arguments":["-c","exit 3"]}),
+        json!({"id":"own.left","title":"Own left","kind":"window","target":"left-half","hotkey":"cmd+a"}),
+    ]);
+    h.replace(&cfg, None);
+    h.start();
+    h.settled(|s| s["keyboardGeneration"].as_u64().unwrap_or(0) > 0);
+    assert_eq!(h.cli(&["links", "allow", "own.breaks"])["ok"], true);
+    let stays = |wanted: bool, what: &str| {
+        let end = std::time::Instant::now() + Duration::from_secs(3);
+        while h.rpc(&json!({"op":"status"}))["result"]["nativeUI"]["visible"] != wanted {
+            assert!(std::time::Instant::now() < end, "{what}: {}", read(&h));
+            std::thread::sleep(Duration::from_millis(15));
+        }
+        for _ in 0..12 {
+            h.settled(|_| true);
+            assert_eq!(h.rpc(&json!({"op":"status"}))["result"]["nativeUI"]["visible"], wanted, "{what}");
+            std::thread::sleep(Duration::from_millis(25));
+        }
+    };
+    let failed = || {
+        actions::show(&h, "Breaks");
+        follow(&h, "ruycast://run/own.breaks");
+        actions::view(&h, |v| actions::text_contains(v, "Script exited with status 3"));
+        // Keys that do not count leave the message alone.
+        for flags in [0, actions::CMD] { actions::key(&h, 36, flags, "\r", false); }
+        stays(true, "after a Return");
+        assert!(actions::text_contains(&read(&h), "Script exited with status 3"));
+        actions::key(&h, 53, 0, "\u{1b}", false);
+        stays(false, "after Escape");
+    };
+    failed();
+    h.probe("menu-bar-click", json!({"index":0}));
+    stays(true, "the menu bar item");
+    actions::key(&h, 53, 0, "\u{1b}", false);
+    stays(false, "closed again");
+    failed();
+    assert_eq!(emit(&h, 0, 256, json!({})), json!([0]));
+    stays(false, "a window layout");
+    failed();
+    follow(&h, "ruycast://run/own.unknown");
+    stays(false, "a refused link");
+    // The launcher shortcut closes a window with such a message for good.
+    actions::show(&h, "Breaks");
+    follow(&h, "ruycast://run/own.breaks");
+    actions::view(&h, |v| actions::text_contains(v, "Script exited with status 3"));
+    press(&h);
+    stays(false, "the launcher shortcut");
+}
+
 #[test]
 fn failed_registration_does_not_publish_editor_save_and_old_routes_survive() {
     let h = normal();

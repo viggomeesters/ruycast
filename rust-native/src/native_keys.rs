@@ -5,7 +5,7 @@ impl Controller {
     /// Every key goes past here first. The order says who may take it.
     pub(super) fn route_key(&self, event: &NSEvent) -> bool {
         self.guard_callback(|| {
-            if self.choose_page(event) { return true; }
+            if self.guest_event(event) || self.choose_page(event) { return true; }
             if self.ivars().settings.visible(){
                 return self.settings_key(event);
             }

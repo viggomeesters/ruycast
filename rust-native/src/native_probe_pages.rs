@@ -14,7 +14,7 @@ pub(super) fn probe(controller: &Controller, connection: &std::sync::Arc<ruycast
             use ruycast_native::outside::{alert, Question, Reason};
             let word = |name: &str| request[name].as_str().map(str::to_owned).ok_or("Missing question");
             let button = [Reason::Approve, Reason::Confirm].map(Reason::button).into_iter().find(|button| request["button"] == *button).ok_or("Unknown button")?;
-            let (alert, _) = alert(controller.mtm(), &Question { title: word("title")?, detail: word("detail")?, button });
+            let (alert, run) = alert(controller.mtm(), &Question { title: word("title")?, detail: word("detail")?, button });
             let window = alert.window();
             window.setAppearance(state.panel.appearance().as_deref());
             let content = window.contentView().ok_or("The question is empty")?;
@@ -22,7 +22,9 @@ pub(super) fn probe(controller: &Controller, connection: &std::sync::Arc<ruycast
             let output = state.probe_output.borrow().as_ref().ok_or("Own question output unavailable")?.with_file_name("native-question-probe.png");
             snapshot_view(&content, &output)?;
             let layout = ruycast_native::layout_parts::read(&content, None);
-            return Ok(serde_json::json!({"ok":true,"result":{"layout":layout,"windowShown":window.isVisible()}}));
+            // Space presses the button with the focus.
+            let space = window.firstResponder().and_then(|first| first.downcast::<NSButton>().ok()).map(|button| button.title().to_string());
+            return Ok(serde_json::json!({"ok":true,"result":{"layout":layout,"windowShown":window.isVisible(),"spacePresses":space,"runEnabled":run.isEnabled()}}));
         }
         Some("notice-read") | Some("notice-screenshot") => {
             let output = if request["action"] == "notice-screenshot" {
@@ -450,6 +452,10 @@ pub(super) fn probe(controller: &Controller, connection: &std::sync::Arc<ruycast
         Some("process-sort")=>state.process_controls.choose(request["index"].as_i64().unwrap_or(0) as isize),
         Some("monitor-read")=>return state.monitor.borrow().as_ref().map(|m|serde_json::json!({"ok":true,"result":m.probe()})).ok_or("Monitor window unavailable".into()),
         Some("monitor-control")=>{if !state.monitor.borrow().as_ref().is_some_and(|m|m.click(request["index"].as_u64().unwrap_or(0) as usize)){return Err("Monitor control unavailable".into());}},
+        Some("monitor-return")=>{
+            let event=NSEvent::keyEventWithType_location_modifierFlags_timestamp_windowNumber_context_characters_charactersIgnoringModifiers_isARepeat_keyCode(NSEventType::KeyDown,NSPoint::new(0.,0.),NSEventModifierFlags::from_bits_retain(request["flags"].as_u64().unwrap_or(0) as usize),0.,0,None,ns_string!("\r"),ns_string!("\r"),false,36).ok_or("Local key allocation failed")?;
+            state.monitor.borrow().as_ref().ok_or("System Monitor is not open")?.press(&event);
+        }
         Some("monitor-lifecycle")=>{if !state.monitor.borrow().as_ref().is_some_and(|m|m.lifecycle(request["event"].as_str().unwrap_or(""))){return Err("Monitor lifecycle unavailable".into());}},
         Some("monitor-render-state")=>{let path=state.probe_output.borrow().clone().ok_or("Missing owned output")?.with_file_name("native-monitor-probe.png");return state.monitor.borrow().as_ref().ok_or("Monitor unavailable")?.render_state(request["state"].as_str().unwrap_or(""),&path).map(|result|serde_json::json!({"ok":true,"result":result}));},
         Some("monitor-size")=>{let width=request["width"].as_f64().filter(|v|(740.0..=1200.0).contains(v)).ok_or("Invalid monitor width")?;let height=request["height"].as_f64().filter(|v|(500.0..=900.0).contains(v)).ok_or("Invalid monitor height")?;state.monitor.borrow().as_ref().ok_or("Monitor unavailable")?.resize(width,height);},

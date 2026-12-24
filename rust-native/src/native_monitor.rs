@@ -524,6 +524,14 @@ impl Monitor {
         }
         true
     }
+    /// A key as the window itself gets it.
+    #[cfg(feature = "test-tools")]
+    pub fn press(&self, event: &NSEvent) {
+        let handled: bool = unsafe { msg_send![&*self.window, performKeyEquivalent: event] };
+        if let Some(responder) = self.window.firstResponder().filter(|_| !handled) {
+            unsafe { let _: () = msg_send![&*responder, keyDown: event]; }
+        }
+    }
     #[cfg(feature = "test-tools")]
     pub fn lifecycle(&self, event: &str) -> bool {
         let notification = unsafe {

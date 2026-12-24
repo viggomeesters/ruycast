@@ -67,7 +67,8 @@ pub fn parts(width: f64, height: f64, back: Option<f64>, after: Option<f64>) -> 
     let list = (row - size::HAIRLINE - bar - 2. * LIST_INSET).max(1.);
     Parts {
         back: [lead, middle(size::CONTROL), back.unwrap_or(0.), size::CONTROL],
-        search: [start, middle(line), (end - start).max(1.), line],
+        // The larger letters stand on the line of the names beside them.
+        search: [start, middle(line) + 1., (end - start).max(1.), line],
         line: [0., row - size::HAIRLINE, width, size::HAIRLINE],
         list: [space::S, bar + LIST_INSET, (width - 2. * space::S).max(1.), list],
         bar: [0., 0., width, size::ACTION_BAR],

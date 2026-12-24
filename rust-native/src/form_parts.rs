@@ -2,7 +2,7 @@
 //! keyboard focus, choices, notes, rows of a choice list and the bar at the
 //! bottom. `form_rules` holds the distances, `components` the drawing.
 use crate::components::{refill, 
-    center, color, divider, draw_image, draw_selection, draw_switch, dress_field, focus_ring, focused, font, paint, redraw, styled, symbol, text, Emphasis,
+    center, color, control_baseline, divider, draw_image, draw_selection, draw_switch, dress_field, focus_ring, focused, font, paint, redraw, styled, symbol, text, Emphasis,
     FocusButton, Paint, PushButton, Role, Shape,
 };
 pub use crate::components::rect;
@@ -400,13 +400,20 @@ impl FormBar {
             }
         }
     }
-    /// Where a message belongs in a bar at the bottom left of its window; the
-    /// same in a flipped view.
+    /// Where a message belongs in a bar at the bottom left of its window: one
+    /// line on the line of the buttons, more of them in the middle. For a view
+    /// that counts up from the bottom.
     pub fn message_frame(&self, message: &NSTextField, width: f64) -> NSRect {
         let bar = self.view.frame().size.height;
         let room = self.room(width);
         let own = note_height(message, room).min(bar);
-        rect(space::GUTTER, ((bar - own) / 2.).round(), room, own)
+        let middle = ((bar - own) / 2.).round();
+        let line = control_baseline(&self.primary).filter(|_| own < 2. * Type::Secondary.line());
+        let y = line.map_or(middle, |line| {
+            let below = own - message.firstBaselineOffsetFromTop();
+            (bar - self.primary.frame().origin.y - line - below).round()
+        });
+        rect(space::GUTTER, y, room, own)
     }
 }
 /// Every control in turn, and from the last one to the first.

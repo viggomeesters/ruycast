@@ -359,6 +359,7 @@ impl BindingButton {
                 unsafe { objc2::msg_send![super(button),initWithFrame:rect(0.,0.,width,size::ROW)] };
             button.setIdentifier(Some(kind));
             button.setBordered(false);
+            button.setFont(Some(&ui::font(Type::Secondary)));
             unsafe {
                 button.setTarget(Some(&*button));
                 button.setAction(Some(sel!(editBinding:)));

@@ -26,6 +26,8 @@ struct Pending {
     values: Value,
     reason: Reason,
     origin: Origin,
+    /// A link is behind this, also when its form was filled in here.
+    outside: bool,
     asked: Instant,
     /// Takes the dialog off the screen when the question is over.
     _dialog: Option<outside::Asking>,
@@ -40,6 +42,11 @@ pub(super) struct State {
     ready: std::collections::VecDeque<crate::control::Envelope>,
     /// The answer that lets exactly the next native run start.
     answered: bool,
+    /// What starts now comes from a link, also after a question or a form.
+    pub guest: bool,
+    /// When a link or an assistant asked for a page in the Settings window,
+    /// which opens there a moment later.
+    page: Option<Instant>,
     /// Something about the saved permissions that the user must know.
     notice: Option<String>,
     /// What a hidden fixture would have asked on screen.
@@ -134,7 +141,8 @@ fn ask(state: &mut SharedState, command: Command, values: Value, reason: Reason,
     state.outside.serial += 1;
     let number = state.outside.serial;
     let dialog = show(state, question, number);
-    state.outside.pending = Some(Pending { question: number, command, values, reason, origin, asked: Instant::now(), _dialog: dialog });
+    let outside = reason == Reason::Link || state.outside.guest;
+    state.outside.pending = Some(Pending { question: number, command, values, reason, origin, outside, asked: Instant::now(), _dialog: dialog });
     Ok(())
 }
 fn show(state: &mut SharedState, question: Question, number: u64) -> Option<outside::Asking> {
@@ -357,20 +365,21 @@ fn call(state: &mut SharedState, ui: Option<&Arc<Connection>>, mut request: crat
         let _ = request.respond(response);
         return None;
     }
-    request.value = json!({"op":"execute","id":command.id,"values":values});
+    request.value = json!({"op":"execute","id":command.id,"values":values,"outside":true});
     if outside::asks(&command) {
         return hold(state, ui, request, command, values, Reason::Mcp);
     }
     Some(request)
 }
 /// Starts a command in the app while its window stays hidden, as a shortcut does.
-fn resume(state: &mut SharedState, window: &mut WindowRuntime, ui: &Arc<Connection>, command: Command, values: &Value, answered: bool) -> Result<(), String> {
+fn resume(state: &mut SharedState, window: &mut WindowRuntime, ui: &Arc<Connection>, command: Command, values: &Value, answered: bool, outside: bool) -> Result<(), String> {
     if state.execution.any(|c| matches!(&c.destination, ExecutionDestination::Native { ui: owner, .. } if owner.ptr_eq(&Arc::downgrade(ui)))) || window.system.action_running() {
         return Err("A command is already running in this window.".into());
     }
     if window.editing.token().is_some() {
         return Err(DRAFT.into());
     }
+    let before = window.shown();
     window.field_preparation.cancel();
     window.field_request = None;
     if let Some(token) = window.results.token() {
@@ -384,10 +393,29 @@ fn resume(state: &mut SharedState, window: &mut WindowRuntime, ui: &Arc<Connecti
     } else {
         command.clone()
     };
-    state.outside.answered = answered;
+    if outside {
+        opens_page(state, &command);
+    } else {
+        window.session.go_on();
+    }
+    (state.outside.answered, state.outside.guest) = (answered, outside);
     let started = begin_native_job(state, window, ui, ui.latest_dismissal(), command, prepared, values, None, None);
-    state.outside.answered = false;
+    (state.outside.answered, state.outside.guest) = (false, false);
+    if outside && window.shown() != before {
+        // A view that is open at once, or what is left behind a closed one.
+        window.arrive();
+    }
     started
+}
+/// What starts now comes from outside; the Settings window waits as well when
+/// this opens it.
+pub(super) fn opens_page(state: &mut SharedState, command: &Command) {
+    use rustcast_core::builtins::{of, Run};
+    let opens = of(command).is_some_and(|builtin| matches!(builtin.run, Run::Settings | Run::Dashboard | Run::Welcome));
+    state.outside.page = opens.then(Instant::now);
+}
+pub(super) fn take_page(state: &mut SharedState) -> bool {
+    state.outside.page.take().is_some_and(|asked| asked.elapsed() < Duration::from_secs(5))
 }
 /// Makes the runtime's next message belong to this moment, not to an older view.
 fn attend(window: &mut WindowRuntime, ui: &Connection) {
@@ -428,7 +456,7 @@ pub(super) fn answer(state: &mut SharedState, window: &mut WindowRuntime, ui: Op
         (Origin::Native, result) => {
             let Some(ui) = ui else { return };
             attend(window, ui);
-            let result = result.and_then(|()| resume(state, window, ui, pending.command, &pending.values, true));
+            let result = result.and_then(|()| resume(state, window, ui, pending.command, &pending.values, true, pending.outside));
             // The person who cancelled knows; anything else is news.
             if let Err(error) = result {
                 state.remembering.remove(&id);
@@ -502,13 +530,7 @@ fn follow(state: &mut SharedState, window: &mut WindowRuntime, ui: &Arc<Connecti
             }
             let values = outside::values(&command, &inputs, &given)?;
             if starts_unasked(&command, allowed) {
-                resume(state, window, ui, command, &values, false)?;
-                if window.session.visible {
-                    // A view it opened takes the keyboard like any other link.
-                    let query = window.session.query.clone();
-                    window.receive(&query, now, ui);
-                }
-                return Ok(());
+                return resume(state, window, ui, command, &values, false, true);
             }
             ask(state, command, values, Reason::Link, Origin::Native).map_err(|(error, _)| error)
         }
@@ -517,8 +539,7 @@ fn follow(state: &mut SharedState, window: &mut WindowRuntime, ui: &Arc<Connecti
 /// Whether a link may start this without a question. A command that is marked
 /// to ask still does, and says who wants it.
 fn starts_unasked(command: &Command, allowed: bool) -> bool {
-    let chooses = command.folder_script.as_ref().is_some_and(|script| script.output == Some(rustcast_core::script_folder::Output::Choices));
-    allowed && command.confirm != Some(true) && !chooses
+    allowed && command.confirm != Some(true)
 }
 /// A link cannot give a password, so the launcher opens with the rest filled in.
 #[allow(clippy::too_many_arguments)]
@@ -538,6 +559,8 @@ fn fill_in(state: &mut SharedState, window: &mut WindowRuntime, ui: &Arc<Connect
     window.native_source = "launcher";
     window.editing.open_template(&state.configuration, command, crate::template_form::Fields::new(fields));
     window.editing.from_link();
+    // Letters on their way to the other app are no password.
+    window.arrive();
     Ok(())
 }
 #[cfg(feature = "test-tools")]

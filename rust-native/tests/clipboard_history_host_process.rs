@@ -820,6 +820,18 @@ fn pins_filters_edits_undo_and_text_in_images_in_the_real_view() {
         assert!(words(&shot(&h, "filter")).contains(&"Links ▾".into()));
         control(&h, "filter:Files");
         control(&h, "filter:All");
+        // The button in the bar pastes the item that is selected.
+        let posts = || fs::read_to_string(h.base.join("workspace-trace.jsonl")).unwrap_or_default().matches("snippet-post").count();
+        let before = posts();
+        h.probe("bar-primary", json!({}));
+        let end = Instant::now() + Duration::from_secs(4);
+        while posts() == before {
+            assert!(Instant::now() < end, "the bar did not paste");
+            thread::sleep(Duration::from_millis(20));
+        }
+        assert_eq!(h.rpc(&json!({"op":"show", "mode":"clipboard"}))["ok"], true);
+        h.settled(|s| s["nativeUI"]["visible"] == true);
+        thread::sleep(Duration::from_millis(200));
         // Clearing spares the pin, and undo brings everything back in place.
         let before = items(&h);
         control(&h, "clear");

@@ -19,7 +19,7 @@ pub(super) type Stamp = (
         bool,
         (u64, bool, u64, Option<u64>),
     ),
-    (Option<crate::connected::PassiveNotice>, Option<Arc<crate::analytics_dashboard::Surface>>, Option<(u64,u64,u64)>, bool, Option<String>, Option<String>, Option<crate::settings_surface::ClipboardStatus>, u64, u64, bool, [bool; 3]),
+    (Option<crate::connected::PassiveNotice>, Option<Arc<crate::analytics_dashboard::Surface>>, Option<(u64,u64,u64)>, bool, Option<String>, Option<String>, Option<crate::settings_surface::ClipboardStatus>, u64, u64, bool, [bool; 3], Option<Instant>),
 );
 impl WindowRuntime {
     /// The failure report Return copies: only while the launcher still shows
@@ -143,6 +143,7 @@ impl WindowRuntime {
         Ok(())
     }
     pub(super) fn sync(&mut self, state: &SharedState) {
+        self.settle();
         if !self.session.clipboard_mode {self.prune_hidden_clipboard_results(state);}
         state.system.invalidate_if_revision(state.configuration.revision);
         if self.utility.mode.is_some() { return; }
@@ -250,6 +251,7 @@ impl WindowRuntime {
         }
     }
     pub(super) fn publish(&mut self, state: &SharedState, ui: &Arc<Connection>) {
+        self.settle();
         if !ui.is_management {
             self.inline_command_keys.prepare(
                 state.configuration.revision,
@@ -321,7 +323,7 @@ impl WindowRuntime {
                 executing,
                 self.results.stamp(),
             ),
-            (self.passive_notice.clone(), dashboard.clone(), self.dashboard_request, state.config_busy(), state.analytics.client().storage_error(), state.keyboard.as_ref().and_then(|k|k.error()),clipboard_status.clone(),self.session.navigation_revision, state.system.monitor.revision, state.healthy(false,None), [pending, self.session.waits(), state.welcome.holds()]),
+            (self.passive_notice.clone(), dashboard.clone(), self.dashboard_request, state.config_busy(), state.analytics.client().storage_error(), state.keyboard.as_ref().and_then(|k|k.error()),clipboard_status.clone(),self.session.navigation_revision, state.system.monitor.revision, state.healthy(false,None), [pending, self.session.waits(), state.welcome.holds()], self.session.waits_since()),
         );
         if self.stamp.as_ref() == Some(&stamp) {
             return;
@@ -503,10 +505,44 @@ impl WindowRuntime {
         self.last_view = Some(view.clone());
         ui.publish(view);
     }
+    /// What somebody at the screen would see change when a command ends.
+    pub(super) fn shown(&self) -> (bool, u64, String, (u64, bool, u64, Option<u64>)) {
+        (self.session.visible, self.show_serial, self.message.clone(), self.results.stamp())
+    }
+    pub(super) fn on_screen(&self) -> crate::session::OnScreen {
+        (self.show_serial, self.results.token(), self.editing.token())
+    }
+    /// Ends the wait of something from outside that is no longer on screen.
+    pub(super) fn settle(&mut self) {
+        self.session.settle(self.on_screen());
+    }
+    /// The person closes the launcher with its own shortcut or menu item.
+    pub(super) fn put_away(&mut self, ui: &Connection) {
+        self.retire_creation();
+        self.field_preparation.cancel();
+        self.field_request = None;
+        self.editing.cancel_all();
+        self.session.actions_open = false;
+        self.session.visible = false;
+        // An older outcome must not bring the window back.
+        self.execution_effect = None;
+        ui.cancel_open_hide();
+    }
+    /// A run from outside shows something here. Nothing in it is chosen or runs
+    /// until the person at the keyboard takes part; see `Session::receive`.
+    pub(super) fn arrive(&mut self) {
+        if !self.session.visible {
+            return;
+        }
+        self.session.wait(Instant::now(), self.on_screen());
+        self.results.unselect();
+        self.session.actions_open = false;
+        self.stamp = None;
+    }
     /// Fills in what a link asked for, in the view that is open now.
     pub(super) fn receive(&mut self, query: &str, now: Instant, ui: &Connection) {
         self.session.extras_allowed = self.session.launcher_scope.is_none() && self.system.scope == crate::system_search::Scope::MainTabs;
-        self.session.receive(Some(query), now);
+        self.session.receive(Some(query), now, self.on_screen());
         ui.adopt_query(query, self.epoch);
         self.stamp = None;
     }
@@ -532,7 +568,7 @@ impl WindowRuntime {
         self.visibility_intent = Some(received);
         let accepted_query = query.filter(|_| self.query_intent.is_none_or(|last| received >= last));
         self.session.extras_allowed = !ui.is_management;
-        self.session.receive(None, received);
+        self.session.receive(None, received, self.on_screen());
         if let Some(query) = accepted_query {
             self.session.set_query(query);
             self.query_intent = Some(received);

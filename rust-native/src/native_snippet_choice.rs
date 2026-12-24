@@ -571,8 +571,8 @@ impl Window {
         for (i, (field, label)) in prepared.fields().iter().zip(&labels).enumerate() {
             // A long name takes more lines; its first one is beside the field.
             let height = parts::note_height(label, grid.label);
-            let first = Type::Body.line();
-            label.setFrame(rect(space::GUTTER - INK, y + ((size::CONTROL - first) / 2.).floor(), grid.label, height));
+            let first = ((size::CONTROL - Type::Body.line()) / 2.).round();
+            label.setFrame(rect(space::GUTTER - INK, y + first, grid.label, height));
             document.addSubview(label);
             let frame = rect(grid.field_x, y, grid.field, size::CONTROL);
             if field.options.is_empty() {
@@ -603,7 +603,7 @@ impl Window {
                 document.addSubview(&choice);
                 controls.push(Control::Choice(choice));
             }
-            y += LINE.max(((size::CONTROL - first) / 2.).floor() + height + space::S);
+            y += LINE.max(first + height + space::S);
         }
         document.setFrameSize(NSSize::new(width, y));
         // The last field ends where the padding begins.
