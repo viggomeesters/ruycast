@@ -17,6 +17,7 @@ pub mod clipboard_text;
 pub mod undo;
 pub mod quick_look;
 pub mod file_actions;
+pub mod clipboard_pace;
 pub mod clipboard_import;
 pub mod clipboard_history;
 pub mod clipboard_queries;
@@ -45,6 +46,7 @@ pub mod outside;
 pub mod presentation;
 pub mod profile;
 pub mod permissions;
+pub mod performance_budget;
 pub mod performance_trace;
 mod performance_signposts;
 pub mod answers;
@@ -85,6 +87,7 @@ pub mod script_session;
 
 pub mod app_choice;
 pub mod applications;
+mod application_watch;
 pub mod system_settings;
 
 pub mod utilities;

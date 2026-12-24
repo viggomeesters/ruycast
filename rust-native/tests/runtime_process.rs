@@ -21,6 +21,20 @@ use std::{
     time::{Duration, Instant},
 };
 #[test]
+fn auto_quit_hears_of_a_changed_setting_at_once() {
+    let mut host = Host::new(Config::current(), false);
+    host.start();
+    let mut config = default_config();
+    config["autoQuit"] = json!({"dev.fixture.idle":{"enabled":true,"minutes":5}});
+    host.replace(&config, None);
+    // Asking would itself bring the news, so leave the host alone and then
+    // see how long ago it arrived.
+    thread::sleep(Duration::from_secs(3));
+    let answer = host.rpc(&json!({"op":"services.auto-quit"}))["result"].clone();
+    assert_eq!(answer["on"], true, "{answer}");
+    assert!(answer["ageMS"].as_u64().unwrap() > 1500, "{answer}");
+}
+#[test]
 fn clipboard_cli_snapshot_does_not_block_status_or_delete() {
     let mut host = Host::new(Config::current(), false);
     let clips = json!([

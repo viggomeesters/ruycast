@@ -1012,6 +1012,32 @@ fn clipboard_pipeline_twenty_unrelated_atomic_writes_do_not_notify_configuration
 }
 
 #[test]
+fn an_edit_in_place_is_reported_without_waiting_for_the_slow_check() {
+    let (_temp, state, _, _, _) = private_fixture("script.fixture", false);
+    let file = state.configuration.file.clone();
+    let (tx, rx) = mpsc::sync_channel(32);
+    let mut observer = crate::observe::ConfigurationObserver::start(state.configuration.paths.clone(), tx).unwrap();
+    let reported = |limit| {
+        let seen = rx.recv_timeout(Duration::from_millis(limit)).is_ok();
+        observer.acknowledge();
+        seen
+    };
+    assert!(reported(2000), "the first look");
+    while reported(300) {}
+    let bytes = std::fs::read(&file).unwrap();
+    // The folder does not change here, and the file is replaced in between.
+    for round in 0..2 {
+        std::fs::write(&file, [bytes.as_slice(), &vec![b' '; round + 1]].concat()).unwrap();
+        assert!(reported(2000), "edit in place, round {round}");
+        while reported(300) {}
+        crate::private_storage::write(&file, &bytes, true).unwrap();
+        assert!(reported(2000), "replaced file, round {round}");
+        while reported(300) {}
+    }
+    observer.stop();
+}
+
+#[test]
 fn clipboard_pipeline_observed_atomic_inplace_invalid_and_identical_recovery_reach_owner_views() {
     use std::io::Write;
     use std::os::unix::fs::MetadataExt;

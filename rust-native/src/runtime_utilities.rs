@@ -62,6 +62,9 @@ impl State {
     pub fn command(&self, id: &str) -> Option<&rustcast_core::Command> {
         self.known.values().find(|c| command_key(&c.id) == id)
     }
+    pub fn busy(&self) -> bool {
+        self.jobs.busy()
+    }
     pub fn next_wake(&self) -> Option<Instant> {
         self.jobs.next_wake()
     }

@@ -78,6 +78,7 @@ fn run(parsed: &Parsed) -> std::result::Result<Value, Failure> {
         },
         "logs clear" => Ok(rpc(json!({"op":"logs.clear","confirmed":true}))?),
         "performance" | "performance summary" => op("performance"),
+        "performance check" => op("performance.check"),
         "performance reset" => op("performance.reset"),
         "search-ranking" | "search-ranking summary" => op("search-ranking"),
         "search-ranking reset" => Ok(rpc(json!({"op":"search-ranking.reset","confirmed":true}))?),
@@ -208,7 +209,7 @@ pub fn main(args: &[String]) -> i32 {
         Ok((Reply::Script(script), _)) if !asks_json(args) => (super::render::Text { out: script, err: String::new() }, 0),
         Ok((Reply::Script(script), _)) => (line(&json!({"ok":true,"result":script})), 0),
         Ok((Reply::Envelope(value), request)) => {
-            let code = if value["ok"] == true { 0 } else { super::EXIT_FAILURE };
+            let code = exit_code(&value);
             let text = match &request {
                 _ if json => line(&value),
                 Request::Help(topic) => super::render::Text { out: help::text(*topic, &style), err: String::new() },
@@ -235,6 +236,10 @@ pub fn main(args: &[String]) -> i32 {
         }
         _ => code,
     }
+}
+/// A check that ran and found something over budget also fails, for scripts.
+fn exit_code(reply: &Value) -> i32 {
+    if reply["ok"] == true && reply["withinBudget"] != false { 0 } else { super::EXIT_FAILURE }
 }
 fn line(value: &Value) -> super::render::Text {
     super::render::Text { out: format!("{value}\n"), err: String::new() }
@@ -267,4 +272,11 @@ fn log_summary_periods_are_days_or_weeks_within_ninety_days() {
     for bad in ["0d", "91d", "13w", "d", "-1d", "7h", "9223372036854775807w"] {
         assert!(since_days(bad).is_err(), "{bad}");
     }
+}
+#[test]
+fn a_reply_over_budget_fails_without_being_an_error() {
+    assert_eq!(exit_code(&json!({"ok":true,"result":[]})), 0);
+    assert_eq!(exit_code(&json!({"ok":true,"withinBudget":true})), 0);
+    assert_eq!(exit_code(&json!({"ok":true,"withinBudget":false})), 1);
+    assert_eq!(exit_code(&json!({"ok":false,"error":"Not running."})), 1);
 }

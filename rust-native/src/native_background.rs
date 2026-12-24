@@ -53,7 +53,7 @@ impl Owner {
     }
     fn step(&mut self, service: Service, start: bool) {
         let Some(wake) = self.wake.clone() else { return };
-        let (main, clipboard, auto_quit) = (self.main, &mut self.clipboard, &mut self.auto_quit);
+        let (main, board, clipboard, auto_quit) = (self.main, &self.board, &mut self.clipboard, &mut self.auto_quit);
         let failed = self.board.failed_step(service, || match service {
             Service::ClipboardCapture => match clipboard {
                 Some(monitor) if start => monitor.start(wake),
@@ -62,7 +62,7 @@ impl Owner {
             },
             Service::AutoQuit => match auto_quit {
                 Some((paths, monitor)) if start => {
-                    monitor.insert(Monitor::new(main, paths.clone())).start(wake)
+                    monitor.insert(Monitor::new(main, paths.clone(), board.clone())).start(wake)
                 }
                 Some((_, Some(monitor))) => monitor.pump(),
                 _ => Ok(()),

@@ -212,7 +212,7 @@ fn tokenize(text: &str) -> Option<Vec<Token>> {
             let list = calls.last() == Some(&true) && !text.contains(';');
             while let Some(&c) = chars.get(at) {
                 let separator = c == '.' || (c == ',' && !list);
-                if !c.is_ascii_digit() && !(separator && digit(chars.get(at + 1).copied())) {
+                if !(c.is_ascii_digit() || separator && digit(chars.get(at + 1).copied())) {
                     break;
                 }
                 at += 1;

@@ -39,7 +39,7 @@ fn import_commands(config: &mut Value, source: &Value, without_hotkeys: bool) ->
                 candidate["importedHotkey"] = key;
                 true
             });
-        if omitted && !candidate["importedHotkey"].as_str().is_some_and(|key| rustcast_core::shortcut(key).is_ok()) {
+        if omitted && candidate["importedHotkey"].as_str().is_none_or(|key| rustcast_core::shortcut(key).is_err()) {
             conflicts.push(json!({"id":command["id"],"reason":"Invalid source shortcut."}));
             continue;
         }

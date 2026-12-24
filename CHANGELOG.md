@@ -22,6 +22,14 @@
 
 - `ruycast run --confirm` now answers yes for a script that is set to ask before it runs.
 
+- Check speed and memory use yourself. `ruycast performance check` compares opening, typing, start, memory and idle processor use of the running app with fixed budgets, and exits 1 when something is over budget.
+
+- Do less in the background. macOS now reports new and changed apps, so Ruycast no longer looks through the app folders every three seconds. Auto Quit rests while no app uses it, the clipboard is checked less often behind the lock screen or a sleeping display and not at all while history is paused, and an edit to `config.json` in place loads at once instead of within five seconds.
+
+- Text copied while clipboard history was paused is no longer recorded when you resume.
+
+- Clipboard history no longer misses a text that you copy just before you switch to another app or pause the history.
+
 - Read the command line without JSON. In a terminal `ruycast` prints readable text and short tables; pipes, scripts and `--json` get the same single JSON line as before. `ruycast help COMMAND` and `--help` explain each command, `ruycast completion zsh|bash|fish` prints a completion script, and mistyped names get a suggestion. Write `--` before text that starts with two dashes, such as `ruycast search -- --json`. Wrong usage, including unknown options that used to be ignored, now exits with code 2; other failures keep code 1.
 
 - Add snippets and quicklinks with plain options, such as `ruycast snippets add --name 'Best regards' --keyword ';br' --text 'Best regards,'`, or pipe the text in. `snippets show ID` and `quicklinks show ID` print one item. `add` and `remove` refuse an item of another kind.

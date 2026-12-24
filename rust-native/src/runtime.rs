@@ -294,6 +294,11 @@ impl SharedState {
             deliveries.push(request.respond(response));
         }
     }
+    /// Something is running for the user, with or without a window.
+    fn working(&self) -> bool {
+        self.config_busy() || self.config_dirty || self.execution.count() > 0 || self.utility.busy() || self.system.busy()
+            || self.system.monitor.shown() || self.reader.busy() || self.diagnostics.busy()
+    }
     fn configuration_changed(&mut self) {
         // A delayed observer notice may describe bytes already adopted by an
         // explicit reload. Do not start a redundant writer over fresh requests.
@@ -1201,15 +1206,9 @@ pub fn run_with_services(
     if let Some(keyboard) = &state.keyboard {
         keyboard.attach_analytics(state.analytics.client());
     }
-    // Apps installed while Ruycast runs appear without a restart: the app
-    // folders are checked every few seconds and rescanned when they change.
-    // A scan starts only when no scan runs and the folders have stopped
-    // changing for one check, so a copy in progress is read when complete.
-    let mut discovery_signature = crate::applications::signature(&roots);
-    let mut discovery_seen = discovery_signature.clone();
-    let mut discovery_previous = discovery_signature.clone();
+    // Apps installed while Ruycast runs appear without a restart.
+    let mut app_folders = crate::application_watch::Watch::start(roots.clone(), tx.clone());
     let mut discovery_running = true;
-    let mut discovery_checked = Instant::now();
     let discovery_roots = roots.clone();
     let discovery_events = tx.clone();
     let mut discovery = crate::applications::Discovery::start(roots, tx.clone())?;
@@ -1247,6 +1246,8 @@ pub fn run_with_services(
     let mut snippet_baseline = snippet_snapshot(&state);
     let mut last_clipboard_maintenance=Instant::now();
     let mut quit = false;
+    let mut settle = false;
+    let mut history_shown = false;
     let mut shutdown_deliveries: Vec<mpsc::Receiver<bool>> = vec![];
     let mut analytics_responses: Vec<(crate::control::Envelope, mpsc::Receiver<()>, bool)> = vec![];
     if let Some(ui) = &ui {
@@ -1280,6 +1281,8 @@ pub fn run_with_services(
                 management.dashboard.export_complete(token,message);
             }
         }
+        // Work that ends during this pass still counts for the time before it.
+        let working = state.working();
         let wake = state
             .execution
             .next_wake()
@@ -1315,7 +1318,11 @@ pub fn run_with_services(
                     .config_busy()
                     .then(|| Instant::now() + Duration::from_millis(20)),
             )
-            .chain(Some(discovery_checked + Duration::from_secs(3)))
+            .chain(Some(app_folders.next_check()))
+            .chain(state.services.as_ref().and_then(|s| s.background.next_retry()))
+            // What reports no change of its own is seen on this regular pass.
+            .chain(Some(Instant::now() + Duration::from_secs(if palette.session.visible || management.session.visible { 3 } else { 10 })))
+            .chain(settle.then(Instant::now))
             .min();
         let wake = [wake, state.outside.wake()].into_iter().flatten().min();
         let event = if let Some(event) = state.outside.next() {
@@ -1330,6 +1337,8 @@ pub fn run_with_services(
             rx.recv().map_err(|e| e.to_string())?
         };
         outside::tick(&mut state, &mut palette, ui.as_ref());
+        // An event is handled at the end of a pass; one more publishes the result.
+        settle = !matches!(event, HostEvent::UiWake);
         utilities::poll(&mut state,&mut palette,ui.as_ref());
         if let Some(services) = &state.services { services.background.retry_due(Instant::now()); }
         let failures = state.background_failures();
@@ -1338,6 +1347,9 @@ pub fn run_with_services(
         }
         stopped_services = failures;
         finish_configuration(&mut state, &mut palette, &mut management);
+        if let Some(services) = &state.services {
+            services.background.want_auto_quit(state.configuration.current().auto_quit.values().any(|app| app.enabled).then_some(state.configuration.revision));
+        }
         if snippet_revision != state.configuration.revision {
             snippet_revision = state.configuration.revision;
             record_snippet_edits(&mut state, &snippet_baseline);
@@ -1358,16 +1370,10 @@ pub fn run_with_services(
                 }
             }
         }
-        if discovery_checked.elapsed() >= Duration::from_secs(3) {
-            discovery_checked = Instant::now();
-            let current = crate::applications::signature(&discovery_roots);
-            if !discovery_running && current != discovery_signature && current == discovery_seen {
-                // The current list stays in use until the new scan arrives.
-                discovery_previous = std::mem::replace(&mut discovery_signature, current.clone());
-                discovery = crate::applications::Discovery::start(discovery_roots.clone(), discovery_events.clone())?;
-                discovery_running = true;
-            }
-            discovery_seen = current;
+        if app_folders.scan_due(discovery_running) {
+            // The current list stays in use until the new scan arrives.
+            discovery = crate::applications::Discovery::start(discovery_roots.clone(), discovery_events.clone())?;
+            discovery_running = true;
         }
         if let Some(result) = discovery.take_with_choices() {
             discovery_running = false;
@@ -1397,10 +1403,11 @@ pub fn run_with_services(
                             .checked_add(1)
                             .expect("application revision exhausted");
                     }
+                    crate::performance_trace::shared().note_ready();
                 }
                 Err(error) => {
-                    // Retry at the next check instead of waiting for another change.
-                    discovery_signature = discovery_previous.clone();
+                    // Try again soon instead of waiting for another change.
+                    app_folders.scan_failed();
                     palette.stamp = None;
                     management.stamp = None;
                     state.discovery_error = Some(error);
@@ -1487,11 +1494,24 @@ pub fn run_with_services(
             HostEvent::Admitted(request) => (HostEvent::Request(request), true),
             event => (event, false),
         };
+        let shown = palette.session.visible && palette.session.clipboard_mode;
+        if shown && !history_shown {
+            if let Some(services) = &state.services { services.clipboard_capture.look_now(); }
+        }
+        history_shown = shown;
+        // Any event is somebody's or the clipboard's work, not idle time.
+        let in_use = working || discovery_running || state.working() || palette.session.visible || management.session.visible
+            || match &event {
+                HostEvent::UiWake => false,
+                HostEvent::Request(request) => request.value["op"] != "performance.check",
+                _ => true,
+            };
+        crate::performance_trace::shared().idle_pass(in_use);
         match event {
             HostEvent::ClipboardCaptureError(error)=>{palette.message=format!("Clipboard could not be saved: {error}");palette.stamp=None;}
             HostEvent::ClipboardCapture(capture)=>{
                 if let Some(store)=&mut state.clipboard {
-                    if let Err(error)=store.capture(capture.payload,capture.source,capture.at,&state.configuration.current().clipboard,||true){palette.message=format!("Clipboard could not be saved: {error}");}
+                    if let Err(error)=store.capture_taken(capture,&state.configuration.current().clipboard){palette.message=format!("Clipboard could not be saved: {error}");}
                 }
             }
 
@@ -6037,6 +6057,7 @@ fn dispatch(
     let result = (|| -> Result<Value, String> {
         match request["op"].as_str() {
             Some("performance") => Ok(json!({"ok":true,"result":crate::performance_trace::shared().snapshot()})),
+            Some("performance.check") => Ok(crate::performance_trace::shared().check_budgets()),
             Some("performance.reset") => {
                 crate::performance_trace::shared().reset();
                 Ok(json!({"ok":true,"result":crate::performance_trace::shared().snapshot()}))
@@ -6099,6 +6120,11 @@ fn dispatch(
                 Ok(json!({"ok":true,"result":{"dismissed":names,"filesKept":true}}))
             }
             Some("services.restart") => Ok(json!({"ok":true,"result":{"restarting":state.services.as_ref().map(|s| s.background.restart()).unwrap_or_default()}})),
+            #[cfg(feature = "test-tools")]
+            Some("services.auto-quit") if state.fixture => {
+                let board = &state.services.as_ref().ok_or("Owned services unavailable.")?.background;
+                Ok(json!({"ok":true,"result":{"on":board.auto_quit_wanted().is_some(),"ageMS":board.auto_quit_age().map(|age| age.as_millis() as u64)}}))
+            }
             #[cfg(feature = "test-tools")]
             Some("services.fixture") if state.fixture => {
                 state.services.as_ref().ok_or("Owned services unavailable.")?.background.fail_next(crate::background::Service::ClipboardCapture);

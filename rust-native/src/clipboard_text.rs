@@ -169,6 +169,9 @@ impl Reader {
             unsaved.wait = (unsaved.wait * 2).min(LONGEST_WAIT);
         }
     }
+    pub fn busy(&self) -> bool {
+        self.job.is_some()
+    }
     pub fn deadline(&self) -> Option<Instant> {
         self.unsaved.as_ref().map(|unsaved| unsaved.at).filter(|at| *at > Instant::now())
     }

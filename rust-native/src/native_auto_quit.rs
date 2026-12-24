@@ -3,7 +3,8 @@
 use objc2::{rc::Retained, runtime::ProtocolObject, MainThreadMarker};
 use objc2_app_kit::{
     NSRunningApplication, NSWorkspace, NSWorkspaceApplicationKey,
-    NSWorkspaceDidActivateApplicationNotification, NSWorkspaceDidWakeNotification,
+    NSWorkspaceDidActivateApplicationNotification, NSWorkspaceDidLaunchApplicationNotification,
+    NSWorkspaceDidWakeNotification,
     NSWorkspaceSessionDidBecomeActiveNotification, NSWorkspaceSessionDidResignActiveNotification,
     NSWorkspaceWillSleepNotification,
 };
@@ -13,6 +14,7 @@ use ruycast_native::{
         native::Native,
         runtime::{Adapter, Runtime},
     },
+    background::Board,
     profile::ProfilePaths,
 };
 use std::{
@@ -74,14 +76,25 @@ impl State {
         } else {
             self.closed.set(true);
         }
+        self.look();
+    }
+    fn look(&self) {
         self.due.set(true);
         if let Some(wake) = self.wake.borrow().as_ref() {
             wake();
         }
     }
 }
+const LAUNCHED: u8 = 4;
+/// Seconds between looks while an app counts down.
+const COUNTING: f64 = 2.;
+/// Nothing counts down. Starting, switching apps and changed settings are
+/// reported; this only finds an app that started without a report.
+const WAITING: f64 = 30.;
 pub struct Monitor {
     main: MainThreadMarker,
+    board: Board,
+    wanted: Option<u64>,
     state: Rc<State>,
     runtime: Runtime,
     native: Native,
@@ -90,7 +103,7 @@ pub struct Monitor {
     timer: Option<crate::main_loop::Timer>,
 }
 impl Monitor {
-    pub fn new(main: MainThreadMarker, paths: ProfilePaths) -> Self {
+    pub fn new(main: MainThreadMarker, paths: ProfilePaths, board: Board) -> Self {
         let state = Rc::new(State {
             closed: Cell::new(false),
             paused: Cell::new(0),
@@ -120,6 +133,7 @@ impl Monitor {
                 (NSWorkspaceSessionDidResignActiveNotification, 2, true),
                 (NSWorkspaceSessionDidBecomeActiveNotification, 2, false),
                 (NSWorkspaceDidActivateApplicationNotification, 0, false),
+                (NSWorkspaceDidLaunchApplicationNotification, LAUNCHED, false),
             ]
         };
         for (name, reason, paused) in events {
@@ -129,6 +143,12 @@ impl Monitor {
                     return;
                 };
                 if state.closed.get() {
+                    return;
+                }
+                if reason == LAUNCHED {
+                    // Look soon, and leave the countdown of an instance that
+                    // already ran alone.
+                    state.look();
                     return;
                 }
                 if reason != 0 {
@@ -168,6 +188,8 @@ impl Monitor {
         }
         Self {
             main,
+            board,
+            wanted: None,
             state,
             runtime: Runtime::default(),
             native,
@@ -179,32 +201,38 @@ impl Monitor {
     pub fn start(&mut self, wake: Wake) -> Result<(), String> {
         *self.state.wake.borrow_mut() = Some(wake);
         self.state.due.set(true);
-        self.arm()
+        self.pump()
     }
-    fn arm(&mut self) -> Result<(), String> {
+    fn arm(&mut self, seconds: f64) -> Result<(), String> {
         if self.state.closed.get() {
             return Ok(());
         }
         let weak = Rc::downgrade(&self.state);
         self.timer = Some(crate::main_loop::Timer::new_common(
             self.main,
-            2.0,
+            seconds,
             move || {
                 if let Some(state) = weak.upgrade() {
-                    state.due.set(true);
-                    if let Some(wake) = state.wake.borrow().as_ref() {
-                        wake();
-                    }
+                    state.look();
                 }
             },
-        )?);
+        )?.tolerant(seconds));
         Ok(())
     }
     pub fn pump(&mut self) -> Result<(), String> {
-        if !self.state.due.replace(false) || self.state.closed.get() {
+        let wanted = self.board.auto_quit_wanted();
+        let changed = std::mem::replace(&mut self.wanted, wanted) != wanted;
+        if !(self.state.due.replace(false) || changed) || self.state.closed.get() {
             return Ok(());
         }
         self.timer.take();
+        if wanted.is_none() {
+            // Off for every app: no timer until the settings change.
+            self.state.applications.borrow_mut().clear();
+            self.runtime.reset();
+            publish_countdown(Default::default());
+            return Ok(());
+        }
         if self.state.reset.replace(false) {
             self.runtime.reset();
         }
@@ -212,17 +240,18 @@ impl Monitor {
             self.runtime.reset_application(&application);
         }
         self.state.expected.set(self.state.epoch.get());
+        let mut failed = false;
         if self.state.paused.get() != 0 {
             self.runtime.reset();
         } else {
             // Missing/invalid/transitioning config fails closed and retires the
             // intervals. It is retried on the next bounded main-loop tick.
-            let _ = self.runtime.tick(&mut self.native);
+            failed = self.runtime.tick(&mut self.native).is_err();
         }
         let now = Adapter::now(&self.native);
-        let mut shown: std::collections::HashMap<String, u64> = self
-            .runtime
-            .remaining(now)
+        let remaining = self.runtime.remaining(now);
+        let next = if failed || !remaining.is_empty() { COUNTING } else { WAITING };
+        let mut shown: std::collections::HashMap<String, u64> = remaining
             .into_iter()
             // Past its deadline a safeguard held the app: no countdown is
             // left to show.
@@ -235,7 +264,7 @@ impl Monitor {
             shown.insert(application, REQUESTED_ONCE + u64::from(count.max(1)) - 1);
         }
         publish_countdown(shown);
-        self.arm()
+        self.arm(next)
     }
     pub fn stop(&mut self) {
         publish_countdown(Default::default());

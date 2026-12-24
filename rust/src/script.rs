@@ -405,7 +405,11 @@ pub fn run_with_admission(
         launcher.pre_exec(move || {
             if let (Some(expected), Some(path)) = (writer_identity, check_path.as_ref()) {
                 let mut info: libc::stat = std::mem::zeroed();
-                if libc::lstat(path.as_ptr(), &mut info) != 0 || info.st_dev as u64 != expected.dev || info.st_ino as u64 != expected.ino || (info.st_mode & libc::S_IFMT) != libc::S_IFREG {
+                let found = libc::lstat(path.as_ptr(), &mut info) == 0;
+                // This number is signed on macOS and already a u64 on Linux.
+                #[allow(clippy::unnecessary_cast)]
+                let device = info.st_dev as u64;
+                if !found || device != expected.dev || info.st_ino != expected.ino || (info.st_mode & libc::S_IFMT) != libc::S_IFREG {
                     return Err(io::Error::from_raw_os_error(libc::ESTALE));
                 }
             }
@@ -530,7 +534,6 @@ pub fn run_with_admission(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::thread;
 
     #[test]
     fn capture_records_actual_discard_and_retained_utf8_independently() {

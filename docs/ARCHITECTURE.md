@@ -123,7 +123,7 @@ The native UI target uses `-Osize` in release builds; portable models and the co
 
 The release build strips debug/local symbol-table entries after saving matching unstripped executables and the host dSYM under `.build/symbols/`. It verifies every file-backed Mach-O section and UUID before replacing either build output, then records the exact prepared binaries, diagnostics and compiler provenance. The installer verifies that receipt before stopping the current app. Retained diagnostics are local build artifacts and are not included in the app or public source archive.
 
-A headless host has neither palette refresh nor pasteboard polling; its recurring UI timer now runs once per minute solely for retention maintenance. Config watching and its metadata fallback remain independent. Native app polling intervals are unchanged.
+A headless host has neither palette refresh nor pasteboard polling; its recurring UI timer now runs once per minute solely for retention maintenance. Config watching and its metadata fallback remain independent. Changes in the app folders come from FSEvents, with a check every 15 minutes behind them. The configuration files and folders are watched with kqueue, with a metadata check every minute, or every five seconds where macOS cannot report changes.
 
 ## Operational product version
 

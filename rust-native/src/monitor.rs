@@ -160,6 +160,9 @@ impl Owner {
         self.changed();
         true
     }
+    pub fn shown(&self) -> bool {
+        self.surface.shown
+    }
     pub fn busy(&self) -> bool {
         self.pending.is_some()
     }
