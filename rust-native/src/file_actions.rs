@@ -1,5 +1,5 @@
 //! What can be done with a file or folder besides opening it.
-use crate::actions::Item;
+use crate::action_menu::{Group, Item};
 use rustcast_core::Command;
 use std::path::{Path, PathBuf};
 
@@ -24,14 +24,14 @@ pub fn items(command: &Command) -> Vec<Item> {
         return vec![];
     }
     let mut items = vec![
-        ("file.reveal", "Show in Finder", "cmd+return"),
-        ("file.quick-look", "Quick Look", "cmd+y"),
-        ("file.copy", "Copy File", "cmd+alt+c"),
+        ("file.reveal", "Show in Finder", "cmd+return", Group::Open),
+        ("file.quick-look", "Quick Look", "cmd+y", Group::Open),
+        ("file.copy", "Copy File", "cmd+alt+c", Group::Copy),
     ];
     if found(command) {
-        items.push(("file.trash", "Move to Trash", "ctrl+x"));
+        items.push(("file.trash", "Move to Trash", "ctrl+x", Group::Destructive));
     }
-    items.into_iter().map(|(id, title, shortcut)| Item { id, title: title.into(), shortcut: Some(shortcut) }).collect()
+    items.into_iter().map(|(id, title, shortcut, group)| Item::new(id, title, Some(shortcut), group)).collect()
 }
 pub fn url(path: &Path) -> Result<String, String> {
     use objc2_foundation::{NSString, NSURL};

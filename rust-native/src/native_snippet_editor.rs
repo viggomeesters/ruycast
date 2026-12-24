@@ -1,18 +1,19 @@
 //! Selection-bound link editing and logical line numbers in the existing form.
 use objc2::rc::{Retained, Weak};
-use objc2::runtime::{AnyObject, ProtocolObject, Sel};
+use objc2::runtime::{ProtocolObject, Sel};
 use objc2::{define_class, msg_send, sel, DefinedClass, MainThreadMarker, MainThreadOnly};
 use objc2_app_kit::*;
 use objc2_foundation::{
-    ns_string, NSDictionary, NSObject, NSObjectProtocol, NSPoint, NSRange, NSRect, NSSize, NSString,
+    ns_string, NSObject, NSObjectProtocol, NSPoint, NSRange, NSRect, NSSize, NSString,
 };
+use ruycast_native::components::{self as ui, color, rect, Emphasis, PushButton, Role, Shape};
+use ruycast_native::form_parts as parts;
+use ruycast_native::form_rules::{grid, INK, LINE};
+use ruycast_native::theme::{size, space, Type};
 use ruycast_native::snippet_output::{line_starts_utf16, LinkDraft};
 use std::cell::{Cell, RefCell};
 
-fn rect(x: f64, y: f64, w: f64, h: f64) -> NSRect {
-    NSRect::new(NSPoint::new(x, y), NSSize::new(w, h))
-}
-fn guard<T>(callback: impl FnOnce() -> T) -> Option<T> {
+pub(crate) fn guard<T>(callback: impl FnOnce() -> T) -> Option<T> {
     match std::panic::catch_unwind(std::panic::AssertUnwindSafe(callback)) {
         Ok(value) => Some(value),
         Err(payload) => {
@@ -30,6 +31,9 @@ define_class!(
     impl LineRuler {
         #[unsafe(method(drawHashMarksAndLabelsInRect:))]
         fn draw_labels(&self, area:NSRect) { guard(||self.draw_lines(area)); }
+        // The text box draws the ground of both the numbers and the text.
+        #[unsafe(method(drawRect:))]
+        fn draw(&self, area:NSRect) { guard(||self.draw_lines(area)); }
     }
 );
 impl LineRuler {
@@ -92,39 +96,23 @@ impl LineRuler {
             return;
         };
         let count = line_starts_utf16(&ruycast_native::native_text::repaired(&text.string())).len();
-        let width = (count.to_string().len() as f64 * 8. + 20.).max(44.);
+        let digit = ui::styled("0", Type::Mono, Role::Muted).size().width;
+        let width = (count.to_string().len().max(2) as f64 * digit + 2. * space::S).ceil();
         if self.ruleThickness() != width {
             self.setRuleThickness(width);
         }
-        NSColor::controlBackgroundColor().setFill();
-        NSBezierPath::bezierPathWithRect(self.bounds()).fill();
-        NSColor::separatorColor().setFill();
         let bounds = self.bounds();
+        color(Role::Line).setFill();
         NSBezierPath::bezierPathWithRect(rect(
-            bounds.size.width - 1.,
-            bounds.origin.y,
-            1.,
-            bounds.size.height,
+            bounds.size.width - size::HAIRLINE,
+            bounds.origin.y + size::HAIRLINE,
+            size::HAIRLINE,
+            bounds.size.height - 2. * size::HAIRLINE,
         ))
         .fill();
-        let font =
-            NSFont::monospacedDigitSystemFontOfSize_weight(11., unsafe { NSFontWeightRegular });
-        let color = NSColor::secondaryLabelColor();
-        let attributes = NSDictionary::from_slices(
-            &[unsafe { NSFontAttributeName }, unsafe {
-                NSForegroundColorAttributeName
-            }],
-            &[&*font as &AnyObject, &*color as &AnyObject],
-        );
         for (number, y) in self.markers(area) {
-            let label = NSString::from_str(&number.to_string());
-            unsafe {
-                let size = label.sizeWithAttributes(Some(&attributes));
-                label.drawAtPoint_withAttributes(
-                    NSPoint::new(width - size.width - 10., y + 2.),
-                    Some(&attributes),
-                );
-            }
+            let label = ui::styled(&number.to_string(), Type::Mono, Role::Muted);
+            label.drawAtPoint(NSPoint::new(width - label.size().width - space::S, y));
         }
     }
 }
@@ -133,13 +121,14 @@ struct LinkState {
     changed: std::rc::Rc<dyn Fn()>,
     text: Weak<NSTextView>,
     scroll: Weak<NSScrollView>,
-    root: Retained<NSView>,
+    root: Retained<Shape>,
+    names: [Retained<NSTextField>; 2],
     label: Retained<NSTextField>,
     url: Retained<NSTextField>,
     error: Retained<NSTextField>,
-    open: Retained<NSButton>,
-    save: Retained<NSButton>,
-    cancel: Retained<NSButton>,
+    open: Retained<PushButton>,
+    save: Retained<PushButton>,
+    cancel: Retained<PushButton>,
     ruler: Retained<LineRuler>,
     draft: RefCell<Option<LinkDraft>>,
     selection: Cell<NSRange>,
@@ -237,9 +226,12 @@ impl LinkController {
                 })
             });
         s.save.setEnabled(valid);
-        if valid {
-            s.error.setStringValue(ns_string!(""));
-        }
+        // An address says what is wrong with it as soon as there is one.
+        let problem = self.updated().filter(|draft| !valid && !draft.url.is_empty()).and_then(|draft| {
+            let text = s.text.load()?;
+            draft.validation_error(&ruycast_native::native_text::repaired(&text.string()))
+        });
+        s.error.setStringValue(&NSString::from_str(problem.unwrap_or("")));
     }
     fn save(&self) {
         let s = self.ivars();
@@ -309,18 +301,6 @@ impl LinkController {
         self.finish();
     }
 }
-fn button(main: MainThreadMarker, title: &str) -> Retained<NSButton> {
-    let button = NSButton::new(main);
-    button.setTitle(&NSString::from_str(title));
-    button.setBezelStyle(NSBezelStyle::Push);
-    button.setAccessibilityLabel(Some(&NSString::from_str(title)));
-    button
-}
-fn label(main: MainThreadMarker, title: &str) -> Retained<NSTextField> {
-    let field = NSTextField::labelWithString(&NSString::from_str(title), main);
-    field.setFont(Some(&NSFont::systemFontOfSize(12.)));
-    field
-}
 pub struct SnippetEditor {
     controller: Retained<LinkController>,
 }
@@ -358,16 +338,10 @@ impl SnippetEditor {
             text.isAutomaticDashSubstitutionEnabled(),
             text.isAutomaticTextReplacementEnabled(),
         ];
-        text.setFont(Some(&NSFont::monospacedSystemFontOfSize_weight(
-            13.,
-            unsafe { NSFontWeightRegular },
-        )));
-        text.setTextColor(Some(&NSColor::labelColor()));
-        text.setDrawsBackground(false);
+        parts::dress_text(text, Type::Mono);
         text.setAutomaticQuoteSubstitutionEnabled(false);
         text.setAutomaticDashSubstitutionEnabled(false);
         text.setAutomaticTextReplacementEnabled(false);
-        text.setTextContainerInset(NSSize::new(8., 10.));
         text.setAutoresizingMask(NSAutoresizingMaskOptions::ViewWidthSizable);
         scroll.setClipsToBounds(true);
         text.setAccessibilityLabel(Some(ns_string!("Snippet text")));
@@ -379,31 +353,26 @@ impl SnippetEditor {
         };
         ruler.setClientView(Some(text));
         ruler.setClipsToBounds(true);
-        ruler.setRuleThickness(44.);
+        ruler.setRuleThickness(size::CONTROL);
         ruler.setAccessibilityLabel(Some(ns_string!("Line numbers")));
         scroll.setHasVerticalRuler(true);
         scroll.setVerticalRulerView(Some(&ruler));
         scroll.setRulersVisible(true);
-        let root = NSView::new(main);
+        let root = Shape::group(main, rect(0., 0., 1., 1.));
         root.setHidden(true);
         parent.addSubview(&root);
-        let name = NSTextField::new(main);
-        name.setAccessibilityLabel(Some(ns_string!("Link text")));
-        let url = NSTextField::new(main);
-        url.setAccessibilityLabel(Some(ns_string!("Link URL")));
-        url.setPlaceholderString(Some(ns_string!("https://")));
-        let error = NSTextField::wrappingLabelWithString(ns_string!(""), main);
-        error.setTextColor(Some(&NSColor::systemRedColor()));
-        error.setFont(Some(&NSFont::systemFontOfSize(11.)));
-        let open = button(main, "Link…");
+        let name = parts::field(main, "Link text", "", None);
+        let url = parts::field(main, "Link URL", "", Some("https://"));
+        let error = parts::note(main);
+        error.setTextColor(Some(&color(Role::Danger)));
+        let open = PushButton::new(main, "Link…", "", Emphasis::Normal);
+        open.setFrameSize(NSSize::new(open.fitting_width(), size::CONTROL));
         open.setAccessibilityLabel(Some(ns_string!("Add or edit link")));
         parent.addSubview(&open);
-        let save = button(main, "Save link");
-        let cancel = button(main, "Cancel");
-        let text_label = label(main, "Text");
-        text_label.setFrame(rect(0., 146., 50., 20.));
-        let url_label = label(main, "URL");
-        url_label.setFrame(rect(0., 84., 50., 20.));
+        let save = PushButton::new(main, "Save link", "↵", Emphasis::Primary);
+        let cancel = PushButton::new(main, "Cancel", "esc", Emphasis::Quiet);
+        let text_label = parts::label(main, "Text");
+        let url_label = parts::label(main, "URL");
         for view in [
             &*text_label as &NSView,
             &*url_label as &NSView,
@@ -420,6 +389,7 @@ impl SnippetEditor {
             text: Weak::new(text),
             scroll: Weak::new(scroll),
             root,
+            names: [text_label, url_label],
             label: name,
             url,
             error,
@@ -455,6 +425,13 @@ impl SnippetEditor {
                 field.setDelegate(Some(ProtocolObject::from_ref(&*controller)));
             }
         }
+        // While it is open, the rest of the form is locked: Tab stays inside.
+        parts::key_loop(&[
+            s.label.clone().into_super().into_super(),
+            s.url.clone().into_super().into_super(),
+            s.cancel.clone().into_super().into_super().into_super().into_super(),
+            s.save.clone().into_super().into_super().into_super().into_super(),
+        ]);
         let editor = Self { controller };
         editor.layout();
         editor
@@ -462,21 +439,36 @@ impl SnippetEditor {
     pub fn ruler(&self) -> Weak<NSRulerView> {
         Weak::new(&*self.controller.ivars().ruler)
     }
+    /// The button that opens the link form, for the line above the text.
+    pub fn open_button(&self) -> Retained<NSView> {
+        self.controller.ivars().open.clone().into_super().into_super().into_super().into_super()
+    }
     pub fn layout(&self) {
         let s = self.controller.ivars();
         let Some(scroll) = s.scroll.load() else {
             return;
         };
         let frame = scroll.frame();
-        let w = frame.size.width;
-        s.open
-            .setFrame(rect((w - 88.).max(0.), frame.origin.y - 26., 88., 24.));
         s.root.setFrame(frame);
-        s.label.setFrame(rect(0., 116., w, 26.));
-        s.url.setFrame(rect(0., 54., w, 26.));
-        s.error.setFrame(rect(0., 28., (w - 160.).max(60.), 26.));
-        s.cancel.setFrame(rect((w - 160.).max(0.), 0., 76., 28.));
-        s.save.setFrame(rect((w - 80.).max(0.), 0., 80., 28.));
+        // In the grid of the page around it, which starts at the same edge.
+        let grid = grid(frame.size.width + 2. * space::L, 0., space::L);
+        let x = grid.field_x - space::L;
+        let mut y = 0.;
+        for (name, field) in s.names.iter().zip([&s.label, &s.url]) {
+            parts::place_label(name, 0., y, grid.label);
+            field.setFrame(rect(x, y, grid.field, size::CONTROL));
+            y += LINE;
+        }
+        let height = 2. * Type::Secondary.line();
+        s.error.setFrame(rect(x - INK, y, grid.field + INK, height));
+        y += height + space::S;
+        let mut right = x + grid.field;
+        for button in [&s.save, &s.cancel] {
+            let own = button.fitting_width();
+            right -= own;
+            button.setFrame(rect(right, y, own, size::CONTROL));
+            right -= space::S;
+        }
     }
     pub fn enabled(&self, value: bool) {
         let s = self.controller.ivars();
@@ -490,7 +482,7 @@ impl SnippetEditor {
     #[cfg(feature = "test-tools")]
     pub fn retain_buttons(&self) -> Vec<Retained<NSButton>> {
         let s = self.controller.ivars();
-        vec![s.open.clone(), s.save.clone(), s.cancel.clone()]
+        [&s.open, &s.save, &s.cancel].map(|button| button.clone().into_super().into_super()).to_vec()
     }
     pub fn retire(&self) {
         let s = self.controller.ivars();

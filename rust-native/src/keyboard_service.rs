@@ -684,7 +684,7 @@ impl Server {
             let clean = registry.suspension_clean();
             self.shared.recorder_ready.store(clean, Ordering::Release);
             *self.shared.error.lock().unwrap_or_else(|e|e.into_inner()) = (!clean)
-                .then(|| "Keyboard shortcuts could not be suspended. Reload configuration before recording.".into());
+                .then(|| "Hotkeys could not be paused. Reload the configuration before recording.".into());
         } else {
             self.shared.recorder_ready.store(false, Ordering::Release);
             let result = registry.resume_if(|| {

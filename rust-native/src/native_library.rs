@@ -122,7 +122,7 @@ impl Toolbar {
     pub fn key_loop(&self, page: Vec<Retained<NSView>>) {
         let mut views: Vec<Retained<NSView>> = self.tabs.iter().map(|tab| tab.clone().into_super().into_super()).collect();
         views.extend(page);
-        crate::native_settings::key_loop(&views);
+        ruycast_native::form_parts::key_loop(&views);
     }
     /// Whether the keyboard is on a tab, where the arrow of attention stays.
     pub fn has_focus(&self, window: &NSWindow) -> bool {
@@ -335,13 +335,13 @@ impl BindingButton {
         let button: Retained<Self> =
             unsafe { objc2::msg_send![super(button),initWithFrame:rect(0.,0.,width,size::ROW)] };
         button.setBordered(false);
-        button.setTitle(&NSString::from_str(value.unwrap_or(if mode == ruycast_native::actions::Mode::Alias { "Add alias" } else { "Record Shortcut" })));
+        button.setTitle(&NSString::from_str(value.unwrap_or(if mode == ruycast_native::actions::Mode::Alias { "Add alias" } else { "Record Hotkey" })));
         button.setAccessibilityLabel(Some(&NSString::from_str(&format!(
             "{} for {}",
             if mode == ruycast_native::actions::Mode::Alias {
                 "Aliases"
             } else {
-                "Shortcut"
+                "Hotkey"
             },
             title
         ))));

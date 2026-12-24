@@ -237,6 +237,23 @@ fn url_fields_encoding_open_with_and_literal_path() {
     assert!(last["url"].as_str().unwrap().contains("%0A"));
 }
 #[test]
+fn run_with_an_app_opens_once_there_and_only_for_links_files_and_folders() {
+    let h = host(command("url", "https://example.invalid/once"));
+    let before = config(&h);
+    assert_eq!(h.cli(&["run", "fixture.open", "--app", "dev.fixture.inline"])["ok"], true);
+    let first = trace(&h);
+    assert!(first.iter().any(|row| row["phase"] == "resolve" && row["bundleID"] == "dev.fixture.inline"));
+    assert_eq!(opens(&h).len(), 2, "one opening: its targets and its app");
+    assert_eq!(config(&h), before);
+    assert_eq!(h.cli(&["run", "fixture.open", "--dry-run", "--app", "dev.fixture.inline"])["result"]["applicationID"], "dev.fixture.inline");
+    for arguments in [["run", "window.left-half", "--app", "dev.fixture.inline"], ["run", "fixture.open", "--app", " "]] {
+        assert!(!h.cli_output(&arguments).status.success(), "{arguments:?}");
+    }
+    assert_eq!(opens(&h).len(), 2);
+    h.cli(&["run", "fixture.open"]);
+    assert_eq!(opens(&h).last().unwrap()["phase"], "open-default");
+}
+#[test]
 fn missing_apps_paths_and_fields_do_not_open() {
     for (kind, target, expected) in [
         ("app", Some("dev.fixture.missing"), "App is not installed:"),

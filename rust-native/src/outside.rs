@@ -117,6 +117,7 @@ pub fn form(command: &Command) -> Option<crate::template_form::Fields> {
                     label: if input.optional { format!("{} (optional)", input.name) } else { input.name.clone() },
                     default_value: input.default.clone().or_else(|| options.first().cloned()).unwrap_or_default(),
                     options,
+                    required: !input.optional,
                 }
             })
             .collect(),

@@ -25,12 +25,6 @@ pub struct Target {
     pub epoch: u64,
 }
 #[derive(Clone, Debug, PartialEq)]
-pub struct Item {
-    pub id: &'static str,
-    pub title: String,
-    pub shortcut: Option<&'static str>,
-}
-#[derive(Clone, Debug, PartialEq)]
 pub struct EditorView {
     pub saving: bool,
     pub template_fields: Option<crate::template_form::Fields>,
@@ -75,6 +69,8 @@ struct Draft {
     auto_quit_base: Value,
     file: PathBuf,
     input_reference_now: f64,
+    /// The app chosen for this one opening, instead of the saved one.
+    open_in: Option<String>,
 }
 impl Draft {
     fn date_preview(&self, value: &str, now: f64) -> Result<Option<crate::task_date::TaskDate>, String> {
@@ -104,6 +100,7 @@ impl Clone for Draft {
             auto_quit_base: self.auto_quit_base.clone(),
             file: self.file.clone(),
             input_reference_now: self.input_reference_now,
+            open_in: self.open_in.clone(),
         }
     }
 }
@@ -118,10 +115,10 @@ pub struct Editing {
     editor: Option<Draft>,
     suspended_input: Option<Draft>,
     serial: std::sync::Arc<std::sync::atomic::AtomicU64>,
-    pub action_selection: usize,
     pub menu_token: u64,
     /// The command that the last save removed and where it stood, for undo.
     pub removed: Option<(usize, Value)>,
+    pub menu: crate::action_menu::State,
 }
 impl Editing {
     pub fn liveness_guard(&self) -> Option<crate::execution::Live> {
@@ -153,7 +150,12 @@ impl Editing {
     pub fn begin_menu(&mut self) {
         let serial = self.next_token();
         self.menu_token = serial;
-        self.action_selection = 0;
+        self.menu = crate::action_menu::State { page: serial, ..Default::default() };
+    }
+    /// Another list in the open menu.
+    pub fn turn_menu(&mut self, submenu: Option<crate::action_menu::Submenu>, selected: Option<String>) {
+        let page = self.next_token();
+        self.menu = crate::action_menu::State { submenu, selected, page, ..Default::default() };
     }
     pub fn view(&self) -> Option<EditorView> {
         self.editor.as_ref().map(|d| d.view.clone())
@@ -170,7 +172,6 @@ impl Editing {
     pub fn cancel_all(&mut self) {
         self.editor = None;
         self.suspended_input = None;
-        self.action_selection = 0;
     }
     pub fn open(&mut self, store: &ConfigStore, command: &Command, mode: Mode) {
         self.open_at(store, command, mode, input_now()).expect("A finite owner clock can open a draft");
@@ -223,6 +224,7 @@ impl Editing {
             auto_quit_base: auto_quit_preference(store, &command.target),
             file: store.file.clone(),
             input_reference_now: now,
+            open_in: None,
         });
         Ok(())
     }
@@ -254,6 +256,12 @@ impl Editing {
     pub fn scope(&mut self, scope: &str) {
         if let Some(editor) = self.editor.as_mut().filter(|e| e.view.mode == Mode::Edit) {
             editor.view.command["_editScope"] = json!(scope);
+        }
+    }
+    /// Which process the open question is about: names are not unique.
+    pub fn process(&mut self, pid: i32) {
+        if let Some(editor) = self.editor.as_mut().filter(|e| e.view.mode == Mode::ForceQuit) {
+            editor.view.command = json!({"pid": pid});
         }
     }
     pub fn edit_input(&mut self, store: &mut ConfigStore, mode: Mode) -> Result<(), String> {
@@ -568,6 +576,14 @@ impl Editing {
         if let Some(draft)=self.editor.as_mut().filter(|draft|draft.view.token==token&&draft.view.mode==Mode::Input&&(draft.base.target=="utility-set-text"||matches!(draft.base.id.as_str(),"capture.quick-note"|"capture.quick-task"))){
             draft.view.command["captureInput"]=json!(true);
         }
+    }
+    pub fn set_open_in(&mut self, app: Option<String>) {
+        if let Some(draft) = self.editor.as_mut() {
+            draft.open_in = app;
+        }
+    }
+    pub fn open_in(&self, token: u64) -> Option<String> {
+        self.editor.as_ref().filter(|draft| draft.view.token == token)?.open_in.clone()
     }
     pub fn run_inline(&self) -> bool {
         self.editor
@@ -1023,118 +1039,6 @@ pub fn matches(target: &Target, session: &Session, epoch: u64) -> bool {
 pub fn global(name: &str) -> bool {
     ["settings", "clipboard.settings", "new-snippet", "new-quicklink", "new-script", "refresh-system", "safari-access", "undo"].contains(&name)
 }
-pub fn items(command: Option<&Command>, saved: bool) -> Vec<Item> {
-    let mut items = vec![];
-    if let Some(c) = command {
-        if c.enabled != Some(false) {
-            items.push(Item {
-                id: "open",
-                title: crate::presentation::action_title(c).into(),
-                shortcut: Some("return"),
-            });
-        }
-        if c.target.starts_with("system.kill:") {
-            items.push(Item {
-                id: "force-quit",
-                title: "Force Quit…".into(),
-                shortcut: Some("ctrl+x"),
-            });
-        }
-        if ["snippet", "url", "path"].contains(&c.kind.as_str()) && crate::fallback::command_id(c).is_none() {
-            items.push(Item {
-                id: "copy-template",
-                title: match c.kind.as_str() {
-                    "snippet" => "Copy Template",
-                    "path" => "Copy Path",
-                    _ => "Copy Link",
-                }
-                .into(),
-                shortcut: Some("cmd+shift+c"),
-            });
-        }
-        items.extend(crate::file_actions::items(c));
-        // Paste Text pastes what Set Text saved: offer that from its menu.
-        if c.kind == "builtin" && c.target == "utility-paste-text" {
-            items.push(Item {
-                id: "set-text",
-                title: "Set Text…".into(),
-                shortcut: Some("cmd+t"),
-            });
-            items.push(Item {
-                id: "text-history",
-                title: "Type from History…".into(),
-                shortcut: Some("cmd+y"),
-            });
-        }
-
-        // System Settings panes are discovered, not configured: nothing to edit or bind.
-        if !c.id.starts_with("system.") && !crate::system_settings::is_pane(c) {
-            // An application's bundle is its identity: it gets small editors
-            // for its name and Auto Quit instead of the full form.
-            let app = c.kind == "app";
-            let edits: &[(&'static str, &'static str, Option<&'static str>)] = if c.folder_script.is_some() {
-                // Its file is the definition; only bindings live elsewhere.
-                &[]
-            } else if app {
-                &[("rename", "Rename…", Some("cmd+e")), ("auto-quit", "Auto Quit…", Some("cmd+alt+q"))]
-            } else {
-                &[("edit", "Edit", Some("cmd+e"))]
-            };
-            for &(id, title, shortcut) in edits {
-                items.push(Item { id, title: title.into(), shortcut });
-            }
-            for (id, title, shortcut) in [
-                ("set-alias", "Set Alias…", Some("cmd+alt+,")),
-                ("set-hotkey", "Set Hotkey…", Some("cmd+shift+,")),
-                if c.enabled == Some(false) {
-                    ("enable", "Enable", Some("cmd+shift+d"))
-                } else {
-                    ("disable", "Disable", Some("cmd+shift+d"))
-                },
-            ] {
-                items.push(Item {
-                    id,
-                    title: title.into(),
-                    shortcut,
-                });
-            }
-            if crate::outside::refused(c, crate::outside::Caller::Link).is_none() && crate::fallback::command_id(c).is_none() {
-                items.push(Item { id: "copy-ruycast-link", title: "Copy Ruycast Link".into(), shortcut: Some("cmd+alt+c") });
-            }
-            if saved && c.folder_script.is_none() {
-                items.push(Item {
-                    id: "remove",
-                    title: "Remove".into(),
-                    shortcut: Some("ctrl+x"),
-                });
-            }
-        }
-    }
-    // The menu is about the selected row only. App-wide actions (Settings and
-    // creating new commands) appear only when nothing is selected; with a row they
-    // stay reachable as launcher commands and from Settings. A fallback stands in
-    // for a match, so creating a command stays on offer next to it.
-    if command.is_some_and(|c| crate::fallback::command_id(c).is_none()) {
-        return items;
-    }
-    items.push(Item {
-        id: "settings",
-        title: "Settings".into(),
-        shortcut: Some("cmd+,"),
-    });
-    for (id, title, shortcut) in [
-        ("new-snippet", "New Snippet…", "cmd+n"),
-        ("new-quicklink", "New Quicklink…", "cmd+shift+n"),
-        ("new-script", "New Script…", "cmd+alt+n"),
-    ] {
-        items.push(Item {
-            id,
-            title: title.into(),
-            shortcut: Some(shortcut),
-        });
-    }
-    items
-}
 pub fn disable(store: &mut ConfigStore, command: &Command) -> Result<SaveReceipt, String> {
     set_enabled(store, command, false)
 }
@@ -1184,6 +1088,31 @@ pub fn add_set_text(store: &mut ConfigStore) -> Result<Option<String>, String> {
     }
     rows.push(json!({"id":SET_TEXT_ID,"title":"Set Text","kind":"builtin","target":"utility-set-text","inputPrompt":"Text"}));
     Ok(store.save(&value)?.warning)
+}
+/// Saves the app that opens a quicklink; no app means the macOS default.
+pub fn set_application(store: &mut ConfigStore, command: &Command, app: Option<&str>) -> Result<SaveReceipt, String> {
+    let original_file = store.file.clone();
+    store.reload_limited(Some(32_000_000))?;
+    if store.file != original_file {
+        return Err("Configuration folder changed. Reopen the command before editing.".into());
+    }
+    let mut value: Value = serde_json::from_slice(store.snapshot()).map_err(|e| e.to_string())?;
+    let row = value["commands"]
+        .as_array_mut()
+        .and_then(|rows| rows.iter_mut().find(|row| row["id"] == command.id))
+        .and_then(Value::as_object_mut)
+        .ok_or("Command was removed. Reopen it before editing.")?;
+    if row.get("kind") != Some(&json!(command.kind))
+        || row.get("target") != Some(&json!(command.target))
+        || row.get("applicationID").and_then(Value::as_str) != command.application_id.as_deref()
+    {
+        return Err("Command changed. Reopen it before editing.".into());
+    }
+    match app {
+        Some(app) => row.insert("applicationID".into(), json!(app)),
+        None => row.remove("applicationID"),
+    };
+    store.save(&value)
 }
 pub fn set_enabled_with_apps(
     store: &mut ConfigStore,
@@ -1246,12 +1175,16 @@ fn set_enabled_inner(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::action_menu::{available_actions, Context, Item};
     use crate::profile::ProfilePaths;
     use std::{
         fs,
         sync::atomic::{AtomicUsize, Ordering},
     };
     static NEXT: AtomicUsize = AtomicUsize::new(0);
+    fn items(command: Option<&Command>, saved: bool) -> Vec<Item> {
+        available_actions(&Context::launcher(command, saved))
+    }
     struct Temp(PathBuf);
     impl Temp {
         fn new() -> Self {
@@ -1292,6 +1225,24 @@ mod tests {
         let count = store.current().commands.len();
         add_set_text(&mut store).unwrap();
         assert_eq!(store.current().commands.len(), count);
+    }
+    #[test]
+    fn an_app_is_saved_on_a_quicklink_and_nothing_else_changes() {
+        let temp = Temp::new();
+        let mut store = temp.store();
+        let mut config: Value = serde_json::from_slice(store.snapshot()).unwrap();
+        config["commands"].as_array_mut().unwrap().push(json!({"id":"own.link","title":"Own link","kind":"url","target":"https://example.test/","aliases":["own"]}));
+        store.save(&config).unwrap();
+        let link = |store: &ConfigStore| store.current().commands.iter().find(|c| c.id == "own.link").unwrap().clone();
+        let before = link(&store);
+        set_application(&mut store, &before, Some("dev.fixture.browser")).unwrap();
+        let after = link(&store);
+        assert_eq!(after.application_id.as_deref(), Some("dev.fixture.browser"));
+        assert_eq!((after.target.clone(), after.aliases.clone()), (before.target.clone(), before.aliases.clone()));
+        // The menu was opened on an older version of the link.
+        assert!(set_application(&mut store, &before, Some("dev.fixture.other")).is_err());
+        set_application(&mut store, &after, None).unwrap();
+        assert_eq!(serde_json::from_slice::<Value>(store.snapshot()).unwrap()["commands"], config["commands"]);
     }
     #[test]
     fn scoped_rename_saves_the_name_without_saving_its_scope() {
@@ -1572,7 +1523,7 @@ mod tests {
     fn selected_row_menu_only_offers_actions_for_that_row() {
         let ids = |c: Option<&Command>| items(c, true).into_iter().map(|i| i.id).collect::<Vec<_>>();
         let app = discovered();
-        assert_eq!(ids(Some(&app)), ["open", "rename", "auto-quit", "set-alias", "set-hotkey", "disable", "copy-ruycast-link", "remove"]);
+        assert_eq!(ids(Some(&app)), ["open", "copy-ruycast-link", "rename", "auto-quit", "set-alias", "set-hotkey", "disable", "remove"]);
         let none = ids(None);
         assert_eq!(none, ["settings", "new-snippet", "new-quicklink", "new-script"]);
     }

@@ -187,7 +187,7 @@ fn snippet_fields_explain_themselves_on_hover_and_to_voiceover() {
     assert_eq!(control("Keyword")["placeholder"], ";sig");
     assert_eq!(control("Aliases")["placeholder"], "sig, signature");
     // Hovering a heading explains its field too.
-    for (heading, phrase) in [("Text", "{clipboard}"), ("Output", "Teams"), ("Shortcut", "key combination")] {
+    for (heading, phrase) in [("Text", "{clipboard}"), ("Output", "Teams"), ("Hotkey", "key combination")] {
         assert!(
             fields.iter().any(|f| f["text"] == heading && f["toolTip"].as_str().is_some_and(|t| t.contains(phrase))),
             "{heading} heading tool tip in {layout}"
@@ -392,5 +392,257 @@ fn long_editor_heading_and_scrolled_fields_in_light_and_dark() {
         h.capture(&format!("edit-bottom-{theme}"));
         p(&h, "cancel-editor");
         saved(&h);
+    }
+}
+#[test]
+fn placeholders_go_in_at_the_cursor_with_the_sample_to_type_over() {
+    let h = host();
+    fixture(&h, json!({"id":"link.fixture","title":"Link fixture","kind":"url","target":"https://example.com/","aliases":[]}));
+    edit(&h);
+    let insert = |text: &str| h.probe("snippet-link", json!({"command":"placeholder","text":text}));
+    let first = insert("{argument name=\"Name\"}");
+    assert_eq!(first["text"], "https://example.com/{argument name=\"Name\"}", "{first}");
+    assert_eq!(first["chosen"], "Name");
+    assert_eq!(first["note"], "Asks for Name.");
+    let second = insert("City");
+    assert_eq!(second["note"], "Asks for City.", "{second}");
+    // The popup has the keyboard: the text goes where the cursor was.
+    h.probe("key-event", json!({"code":123,"flags":0,"chars":"\u{f702}"}));
+    h.probe("form-focus", json!({"name":"Name"}));
+    let third = insert("Town and ");
+    assert_eq!(third["text"], "https://example.com/{argument name=\"CitTown and y\"}", "{third}");
+    field(&h, "target", "https://example.com/{argument name=\"City\"}");
+    p(&h, "save-editor");
+    saved(&h);
+    assert_eq!(command(&h, "link.fixture")["target"], "https://example.com/{argument name=\"City\"}");
+    fixture(&h, json!({"id":"snippet.fixture","title":"Snippet fixture","kind":"snippet","target":"Dear reader","aliases":[]}));
+    edit(&h);
+    h.probe("snippet-link", json!({"command":"selection","location":5,"length":6}));
+    let chosen = insert("{clipboard}");
+    assert_eq!(chosen["text"], "Dear {clipboard}", "{chosen}");
+    assert!(insert(" {snippet}")["note"].as_str().unwrap().contains("needs a name"));
+    h.probe("snippet-link", json!({"command":"undo"}));
+    assert_eq!(p(&h, "command-read")["value"]["target"], "Dear reader");
+    // A warning is not a refusal: this may be the text that is meant.
+    insert("{clipbord}");
+    p(&h, "save-editor");
+    saved(&h);
+}
+#[test]
+fn an_old_refusal_does_not_return_and_a_new_one_does() {
+    let h = host();
+    fixture(&h, json!({"id":"script.fixture","title":"Script","kind":"script","target":"/usr/bin/printf","arguments":["one"],"aliases":[],"hotkey":"ctrl+alt+m"}));
+    edit(&h);
+    field(&h, "aliases", "safari");
+    let refused = |expected: bool| view(&h, |v| text_contains(v, "Duplicate alias") == expected && text_contains(v, "Check the marked field") == expected);
+    p(&h, "save-editor");
+    refused(true);
+    assert!(h.probe("editor-layout", json!({}))["announced"].as_str().unwrap().contains("Duplicate alias"));
+    // Building the page again keeps the mark, and after the repair it is gone
+    // for good: also when the page is built again or the window refuses.
+    p(&h, "add-argument");
+    refused(true);
+    field(&h, "aliases", "own");
+    h.probe("command-type", json!({"text":"Script two"}));
+    refused(false);
+    p(&h, "add-argument");
+    field(&h, "aliases", "safari");
+    refused(false);
+    field(&h, "timeout", "soon");
+    p(&h, "save-editor");
+    view(&h, |v| text_contains(v, "Timeout must be a number"));
+    field(&h, "timeout", "12");
+    h.probe("command-type", json!({"text":"Script three"}));
+    view(&h, |v| !text_contains(v, "Timeout must be") && !text_contains(v, "Duplicate alias"));
+    p(&h, "save-editor");
+    refused(true);
+    p(&h, "cancel-editor");
+    saved(&h);
+    // Recording another hotkey is a repair too.
+    show(&h, "documents");
+    edit(&h);
+    let record = |code: u32, chars: &str| {
+        p(&h, "record");
+        view(&h, |v| v["recording"] == true);
+        press(&h, code, (1 << 18) | (1 << 19), chars);
+    };
+    record(46, "m");
+    p(&h, "save-editor");
+    view(&h, |v| text_contains(v, "Duplicate hotkey"));
+    let focus = h.probe("form-focus", json!({"name":"Control + Option + m"}));
+    assert!(focus["help"].as_str().unwrap().contains("Duplicate hotkey"), "{focus}");
+    record(45, "n");
+    view(&h, |v| !text_contains(v, "Duplicate hotkey") && !text_contains(v, "Check the marked field"));
+}
+#[test]
+fn tab_leaves_an_argument_and_stays_in_the_link_form() {
+    let h = host();
+    fixture(&h, json!({"id":"script.fixture","title":"Script","kind":"script","target":"/usr/bin/printf","arguments":["one","two"],"aliases":[]}));
+    edit(&h);
+    h.probe("editor-layout", json!({"advanced":"toggle"}));
+    h.probe("form-focus", json!({"name":"Argument 1"}));
+    let next = h.probe("form-focus", json!({"back":false}));
+    assert!(["Argument 2", "Remove argument 1"].contains(&next["focused"].as_str().unwrap()), "{next}");
+    h.probe("form-focus", json!({"name":"Argument 2"}));
+    let before = h.probe("form-focus", json!({"back":true}));
+    assert!(["Argument 1", "Remove argument 1"].contains(&before["focused"].as_str().unwrap()), "{before}");
+    assert_eq!(p(&h, "command-read")["value"]["arguments"], json!(["one", "two"]), "Tab typed nothing");
+    p(&h, "cancel-editor");
+    saved(&h);
+    fixture(&h, json!({"id":"snippet.fixture","title":"Snippet","kind":"snippet","target":"Text","aliases":[]}));
+    edit(&h);
+    h.probe("snippet-link", json!({"command":"open"}));
+    h.probe("form-focus", json!({"name":"Link text"}));
+    for _ in 0..5 {
+        let focus = h.probe("form-focus", json!({"back":false}));
+        assert!(["Link text", "Link URL", "Cancel", "Save link"].contains(&focus["focused"].as_str().unwrap()), "{focus}");
+    }
+    h.probe("snippet-link", json!({"command":"cancel"}));
+}
+#[test]
+fn a_refused_form_marks_its_fields_until_they_are_repaired() {
+    let h = host();
+    show(&h, "documents");
+    edit(&h);
+    field(&h, "title", "");
+    p(&h, "save-editor");
+    view(&h, |v| text_contains(v, "Enter a name.") && text_contains(v, "Check the marked field"));
+    h.probe("command-type", json!({"text":"Papers"}));
+    view(&h, |v| !text_contains(v, "Enter a name.") && !text_contains(v, "Check the marked field"));
+    p(&h, "save-editor");
+    saved(&h);
+    assert_eq!(command(&h, "path.documents")["title"], "Papers");
+}
+/// Every kind of form at the widths a launcher can have, in every theme:
+/// nothing overlaps, sticks out or is cut off, and each says what it must.
+#[test]
+fn every_form_fits_at_each_width_and_theme() {
+    use sha2::{Digest, Sha256};
+    let many = (1..=50).map(|i| format!("Choice {i}")).collect::<Vec<_>>().join(", ");
+    let fields = |count: usize| (1..=count).map(|i| format!("{{argument name=\"{}\"}}", ["City", "Date of arrival", "Guests", "Room", "Name of the person who books", "Budget", "Currency", "Language", "Remarks"][i - 1])).collect::<Vec<_>>().join("/");
+    let long = "A quicklink with a name that is far too long for one line of any window that Ruycast has";
+    let commands = json!([
+        {"id":"form.snippet","title":"formsnippet","kind":"snippet","target":"Dear {argument name=\"Name\"},\n\nThank you for your message of {date}.\n{cursor}\n\nKind regards","keyword":";ty","aliases":["thanks"]},
+        {"id":"form.url","title":"formurl","kind":"url","target":"https://example.com/search?q={query}","aliases":[],"applicationID":"dev.fixture.a"},
+        {"id":"form.long","title":format!("formlong {long}"),"kind":"url","target":format!("https://example.com/{}", "a-long-path/".repeat(12)),"aliases":[]},
+        {"id":"form.script","title":"formscript","kind":"script","target":"~/bin/own","arguments":["{input}","second\nline"],"inputPrompt":"Text","aliases":[],"timeout":12.5},
+        {"id":"form.one","title":"formone","kind":"url","target":format!("https://example.com/{}{{argument name=\"Size\" options=\"Small, Large\"}}", ""),"aliases":[]},
+        {"id":"form.three","title":"formthree","kind":"url","target":format!("https://example.com/{}/{{argument name=\"Colour\" options=\"{many}\"}}", fields(2)),"aliases":[]},
+        {"id":"form.nine","title":"formnine","kind":"url","target":format!("https://example.com/{}", fields(9)),"aliases":[]},
+    ]);
+    for width in ["480", "600", "760"] {
+        let mut h = Bridge::new(actions::native_bridge::runtime_host::Config::current(), false);
+        h.env.insert("RUYCAST_NATIVE_TEST_WIDTH".into(), width.into());
+        h.env.insert("RUYCAST_NATIVE_TEST_ICON_FIXTURES".into(), "owned".into());
+        let icons = h.profile.join("icon-fixtures");
+        fs::create_dir_all(&icons).unwrap();
+        for (id, title) in [("dev.fixture.a", "Fixture Browser"), ("dev.fixture.b", "Reader with a long name that has to end somewhere"), ("dev.fixture.c", "Text Editor")] {
+            let contents = h.applications.join(format!("{id}.app/Contents"));
+            fs::create_dir_all(&contents).unwrap();
+            fs::write(contents.join("Info.plist"), format!("<?xml version=\"1.0\" encoding=\"UTF-8\"?><plist version=\"1.0\"><dict><key>CFBundleIdentifier</key><string>{id}</string><key>CFBundlePackageType</key><string>APPL</string><key>CFBundleName</key><string>{title}</string></dict></plist>")).unwrap();
+            if id != "dev.fixture.c" {
+                let key = format!("{:x}", Sha256::digest(format!("app:{id}").as_bytes()));
+                fs::copy(actions::native_bridge::runtime_host::root().join("assets/app-icon.png"), icons.join(format!("{key}.png"))).unwrap();
+            }
+        }
+        let mut cfg = default_config();
+        cfg["commands"].as_array_mut().unwrap().extend(commands.as_array().unwrap().clone());
+        h.replace(&cfg, None);
+        h.start();
+        h.wait(|s| s["appDiscoveryPending"] == false);
+        for theme in ["dark", "light", "graphite"] {
+            cfg["theme"] = json!(theme);
+            h.replace(&cfg, None);
+            assert_eq!(h.rpc(&json!({"op":"reload"}))["ok"], true);
+            h.settled(|s| s["theme"] == theme);
+            let shot = |name: &str, shown: &[&str]| {
+                h.settled(|_| true);
+                h.capture(&format!("forms-{name}-{theme}-{width}"));
+                println!("{name} in {theme} at {width}");
+                let layout = h.probe("launcher-layout-read", json!({}));
+                ruycast_native::layout_rules::check(&layout, shown);
+                layout["height"].as_f64().unwrap()
+            };
+            let close = || {
+                p(&h, "cancel-editor");
+                saved(&h);
+            };
+            let bottom = || h.probe("command-scroll", json!({"y":2000}));
+            show(&h, "formsnippet");
+            edit(&h);
+            shot("snippet", &["Back", "Name", "Text", "Insert Placeholder", "Link…", "Asks for Name.", "Cancel", "Save"]);
+            bottom();
+            shot("snippet-bottom", &["Output", "Keyword", "Aliases", "Hotkey", "Save"]);
+            h.probe("command-scroll", json!({"y":0}));
+            h.probe("snippet-type", json!({"text":" {clipbord}"}));
+            shot("snippet-check", &["Did you mean {clipboard}?"]);
+            h.probe("snippet-link", json!({"command":"open"}));
+            h.probe("snippet-link", json!({"command":"fill","label":"Guide","url":"example"}));
+            shot("snippet-link", &["Link text", "Link URL", "Enter an http", "Save link"]);
+            h.probe("snippet-link", json!({"command":"cancel"}));
+            field(&h, "keyword", "with space");
+            p(&h, "save-editor");
+            view(&h, |v| text_contains(v, "Check the marked field"));
+            shot("snippet-refused", &["Use 1 to 64 characters", "Not saved."]);
+            close();
+            show(&h, "formurl");
+            edit(&h);
+            shot("quicklink", &["Back", "Name", "Website", "Insert Placeholder", "Asks for Query.", "Open with", "Fixture Browser", "Aliases", "Hotkey"]);
+            h.probe("app-picker", json!({"command":"open"}));
+            shot("quicklink-apps", &["Default app", "Text Editor"]);
+            key(&h, 53, 0, "", false);
+            field(&h, "aliases", "finder, safari");
+            p(&h, "save-editor");
+            view(&h, |v| text_contains(v, "Check the marked field"));
+            shot("quicklink-refused", &["Duplicate alias", "Not saved."]);
+            close();
+            show(&h, "formlong");
+            edit(&h);
+            shot("quicklink-long", &["Back", "Website", "Save"]);
+            close();
+            show(&h, "formscript");
+            edit(&h);
+            shot("script", &["Name", "Input prompt", "Advanced", "Save"]);
+            h.probe("editor-layout", json!({"advanced":"toggle"}));
+            bottom();
+            shot("script-advanced", &["Arguments", "Add Argument", "Timeout in seconds"]);
+            close();
+            show(&h, "documents");
+            alias(&h);
+            shot("alias", &["Aliases for", "Aliases", "separated by commas", "Cancel", "Save"]);
+            p(&h, "cancel-editor");
+            saved(&h);
+            show(&h, "documents");
+            hotkey(&h);
+            shot("hotkey", &["Hotkey for", "Press hotkey", "Esc cancels", "Cancel"]);
+            p(&h, "cancel-editor");
+            saved(&h);
+            show(&h, "formurl");
+            action(&h, "Remove");
+            let question = shot("remove", &["Remove this command?", "“formurl”", "Undo brings it back", "Cancel", "Remove"]);
+            p(&h, "cancel-editor");
+            show(&h, "formscript");
+            key(&h, 36, 0, "\r", false);
+            view(&h, |v| v["runInputInline"] == true);
+            key(&h, 36, CMD, "\r", false);
+            view(&h, |v| v["formVisible"] == true);
+            shot("input", &["Text", "Cancel", "Run"]);
+            p(&h, "cancel-editor");
+            let mut heights = vec![question];
+            for (query, last, name) in [("formone", 0, "Size"), ("formthree", 2, "Colour"), ("formnine", 0, "")] {
+                show(&h, query);
+                key(&h, 36, 0, "\r", false);
+                view(&h, |v| v["formVisible"] == true && text_contains(v, "Cancel"));
+                heights.push(shot(query, &[if name.is_empty() { "Date of arrival" } else { name }, "Cancel", "Run"]));
+                if !name.is_empty() {
+                    h.probe("template-choice", json!({"command":"open","index":last}));
+                    shot(&format!("{query}-choices"), &[if last == 0 { "Large" } else { "Choice 2" }]);
+                    key(&h, 53, 0, "", false);
+                }
+                p(&h, "cancel-editor");
+                h.settled(|_| true);
+            }
+            assert!(heights[0] < heights[2] && heights[1] < heights[2] && heights[2] < heights[3], "a small form gets a small window: {heights:?}");
+        }
     }
 }

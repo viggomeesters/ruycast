@@ -5,6 +5,8 @@ use objc2::{MainThreadMarker, MainThreadOnly};
 use objc2_app_kit::*;
 use objc2_foundation::NSString;
 use ruycast_native::components::*;
+use ruycast_native::form_parts as parts;
+use ruycast_native::form_rules;
 use ruycast_native::theme::{radius, size, space, Type};
 
 fn symbol(name: &str) -> Option<Retained<NSImage>> {
@@ -52,26 +54,64 @@ fn launcher(main: MainThreadMarker, width: f64, problems: &mut Vec<String>) -> R
     problems.extend(layout_problems(&root).into_iter().map(|problem| format!("launcher at {width}: {problem}")));
     root
 }
+/// The parts of a form: every control, a hint, a refused field and the bar.
 fn form(main: MainThreadMarker, problems: &mut Vec<String>) -> Retained<Shape> {
-    let root = Shape::new(main, rect(0., 0., 520., 330.), Paint { fill: Some(Role::Window), line: Some(Role::Line), radius: radius::WINDOW });
-    let title = text(main, "New quicklink", Type::Title, Role::Ink);
+    let (width, height) = (size::FORM_PANEL + 40., 420.);
+    let root = Shape::new(main, rect(0., 0., width, height), Paint { fill: Some(Role::Window), line: Some(Role::Line), radius: radius::WINDOW });
+    let title = text(main, "New Quicklink", Type::Title, Role::Ink);
     title.setFrameOrigin(rect(space::GUTTER, space::L, 0., 0.).origin);
     root.addSubview(&title);
-    let mut y = 56.;
-    for (name, value, hint) in [("Name", "Issue tracker", ""), ("Link", "", "https://example.org/{query}")] {
-        let label = text(main, name, Type::Secondary, Role::Muted);
-        label.setFrameOrigin(rect(space::GUTTER, y, 0., 0.).origin);
-        root.addSubview(&label);
-        let field = NSTextField::textFieldWithString(&NSString::from_str(value), main);
+    let column = width - 2. * space::GUTTER;
+    let grid = form_rules::grid(column, 0., space::L);
+    let card = Shape::new(main, rect(space::GUTTER, size::SEARCH_BAR, column, height - size::SEARCH_BAR - size::ACTION_BAR - space::L), Paint { fill: Some(Role::Raised), line: Some(Role::Line), radius: radius::MENU });
+    let mut y = space::M;
+    let named = parts::field(main, "Name", "Issue tracker", None);
+    let link = parts::field(main, "Link", "", Some("https://example.org/{query}"));
+    let opens = drawn(main, "choice", "Default app", false, 100.);
+    let enabled = parts::toggle(main, "Enabled");
+    enabled.setState(NSControlStateValueOn);
+    let area = parts::area(main, rect(0., 0., grid.field, 2. * form_rules::LINE));
+    let lines: [(&str, &NSView, &str, Role); 5] = [
+        ("Name", &named, "", Role::Muted),
+        ("Link", &link, "Enter an address, such as https://example.com.", Role::Danger),
+        ("Open with", &opens, "", Role::Muted),
+        ("Enabled", &enabled, "Off keeps it without showing it.", Role::Muted),
+        ("Notes", &area, "", Role::Muted),
+    ];
+    for (name, control, hint, role) in lines {
+        let label = parts::label(main, name);
+        parts::place_label(&label, space::L, y, grid.label);
+        card.addSubview(&label);
+        let own = control.frame().size;
+        control.setFrame(rect(grid.field_x, y, if own.width < size::FORM_LABEL { own.width } else { grid.field }, own.height));
+        card.addSubview(control);
+        y += own.height;
         if !hint.is_empty() {
-            field.setPlaceholderString(Some(&NSString::from_str(hint)));
+            let note = parts::note(main);
+            parts::write_note(&note, hint, role);
+            let tall = parts::note_height(&note, grid.field);
+            note.setFrame(rect(grid.field_x - form_rules::INK, y + space::XS, grid.field + form_rules::INK, tall));
+            card.addSubview(&note);
+            y += space::XS + tall;
         }
-        field.setAccessibilityLabel(Some(&NSString::from_str(name)));
-        dress_field(main, &field);
-        field.setFrame(rect(space::GUTTER, y + 20., 480., size::CONTROL));
-        root.addSubview(&field);
-        y += 20. + size::CONTROL + space::L;
+        y += space::S;
     }
+    problems.extend(layout_problems(&card).into_iter().map(|problem| format!("form card: {problem}")));
+    root.addSubview(&card);
+    let bar = parts::FormBar::new(main, width);
+    let message = parts::note(main);
+    parts::write_note(&message, form_rules::MARKED, Role::Danger);
+    message.setFrame(bar.message_frame(&message, width));
+    bar.view.addSubview(&message);
+    bar.view.setFrameOrigin(rect(0., height - size::ACTION_BAR, 0., 0.).origin);
+    problems.extend(layout_problems(&bar.view).into_iter().map(|problem| format!("form bar: {problem}")));
+    root.addSubview(&bar.view);
+    problems.extend(layout_problems(&root).into_iter().map(|problem| format!("form: {problem}")));
+    root
+}
+/// Every kind of button, in one row.
+fn buttons(main: MainThreadMarker, problems: &mut Vec<String>) -> Retained<Shape> {
+    let root = Shape::new(main, rect(0., 0., 560., size::SEARCH_BAR), Paint { fill: Some(Role::Window), line: Some(Role::Line), radius: radius::WINDOW });
     let mut x = space::GUTTER;
     for (title, keys, emphasis, enabled) in [
         ("Save", "⌘↵", Emphasis::Primary, true),
@@ -82,14 +122,12 @@ fn form(main: MainThreadMarker, problems: &mut Vec<String>) -> Retained<Shape> {
     ] {
         let button = PushButton::new(main, title, keys, emphasis);
         button.setEnabled(enabled);
-        button.setFrame(rect(x, y + space::S, button.fitting_width(), size::CONTROL));
+        button.setFrameSize(objc2_foundation::NSSize::new(button.fitting_width(), size::CONTROL));
+        center(&button, x, size::SEARCH_BAR);
         x += button.fitting_width() + space::S;
         root.addSubview(&button);
     }
-    let note = paragraph(main, "The link opens in the app you choose. Use {query} where your text should go; it is asked for when you open the link.", Type::Secondary, Role::Muted, 480.);
-    note.setFrameOrigin(rect(space::GUTTER, y + 60., 0., 0.).origin);
-    root.addSubview(&note);
-    problems.extend(layout_problems(&root).into_iter().map(|problem| format!("form: {problem}")));
+    problems.extend(layout_problems(&root).into_iter().map(|problem| format!("buttons: {problem}")));
     root
 }
 objc2::define_class!(
@@ -104,6 +142,7 @@ objc2::define_class!(
             let on = self.state() == NSControlStateValueOn;
             match *objc2::DefinedClass::ivars(self) {
                 "switch" => draw_switch(self),
+                "choice" => parts::draw_choice(self, symbol("app.dashed").as_deref()),
                 "cell" => draw_cell_button(self, !on),
                 icon => draw_side_button(self, icon, "40%", on),
             }
@@ -194,6 +233,7 @@ fn main() {
             ("launcher", launcher(main, size::LAUNCHER_WIDTH, &mut problems)),
             ("narrow", launcher(main, 480., &mut problems)),
             ("form", form(main, &mut problems)),
+            ("buttons", buttons(main, &mut problems)),
             ("settings", settings(main, &mut problems)),
             ("empty", ground),
         ] {

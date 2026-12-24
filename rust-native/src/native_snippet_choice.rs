@@ -1,9 +1,13 @@
 //! Dedicated main-owned snippet form. This window grants no target/effect
 //! authority: a separate request owner handles submitted values and return.
 use crate::{
+    components::{self as ui, rect, Role, Shape},
+    form_parts::{self as parts, FormBar},
+    form_rules::{grid, INK, LINE},
     native_text,
     snippet_choice::{Action, Key, Model, Prepared},
     templates,
+    theme::{radius, size, space, Type},
 };
 use objc2::rc::{Retained, Weak};
 use objc2::runtime::{AnyObject, ProtocolObject};
@@ -18,9 +22,6 @@ use std::{
     rc::Rc,
     sync::Arc,
 };
-fn rect(x: f64, y: f64, w: f64, h: f64) -> NSRect {
-    NSRect::new(NSPoint::new(x, y), NSSize::new(w, h))
-}
 pub enum Event {
     Submit(Vec<(String, String)>),
     Cancel { restore: bool },
@@ -46,14 +47,10 @@ struct PopupState {
     blocked: Cell<u64>,
 }
 define_class!(
-    #[unsafe(super=NSView)] #[thread_kind=MainThreadOnly] #[ivars=()]
-    struct SnippetFormDocument;
-    impl SnippetFormDocument { #[unsafe(method(isFlipped))] fn flipped(&self)->bool{true} }
-);
-define_class!(
-    #[unsafe(super=NSPopUpButton)] #[thread_kind=MainThreadOnly] #[ivars=PopupState]
+    #[unsafe(super=ui::FocusPopup)] #[thread_kind=MainThreadOnly] #[ivars=PopupState]
     struct SnippetFormPopup;
     impl SnippetFormPopup {
+        #[unsafe(method(drawRect:))] fn draw(&self,_:NSRect){ui::draw_popup(self);}
         #[unsafe(method(mouseDown:))] fn mouse(&self,event:&NSEvent){let _lease=self.retain();if self.may_track(){unsafe{let _:()=msg_send![super(self),mouseDown:event];}}else{self.ivars().blocked.set(self.ivars().blocked.get().saturating_add(1));}}
         #[unsafe(method(keyDown:))] fn key(&self,event:&NSEvent){let _lease=self.retain();if self.may_track(){unsafe{let _:()=msg_send![super(self),keyDown:event];}}else{self.ivars().blocked.set(self.ivars().blocked.get().saturating_add(1));}}
         #[unsafe(method(performClick:))] fn click(&self,sender:Option<&AnyObject>){let _lease=self.retain();if self.may_track(){unsafe{let _:()=msg_send![super(self),performClick:sender];}}else{self.ivars().blocked.set(self.ivars().blocked.get().saturating_add(1));}}
@@ -156,6 +153,8 @@ struct State {
     controls: Vec<Control>,
     insert: Retained<NSButton>,
     cancel: Retained<NSButton>,
+    /// Why Insert is off, beside the buttons.
+    message: Retained<NSTextField>,
     live: Cell<bool>,
     failed: Cell<bool>,
     epoch: Cell<u64>,
@@ -307,6 +306,7 @@ impl SnippetFormOwner {
         }
         let available = (self.ivars().callbacks.submit_permit)();
         self.ivars().insert.setEnabled(valid && available());
+        parts::write_note(&self.ivars().message, if valid { "" } else { "Fill in every field." }, Role::Muted);
         for (i, index) in indices.into_iter().enumerate() {
             if !self.ivars().live.get() {
                 return;
@@ -517,7 +517,7 @@ impl Window {
         ordering: bool,
         callbacks: Callbacks,
     ) -> Self {
-        let height = (130.0f64 + prepared.fields().len() as f64 * 70.0).min(440.0);
+        let width = size::FORM_PANEL;
         let panel: Retained<SnippetFormPanel> = unsafe {
             let p = SnippetFormPanel::alloc(main).set_ivars(PanelState {
                 owner: RefCell::new(None),
@@ -527,7 +527,7 @@ impl Window {
                 #[cfg(feature = "test-tools")]
                 fixture_key: Cell::new(false),
             });
-            msg_send![super(p),initWithContentRect:rect(-10000.,-10000.,456.,height),styleMask:NSWindowStyleMask::Borderless|NSWindowStyleMask::NonactivatingPanel,backing:NSBackingStoreType::Buffered,defer:false]
+            msg_send![super(p),initWithContentRect:rect(-10000.,-10000.,width,size::LAUNCHER_HEIGHT),styleMask:NSWindowStyleMask::Borderless|NSWindowStyleMask::NonactivatingPanel,backing:NSBackingStoreType::Buffered,defer:false]
         };
         unsafe {
             panel.setReleasedWhenClosed(false);
@@ -545,88 +545,40 @@ impl Window {
             NSWindowCollectionBehavior::CanJoinAllSpaces
                 | NSWindowCollectionBehavior::FullScreenAuxiliary,
         );
-        let root = NSVisualEffectView::initWithFrame(
-            NSVisualEffectView::alloc(main),
-            rect(0., 0., 456., height),
-        );
-        root.setMaterial(NSVisualEffectMaterial::Popover);
-        root.setBlendingMode(NSVisualEffectBlendingMode::BehindWindow);
-        root.setState(NSVisualEffectState::Active);
-        let draw = block2::RcBlock::new(|bounds: NSRect| -> objc2::runtime::Bool {
-            std::panic::catch_unwind(|| {
-                if MainThreadMarker::new().is_none() {
-                    return false;
-                }
-                NSColor::whiteColor().setFill();
-                NSBezierPath::bezierPathWithRoundedRect_xRadius_yRadius(bounds, 14., 14.).fill();
-                true
-            })
-            .unwrap_or(false)
-            .into()
-        });
-        let mask =
-            NSImage::imageWithSize_flipped_drawingHandler(NSSize::new(456., height), false, &draw);
-        root.setMaskImage(Some(&mask));
-        panel.setContentView(Some(&root));
-        let title = NSTextField::wrappingLabelWithString(
-            &NSString::from_str(&prepared.command().title),
-            main,
-        );
-        title.setFont(Some(&NSFont::systemFontOfSize_weight(17., unsafe {
-            NSFontWeightSemibold
-        })));
+        let inner = width - 2. * space::GUTTER;
+        let title = parts::note(main);
+        title.setFont(Some(&ui::font(Type::Title)));
         title.setMaximumNumberOfLines(2);
-        title.setPreferredMaxLayoutWidth(412.);
-        let title_height = title.intrinsicContentSize().height.clamp(21., 42.);
-        title.setFrame(rect(22., height - 22. - title_height, 412., title_height));
-        title.setAccessibilityLabel(Some(&NSString::from_str(&prepared.command().title)));
-        root.addSubview(&title);
-        let scroll = NSScrollView::initWithFrame(
-            NSScrollView::alloc(main),
-            rect(22., 65., 412., (height - 105. - title_height).max(0.)),
-        );
-        scroll.setHasVerticalScroller(true);
-        scroll.setAutohidesScrollers(true);
-        scroll.setDrawsBackground(false);
-        let rows = prepared
+        parts::write_note(&title, &prepared.command().title, Role::Ink);
+        title.setLineBreakMode(NSLineBreakMode::ByWordWrapping);
+        let title_height = parts::note_height(&title, inner).min(2. * Type::Title.line());
+        let model = Model::new(prepared.clone());
+        let document = Shape::group(main, rect(0., 0., width, 1.));
+        let labels: Vec<_> = prepared
             .fields()
             .iter()
             .map(|field| {
-                let label =
-                    NSTextField::wrappingLabelWithString(&NSString::from_str(&field.label), main);
-                label.setFont(Some(&NSFont::systemFontOfSize_weight(12., unsafe {
-                    NSFontWeightMedium
-                })));
-                label.setTextColor(Some(&NSColor::labelColor()));
-                label.setPreferredMaxLayoutWidth(395.);
-                let label_height = label.intrinsicContentSize().height.max(19.);
-                let row_height = (label_height + 48.).max(70.);
-                (label, label_height, row_height)
+                let label = parts::note(main);
+                label.setFont(Some(&ui::font(Type::Body)));
+                parts::write_note(&label, &field.label, Role::Muted);
+                label
             })
-            .collect::<Vec<_>>();
-        let doc_height = rows.iter().map(|r| r.2).sum::<f64>();
-        let document: Retained<SnippetFormDocument> = unsafe {
-            {
-                let view = SnippetFormDocument::alloc(main).set_ivars(());
-                msg_send![super(view),initWithFrame:rect(0.,0.,395.,doc_height)]
-            }
-        };
-        scroll.setDocumentView(Some(&document));
-        root.addSubview(&scroll);
-        let model = Model::new(prepared.clone());
+            .collect();
+        let widest = prepared.fields().iter().take(64).map(|field| ui::styled(&field.label, Type::Body, Role::Muted).size().width + 4.);
+        let grid = grid(width, widest.fold(0., f64::max), space::GUTTER);
         let mut controls = vec![];
         let mut y = 0.;
-        for (i, (field, (label, label_height, row_height))) in
-            prepared.fields().iter().zip(rows).enumerate()
-        {
-            label.setFrame(rect(0., y, 395., label_height));
-            document.addSubview(&label);
+        for (i, (field, label)) in prepared.fields().iter().zip(&labels).enumerate() {
+            // A long name takes more lines; its first one is beside the field.
+            let height = parts::note_height(label, grid.label);
+            let first = Type::Body.line();
+            label.setFrame(rect(space::GUTTER - INK, y + ((size::CONTROL - first) / 2.).floor(), grid.label, height));
+            document.addSubview(label);
+            let frame = rect(grid.field_x, y, grid.field, size::CONTROL);
             if field.options.is_empty() {
-                let text =
-                    NSTextField::textFieldWithString(&NSString::from_str(&model.values()[i]), main);
-                text.setFrame(rect(0., y + label_height + 6., 395., 28.));
+                let text = parts::field(main, &field.label, &model.values()[i], None);
+                text.setFrame(frame);
                 text.setTag(i as isize);
-                text.setAccessibilityLabel(Some(&NSString::from_str(&field.label)));
                 document.addSubview(&text);
                 controls.push(Control::Text(text));
             } else {
@@ -635,9 +587,11 @@ impl Window {
                         ordering,
                         blocked: Cell::new(0),
                     });
-                    msg_send![super(p),initWithFrame:rect(0.,y+label_height+6.,395.,28.),pullsDown:false]
+                    msg_send![super(p),initWithFrame:frame,pullsDown:false]
                 };
-                let choice: Retained<NSPopUpButton> = choice.into_super();
+                choice.setBordered(false);
+                choice.setFocusRingType(NSFocusRingType::None);
+                let choice: Retained<NSPopUpButton> = choice.into_super().into_super();
                 for value in &field.options {
                     choice.addItemWithTitle(&NSString::from_str(value));
                 }
@@ -649,21 +603,39 @@ impl Window {
                 document.addSubview(&choice);
                 controls.push(Control::Choice(choice));
             }
-            y += row_height;
+            y += LINE.max(((size::CONTROL - first) / 2.).floor() + height + space::S);
         }
-        let cancel = NSButton::initWithFrame(NSButton::alloc(main), rect(22., 20., 84., 30.));
-        cancel.setTitle(ns_string!("Cancel"));
-        cancel.setBezelStyle(NSBezelStyle::Push);
-        cancel.setAccessibilityLabel(Some(ns_string!("Cancel")));
-        root.addSubview(&cancel);
-        let insert = NSButton::initWithFrame(NSButton::alloc(main), rect(350., 20., 84., 30.));
-        insert.setTitle(ns_string!("Insert"));
+        document.setFrameSize(NSSize::new(width, y));
+        // The last field ends where the padding begins.
+        let fields = y - space::S;
+        let around = space::L + title_height + space::M + space::L + size::ACTION_BAR;
+        let height = (around + fields).min(size::LAUNCHER_HEIGHT);
+        panel.setContentSize(NSSize::new(width, height));
+        let root = NSView::initWithFrame(NSView::alloc(main), rect(0., 0., width, height));
+        root.addSubview(&ui::backdrop(main, rect(0., 0., width, height), Role::Raised, radius::WINDOW));
+        panel.setContentView(Some(&root));
+        title.setFrame(rect(space::GUTTER - INK, height - space::L - title_height, inner, title_height));
+        root.addSubview(&title);
+        let bar = FormBar::new(main, width);
+        bar.primary.label("Insert", "↵");
+        bar.layout(width, size::ACTION_BAR);
+        root.addSubview(&bar.view);
+        let bottom = size::ACTION_BAR + space::L;
+        let scroll = NSScrollView::initWithFrame(NSScrollView::alloc(main), rect(0., bottom, width, height - around));
+        parts::dress_scroll(&scroll);
+        scroll.setDocumentView(Some(&document));
+        root.addSubview(&scroll);
+        let message = parts::note(main);
+        parts::write_note(&message, "Fill in every field.", Role::Muted);
+        message.setFrame(bar.message_frame(&message, width));
+        if model.can_submit() {
+            parts::write_note(&message, "", Role::Muted);
+        }
+        root.addSubview(&message);
+        let (insert, cancel) = (bar.primary.clone().into_super().into_super(), bar.cancel.clone().into_super().into_super());
         insert.setKeyEquivalent(ns_string!("\r"));
         insert.setKeyEquivalentModifierMask(NSEventModifierFlags::empty());
-        insert.setBezelStyle(NSBezelStyle::Push);
-        insert.setAccessibilityLabel(Some(ns_string!("Insert")));
         insert.setEnabled(model.can_submit());
-        root.addSubview(&insert);
         let owner: Retained<SnippetFormOwner> = unsafe {
             let o = SnippetFormOwner::alloc(main).set_ivars(State {
                 panel: panel.clone(),
@@ -671,6 +643,7 @@ impl Window {
                 controls,
                 insert,
                 cancel,
+                message,
                 live: Cell::new(false),
                 failed: Cell::new(false),
                 epoch: Cell::new(1),
@@ -705,6 +678,15 @@ impl Window {
         owner.ivars().live.set(true);
         let window = Self { owner };
         construction.armed = false;
+        // Typing starts in the first field, and Tab goes from top to bottom.
+        let state = window.owner.ivars();
+        let mut order: Vec<Retained<NSView>> = state.controls.iter().map(|control| match control {
+            Control::Text(text) => text.clone().into_super().into_super(),
+            Control::Choice(choice) => choice.clone().into_super().into_super().into_super(),
+        }).collect();
+        order.extend([&state.cancel, &state.insert].map(|button| button.clone().into_super().into_super()));
+        parts::key_loop(&order);
+        panel.setInitialFirstResponder(order.first().map(|first| &**first));
         window
     }
     /// One presentation attempt. Permit is data-only, weakly bound to the
@@ -772,9 +754,10 @@ impl Window {
             if !self.owner.ivars().live.get() {
                 return;
             }
+            ui::set_graphite(theme == Some("graphite"));
             let appearance = match theme {
                 Some("light") => NSAppearance::appearanceNamed(ns_string!("NSAppearanceNameAqua")),
-                Some("dark") => {
+                Some("dark" | "graphite") => {
                     NSAppearance::appearanceNamed(ns_string!("NSAppearanceNameDarkAqua"))
                 }
                 _ => None,
@@ -983,7 +966,8 @@ pub fn fixture(
         );
         let fixture_weak = Rc::new(Weak::new(&*window.owner));
         *weak_slot.borrow_mut() = Some(fixture_weak);
-        let appearance = if value["theme"].as_str() == Some("dark") {
+        ui::set_graphite(value["theme"] == "graphite");
+        let appearance = if value["theme"] == "dark" || value["theme"] == "graphite" {
             unsafe { NSAppearanceNameDarkAqua }
         } else {
             unsafe { NSAppearanceNameAqua }

@@ -37,7 +37,7 @@ fn open(host: &Bridge) -> Value {
                 .as_array()
                 .unwrap()
                 .iter()
-                .any(|s| s == "Run ⌘↵")
+                .any(|s| s == "Run")
     })
 }
 fn input_type(host: &Bridge, value: &str) {
@@ -757,8 +757,8 @@ fn inline_menu_escape_keeps_text_and_keyboard_expand_uses_selection() {
             "Set Alias…",
             "Set Hotkey…",
             "Disable",
-            "Remove…",
-            "Settings"
+            "Settings",
+            "Remove…"
         ])
     );
     key(&host, 53, "", 0);
@@ -1564,11 +1564,11 @@ fn input_sync_host() -> Bridge {
     inline_type(&host, "PRIVATE literal Ω");
     host
 }
-/// The distinct colors a capture draws in the heading and the footer line.
+/// The distinct colors a capture draws in the name of the command and in the bar.
 fn warning_pixels(host: &Bridge) -> (usize, usize) {
     let layout = actions::probe(host, "launcher-layout-read");
     let window = Frame::of(&layout["window"]);
-    let lines = [Frame::of(&layout["headingFrame"]), Frame::of(&layout["footer"])];
+    let lines = [Frame::of(&layout["headingFrame"]), Frame::of(&layout["bar"])];
     let path = host.profile.join("native-probe.png");
     use std::collections::HashSet;
     #[link(name = "z")]
@@ -1683,10 +1683,10 @@ fn postpublication_sync_warning_resumes_without_retry() {
         .contains("disk confirmation failed")));
     assert_eq!(host.rpc(&json!({"op":"logs"}))["result"], json!([]));
     host.capture("warning-input");
-    let (heading, footer) = warning_pixels(&host);
+    let (heading, bar) = warning_pixels(&host);
     assert!(
-        heading > 8 && footer > 8,
-        "heading {heading}, footer {footer}"
+        heading > 8 && bar > 8,
+        "heading {heading}, bar {bar}"
     );
 }
 #[test]
@@ -1716,12 +1716,12 @@ fn disable_and_remove_postpublication_warning_do_not_offer_retry() {
                 .as_array()
                 .unwrap()
                 .iter()
-                .any(|s| s == "Disabled · Expand ⌘↵"));
+                .any(|s| s == "Expand ⌘↵"));
             host.capture("warning-disabled");
-            let (heading, footer) = warning_pixels(&host);
+            let (heading, bar) = warning_pixels(&host);
             assert!(
-                heading > 8 && footer > 8,
-                "heading {heading}, footer {footer}"
+                heading > 8 && bar > 8,
+                "heading {heading}, bar {bar}"
             );
             state
         };

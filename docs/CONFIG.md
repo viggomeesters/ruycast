@@ -17,7 +17,7 @@ If you edit the machine-local selector directly, restart the host to apply that 
 Only `config.json` moves; move a `scripts` folder yourself. Clipboard history, image assets, analytics, utility state, sockets, locks, logs and the directory selector stay in the local runtime profile. A custom synced folder may expose the scripts, snippets and URLs in your configuration to your sync provider and other synced devices. A new Mac still needs its own app installation, folder selection, permissions and any external scripts. Selecting a folder does not publish it or add it to the source repository.
 
 
-The shipped version-1 example is `config/default.json`. Unknown fields, invalid types, duplicate IDs/aliases and duplicate/invalid shortcuts fail validation. Configured IDs and aliases are case-insensitive. Commands are data, so an agent can add or remove them without rebuilding the app. Source is available for changing the UI or adding a new kind.
+The shipped version-1 example is `config/default.json`. Unknown fields, invalid types, duplicate IDs/aliases and duplicate/invalid hotkeys fail validation. Configured IDs and aliases are case-insensitive. Commands are data, so an agent can add or remove them without rebuilding the app. Source is available for changing the UI or adding a new kind.
 
 | Field | Meaning |
 |---|---|
@@ -135,7 +135,7 @@ them. The earlier targets `utility-password`, `utility-username` and
 `utility-generate-password-characters` (a password without words) keep working
 for commands that already use them.
 
-Configured shortcuts are physical macOS keycodes (US key-position naming). An initial shortcut conflict is visible in `status.hotkeyWarnings`; choose another shortcut. A reload conflict keeps the existing bindings and reports an error.
+Configured hotkeys are physical macOS keycodes (US key-position naming). An initial hotkey conflict is visible in `status.hotkeyWarnings`; choose another hotkey. A reload conflict keeps the existing bindings and reports an error.
 
 ## CLI
 
@@ -160,24 +160,24 @@ check `ruycast config path` before applying the import.
 Exact repeats are skipped. Conflicting entries are reported and existing
 commands are kept. The import keeps script paths and arguments and reports
 unavailable script files. Scripts are executed only when invoked separately.
-Use `--without-hotkeys` when the original app keeps using the shortcuts.
-The launcher shows these imported shortcuts as inactive. Rerunning the import
+Use `--without-hotkeys` when the original app keeps using the hotkeys.
+The launcher shows these imported hotkeys as inactive. Rerunning the import
 also restores the display for matching commands imported by earlier betas.
 
-To move these shortcuts to the destination profile, first run
+To move these hotkeys to the destination profile, first run
 `ruycast config activate-imported-hotkeys --dry-run` there. Release the
-matching shortcuts in the previous app, then run
+matching hotkeys in the previous app, then run
 `ruycast config activate-imported-hotkeys --expect-sha256 SHA`, using the
 destination hash returned by `config get`. Activation checks for collisions
 and retains the previous destination configuration if the running app rejects
 the new bindings. Caps Lock as Hyper needs a single app handling the remap.
 
 Use `ruycast config import-window-hotkeys SOURCE --dry-run` to check window
-shortcuts separately. The source command ID and layout must match an enabled
+hotkeys separately. The source command ID and layout must match an enabled
 command in the destination. Save a copy of the source configuration before
-releasing its shortcuts and use that copy as `SOURCE` for the import. Check
+releasing its hotkeys and use that copy as `SOURCE` for the import. Check
 that the running destination reports Accessibility access, release the old
-shortcuts, then apply with `--expect-sha256 SHA`. The destination keeps its
+hotkeys, then apply with `--expect-sha256 SHA`. The destination keeps its
 other command settings.
 
 ### Output, help and exit codes
@@ -218,7 +218,7 @@ Config commands work with the host stopped; execution/history commands require i
 - `services restart`: start background services (clipboard capture, Auto Quit) that stopped after an error. Ruycast tries twice by itself, after 10 seconds and after a minute.
 - `commands [--all]`: the configured commands. `--all` adds the standard commands, discovered applications and System Settings panes, which `run` also accepts.
 - `search [QUERY] [--mode MODE] [--limit N]`: ranked matches over that same catalogue, or over another source with `--mode`. Without `--limit` the command catalogue gives at most 100 results; `--limit 0` gives all. Other sources keep their own bounds.
-- `run ID_OR_ALIAS [--dry-run] [--confirm]`: execute or inspect; dry run neither executes nor increments usage. A script marked `confirm` asks on screen, unless you pass `--confirm`. A new or changed script from the folder always asks. For an ID from `processes`, `run` asks the process to quit; `--force-quit --confirm` ends it at once without saving.
+- `run ID_OR_ALIAS [--dry-run] [--app BUNDLE_ID] [--confirm]`: execute or inspect; dry run neither executes nor increments usage. `--app` opens a link, file or folder once with that app and does not change the saved `applicationID`; other kinds refuse it. A script marked `confirm` asks on screen, unless you pass `--confirm`. A new or changed script from the folder always asks. For an ID from `processes`, `run` asks the process to quit; `--force-quit --confirm` ends it at once without saving.
 - `window LAYOUT`: execute the configured `window.LAYOUT` action.
 - `show [MODE]`: explicit UI open, such as `show clipboard`; `reload` validates and applies config in the background.
 - `clipboard list [QUERY]`, `copy ID`, `paste ID`, `delete ID`, `clear [--pinned]`, `pause`, `resume`. `clear` keeps pinned items unless you add `--pinned`, and reports how many it kept.
@@ -320,6 +320,10 @@ URL quicklinks support `{query}`, `{argument}`, named `{Place}` and `{argument n
 | `{uuid}` | A new random identifier |
 | `{cursor}` | Where the cursor ends up, in snippets |
 
+The snippet and quicklink editors offer these under **Insert Placeholder**. Below the text they show which values will be asked for, or what is wrong with a placeholder: an unknown name such as `{clipbord}`, an unknown modifier, a missing `}` or quote. It is a warning; the text can still be saved.
+
+In the text of a snippet, Tab types a tab; press **Control–Tab** to go to the next field. In a script argument Tab goes to the next field and **Option–Tab** types a tab.
+
 Add modifiers after a `|`, applied from left to right: `{clipboard | trim | uppercase}`. They are `uppercase`, `lowercase`, `trim`, `percent-encode`, `json` (a quoted JSON string) and `raw`. With `{snippet}` only `raw` can be used, in a quicklink.
 
 **In a quicklink**, `{clipboard}` and `{selection}` after a `?` or `#` are one value and are percent-encoded like typed text. Earlier in the address, characters that are valid there stay as they are. So `https://web.archive.org/web/{clipboard}` works with a copied address and `https://github.com/{clipboard}` with `owner/name`. The text of a nested snippet is encoded in the same way. Use `raw` to insert the text unchanged.
@@ -362,25 +366,25 @@ Missing focused-field accessibility metadata (for example in Electron or web-bac
 ## Left and right Command
 
 Enable **Settings → General → Separate Left and Right Command** to bind the
-Command keys independently. Then assign `right-cmd+s` or `left-cmd+s`, or record a shortcut while holding the desired Command key. Its
-badge shows `R⌘` or `L⌘`. Right-click a recorded sided shortcut and choose
+Command keys independently. Then assign `right-cmd+s` or `left-cmd+s`, or record a hotkey while holding the desired Command key. Its
+badge shows `R⌘` or `L⌘`. Right-click a recorded sided hotkey and choose
 **Use Either Command** for a generic binding. Hyper recording stays generic.
 
 Turning the switch off pauses saved `left-cmd`/`right-cmd` bindings without
-removing them; recording then produces generic `cmd` shortcuts. Turning it on
+removing them; recording then produces generic `cmd` hotkeys. Turning it on
 reactivates them. The CLI equivalent is `ruycast config set separateCommandKeys true`
 (or `false`). `ruycast status` reports the effective setting and Input Monitoring.
 New profiles start off; older files without this field keep their prior enabled
 behavior, so existing sided bindings continue working.
 
-Existing `cmd+s` bindings accept either Command key. A matching sided shortcut
+Existing `cmd+s` bindings accept either Command key. A matching sided hotkey
 takes priority over a generic binding for the same key. Unbound keys keep their
 normal behavior. Both Command keys together do not match a single-side binding;
 key repeat launches the app once per press. Extra modifiers must match exactly.
 
-Sided shortcuts require Accessibility and Input Monitoring; keyboard status
+Sided hotkeys require Accessibility and Input Monitoring; keyboard status
 appears in Settings. They pause during secure input and while Raycast is running.
-Quit another shortcut manager (such as rcmd) before using overlapping bindings.
+Quit another hotkey manager (such as rcmd) before using overlapping bindings.
 Configure and test your replacement bindings before removing it. Ruycast opens
 or activates configured apps; it does not import rcmd bindings or assign letters.
 
@@ -448,7 +452,7 @@ Accessibility permission is required. Search considers up to 200 regular applica
 
 ### Safari tabs
 
-Your configured shortcut opens the launcher as an empty search bar; results appear once you type. Typing matches tab titles/addresses alongside apps and commands, with at most 50 matching tabs and 100 combined UI results. Local matches appear immediately; optional tab results arrive asynchronously. A navigated selection, Actions menu or editor is not retargeted by late tab or permission results. The first explicit launcher hotkey/menu entry can request Safari Automation permission; typing, background CLI search and generic CLI `show` do not request it.
+Your configured hotkey opens the launcher as an empty search bar; results appear once you type. Typing matches tab titles/addresses alongside apps and commands, with at most 50 matching tabs and 100 combined UI results. Local matches appear immediately; optional tab results arrive asynchronously. A navigated selection, Actions menu or editor is not retargeted by late tab or permission results. The first explicit launcher hotkey/menu entry can request Safari Automation permission; typing, background CLI search and generic CLI `show` do not request it.
 
 The main tab group has a separate worker/store and a one-second budget measured from request time, including queue delay. When that budget expires or Safari/access is unavailable, ordinary results remain usable. Data sends use the remaining native timeout; callback delivery depends on the main run loop and is not hard real-time. Failed provider requests are throttled for one second. Hiding the launcher or changing query/mode cancels stale discovery; no startup or idle polling is added. Permission requests still use one shared controller. The two short-lived stores together retain at most 1,024 tab snapshots and 4 MiB of title/address UTF-8 content; per-response allocation remains an OS responsibility.
 

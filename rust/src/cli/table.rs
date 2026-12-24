@@ -113,7 +113,7 @@ const DRY_RUN: Opt = switch("--dry-run", "Show what would happen without doing i
 const HEADLESS: Opt = switch("--headless", "Run without the interface, hotkeys or clipboard capture");
 const NAME: Opt = value("--name", "NAME", "Title shown in the launcher");
 const ALIAS: Opt = repeated(value("--alias", "ALIAS", "Extra name to find it by; repeat for more"));
-const HOTKEY: Opt = value("--hotkey", "KEYS", "Global shortcut, such as ctrl+alt+m");
+const HOTKEY: Opt = value("--hotkey", "KEYS", "Global hotkey, such as ctrl+alt+m");
 const ID: Opt = value("--id", "ID", "Command ID; made from the name when omitted");
 const JSON_COMMAND: Argument = of(optional("JSON_OR_@FILE", "A complete command object instead of options"), Values::AtFile);
 const COMMAND_ROWS: View = View::Table(&[("ID", "id"), ("TITLE", "title"), ("KIND", "kind"), ("TARGET", "target")]);
@@ -161,12 +161,13 @@ pub const COMMANDS: &[Spec] = &[
         arguments: &[required("ID", "Command ID or alias")],
         options: &[
             value("--input", "JSON_OR_TEXT", "Text for the input field, or a JSON object with named fields"),
+            value("--app", "BUNDLE_ID", "Open a link, file or folder once with this app"),
             DRY_RUN,
             switch("--force-quit", "End a listed process at once, without saving; needs --confirm"),
             switch("--confirm", "Confirm --force-quit, or answer yes for a script that asks before it runs"),
             value("--foreground", "JSON", "Original app identity from a menu search"),
         ],
-        examples: &["ruycast run window.left-half", "ruycast run my.script --input 'coffee & tea'", "ruycast run system.kill:ID --force-quit --confirm"],
+        examples: &["ruycast run window.left-half", "ruycast run my.script --input 'coffee & tea'", "ruycast run my.link --app com.apple.Safari", "ruycast run system.kill:ID --force-quit --confirm"],
         ..spec("run", "Run a command", View::Run)
     },
     Spec {
@@ -295,17 +296,17 @@ pub const COMMANDS: &[Spec] = &[
     spec("config reload", "Read the configuration again", View::Done("Configuration reloaded.")),
     Spec {
         arguments: &[of(required("SOURCE", "Another Ruycast config.json"), Values::File)],
-        options: &[DRY_RUN, switch("--without-hotkeys", "Import shortcuts as inactive"), EXPECT],
+        options: &[DRY_RUN, switch("--without-hotkeys", "Import hotkeys as inactive"), EXPECT],
         ..spec("config import-commands", "Import quicklinks and scripts from another configuration", View::Fields)
     },
     Spec {
         options: &[DRY_RUN, EXPECT],
-        ..spec("config activate-imported-hotkeys", "Turn on shortcuts imported as inactive", View::Fields)
+        ..spec("config activate-imported-hotkeys", "Turn on hotkeys imported as inactive", View::Fields)
     },
     Spec {
         arguments: &[of(required("SOURCE", "Another Ruycast config.json"), Values::File)],
         options: &[DRY_RUN, EXPECT],
-        ..spec("config import-window-hotkeys", "Import window shortcuts from another configuration", View::Fields)
+        ..spec("config import-window-hotkeys", "Import window hotkeys from another configuration", View::Fields)
     },
     Spec {
         arguments: &[of(required("JSON_OR_@FILE", "Utilities profile object"), Values::AtFile)],

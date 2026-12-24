@@ -6,25 +6,36 @@ use objc2::runtime::{AnyObject, ProtocolObject, Sel};
 use objc2::{define_class, msg_send, sel, DefinedClass, MainThreadMarker, MainThreadOnly, Message};
 use objc2_app_kit::*;
 use objc2_foundation::{
-    ns_string, NSNotification, NSObject, NSObjectProtocol, NSPoint, NSRect, NSSize, NSString,
+    ns_string, NSNotification, NSObject, NSObjectProtocol, NSRect, NSSize, NSString,
 };
+use ruycast_native::components::{self as ui, rect, Paint, Role, Shape};
+use ruycast_native::form_parts as parts;
+use ruycast_native::form_rules::{self, grid, Grid, LINE};
 use ruycast_native::template_form::Fields;
+use ruycast_native::theme::{radius, size, space, Type};
 use std::cell::{Cell, RefCell};
 use std::collections::HashSet;
-fn rect(x: f64, y: f64, w: f64, h: f64) -> NSRect {
-    NSRect::new(NSPoint::new(x, y), NSSize::new(w, h))
-}
-
 define_class!(
     #[unsafe(super=NSTextField)] #[thread_kind=MainThreadOnly] #[ivars=Cell<u64>]
     pub(crate) struct Text;
+    impl Text {
+        #[unsafe(method(becomeFirstResponder))]
+        fn become_first(&self)->bool {
+            let accepted:bool=unsafe{msg_send![super(self),becomeFirstResponder]};
+            // A table gives the editor of its fields a ground of its own.
+            if let Some(editor)=self.currentEditor() {editor.setDrawsBackground(false);}
+            accepted
+        }
+    }
 );
 define_class!(
-    #[unsafe(super=NSButton)] #[thread_kind=MainThreadOnly] #[ivars=Cell<u64>]
+    #[unsafe(super=ui::FocusButton)] #[thread_kind=MainThreadOnly] #[ivars=Cell<u64>]
     pub(crate) struct Choice;
     impl Choice {
         #[unsafe(method(acceptsFirstResponder))]
         fn accepts(&self)->bool {self.isEnabled()}
+        #[unsafe(method(drawRect:))]
+        fn draw(&self,_:NSRect) {parts::draw_choice(self,None);}
         #[unsafe(method(keyDown:))]
         fn key(&self,event:&NSEvent) {
             let _lease=self.retain();
@@ -44,7 +55,19 @@ define_class!(
     #[thread_kind=MainThreadOnly]
     #[ivars=RowState]
     struct Row;
+    impl Row { #[unsafe(method(isFlipped))] fn flipped(&self)->bool{true} }
 );
+fn new_table(main: MainThreadMarker) -> Retained<NSTableView> {
+    let table = NSTableView::new(main);
+    ui::dress_table(&table);
+    table.setRowHeight(LINE);
+    table.setIntercellSpacing(NSSize::new(0., 0.));
+    table.setAllowsEmptySelection(true);
+    table.setBackgroundColor(&NSColor::clearColor());
+    let column = NSTableColumn::initWithIdentifier(NSTableColumn::alloc(main), ns_string!("field"));
+    table.addTableColumn(&column);
+    table
+}
 #[derive(Default)]
 struct Draft {
     token: u64,
@@ -52,9 +75,18 @@ struct Draft {
     values: Vec<String>,
     bytes: usize,
     invalid: HashSet<usize>,
+    /// Marked since running was refused, until they are filled in.
+    empty: HashSet<usize>,
+    /// The last refusal that was looked at, and whether fields told it.
+    refused: Option<(u64, String)>,
+    told: bool,
 }
 pub(crate) struct State {
     pub scroll: Retained<NSScrollView>,
+    card: Retained<Shape>,
+    region: Cell<NSRect>,
+    /// The widest label, which every row leaves room for.
+    longest: Cell<f64>,
     table: RefCell<Retained<NSTableView>>,
     owner: RefCell<Option<Weak<Controller>>>,
     draft: RefCell<Draft>,
@@ -217,7 +249,7 @@ impl Form {
         if self
             .ivars()
             .choice_widget
-            .open(token, field, fields, selected)
+            .open(token, field, fields, selected, button)
         {
             button.setAccessibilityExpanded(true);
             self.ivars().scroll.setAccessibilityHidden(true);
@@ -342,19 +374,7 @@ impl Form {
             old.setDelegate(None);
             old.setDataSource(None);
         }
-        let table = NSTableView::new(self.mtm());
-        table.setFrame(old.frame());
-        table.setHeaderView(None);
-        table.setRowHeight(64.);
-        table.setIntercellSpacing(NSSize::new(0., 0.));
-        table.setAllowsEmptySelection(true);
-        table.setBackgroundColor(&NSColor::clearColor());
-        let column = NSTableColumn::initWithIdentifier(
-            NSTableColumn::alloc(self.mtm()),
-            ns_string!("field"),
-        );
-        column.setWidth(old.tableColumns().objectAtIndex(0).width());
-        table.addTableColumn(&column);
+        let table = new_table(self.mtm());
         unsafe {
             table.setDelegate(Some(ProtocolObject::from_ref(self)));
             table.setDataSource(Some(ProtocolObject::from_ref(self)));
@@ -368,27 +388,21 @@ impl Form {
     pub(crate) fn guard<T>(&self, body: impl FnOnce() -> T) -> Option<T> {
         self.owner().and_then(|owner| owner.guard_callback(body))
     }
-    pub fn new(main: MainThreadMarker, parent: &NSView, width: f64, height: f64) -> Retained<Self> {
+    pub fn new(main: MainThreadMarker, parent: &NSView, frame: NSRect) -> Retained<Self> {
+        let card = Shape::new(main, rect(0., 0., 1., 1.), Paint { fill: Some(Role::Raised), line: Some(Role::Line), radius: radius::MENU });
+        card.setHidden(true);
+        parent.addSubview(&card);
         let scroll = NSScrollView::new(main);
-        scroll.setFrame(rect(18., 76., width - 84., height));
-        scroll.setHasVerticalScroller(true);
-        scroll.setDrawsBackground(false);
+        parts::dress_scroll(&scroll);
         scroll.setHidden(true);
-        let table = NSTableView::new(main);
-        table.setFrame(rect(0., 0., width - 104., height));
-        table.setHeaderView(None);
-        table.setRowHeight(64.);
-        table.setIntercellSpacing(NSSize::new(0., 0.));
-        table.setAllowsEmptySelection(true);
-        table.setBackgroundColor(&NSColor::clearColor());
-        let column =
-            NSTableColumn::initWithIdentifier(NSTableColumn::alloc(main), ns_string!("field"));
-        column.setWidth(width - 104.);
-        table.addTableColumn(&column);
+        let table = new_table(main);
         scroll.setDocumentView(Some(&table));
         parent.addSubview(&scroll);
         let value = Self::alloc(main).set_ivars(State {
             scroll,
+            card,
+            region: Cell::new(frame),
+            longest: Cell::new(0.),
             table: RefCell::new(table),
             owner: RefCell::new(None),
             draft: RefCell::new(Draft::default()),
@@ -399,7 +413,7 @@ impl Form {
             choice_widget: crate::native_choice::Widget::new(
                 main,
                 parent,
-                rect(18., 76., width - 84., height),
+                frame,
             ),
             #[cfg(feature = "test-tools")]
             stale: RefCell::new(None),
@@ -417,24 +431,38 @@ impl Form {
         value.ivars().choice_widget.bind(&value);
         value
     }
-    pub fn layout(&self, frame: NSRect) {
-        self.ivars().scroll.setFrame(frame);
-        self.ivars().choice_widget.set_frame(frame);
-        let width = self.ivars().scroll.contentSize().width;
-        let table = self.table();
-        table.tableColumns().objectAtIndex(0).setWidth(width);
-        for row in self.ivars().rows.borrow().iter().filter_map(Weak::load) {
-            let r = row.ivars();
-            for view in [
-                &*r.label as &NSView,
-                &*r.text as &NSView,
-                &*r.choice as &NSView,
-            ] {
-                let mut f = view.frame();
-                f.size.width = (width - 8.).max(1.);
-                view.setFrame(f);
-            }
+    pub fn layout(&self, region: NSRect) {
+        self.ivars().region.set(region);
+        self.place();
+        self.ivars().choice_widget.set_frame(region);
+    }
+    /// One card as tall as its fields; when they do not fit, they scroll.
+    fn place(&self) {
+        let state = self.ivars();
+        let region = state.region.get();
+        let count = state.draft.borrow().values.len().max(1);
+        let column = (region.size.width - 2. * space::GUTTER).clamp(1., size::PAGE_WIDTH);
+        let padding = 2. * space::M - space::S;
+        let room = (region.size.height - space::XS - space::L).max(LINE);
+        let height = (count as f64 * LINE + padding).min(room);
+        let top = region.origin.y + region.size.height - space::XS;
+        state.card.setFrame(rect(space::GUTTER, top - height, column, height));
+        // The last line of the table ends in the gap below its field.
+        state.scroll.setFrame(rect(space::GUTTER, top - height + space::M - space::S, column, (height - padding).max(1.)));
+        self.table().tableColumns().objectAtIndex(0).setWidth(state.scroll.contentSize().width);
+        for row in state.rows.borrow().iter().filter_map(Weak::load) {
+            self.arrange(&row);
         }
+    }
+    fn grid(&self) -> Grid {
+        grid(self.ivars().scroll.frame().size.width, self.ivars().longest.get(), space::L)
+    }
+    fn arrange(&self, row: &Row) {
+        let (grid, r) = (self.grid(), row.ivars());
+        parts::place_label(&r.label, space::L, 0., grid.label);
+        let field = rect(grid.field_x, 0., grid.field, size::CONTROL);
+        r.text.setFrame(field);
+        r.choice.setFrame(field);
     }
     pub fn bind(&self, owner: &Controller) {
         *self.ivars().owner.borrow_mut() = Some(Weak::new(owner));
@@ -472,17 +500,81 @@ impl Form {
                 values,
                 bytes,
                 invalid: HashSet::new(),
+                empty: HashSet::new(),
+                refused: None,
+                told: false,
             };
+            self.measure();
+            self.place();
             self.table().reloadData();
             self.table().scrollRowToVisible(0);
         }
         self.ivars().scroll.setHidden(false);
+        self.ivars().card.setHidden(false);
         self.set_enabled(enabled);
         fresh
+    }
+    /// Marks every field that has to have a value and has none, when running
+    /// was refused for one of them. Each attempt marks once; what is left for
+    /// the bar is returned.
+    pub fn refuse(&self, error: &str, attempt: u64) -> String {
+        if self.ivars().draft.borrow().refused.as_ref().is_none_or(|(tried, said)| *tried != attempt || said != error) {
+            let first = {
+                let mut draft = self.ivars().draft.borrow_mut();
+                let fields = draft.fields.clone();
+                let required = |index: usize| fields.as_ref().and_then(|fields| fields.0.get(index)).is_some_and(|field| field.required);
+                let empty: HashSet<_> = if error.starts_with("Enter ") {
+                    draft.values.iter().enumerate().filter(|(index, value)| value.trim().is_empty() && required(*index)).map(|(index, _)| index).collect()
+                } else {
+                    HashSet::new()
+                };
+                draft.told = !empty.is_empty();
+                draft.empty = empty;
+                draft.refused = Some((attempt, error.to_owned()));
+                draft.empty.iter().min().copied()
+            };
+            if let Some(first) = first {
+                self.table().scrollRowToVisible(first as isize);
+                parts::announce(&self.ivars().scroll, form_rules::EMPTY);
+            }
+            self.mark();
+        }
+        let draft = self.ivars().draft.borrow();
+        if !draft.empty.is_empty() {
+            form_rules::EMPTY.into()
+        } else if draft.told {
+            String::new()
+        } else {
+            error.into()
+        }
+    }
+    pub fn marked_fields(&self) -> bool {
+        !self.ivars().draft.borrow().empty.is_empty()
+    }
+    fn mark(&self) {
+        for row in self.ivars().rows.borrow().iter().filter_map(Weak::load) {
+            self.mark_row(&row);
+        }
+    }
+    fn mark_row(&self, row: &Row) {
+        let row = row.ivars();
+        let missing = self.ivars().draft.borrow().empty.contains(&(row.text.tag() as usize));
+        row.label.setTextColor(Some(&ui::color(if missing { Role::Danger } else { Role::Muted })));
+        parts::mark_missing(&row.text, missing);
+        row.choice.setContentTintColor(missing.then(|| ui::color(Role::Danger)).as_deref());
+        row.choice.setAccessibilityHelp(missing.then_some(ns_string!("Choose a value.")));
     }
     pub fn hide(&self) {
         self.ivars().choice_widget.dismiss(false);
         self.ivars().scroll.setHidden(true);
+        self.ivars().card.setHidden(true);
+    }
+    /// The first fields decide: measuring thousands would hold up the form.
+    fn measure(&self) {
+        let draft = self.ivars().draft.borrow();
+        let labels = draft.fields.iter().flat_map(|fields| fields.0.iter()).take(64);
+        let width = |label: &str| ui::styled(label, Type::Body, Role::Muted).size().width + 4.;
+        self.ivars().longest.set(labels.map(|field| width(&field.label)).fold(0., f64::max));
     }
     pub fn set_enabled(&self, enabled: bool) {
         if !enabled {
@@ -550,6 +642,7 @@ impl Form {
             return;
         }
         self.ivars().scroll.setHidden(true);
+        self.ivars().card.setHidden(true);
         *self.ivars().draft.borrow_mut() = Draft::default();
         self.ivars().focus.set(0);
         self.ivars().loading.set(true);
@@ -594,23 +687,16 @@ impl Form {
         .and_then(|r| r.downcast::<Row>().ok())
         .unwrap_or_else(|| {
             let main = self.mtm();
-            let label = NSTextField::labelWithString(ns_string!(""), main);
+            let label = parts::label(main, "");
             let text = Text::alloc(main).set_ivars(Cell::new(0));
             let text: Retained<Text> =
                 unsafe { msg_send![super(text),initWithFrame:rect(0.,0.,1.,1.)] };
+            ui::dress_field(main, &text);
             let choice = Choice::alloc(main).set_ivars(Cell::new(0));
             let choice: Retained<Choice> =
                 unsafe { msg_send![super(choice),initWithFrame:rect(0.,0.,1.,1.)] };
-            choice.setBezelStyle(NSBezelStyle::Push);
-            choice.setLineBreakMode(NSLineBreakMode::ByTruncatingTail);
-            choice.setImage(
-                NSImage::imageWithSystemSymbolName_accessibilityDescription(
-                    ns_string!("chevron.down"),
-                    None,
-                )
-                .as_deref(),
-            );
-            choice.setImagePosition(NSCellImagePosition::ImageRight);
+            choice.setBordered(false);
+            choice.setFocusRingType(NSFocusRingType::None);
             unsafe {
                 choice.setTarget(Some(self));
                 choice.setAction(Some(sel!(showChoice:)));
@@ -622,7 +708,7 @@ impl Form {
                 choice,
             });
             let row: Retained<Row> = unsafe {
-                msg_send![super(row),initWithFrame:rect(0.,0.,table.bounds().size.width,64.)]
+                msg_send![super(row),initWithFrame:rect(0.,0.,table.bounds().size.width,LINE)]
             };
             row.setIdentifier(Some(ns_string!("TemplateRow")));
             row.addSubview(&row.ivars().label);
@@ -640,18 +726,14 @@ impl Form {
             r.choice.setTarget(Some(self));
             r.choice.setAction(Some(sel!(showChoice:)));
         }
-        let width = table.tableColumns().objectAtIndex(0).width() - 8.;
-        r.label.setFrame(rect(4., 40., width, 20.));
-        r.label.setFont(Some(&NSFont::systemFontOfSize(12.)));
-        r.label.setTextColor(Some(&NSColor::secondaryLabelColor()));
         r.label.setStringValue(&NSString::from_str(&field.label));
-        r.label.setLineBreakMode(NSLineBreakMode::ByTruncatingTail);
+        r.label.setToolTip(Some(&NSString::from_str(&field.label)));
         r.text.ivars().set(token);
         r.choice.ivars().set(token);
         r.text.setTag(index as isize);
         r.choice.setTag(index as isize);
-        r.text.setFrame(rect(4., 8., width, 28.));
-        r.choice.setFrame(rect(4., 8., width, 28.));
+        self.arrange(&row);
+        self.mark_row(&row);
         r.text
             .setAccessibilityLabel(Some(&NSString::from_str(&field.label)));
         r.choice
@@ -673,6 +755,19 @@ impl Form {
         Some(row.into_super())
     }
     fn store(&self, index: usize, value: String) {
+        self.keep(index, value);
+        let filled = {
+            let mut draft = self.ivars().draft.borrow_mut();
+            draft.values.get(index).is_some_and(|value| !value.trim().is_empty()) && draft.empty.remove(&index)
+        };
+        if filled {
+            self.mark();
+            if let Some(owner) = self.owner() {
+                owner.form_edited();
+            }
+        }
+    }
+    fn keep(&self, index: usize, value: String) {
         let mut d = self.ivars().draft.borrow_mut();
         let Some(old) = d.values.get(index) else {
             return;

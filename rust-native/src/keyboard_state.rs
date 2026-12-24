@@ -185,7 +185,7 @@ impl Environment {
         } else if self.sleeping {
             Some("Paused")
         } else if self.raycast_running {
-            Some("Quit Raycast to use keyboard shortcuts")
+            Some("Quit Raycast to use hotkeys")
         } else if self.secure_input {
             Some("Paused during secure input")
         } else if !self.accessibility {

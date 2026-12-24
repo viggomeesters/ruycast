@@ -21,6 +21,9 @@ pub struct Field {
     pub label: String,
     pub default_value: String,
     pub options: Vec<String>,
+    /// Whether running needs a value.
+    #[serde(skip)]
+    pub required: bool,
 }
 /// Callers distinguish transport/fixture admission from application data.
 #[derive(Clone, Copy, Deserialize)]
@@ -397,6 +400,7 @@ impl Plan {
                     label: prompt.clone(),
                     default_value: String::new(),
                     options: vec![],
+                    required: true,
                 });
                 seen.insert("input".into());
             }
@@ -412,6 +416,7 @@ impl Plan {
                             label: id.into(),
                             default_value: attribute("default", &token.value).unwrap_or("").into(),
                             options: options(attribute("options", &token.value).unwrap_or("")),
+                            required: true,
                         });
                     }
                 }

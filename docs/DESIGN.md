@@ -5,7 +5,9 @@ Ruycast should feel quiet, quick and exact. The content is the interface; everyt
 ## Where it lives
 
 - `rust-native/src/theme.rs` holds every size and color: text roles, spacing, corners, row and bar heights, and the colors of the light, dark and graphite themes with their increased-contrast versions.
+- `rust-native/src/launcher_layout.rs` decides how tall the launcher is and where its parts go. `rust-native/src/action_menu.rs` holds the one list of actions behind the menu, its shortcuts and the check that an action is available.
 - `rust-native/src/components.rs` holds the parts that every screen uses: text, key caps, buttons, switches, popups, fields, tabs, grouped rows, tables, list rows, section headers, the action bar, empty states and the window ground.
+- `rust-native/src/form_parts.rs` holds the parts of a form, `form_rules.rs` its grid, the place of a choice list and which field a refused save is about, and `native_form.rs` puts lines and cards on a page.
 
 A screen arranges components. It does not choose a font size, a corner or a color of its own; a test counts the ones that are left and only lets that number go down.
 
@@ -13,14 +15,23 @@ A screen arranges components. It does not choose a font size, a corner or a colo
 
 1. **One accent.** The accent marks where the user types or acts: the caret, keyboard focus and the one primary button. The selected row is a soft fill.
 2. **One left edge.** Icons sit in a square of fixed size, so all titles start at the same place. Text on one line shares a baseline.
-3. **Title, then the rest.** A row reads title, muted subtitle, accessories on the right. The kind of a result is its subtitle; the right side is for its alias and shortcut. Nothing is said twice.
-4. **One bar at the bottom.** Feedback on the left, what Return does and Actions on the right, on every launcher screen.
-5. **As tall as the content.** The launcher grows with its results up to its maximum. No empty space below a short list.
+3. **Title, then the rest.** A row reads title, muted subtitle, accessories on the right. The kind of a result is its subtitle; the right side is for its alias and hotkey. Nothing is said twice.
+4. **One bar at the bottom.** Feedback on the left, what Return does and Actions on the right, on every launcher screen. Anything else that can be done is an action in the menu, with a shortcut, not a button.
+5. **As tall as the content.** The launcher keeps one width and grows down with its results up to its maximum. No empty space below a short list. An open actions menu makes just enough room for itself.
 6. **No waiting.** Opening, typing and moving the selection are not animated.
 7. **Every empty list helps.** It says why it is empty and offers the next step.
 8. **Text never disappears.** It ends in an ellipsis or wraps; it does not overlap or get cut off. The subtitle gives way first.
 9. **Accessible by default.** Text has a contrast of at least 4.5 to 1, and 7 to 1 with Increase Contrast. Reduce Transparency gives solid grounds. Every control has a VoiceOver label.
 10. **Same words everywhere.** A button says what happens, in sentence case for text and title case for commands, and its result uses the same verb.
+
+## Forms
+
+- The title and the way back share the top line. The bar at the bottom has the message on the left and Cancel (esc) and the primary button on the right.
+- Labels stand beside their fields, in one column; a long text gets the whole width below its label. Fields that belong together share a card. What few people need is behind Advanced.
+- A hint says the one thing to know, below its field. When saving is refused, the reason and the repair stand there in the danger color until the field changes, and the bar only points to it.
+- The first field has the focus, Tab goes from top to bottom, and the focused control scrolls into view.
+- A choice list opens at its field, as tall as its choices, on the raised ground.
+- Resizing, a note or a fold moves controls but never replaces them, so typing, composition and undo go on.
 
 ## Review
 

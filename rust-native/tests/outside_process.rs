@@ -191,6 +191,30 @@ fn arguments_open_a_form_and_the_result_follows_the_header() {
 }
 
 #[test]
+fn only_a_required_input_is_marked_and_an_optional_one_may_stay_empty() {
+    let mut h = Bridge::new(Config::current(), false);
+    write(&h, "# ruycast: argument = Who\n# ruycast: argument = Note; optional\n");
+    h.start();
+    h.settled(|_| true);
+    listed(&h);
+    assert_eq!(h.cli(&["scripts", "approve", ID])["ok"], true);
+    show(&h, "Mark it");
+    key(&h, 36, 0, "\r", false);
+    view(&h, |v| v["formVisible"] == true);
+    h.settled(|_| true);
+    h.probe("save-editor", json!({}));
+    view(&h, |v| text_contains(v, "Fill in the marked fields."));
+    let help = |name: &str| h.probe("form-focus", json!({"name":name}))["help"].clone();
+    assert_eq!(help("Who"), "Enter a value.");
+    assert!(help("Note (optional)").is_null());
+    h.probe("template-type", json!({"index":0,"text":"Ada"}));
+    view(&h, |v| !text_contains(v, "Fill in the marked fields."));
+    assert!(help("Who").is_null());
+    h.probe("save-editor", json!({}));
+    until("the script did not run without its optional input", || ran(&h) == ["Ada"] || ran(&h) == ["Ada "]);
+}
+
+#[test]
 fn a_link_asks_unless_the_command_allows_links_and_can_never_approve_a_script() {
     let mut h = Bridge::new(Config::current(), false);
     write(&h, "# ruycast: argument = Who; optional\n");

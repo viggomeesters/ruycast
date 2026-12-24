@@ -72,9 +72,9 @@ fn actions_keyboard_badges_and_escape_keeps_palette() {
     k(&h, 53, 0, "");
     saved(&h);
     k(&h, 40, CMD, "k");
-    view(&h, |v| v["actionsVisible"] == true);
-    // Open, Rename…, Auto Quit…, Set Alias…
-    for _ in 0..3 { k(&h, 125, 0, ""); }
+    let menu = view(&h, |v| v["actionsVisible"] == true);
+    let alias_row = menu["actionLabels"].as_array().unwrap().iter().position(|v| v == "Set Alias…").unwrap();
+    for _ in 0..alias_row { k(&h, 125, 0, ""); }
     k(&h, 36, 0, "");
     view(&h, |v| {
         v["formVisible"] == true && text_contains(v, "Alias")
@@ -337,6 +337,66 @@ fn alias_native_composition_does_not_save_or_cancel() {
     cancel(&h);
 }
 #[test]
+fn the_same_refusal_is_shown_after_every_attempt_and_goes_while_typing() {
+    let h = host();
+    show(&h, "finder");
+    alias(&h);
+    h.probe("alias-type", json!({"text":"safari"}));
+    for _ in 0..2 {
+        probe(&h, "save-editor");
+        let refused = view(&h, |v| text_contains(v, "Duplicate alias") && text_contains(v, "Check the marked field"));
+        assert_eq!(refused["formVisible"], true);
+        let focus = h.probe("form-focus", json!({}));
+        assert!(focus["help"].as_str().unwrap().contains("Duplicate alias") && focus["announced"].as_str().unwrap().contains("Duplicate alias"), "{focus}");
+        h.probe("alias-type", json!({"text":"x"}));
+        view(&h, |v| !text_contains(v, "Duplicate alias") && !text_contains(v, "Check the marked field"));
+        h.probe("alias-input", json!({"text":"safari"}));
+    }
+    h.probe("alias-input", json!({"text":"one, One"}));
+    probe(&h, "save-editor");
+    view(&h, |v| text_contains(v, "it is in this list twice"));
+    cancel(&h);
+}
+#[test]
+fn return_does_what_the_focused_button_says() {
+    let h = host();
+    let known = |id: &str| config(&h)["commands"].as_array().unwrap().iter().any(|c| c["id"] == id);
+    let ask = || {
+        show(&h, "finder");
+        action(&h, "Remove");
+        view(&h, |v| v["formVisible"] == true && text_contains(v, "“Finder”"));
+    };
+    for button in ["Cancel", "Back"] {
+        ask();
+        assert_eq!(h.probe("form-focus", json!({"name":button}))["focused"], button);
+        key(&h, 36, 0, "\r", false);
+        saved(&h);
+        assert!(known("app.finder"), "Return on {button} removed the command");
+    }
+    ask();
+    assert_eq!(h.probe("form-focus", json!({}))["focused"], "Remove");
+    key(&h, 36, 0, "\r", false);
+    saved(&h);
+    assert!(!known("app.finder"));
+}
+#[test]
+fn a_question_shows_the_whole_name_and_nothing_hidden_in_it() {
+    let h = host();
+    let name = format!("Tidy \u{202e}gnp.exe\u{202c} {} end", "a very long name ".repeat(9));
+    let mut cfg = config(&h);
+    cfg["commands"].as_array_mut().unwrap().push(json!({"id":"own.long","title":name,"kind":"path","target":"/tmp","aliases":["ownlong"]}));
+    h.replace(&cfg, None);
+    assert_eq!(h.rpc(&json!({"op":"reload"}))["ok"], true);
+    show(&h, "ownlong");
+    action(&h, "Remove");
+    let asked = view(&h, |v| v["formVisible"] == true && text_contains(v, "Undo brings it back"));
+    let text = asked["screenText"].to_string();
+    assert!(text.contains("Tidy gnp.exe a very long name") && text.contains("name end”") && !text.contains('\u{202e}'), "{text}");
+    h.settled(|_| true);
+    ruycast_native::layout_rules::check(&h.probe("launcher-layout-read", json!({})), &["name end”", "Undo brings it back", "Cancel", "Remove"]);
+    cancel(&h);
+}
+#[test]
 fn remove_confirmation_cancel_then_commit_and_disable() {
     let h = host();
     show(&h, "finder");
@@ -392,11 +452,11 @@ fn visible_selection_is_bound_and_unseen_selection_is_refused() {
     assert!(visible["screenText"]
         .as_array()
         .unwrap()
-        .contains(&json!("Safari")));
+        .contains(&json!("Aliases for Safari")));
     assert!(visible["accessibilityText"]
         .as_array()
         .unwrap()
-        .contains(&json!("Safari")));
+        .contains(&json!("Aliases for Safari")));
     cancel(&h);
     show(&h, "sa");
     assert_eq!(probe(&h, "read")["selectedId"], "app.finder");
@@ -544,4 +604,82 @@ fn every_menu_action_shows_a_shortcut_that_works_with_the_menu_closed() {
     show(&h, "not-found-Ω");
     k(&h, 43, CMD, ",");
     h.wait(|s| s["managementUI"]["visible"] == true);
+}
+
+fn input_host() -> Bridge {
+    let mut h = Bridge::new(Config::current(), false);
+    let mut config = default_config();
+    config["commands"].as_array_mut().unwrap().push(json!({"id":"own.note","title":"Own note","kind":"script","target":"/usr/bin/true","aliases":["ownnote"],"inputPrompt":"Text"}));
+    h.replace(&config, None);
+    h.start();
+    h.settled(|_| true);
+    h
+}
+#[test]
+fn the_button_in_the_bar_does_what_it_says_while_the_menu_is_open() {
+    let h = input_host();
+    let before = fs::read(&h.config).unwrap();
+    show(&h, "ownnote");
+    k(&h, 40, CMD, "k");
+    let menu = view(&h, |v| v["actionsVisible"] == true);
+    let last = menu["actionLabels"].as_array().unwrap().len() - 1;
+    for _ in 0..last { k(&h, 125, 0, ""); }
+    let menu = view(&h, |v| v["actionSelection"] == last);
+    assert_eq!(menu["actionLabels"][last], "Remove");
+    probe(&h, "bar-primary");
+    let opened = view(&h, |v| v["runInputInline"] == true);
+    assert_eq!((&opened["actionsVisible"], &opened["editorId"]), (&json!(false), &json!("own.note")));
+    assert_eq!(fs::read(&h.config).unwrap(), before);
+}
+#[test]
+fn keys_typed_right_after_opening_the_menu_search_the_actions() {
+    let h = host();
+    show(&h, "finder");
+    probe(&h, "read");
+    k(&h, 40, CMD, "k");
+    for (code, letter) in [(1, "s"), (14, "e"), (17, "t"), (49, " "), (4, "h")] { k(&h, code, 0, letter); }
+    let menu = view(&h, |v| v["actionLabels"] == json!(["Set Hotkey…"]));
+    assert_eq!((&menu["input"], &menu["selectedId"]), (&json!("finder"), &json!("app.finder")));
+    // VoiceOver hears the action that is highlighted now.
+    assert!(menu["announced"].as_array().unwrap().iter().any(|text| text.as_str().unwrap().starts_with("Set Hotkey…, ")), "{}", menu["announced"]);
+    // ⌘Z is about the typed text here.
+    k(&h, 6, CMD, "z");
+    view(&h, |v| v["actionLabels"].as_array().unwrap().len() > 1);
+}
+#[test]
+fn undo_in_the_menu_is_about_the_typed_text_first() {
+    let h = host();
+    show(&h, "finder");
+    k(&h, 7, CTRL, "x");
+    view(&h, |v| v["formVisible"] == true);
+    probe(&h, "save-editor");
+    saved(&h);
+    let removed = fs::read(&h.config).unwrap();
+    show(&h, "safari");
+    k(&h, 40, CMD, "k");
+    view(&h, |v| v["actionLabels"].as_array().unwrap().iter().any(|label| label.as_str().unwrap().starts_with("Undo ")));
+    for (code, letter) in [(1, "s"), (14, "e")] { k(&h, code, 0, letter); }
+    view(&h, |v| !v["actionLabels"].as_array().unwrap().iter().any(|label| label == "Open"));
+    k(&h, 6, CMD, "z");
+    view(&h, |v| v["actionLabels"].as_array().unwrap().iter().any(|label| label == "Open"));
+    h.settled(|_| true);
+    assert_eq!(fs::read(&h.config).unwrap(), removed, "the removal stays");
+    // Without typing it takes the removal back.
+    k(&h, 6, CMD, "z");
+    h.wait(|_| fs::read(&h.config).unwrap() != removed);
+    command(&h, "app.finder");
+}
+#[test]
+fn shortcuts_work_beside_an_inline_input_without_its_menu() {
+    let h = input_host();
+    show(&h, "ownnote");
+    k(&h, 36, 0, "\r");
+    view(&h, |v| v["runInputInline"] == true);
+    k(&h, 43, CMD | SHIFT, ",");
+    let recording = view(&h, |v| v["recording"] == true);
+    assert_eq!(recording["editorId"], "own.note");
+    k(&h, 53, 0, "");
+    view(&h, |v| v["runInputInline"] == true && v["recording"] == false);
+    k(&h, 7, CTRL, "x");
+    view(&h, |v| v["formVisible"] == true && v["editorId"] == "own.note" && v["runInputInline"] == false);
 }

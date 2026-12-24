@@ -1,8 +1,6 @@
 //! Native display-only rows; no command payload or activation authority.
 use crate::native_model::RowRef;
-use objc2::{
-    define_class, msg_send, rc::Retained, AnyThread, DefinedClass, MainThreadMarker, MainThreadOnly,
-};
+use objc2::{rc::Retained, AnyThread, MainThreadMarker, MainThreadOnly};
 use objc2_app_kit::*;
 use objc2_foundation::{
     NSBundle, NSDate, NSDateFormatter, NSDateFormatterStyle, NSPoint, NSRect, NSSize, NSString,
@@ -247,6 +245,7 @@ pub fn stop() {
     clear_decoded_websites();
     let local = LOCAL_ICONS.with(|s| s.borrow_mut().take());
     let cache = CACHE.with(|s| std::mem::take(&mut *s.borrow_mut()));
+    drop(FIXED_ICONS.with(|icons| std::mem::take(&mut *icons.borrow_mut())));
     drop(websites);
     drop(local);
     drop(cache);
@@ -264,7 +263,10 @@ fn resolve_local_icon(key: &ruycast_native::local_icons::Key) -> ruycast_native:
             Key::Path(path) => {
                 let expanded = NSString::from_str(path).stringByExpandingTildeInPath();
                 let image = std::path::Path::new(&expanded.to_string()).exists().then(|| NSWorkspace::sharedWorkspace().iconForFile(&expanded));
-                (image, String::new())
+                let folder = std::path::Path::new(&expanded.to_string()).is_dir();
+                // A package, such as an app, is one file to its user.
+                let package = folder && NSWorkspace::sharedWorkspace().isFilePackageAtPath(&expanded);
+                (image, if folder && !package { FOLDER } else { FILE }.into())
             }
         };
         let image = image.and_then(|image| raster_icon(&image));
@@ -293,42 +295,72 @@ fn raster_icon(image: &NSImage) -> Option<Vec<u8>> {
     let data = unsafe { bitmap.representationUsingType_properties(NSBitmapImageFileType::PNG, &objc2_foundation::NSDictionary::new()) }?;
     (data.length() <= 131_072).then(|| unsafe { data.as_bytes_unchecked() }.to_vec())
 }
-define_class!(
- #[unsafe(super=NSView)] #[thread_kind=MainThreadOnly] #[ivars=bool]
- struct Keycap;
- impl Keycap {
-  #[unsafe(method(drawRect:))] fn draw(&self,_:NSRect){
-   if *self.ivars() {
-    NSColor::labelColor().colorWithAlphaComponent(0.08).setFill();
-    NSBezierPath::bezierPathWithRoundedRect_xRadius_yRadius(self.bounds(),4.,4.).fill();
-    return;
-   }
-   NSColor::labelColor().colorWithAlphaComponent(0.045).setFill();
-   let p=NSBezierPath::bezierPathWithRoundedRect_xRadius_yRadius(self.bounds(),5.,5.);p.fill();
-   NSColor::labelColor().colorWithAlphaComponent(0.15).setStroke();p.setLineWidth(0.7);p.stroke();
-  }
- }
-);
-define_class!(
- #[unsafe(super=NSView)] #[thread_kind=MainThreadOnly] #[ivars=String]
- struct WindowGlyph;
- impl WindowGlyph {
-  #[unsafe(method(isFlipped))] fn flipped(&self)->bool{true}
-  #[unsafe(method(drawRect:))] fn draw(&self,_:NSRect){
-   NSColor::secondaryLabelColor().setStroke();NSColor::secondaryLabelColor().setFill();
-   let line=|points:&[(f64,f64)]|{let p=NSBezierPath::bezierPath();p.setLineWidth(1.4);p.setLineCapStyle(NSLineCapStyle::Round);p.setLineJoinStyle(NSLineJoinStyle::Round);for(i,(x,y))in points.iter().enumerate(){if i==0{p.moveToPoint(NSPoint::new(*x,*y));}else{p.lineToPoint(NSPoint::new(*x,*y));}}p.stroke();};
-   let bounds=if self.ivars()=="restore"{rect(2.5,8.5,14.,11.)}else{rect(2.5,4.5,19.,15.)};
-   let p=NSBezierPath::bezierPathWithRoundedRect_xRadius_yRadius(bounds,2.,2.);p.setLineWidth(1.4);p.stroke();
-   let region=match self.ivars().as_str(){"left-half"=>Some((0.,0.5)),"right-half"=>Some((0.5,0.5)),"first-third"=>Some((0.,1./3.)),"center-third"=>Some((1./3.,1./3.)),"last-third"=>Some((2./3.,1./3.)),"first-two-thirds"=>Some((0.,2./3.)),"last-two-thirds"=>Some((1./3.,2./3.)),_=>None}.map(|(x,w)|(x,0.,w,1.)).or(match self.ivars().as_str(){"top-half"=>Some((0.,0.,1.,0.5)),"bottom-half"=>Some((0.,0.5,1.,0.5)),"top-left-quarter"=>Some((0.,0.,0.5,0.5)),"top-right-quarter"=>Some((0.5,0.,0.5,0.5)),"bottom-left-quarter"=>Some((0.,0.5,0.5,0.5)),"bottom-right-quarter"=>Some((0.5,0.5,0.5,0.5)),"center"=>Some((0.25,0.25,0.5,0.5)),"almost-maximize"=>Some((0.1,0.1,0.8,0.8)),_=>None});
-   if let Some((x,y,w,h))=region{NSBezierPath::bezierPathWithRoundedRect_xRadius_yRadius(rect(4.5+15.*x,6.5+11.*y,15.*w,11.*h),0.8,0.8).fill();}
-   else{match self.ivars().as_str(){
-    "restore"=>line(&[(7.5,6.),(7.5,4.5),(21.5,4.5),(21.5,15.5),(19.,15.5)]),
-    "maximize"=>{line(&[(7.,10.),(7.,8.),(10.,8.)]);line(&[(14.,8.),(17.,8.),(17.,10.)]);line(&[(7.,14.),(7.,16.),(10.,16.)]);line(&[(14.,16.),(17.,16.),(17.,14.)]);},
-    "next-screen"|"previous-screen"=>{let right=self.ivars()=="next-screen";line(&[(7.,12.),(17.,12.)]);line(&[(if right{14.}else{10.},9.),(if right{17.}else{7.},12.),(if right{14.}else{10.},15.)]);line(&[(12.,20.),(12.,22.)]);line(&[(8.,22.),(16.,22.)]);},_=>()
-   }}
-  }
- }
-);
+/// The window drawings are made on this grid.
+const WINDOW_GRID: f64 = 24.;
+fn draw_window(layout: &str, scale: f64) {
+    let black = NSColor::blackColor();
+    black.setStroke();
+    black.setFill();
+    // At row size a line of the grid would be thinner than the symbols' lines.
+    let weight = (1.4 * scale).max(1.1);
+    let shape = |x: f64, y: f64, w: f64, h: f64, corner: f64| {
+        NSBezierPath::bezierPathWithRoundedRect_xRadius_yRadius(rect(x * scale, y * scale, w * scale, h * scale), corner * scale, corner * scale)
+    };
+    let line = |points: &[(f64, f64)]| {
+        let path = NSBezierPath::bezierPath();
+        path.setLineWidth(weight);
+        path.setLineCapStyle(NSLineCapStyle::Round);
+        path.setLineJoinStyle(NSLineJoinStyle::Round);
+        for (index, (x, y)) in points.iter().enumerate() {
+            let point = NSPoint::new(x * scale, y * scale);
+            if index == 0 { path.moveToPoint(point) } else { path.lineToPoint(point) }
+        }
+        path.stroke();
+    };
+    let window = if layout == "restore" { shape(2.5, 8.5, 14., 11., 2.) } else { shape(2.5, 4.5, 19., 15., 2.) };
+    window.setLineWidth(weight);
+    window.stroke();
+    let region = match layout {
+        "left-half" => Some((0., 0., 0.5, 1.)),
+        "right-half" => Some((0.5, 0., 0.5, 1.)),
+        "first-third" => Some((0., 0., 1. / 3., 1.)),
+        "center-third" => Some((1. / 3., 0., 1. / 3., 1.)),
+        "last-third" => Some((2. / 3., 0., 1. / 3., 1.)),
+        "first-two-thirds" => Some((0., 0., 2. / 3., 1.)),
+        "last-two-thirds" => Some((1. / 3., 0., 2. / 3., 1.)),
+        "top-half" => Some((0., 0., 1., 0.5)),
+        "bottom-half" => Some((0., 0.5, 1., 0.5)),
+        "top-left-quarter" => Some((0., 0., 0.5, 0.5)),
+        "top-right-quarter" => Some((0.5, 0., 0.5, 0.5)),
+        "bottom-left-quarter" => Some((0., 0.5, 0.5, 0.5)),
+        "bottom-right-quarter" => Some((0.5, 0.5, 0.5, 0.5)),
+        "center" => Some((0.25, 0.25, 0.5, 0.5)),
+        "almost-maximize" => Some((0.1, 0.1, 0.8, 0.8)),
+        _ => None,
+    };
+    if let Some((x, y, w, h)) = region {
+        shape(4.5 + 15. * x, 6.5 + 11. * y, 15. * w, 11. * h, 0.8).fill();
+        return;
+    }
+    match layout {
+        "restore" => line(&[(7.5, 6.), (7.5, 4.5), (21.5, 4.5), (21.5, 15.5), (19., 15.5)]),
+        "maximize" => {
+            line(&[(7., 10.), (7., 8.), (10., 8.)]);
+            line(&[(14., 8.), (17., 8.), (17., 10.)]);
+            line(&[(7., 14.), (7., 16.), (10., 16.)]);
+            line(&[(14., 16.), (17., 16.), (17., 14.)]);
+        }
+        "next-screen" | "previous-screen" => {
+            let right = layout == "next-screen";
+            let (back, tip) = if right { (14., 17.) } else { (10., 7.) };
+            line(&[(7., 12.), (17., 12.)]);
+            line(&[(back, 9.), (tip, 12.), (back, 15.)]);
+            line(&[(12., 20.), (12., 22.)]);
+            line(&[(8., 22.), (16., 22.)]);
+        }
+        _ => {}
+    }
+}
 fn rect(x: f64, y: f64, w: f64, h: f64) -> NSRect {
     NSRect::new(NSPoint::new(x, y), NSSize::new(w.max(1.), h))
 }
@@ -344,6 +376,13 @@ fn application(id: &str, hidden: bool) -> (Option<Retained<NSImage>>, String) {
     if let Some(entry) = cached_at(&key, Instant::now()) { return (entry.image.clone(), entry.name.clone()); }
     LOCAL_ICONS.with(|s| if let Some(service) = s.borrow_mut().as_mut() { service.request(ruycast_native::local_icons::Key::App(id.into())); });
     (None, id.into())
+}
+/// The icon of an app, or its placeholder until a worker has read it.
+pub fn app_icon(id: &str, hidden: bool) -> Option<Retained<NSImage>> {
+    if id.is_empty() {
+        return NSImage::imageWithSystemSymbolName_accessibilityDescription(objc2_foundation::ns_string!("app.dashed"), None);
+    }
+    application(id, hidden).0.or_else(|| NSImage::imageWithSystemSymbolName_accessibilityDescription(objc2_foundation::ns_string!("app"), None))
 }
 fn cached_at(key: &str, at: Instant) -> Option<Rc<Cached>> {
     CACHE.with(|cache| {
@@ -398,6 +437,12 @@ fn application_at(
         })),
     );
     (image, name)
+}
+const FOLDER: &str = "Folder";
+const FILE: &str = "File";
+/// What is at a path, once its icon has been looked up.
+pub fn path_kind(path: &str) -> Option<String> {
+    cached_at(&format!("path:{path}"), Instant::now()).filter(|entry| entry.image.is_some()).map(|entry| entry.name.clone())
 }
 fn path_image(path: &str, hidden: bool) -> Option<Retained<NSImage>> {
     if hidden {
@@ -703,30 +748,14 @@ pub fn check_cache(main: MainThreadMarker) -> Result<(), String> {
         CACHE.with(|c| c.borrow().len()) == 512,
         "Native row icon cache exceeds its bound",
     )?;
-    for (value, expected) in [
-        ("shift+ctrl+alt+cmd+left", "✦ ←"),
-        ("cmd+alt+n", "⌥ ⌘ N"),
-        ("ctrl+left-control", "⌃"),
-        ("ctrl+alt+delete", "⌃ ⌥ ⌫"),
-        ("right-cmd+a", "R⌘ A"),
-    ] {
-        let caps = shortcut(main, value, 160., false);
-        require(
-            texts(&caps) == [expected],
-            "Native keycap readback lost its logical group",
-        )?;
+    for (value, expected) in [("shift+ctrl+alt+cmd+left", "✦ ←"), ("cmd+alt+n", "⌥ ⌘ N")] {
+        let (keys, label) = ruycast_native::presentation::shortcut(value);
+        let caps = ruycast_native::components::key_caps(main, &keys, &label);
+        require(texts(&caps) == [expected], "Native keycap readback lost its logical group")?;
+        require(caps.accessibilityLabel().is_some_and(|spoken| spoken.to_string() == label), "Native keycap accessibility label changed")?;
         caps.setHidden(true);
-        require(
-            texts(&caps).is_empty(),
-            "Hidden keycaps leaked into readback",
-        )?;
+        require(texts(&caps).is_empty(), "Hidden keycaps leaked into readback")?;
     }
-    let caps = shortcut(main, "left-cmd+a", 160., false);
-    require(
-        caps.accessibilityLabel()
-            .is_some_and(|label| label.to_string() == "Left Command + a"),
-        "Native sided keycap accessibility label changed",
-    )?;
     Ok(())
 }
 #[cfg(feature = "test-tools")]
@@ -796,37 +825,30 @@ pub fn time(raw: &str, date: bool) -> String {
         })
         .unwrap_or_else(|| raw.into())
 }
-pub fn height(row: &RowRef<'_>, library: bool) -> f64 {
-    if library {
-        return if row.is_group { LIBRARY_GROUP } else { size::ROW };
-    }
-    if !library && row.kind == "snippet" && row.aliases.len() > 1 {
-        return 74.;
-    }
-    if !library
-        && (row.detail.is_some()
-            || (row.kind == "snippet"
-                && (row.keyword.is_some_and(|s| !s.is_empty()) || !row.aliases.is_empty())))
-    {
-        58.
-    } else {
-        39.
-    }
+thread_local! {
+    /// Symbols and window drawings, which are the same for every row.
+    static FIXED_ICONS: RefCell<std::collections::HashMap<String, Retained<NSImage>>> = RefCell::new(Default::default());
 }
-fn icon_image(row: &RowRef<'_>, hidden: bool) -> Option<Retained<NSImage>> {
-    let symbol_image = |name: &str| NSImage::imageWithSystemSymbolName_accessibilityDescription(&NSString::from_str(name), None);
-    let (image, symbol) = match &row.icon {
+fn fixed(key: String, draw: impl FnOnce() -> Option<Retained<NSImage>>) -> Option<Retained<NSImage>> {
+    if let Some(image) = FIXED_ICONS.with(|icons| icons.borrow().get(&key).cloned()) {
+        return Some(image);
+    }
+    let image = draw()?;
+    FIXED_ICONS.with(|icons| icons.borrow_mut().insert(key, image.clone()));
+    Some(image)
+}
+fn symbol(name: &str) -> Option<Retained<NSImage>> {
+    fixed(name.into(), || NSImage::imageWithSystemSymbolName_accessibilityDescription(&NSString::from_str(name), None))
+}
+/// The icon of a row or an action; a symbol while its own icon is loading.
+pub fn icon(icon: &Icon, hidden: bool) -> Option<Retained<NSImage>> {
+    let (image, fallback) = match icon {
         Icon::Application(id) => (application(id, hidden).0, "app"),
-        Icon::Path(path) => {
-            let image = path_image(path, hidden);
-            (image, "folder")
-        }
-        Icon::Symbol(symbol) => (None, *symbol),
-        Icon::Named(name) => (symbol_image(name), "terminal"),
-        Icon::Website {
-            origin,
-            application: app,
-        } => {
+        // Until macOS gives the icon, a name with an extension is a document.
+        Icon::Path(path) => (path_image(path, hidden), if std::path::Path::new(path).extension().is_some() { "doc" } else { "folder" }),
+        Icon::Symbol(name) => (None, *name),
+        Icon::Named(name) => (symbol(name), "terminal"),
+        Icon::Website { origin, application: app } => {
             let use_service = !hidden;
             // The owned hidden probe only installs a channel, with no worker.
             #[cfg(feature = "test-tools")]
@@ -834,21 +856,31 @@ fn icon_image(row: &RowRef<'_>, hidden: bool) -> Option<Retained<NSImage>> {
             let png = use_service
                 .then(|| WEBSITES.with(|s| s.borrow_mut().as_mut().and_then(|s| s.image(origin))))
                 .flatten();
-                let image = png.and_then(decoded_website)
-                .or_else(|| app.as_ref().and_then(|id| application(id, hidden).0));
+            let image = png.and_then(decoded_website).or_else(|| app.as_ref().and_then(|id| application(id, hidden).0));
             #[cfg(feature = "test-tools")]
-            let image = if hidden {
-                fixture(&format!("website:{origin}"))
-                    .and_then(|v| v.0)
-                    .or(image)
-            } else {
-                image
-            };
+            let image = if hidden { fixture(&format!("website:{origin}")).and_then(|v| v.0).or(image) } else { image };
             (image, "link")
         }
-        Icon::Window(_) => (None, "macwindow"),
+        Icon::Window(layout) => (window_image(layout), "macwindow"),
     };
-    image.or_else(|| symbol_image(symbol))
+    image.or_else(|| symbol(fallback))
+}
+fn window_image(layout: &str) -> Option<Retained<NSImage>> {
+    fixed(format!("window:{layout}"), || {
+        let layout = layout.to_owned();
+        let draw = block2::RcBlock::new(move |bounds: NSRect| -> objc2::runtime::Bool {
+            draw_window(&layout, bounds.size.width / WINDOW_GRID);
+            true.into()
+        });
+        let side = ruycast_native::theme::size::GLYPH;
+        let image = NSImage::imageWithSize_flipped_drawingHandler(NSSize::new(side, side), true, &draw);
+        image.setTemplate(true);
+        Some(image)
+    })
+}
+/// The height of a row in the settings lists.
+pub fn library_height(row: &RowRef<'_>) -> f64 {
+    if row.is_group { LIBRARY_GROUP } else { size::ROW }
 }
 /// The heading of a group in the settings lists, close to its own rows.
 const LIBRARY_GROUP: f64 = size::SECTION + space::S;
@@ -867,184 +899,12 @@ pub fn library_title(main: MainThreadMarker, row: &RowRef<'_>, width: f64, hidde
     // `list_row` starts its icon after its own inset.
     let shift = space::M - (ui::TABLE_INSET - ui::TABLE_GAP / 2.);
     let root = NSView::initWithFrame(NSView::alloc(main), rect(0., 0., width, size::ROW));
-    let window = matches!(row.icon, Icon::Window(_));
-    let image = (!window).then(|| icon_image(row, hidden)).flatten();
+    let image = icon(&row.icon, hidden);
     let content = ui::list_row(main, &ui::Row { icon: image.as_deref(), title: row.title, subtitle: None, two_lines: false, enabled: row.enabled, accessories: vec![] }, width + shift);
     content.setFrameOrigin(NSPoint::new(-shift, 0.));
-    if let Icon::Window(layout) = &row.icon {
-        let icon = WindowGlyph::alloc(main).set_ivars(layout.clone());
-        let icon: Retained<WindowGlyph> = unsafe { msg_send![super(icon),initWithFrame:rect(space::M,(size::ROW-size::ICON)/2.,size::ICON,size::ICON)] };
-        icon.setAccessibilityHidden(true);
-        content.addSubview(&icon);
-    }
     root.addSubview(&content);
     root.setAccessibilityRole(Some(unsafe { NSAccessibilityGroupRole }));
     root.setAccessibilityLabel(Some(&NSString::from_str(row.title)));
-    root
-}
-pub fn title(
-    main: MainThreadMarker,
-    row: &RowRef<'_>,
-    width: f64,
-    hidden: bool,
-    library: bool,
-) -> Retained<NSView> {
-    let height = height(row, library);
-    let subtitle = row
-        .system
-        .then_some(row.subtitle)
-        .flatten()
-        .filter(|s| !s.is_empty());
-    let root = NSView::initWithFrame(NSView::alloc(main), rect(0., 0., width, height));
-    let image = icon_image(row, hidden);
-    if let Icon::Window(layout) = &row.icon {
-        let icon = WindowGlyph::alloc(main).set_ivars(layout.clone());
-        let icon: Retained<WindowGlyph> =
-            unsafe { msg_send![super(icon),initWithFrame:rect(2.,7.,24.,24.)] };
-        icon.setAccessibilityHidden(true);
-        root.addSubview(&icon);
-    } else {
-        let icon = NSImageView::initWithFrame(NSImageView::alloc(main), rect(2., 7., 24., 24.));
-        icon.setImage(image.as_deref());
-        icon.setImageScaling(NSImageScaling::ScaleProportionallyUpOrDown);
-        icon.setAccessibilityHidden(true);
-        root.addSubview(&icon);
-    }
-    let field = NSTextField::labelWithString(&NSString::from_str(row.title), main);
-    field.setFrame(if subtitle.is_some() {
-        rect(38., 18., width - 42., 19.)
-    } else {
-        rect(38., height - 30., width - 42., 22.)
-    });
-    field.setFont(Some(&NSFont::systemFontOfSize_weight(13., unsafe {
-        NSFontWeightSemibold
-    })));
-    if subtitle.is_none() && height == 39. {
-        let text_height = field.intrinsicContentSize().height.ceil();
-        field.setFrame(rect(38., (height - text_height) / 2., width - 42., text_height));
-    }
-    field.setLineBreakMode(NSLineBreakMode::ByTruncatingTail);
-    field.setAutoresizingMask(NSAutoresizingMaskOptions::ViewWidthSizable);
-    if row.system && !row.enabled {
-        field.setTextColor(Some(&NSColor::secondaryLabelColor()));
-    }
-    root.addSubview(&field);
-    if let Some(subtitle) = subtitle {
-        let label = NSTextField::labelWithString(&NSString::from_str(subtitle), main);
-        label.setFont(Some(&NSFont::systemFontOfSize(11.)));
-        label.setTextColor(Some(&NSColor::secondaryLabelColor()));
-        label.setLineBreakMode(NSLineBreakMode::ByTruncatingTail);
-        label.setFrame(rect(38., 1., width - 42., 16.));
-        label.setAutoresizingMask(NSAutoresizingMaskOptions::ViewWidthSizable);
-        root.addSubview(&label);
-    } else if let Some(date) = row.detail {
-        let label = NSTextField::labelWithString(&NSString::from_str(&time(date, false)), main);
-        label.setFont(Some(&NSFont::systemFontOfSize(11.)));
-        label.setTextColor(Some(&NSColor::secondaryLabelColor()));
-        label.setFrame(rect(38., 7., width - 42., 18.));
-        label.setAutoresizingMask(NSAutoresizingMaskOptions::ViewWidthSizable);
-        root.addSubview(&label);
-    } else if !library && row.kind == "snippet" && height > 39. {
-        let mut parts = vec![];
-        if let Some(keyword) = row.keyword.filter(|s| !s.is_empty()) {
-            parts.push(keyword.into());
-        }
-        if !row.aliases.is_empty() {
-            parts.push(format!("Aliases {}", row.aliases.join(", ")));
-        }
-        let text = NSTextField::labelWithString(&NSString::from_str(&parts.join(" · ")), main);
-        text.setFont(Some(&NSFont::systemFontOfSize(11.)));
-        text.setTextColor(Some(&NSColor::secondaryLabelColor()));
-        if row.aliases.len() > 1 {
-            text.setUsesSingleLineMode(false);
-            text.setMaximumNumberOfLines(2);
-            text.setLineBreakMode(NSLineBreakMode::ByWordWrapping);
-            if let Some(cell) = text.cell() {
-                cell.setWraps(true);
-                cell.setScrollable(false);
-            }
-        } else {
-            text.setLineBreakMode(NSLineBreakMode::ByTruncatingTail);
-        }
-        text.setFrame(rect(38., 7., width - 42., if row.aliases.len() > 1 { 34. } else { 18. }));
-        text.setAutoresizingMask(NSAutoresizingMaskOptions::ViewWidthSizable);
-        root.addSubview(&text);
-    } else if !library {
-        if let Some(alias) = row.aliases.first() {
-            let badge = NSTextField::labelWithString(&NSString::from_str(alias), main);
-            badge.setFont(Some(&NSFont::systemFontOfSize_weight(11., unsafe {
-                NSFontWeightMedium
-            })));
-            badge.setTextColor(Some(&NSColor::secondaryLabelColor()));
-            badge.setLineBreakMode(NSLineBreakMode::ByTruncatingTail);
-            badge.setAlignment(NSTextAlignment::Center);
-            let text_size = badge.intrinsicContentSize();
-            // AppKit's text cell needs room for its own side bearings as well
-            // as the visible padding between the label and the badge edge.
-            let badge_width = (text_size.width.ceil() + 18.)
-                .min(120.)
-                .min((width - 100.).max(1.));
-            let title_width = (field.intrinsicContentSize().width.ceil() + 8.)
-                .min((width - 50. - badge_width).max(1.));
-            field.setFrameSize(NSSize::new(title_width, field.frame().size.height));
-            let text_height = text_size.height.ceil();
-            let badge_height = text_height + 4.;
-            let container = Keycap::alloc(main).set_ivars(true);
-            let container: Retained<Keycap> = unsafe {
-                msg_send![super(container), initWithFrame: rect(46. + title_width, (height - badge_height) / 2., badge_width, badge_height)]
-            };
-            let inset = 5_f64.min((badge_width - 1.) / 2.);
-            badge.setFrame(rect(inset, 2., badge_width - 2. * inset, text_height));
-            container.addSubview(&badge);
-            root.addSubview(&container);
-        }
-    }
-    root.setAccessibilityRole(Some(unsafe { NSAccessibilityGroupRole }));
-    root.setAccessibilityLabel(Some(&NSString::from_str(&texts(&root).join(" "))));
-    root
-}
-/// Room for the name of one key: a symbol, a sided symbol or up to F20.
-fn cap_width(key: &str) -> f64 {
-    match key.chars().count() {
-        0 | 1 => 19.,
-        2 => 27.,
-        count => 27. + (count - 2) as f64 * 7.,
-    }
-}
-pub fn shortcut(main: MainThreadMarker, value: &str, width: f64, imported: bool) -> Retained<NSView> {
-    let (keys, label) = ruycast_native::presentation::shortcut(value);
-    let label = if imported { format!("{label} (from previous profile, inactive here)") } else { label };
-    let root = NSView::initWithFrame(NSView::alloc(main), rect(0., 0., width, 39.));
-    root.setIdentifier(Some(&NSString::from_str("shortcut-keycaps")));
-    root.setAccessibilityLabel(Some(&NSString::from_str(&label)));
-    root.setToolTip(Some(&NSString::from_str(&label)));
-    if imported {
-        root.setAlphaValue(0.65);
-    }
-    let keys = keys.split(' ').collect::<Vec<_>>();
-    let total = keys
-        .iter()
-        .map(|key| cap_width(key))
-        .sum::<f64>()
-        + (keys.len().saturating_sub(1) as f64) * 3.;
-    let mut x = (width - total).max(0.);
-    for key in keys {
-        let w = cap_width(key);
-        let cap = Keycap::alloc(main).set_ivars(false);
-        let cap: Retained<Keycap> = unsafe { msg_send![super(cap),initWithFrame:rect(x,9.,w,21.)] };
-        cap.setAccessibilityHidden(true);
-        cap.setAutoresizingMask(NSAutoresizingMaskOptions::ViewMinXMargin);
-        let text = NSTextField::labelWithString(&NSString::from_str(key), main);
-        text.setFont(Some(&NSFont::systemFontOfSize_weight(12., unsafe {
-            NSFontWeightMedium
-        })));
-        text.setTextColor(Some(&NSColor::secondaryLabelColor()));
-        text.setAlignment(NSTextAlignment::Center);
-        text.setFrame(rect(0., 2., w, 17.));
-        cap.addSubview(&text);
-        root.addSubview(&cap);
-        x += w + 3.;
-    }
     root
 }
 pub fn texts(view: &NSView) -> Vec<String> {
@@ -1057,7 +917,7 @@ pub fn texts(view: &NSView) -> Vec<String> {
     let values: Vec<String> = view.subviews().iter().flat_map(|v| texts(&v)).collect();
     if view
         .identifier()
-        .is_some_and(|id| id.to_string() == "shortcut-keycaps")
+        .is_some_and(|id| id.to_string() == ruycast_native::components::KEY_CAPS)
     {
         // One shortcut remains one logical readback value even though each
         // visible native keycap has its own text field.

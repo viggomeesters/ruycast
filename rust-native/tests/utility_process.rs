@@ -647,7 +647,7 @@ fn history_surfaces_keep_latest_query_and_render_empty_busy_error_light_dark() {
             .as_array()
             .unwrap()
             .iter()
-            .any(|s| s.as_str() == Some("No history found")));
+            .any(|s| s.as_str() == Some("No passwords yet")));
         host.probe("query", json!({"query":"latest no-match"}));
         fs::write(host.base.join("utility-release"), b"release").unwrap();
         host.settled();
@@ -662,7 +662,7 @@ fn history_surfaces_keep_latest_query_and_render_empty_busy_error_light_dark() {
         .unwrap();
         host.show("utility-text-history", "");
         let error = host.capture("invalid-text-history");
-        assert!(!error["screenText"].as_array().unwrap().iter().any(|s| s.as_str()==Some("No history found")));
+        assert!(!error["screenText"].as_array().unwrap().iter().any(|s| s.as_str()==Some("No texts yet")));
         assert!(error["screenText"].as_array().unwrap().iter().any(|s| s
             .as_str()
             .is_some_and(|s| s.contains("restore a valid copy"))));

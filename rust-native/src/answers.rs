@@ -38,7 +38,7 @@ mod tests {
         let row = row("2 + 3 * 4").unwrap();
         assert_eq!((row.title.as_str(), detail(&row)), ("14", Some("2 + 3 × 4")));
         assert_eq!(crate::presentation::action_title(&row), "Copy");
-        let items = crate::actions::items(Some(&row), false);
+        let items = crate::action_menu::available_actions(&crate::action_menu::Context::launcher(Some(&row), false));
         assert_eq!(items.iter().map(|i| i.id).collect::<Vec<_>>(), ["open"]);
         assert!(super::row("notes").is_none());
     }

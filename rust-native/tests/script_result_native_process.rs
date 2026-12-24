@@ -62,7 +62,7 @@ fn native_provider_and_process_failure_details_keep_the_same_input_draft() {
                 && v["screenText"]
                     .as_array()
                     .unwrap()
-                    .contains(&json!("Run ⌘↵"))
+                    .contains(&json!("Run"))
         })["editorToken"]
             .clone();
         h.probe("run-input-type", json!({"text":"PRIVATE keep input"}));

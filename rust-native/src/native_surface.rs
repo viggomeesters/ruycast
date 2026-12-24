@@ -2,14 +2,19 @@
 //! weak owners are disconnected before the controller is released.
 use crate::native::{Controller, RecordMenuContext};
 use objc2::rc::{Retained, Weak};
-use objc2::{define_class, msg_send, DefinedClass, MainThreadMarker, MainThreadOnly};
+use objc2::{define_class, msg_send, DefinedClass, MainThreadMarker, MainThreadOnly, Message};
 use objc2_app_kit::*;
 use objc2_foundation::{ns_string, NSPoint, NSRect, NSSize, NSString, NSObject, NSObjectProtocol};
 use ruycast_native::{
-    actions::{EditorView, Item, Mode},
+    action_menu::Item,
+    actions::{EditorView, Mode},
     presentation,
     recorder::{Recorded, Recorder},
 };
+use ruycast_native::components::{self as ui, Emphasis, Paint, PushButton, Role, Shape};
+use ruycast_native::form_parts::{self as parts, FormBar};
+use ruycast_native::form_rules;
+use ruycast_native::theme::{radius, size, space, Type};
 use std::cell::{Cell, RefCell};
 
 #[derive(Clone, Default)]
@@ -23,8 +28,9 @@ pub struct SurfaceData {
     pub execution_running: bool,
     pub actions_open: bool,
     pub menu_token: u64,
-    pub action_selection: usize,
+    /// Every action, for the shortcuts that work without the menu.
     pub items: Vec<Item>,
+    pub menu: ruycast_native::connected::Menu,
     pub title: String,
     pub editor: Option<EditorView>,
     pub separate: bool,
@@ -39,14 +45,12 @@ define_class!(
     impl SurfaceBackground{
         #[unsafe(method(drawRect:))]
         fn draw(&self,_:NSRect){
-            if self.identifier().is_some_and(|s|s.to_string()=="actions-selection"){
-                NSColor::labelColor().colorWithAlphaComponent(0.09).setFill();NSBezierPath::bezierPathWithRoundedRect_xRadius_yRadius(self.bounds(),6.,6.).fill();
-            }else if self.identifier().is_some_and(|s|s.to_string()=="actions-menu"){
-                NSColor::windowBackgroundColor().setFill();let bounds=self.bounds();let path=NSBezierPath::bezierPathWithRoundedRect_xRadius_yRadius(rect(0.5,0.5,bounds.size.width-1.,bounds.size.height-1.),9.,9.);path.fill();NSColor::separatorColor().setStroke();path.setLineWidth(1.);path.stroke();
-            }else{crate::native_settings::color(crate::native_settings::palette(self,self.ivars().get()).background).setFill();NSRectFill(self.bounds());}
+            // The launcher has its own ground below the form.
+            if self.identifier().is_some_and(|s|s.to_string()=="launcher-form"){return;}
+            ui::color(Role::Window).setFill();NSRectFill(self.bounds());
         }
         #[unsafe(method(acceptsFirstResponder))]
-        fn accepts(&self)->bool{self.identifier().is_none_or(|s|s.to_string()!="actions-selection")}
+        fn accepts(&self)->bool{true}
         #[unsafe(method(keyDown:))]
         fn key(&self,event:&NSEvent){
             if let Some(window)=self.window(){unsafe{let _:bool=msg_send![&*window,performKeyEquivalent:event];}}
@@ -226,7 +230,7 @@ impl RecordButton {
             return;
         }
         self.setTitle(ns_string!("Preparing…"));
-        self.setAccessibilityLabel(Some(ns_string!("Preparing shortcut recording")));
+        self.setAccessibilityLabel(Some(ns_string!("Preparing hotkey recording")));
         self.finish_pending();
     }
     pub fn finish_pending(&self) {
@@ -262,8 +266,8 @@ impl RecordButton {
                 self.ivars().beginning.set(false);
                 self.ivars().recording.set(true);
                 self.ivars().parse.borrow_mut().reset();
-                self.setTitle(ns_string!("Press shortcut…"));
-                self.setAccessibilityLabel(Some(ns_string!("Press shortcut")));
+                self.setTitle(ns_string!("Press hotkey…"));
+                self.setAccessibilityLabel(Some(ns_string!("Press hotkey")));
                 self.setToolTip(Some(ns_string!("Escape to cancel · Delete to clear")));
             }
         }
@@ -286,7 +290,7 @@ impl RecordButton {
             let (text, label) = value
                 .as_deref()
                 .map(presentation::shortcut)
-                .unwrap_or_else(|| ("Record Shortcut".into(), "Record Shortcut".into()));
+                .unwrap_or_else(|| ("Record Hotkey".into(), "Record Hotkey".into()));
             self.setTitle(&NSString::from_str(&text));
             self.setAccessibilityLabel(Some(&NSString::from_str(&label)));
         }
@@ -356,21 +360,26 @@ pub struct Surface {
     pub inline_clip: Retained<InlineClip>,
     inline_document: Retained<InlineDocument>,
     pub inline_visible: Cell<bool>,
-    pub menu: Retained<SurfaceBackground>,
+    pub actions: crate::native_actions::Menu,
     pub form: Retained<SurfaceBackground>,
     pub actions_button: Retained<NSButton>,
     pub alias: Retained<NSTextField>,
     pub record: Retained<RecordButton>,
-    pub save: Retained<NSButton>,
-    pub cancel: Retained<NSButton>,
+    pub save: Retained<PushButton>,
+    pub cancel: Retained<PushButton>,
+    pub back: Retained<NSButton>,
+    bar: FormBar,
+    /// The ground and the note of a form with one field, and of a question.
+    card: Retained<Shape>,
+    note: Retained<NSTextField>,
+    simple: Cell<Option<Mode>>,
+    refusals: RefCell<form_rules::Refusals>,
+    /// The message in the bar.
+    said: RefCell<String>,
     pub heading: Retained<NSTextField>,
     pub field_label: Retained<NSTextField>,
-    pub menu_heading: Retained<NSTextField>,
-    menu_selection: Retained<SurfaceBackground>,
-    pub buttons: RefCell<Vec<Retained<NSButton>>>,
-    menu_generation: Cell<u64>,
-    input_buttons: RefCell<Vec<Retained<NSButton>>>,
-    input_menu_token: Cell<u64>,
+    /// The actions button is a part of the launcher's bar.
+    launcher: bool,
     pub shown_token: Cell<u64>,
     pub pending: Cell<Option<(u64, u64)>>,
     input_busy: Cell<bool>,
@@ -382,13 +391,32 @@ pub struct Surface {
 fn rect(x: f64, y: f64, w: f64, h: f64) -> NSRect {
     NSRect::new(NSPoint::new(x, y), NSSize::new(w, h))
 }
-fn label(main: MainThreadMarker, frame: NSRect, size: f64) -> Retained<NSTextField> {
-    let field = NSTextField::labelWithString(ns_string!(""), main);
-    field.setFrame(frame);
-    field.setFont(Some(&NSFont::systemFontOfSize(size)));
-    field.setLineBreakMode(NSLineBreakMode::ByTruncatingTail);
-    field.setMaximumNumberOfLines(1);
-    field
+/// What an editor does. The name itself is in its first field.
+fn edit_title(editor: &EditorView) -> String {
+    match editor.command["_editScope"].as_str() {
+        Some("name") => format!("Rename {}", form_rules::shown_name(&editor.title)),
+        Some("autoQuit") => format!("Auto Quit for {}", form_rules::shown_name(&editor.title)),
+        Some(_) => editor.title.clone(),
+        None => {
+            let kind = match editor.command["kind"].as_str() {
+                Some("snippet") => "Snippet",
+                Some("url" | "path") => "Quicklink",
+                Some("script") => "Script",
+                _ => "Command",
+            };
+            format!("{} {kind}", if editor.is_new { "New" } else { "Edit" })
+        }
+    }
+}
+/// The width of the button that records a shortcut.
+const RECORDER: f64 = 200.;
+/// What to know about the one field of a small form.
+fn simple_hint(mode: Mode) -> &'static str {
+    match mode {
+        Mode::Alias => "Other words to find it with, separated by commas.",
+        Mode::Hotkey => "Press the keys. Esc cancels, Delete removes the hotkey.",
+        _ => "",
+    }
 }
 fn button(main: MainThreadMarker, title: &str, frame: NSRect) -> Retained<NSButton> {
     let b = NSButton::new(main);
@@ -397,98 +425,6 @@ fn button(main: MainThreadMarker, title: &str, frame: NSRect) -> Retained<NSButt
     b.setAccessibilityLabel(Some(&NSString::from_str(title)));
     b.setFont(Some(&NSFont::systemFontOfSize(13.)));
     b
-}
-/// One quiet row: the title in the label colour, and the shortcut (if any) in
-/// grey against a right-aligned tab stop so every shortcut lines up.
-fn menu_title(title: &str, shortcut: Option<String>) -> Retained<objc2_foundation::NSAttributedString> {
-    use objc2::AnyThread;
-    use objc2::runtime::AnyObject;
-    use objc2_foundation::{NSArray, NSAttributedString, NSDictionary, NSMutableAttributedString};
-    let paragraph = NSMutableParagraphStyle::new();
-    let tab = unsafe {
-        NSTextTab::initWithTextAlignment_location_options(
-            NSTextTab::alloc(),
-            NSTextAlignment::Right,
-            222.,
-            &NSDictionary::new(),
-        )
-    };
-    paragraph.setTabStops(Some(&NSArray::from_retained_slice(&[tab])));
-    paragraph.setLineBreakMode(NSLineBreakMode::ByTruncatingTail);
-    let font = NSFont::systemFontOfSize(13.);
-    let attributes = |color: &NSColor| {
-        NSDictionary::from_slices(
-            &[unsafe { NSFontAttributeName }, unsafe { NSForegroundColorAttributeName }, unsafe { NSParagraphStyleAttributeName }],
-            &[&*font as &AnyObject, color as &AnyObject, &*paragraph as &AnyObject],
-        )
-    };
-    let text = NSMutableAttributedString::new();
-    let part = |value: &str, color: &NSColor| unsafe {
-        NSAttributedString::initWithString_attributes(NSAttributedString::alloc(), &NSString::from_str(value), Some(&attributes(color)))
-    };
-    text.appendAttributedString(&part(title, &NSColor::labelColor()));
-    if let Some(shortcut) = shortcut {
-        text.appendAttributedString(&part(&format!("\t{shortcut}"), &NSColor::secondaryLabelColor()));
-    }
-    Retained::into_super(text)
-}
-/// SF Symbols differ in width; centre each one in the same box so every title
-/// starts at the same x. Template, so the button tints it grey.
-fn menu_icon(name: &str) -> Option<Retained<NSImage>> {
-    let symbol = NSImage::imageWithSystemSymbolName_accessibilityDescription(&NSString::from_str(name), None)?
-        .imageWithSymbolConfiguration(&NSImageSymbolConfiguration::configurationWithPointSize_weight(12., unsafe { NSFontWeightRegular }))?;
-    let size = NSSize::new(20., 16.);
-    let draw = block2::RcBlock::new(move |bounds: NSRect| -> objc2::runtime::Bool {
-        let own = symbol.size();
-        symbol.drawInRect(rect(
-            (bounds.size.width - own.width) / 2.,
-            (bounds.size.height - own.height) / 2.,
-            own.width,
-            own.height,
-        ));
-        objc2::runtime::Bool::YES
-    });
-    let image = NSImage::imageWithSize_flipped_drawingHandler(size, false, &draw);
-    image.setTemplate(true);
-    Some(image)
-}
-fn menu_row_frame(height: f64, has_heading: bool, index: usize) -> NSRect {
-    rect(12., height - (if has_heading { 62. } else { 38. }) - index as f64 * 30., 256., 28.)
-}
-fn style_menu_row(button: &NSButton, item: &Item, selected: bool) {
-    button.setAttributedTitle(&menu_title(&item.title, item.shortcut.map(|key| presentation::shortcut(key).0)));
-    button.setImage(menu_icon(menu_symbol(item)).as_deref());
-    button.setImagePosition(NSCellImagePosition::ImageLeft);
-    button.setImageHugsTitle(true);
-    button.setContentTintColor(Some(&NSColor::secondaryLabelColor()));
-    button.setAccessibilityLabel(Some(&NSString::from_str(&item.title)));
-    button.setAccessibilityRole(Some(unsafe { NSAccessibilityButtonRole }));
-    button.setAccessibilitySelected(selected);
-    button.setState(if selected { NSControlStateValueOn } else { NSControlStateValueOff });
-}
-fn menu_symbol(item: &Item) -> &'static str {
-    match item.id {
-        "open" => "return",
-        "copy-template" if item.title.starts_with("Copy Link") => "link",
-        "clipboard.copy" | "copy-template" => "doc.on.doc",
-        "clipboard.paste" => "doc.on.clipboard",
-        "clipboard.delete" | "remove" => "trash",
-        "clipboard.settings" | "settings" => "gearshape",
-        "edit" => "pencil",
-        "set-alias" => "character.cursor.ibeam",
-        "set-hotkey" => "keyboard",
-        "disable" => "pause.circle",
-        "enable" => "play.circle",
-        "new-snippet" => "doc.badge.plus",
-        "new-quicklink" => "link.badge.plus",
-        "new-script" => "terminal",
-        "refresh-system" => "arrow.clockwise",
-        "safari-access" => "safari",
-        "input-run" => "play",
-        "input-expand" => "arrow.up.left.and.arrow.down.right",
-        "input-cancel" => "xmark",
-        _ => "circle",
-    }
 }
 impl Surface {
     pub(crate) fn set_alias_enabled(&self, enabled: bool) {
@@ -504,42 +440,29 @@ impl Surface {
             self.alias.setEnabled(enabled);
         }
     }
-    pub fn new(main: MainThreadMarker, view: &NSView, width: f64, top_offset: f64) -> Self {
-        let menu: Retained<SurfaceBackground> = unsafe {
-            let v = SurfaceBackground::alloc(main).set_ivars(Cell::new(false));
-            msg_send![super(v),initWithFrame:rect(width-296.,54.,280.,314.)]
-        };
+    /// `bar_button` opens the actions menu in the launcher; Settings gets a
+    /// button of its own.
+    pub fn new(main: MainThreadMarker, view: &NSView, width: f64, top_offset: f64, bar_button: Option<Retained<NSButton>>) -> Self {
         let form: Retained<SurfaceBackground> = unsafe {
             let v = SurfaceBackground::alloc(main).set_ivars(Cell::new(false));
             msg_send![super(v),initWithFrame:rect(24.,84.,width-48.,382.+top_offset)]
         };
-        menu.setIdentifier(Some(ns_string!("actions-menu")));
-        let menu_heading = label(main, rect(12., 278., 256., 24.), 11.);
-        menu.addSubview(&menu_heading);
-        let menu_selection: Retained<SurfaceBackground> = unsafe {
-            let v = SurfaceBackground::alloc(main).set_ivars(Cell::new(false));
-            msg_send![super(v),initWithFrame:rect(8.,0.,264.,28.)]
-        };
-        menu_selection.setIdentifier(Some(ns_string!("actions-selection")));
-        menu_selection.setHidden(true);
-        menu.addSubview(&menu_selection);
-        let mut buttons = vec![];
-        for i in 0..11 {
-            let b = button(main, "", rect(12., 244. - i as f64 * 30., 256., 28.));
-            b.setBordered(false);
-            b.setAlignment(NSTextAlignment::Left);
-            b.setTag(i);
-            menu.addSubview(&b);
-            buttons.push(b);
+        let launcher = bar_button.is_some();
+        if launcher {
+            form.setIdentifier(Some(ns_string!("launcher-form")));
         }
-        let heading = label(main, rect(18., 326. + top_offset, width - 84., 30.), 20.);
+        let actions = crate::native_actions::Menu::new(main);
+        let card = Shape::new(main, rect(0., 0., 1., 1.), Paint { fill: Some(Role::Raised), line: Some(Role::Line), radius: radius::MENU });
+        form.addSubview(&card);
+        let back = parts::symbol_button(main, "chevron.left", "Back");
+        form.addSubview(&back);
+        let heading = ui::text(main, "", Type::Title, Role::Ink);
         form.addSubview(&heading);
-        let field_label = label(main, rect(18., 278. + top_offset, width - 84., 24.), 12.);
+        let field_label = parts::note(main);
         form.addSubview(&field_label);
-        let alias = NSTextField::textFieldWithString(ns_string!(""), main);
-        alias.setFrame(rect(18., 230. + top_offset, width - 84., 34.));
-        alias.setFont(Some(&NSFont::systemFontOfSize(16.)));
-        alias.setAccessibilityLabel(Some(ns_string!("Aliases")));
+        let note = parts::note(main);
+        form.addSubview(&note);
+        let alias = parts::field(main, "Aliases", "", Some("sig, signature"));
         form.addSubview(&alias);
         let record: Retained<RecordButton> = unsafe {
             let b = RecordButton::alloc(main).set_ivars(RecordState {
@@ -553,26 +476,25 @@ impl Surface {
                 separate: Cell::new(true),
                 menu_generation: Cell::new(1),
             });
-            msg_send![super(b),initWithFrame:rect(18.,230.+top_offset,230.,34.)]
+            msg_send![super(b),initWithFrame:rect(0.,0.,RECORDER,size::CONTROL)]
         };
         record.setBordered(false);
         form.addSubview(&record);
-        let cancel = button(main, "Cancel", rect(18., 24., 90., 32.));
-        form.addSubview(&cancel);
-        let save = button(main, "Save", rect(width - 174., 24., 90., 32.));
-        form.addSubview(&save);
-        let template = crate::native_template::Form::new(main, &form, width, 238. + top_offset);
+        let bar = FormBar::new(main, width);
+        form.addSubview(&bar.view);
+        let (save, cancel) = (bar.primary.clone(), bar.cancel.clone());
+        let body = rect(0., size::ACTION_BAR, width, 300. + top_offset);
+        let template = crate::native_template::Form::new(main, &form, body);
         let command = crate::native_editor::CommandFields::new(main, &form, width);
-        command
-            .scroll
-            .setFrame(rect(18., 76., width - 84., 238. + top_offset));
         command.scroll.setHidden(true);
-        let actions_button = button(main, "Actions ⌘K", rect(width - 144., 6., 124., 30.));
-        actions_button.setBordered(false);
-        view.addSubview(&menu);
+        let actions_button = bar_button.unwrap_or_else(|| {
+            let button = button(main, "Actions ⌘K", rect(width - 144., 6., 124., 30.));
+            button.setBordered(false);
+            view.addSubview(&button);
+            button
+        });
+        view.addSubview(&actions.view);
         view.addSubview(&form);
-        view.addSubview(&actions_button);
-        menu.setHidden(true);
         form.setHidden(true);
         let inline_clip: Retained<InlineClip> = unsafe {
             let v = InlineClip::alloc(main).set_ivars(());
@@ -591,21 +513,23 @@ impl Surface {
             inline_clip,
             inline_document,
             inline_visible: Cell::new(false),
-            menu,
+            actions,
+            launcher,
             form,
             actions_button,
             alias,
             record,
             save,
             cancel,
+            back,
+            bar,
+            card,
+            note,
+            simple: Cell::new(None),
+            refusals: RefCell::default(),
+            said: RefCell::default(),
             heading,
             field_label,
-            menu_heading,
-            menu_selection,
-            buttons: RefCell::new(buttons),
-            menu_generation: Cell::new(0),
-            input_buttons: RefCell::new(vec![]),
-            input_menu_token: Cell::new(0),
             shown_token: Cell::new(0),
             pending: Cell::new(None),
             input_busy: Cell::new(false),
@@ -615,27 +539,222 @@ impl Surface {
             template,
         }
     }
-    pub fn theme(&self,graphite:bool){for view in [&*self.form,&*self.menu]{view.ivars().set(graphite);view.setNeedsDisplay(true);}}
+    pub fn theme(&self,graphite:bool){self.form.ivars().set(graphite);self.form.setNeedsDisplay(true);}
     pub fn layout(&self, width: f64, height: f64, management:bool) {
-        let form_height = (height - if management{58.}else{0.}).max(260.);
-        let form_width = width;
-        self.form.setFrame(rect(0., 0., form_width, form_height));
-        self.heading.setFrame(rect(22., form_height - 56., form_width - 44., 30.));
-        self.field_label.setFrame(rect(22., form_height - 100., form_width - 44., 24.));
-        self.save.setFrame(rect(form_width - 112., 22., 90., 32.));
-        self.cancel.setFrame(rect(22., 22., 90., 32.));
-        self.command.layout(rect(22., 70., form_width - 44., form_height - 138.));
-        self.template.layout(rect(22., 70., form_width - 44., form_height - 138.));
-        self.actions_button.setFrame(if management {
-            rect(width - 148., 12., 124., 26.)
-        } else {
-            rect(width - 148., 17., 124., 22.)
+        let form_height = (height - if management { size::TAB_BAR } else { 0. }).max(1.);
+        self.form.setFrame(rect(0., 0., width, form_height));
+        self.place_form();
+        if !self.launcher {
+            self.actions_button.setFrame(rect(width - 148., 12., 124., 26.));
+        }
+    }
+    /// The title on top, the bar at the bottom and the form between them.
+    fn place_form(&self) {
+        let NSSize { width, height } = self.form.bounds().size;
+        let line = height - size::SEARCH_BAR;
+        let middle = |view: &NSView| line + ((size::SEARCH_BAR - view.frame().size.height) / 2.).round();
+        // The arrow itself, not its button, is on the left edge.
+        let inset = (size::CONTROL - size::GLYPH) / 2.;
+        self.back.setFrame(rect(space::GUTTER - inset, middle(&self.back), size::CONTROL, size::CONTROL));
+        let x = space::GUTTER + size::CONTROL - inset + space::XS;
+        self.heading.setFrame(rect(x, line + ((size::SEARCH_BAR - Type::Title.line()) / 2.).round(), (width - x - space::GUTTER).max(1.), Type::Title.line()));
+        let bar = self.bar.view.frame().size.height;
+        self.bar.layout(width, bar);
+        let body = rect(0., bar, width, (line - bar).max(1.));
+        self.command.layout(body);
+        self.template.layout(body);
+        self.place_simple(body);
+    }
+    /// The place of the one field of a small form.
+    fn simple_field(&self) -> NSRect {
+        let NSSize { width, height } = self.form.bounds().size;
+        let grid = form_rules::grid(width - 2. * space::GUTTER, 0., space::L);
+        rect(space::GUTTER + grid.field_x, height - size::SEARCH_BAR - space::XS - space::M - size::CONTROL, grid.field, size::CONTROL)
+    }
+    /// A form with one field, or a question before something is lost.
+    fn place_simple(&self, body: NSRect) {
+        let mode = self.simple.get().filter(|_| !self.inline_visible.get());
+        self.card.setHidden(mode.is_none());
+        self.note.setHidden(mode.is_none() || self.note.stringValue().is_empty());
+        let Some(mode) = mode else { return };
+        let column = (body.size.width - 2. * space::GUTTER).clamp(1., size::PAGE_WIDTH);
+        let grid = form_rules::grid(column, 0., space::L);
+        let left = space::GUTTER + space::L;
+        let top = body.origin.y + body.size.height - space::XS;
+        if matches!(mode, Mode::Remove | Mode::ForceQuit) {
+            let width = column - 2. * space::L + 2. * form_rules::INK;
+            let note = parts::note_height(&self.note, width);
+            // A name of any length wraps; only an absurd one ends at the bar.
+            let room = (body.size.height - note - 2. * space::L - space::XS - space::S).max(Type::Body.line());
+            let name = parts::note_height(&self.field_label, width).min(room);
+            let height = name + space::XS + note + 2. * space::L;
+            self.card.setFrame(rect(space::GUTTER, top - height, column, height));
+            self.field_label.setFrame(rect(left - form_rules::INK, top - space::L - name, width, name));
+            self.note.setFrame(rect(left - form_rules::INK, top - height + space::L, width, note));
+            return;
+        }
+        let note = if self.note.isHidden() { 0. } else { parts::note_height(&self.note, grid.field) + space::XS };
+        let line = top - space::M - size::CONTROL;
+        self.card.setFrame(rect(space::GUTTER, line - note - space::M, column, size::CONTROL + note + 2. * space::M));
+        // This view counts up from the bottom, so the extra point goes below.
+        parts::place_label(&self.field_label, left, line + 1., grid.label);
+        let field = self.simple_field();
+        let x = field.origin.x;
+        // Beside a removed row they stay in the clip of the list.
+        if unsafe { self.alias.superview() }.is_some_and(|parent| std::ptr::eq::<NSView>(&*parent, &**self.form)) {
+            self.alias.setFrame(field);
+            self.record.setFrame(rect(x, line, RECORDER, size::CONTROL));
+        }
+        self.note.setFrame(rect(x - form_rules::INK, line - note, grid.field + form_rules::INK, (note - space::XS).max(0.)));
+    }
+    /// The value of the one field of a small form.
+    fn simple_value(&self, mode: Mode) -> String {
+        if mode == Mode::Alias { self.alias.stringValue().to_string() } else { self.record.value().unwrap_or_default() }
+    }
+    /// The hint of a small form, or what is wrong with its field.
+    fn simple_note(&self, mode: Mode) {
+        let refusals = self.refusals.borrow();
+        let (text, role) = refusals.marked().map_or((simple_hint(mode), Role::Muted), |problem| (problem.text.as_str(), Role::Danger));
+        parts::write_note(&self.note, text, role);
+        let help = NSString::from_str(text);
+        if mode == Mode::Alias { self.alias.setAccessibilityHelp(Some(&help)) } else { self.record.setAccessibilityHelp(Some(&help)) }
+    }
+    /// Shows a message in the bar of the open form. What is about one field is
+    /// said at that field, and the bar only points there. `checked` is true
+    /// right after this window refused to save by itself.
+    pub fn feedback(&self, notice: &NSTextField, editor: Option<&EditorView>, checked: bool) {
+        let Some(editor) = editor.filter(|editor| !self.form.isHidden() && !editor.inline && !editor.run_inline) else { return };
+        let error = if notice.isHidden() { String::new() } else { notice.stringValue().to_string() };
+        // Until the answer to this attempt is there, the last one is old.
+        let waiting = !checked && (editor.saving || self.pending.get().is_some());
+        let answer = (!checked).then_some((editor.token, editor.attempt));
+        let shown = match editor.mode {
+            Mode::Remove | Mode::ForceQuit => error,
+            Mode::Input if editor.template_fields.is_none() => error,
+            _ if waiting => if ["Running…", "Loading…"].contains(&error.as_str()) { error } else { String::new() },
+            Mode::Input => self.template.refuse(&error, editor.attempt),
+            Mode::Edit => self.command.refuse(&error, answer),
+            Mode::Alias | Mode::Hotkey => {
+                let new = match answer {
+                    Some((token, attempt)) => self.refusals.borrow_mut().answer(token, attempt, &error, "", |_| self.simple_value(editor.mode)),
+                    None => self.refusals.borrow_mut().own(&error, "", |_| self.simple_value(editor.mode)),
+                };
+                self.simple_note(editor.mode);
+                if new {
+                    parts::announce(&self.form, &self.note.stringValue().to_string());
+                }
+                self.refusals.borrow().summary(&error)
+            }
+        };
+        let mut tone = Role::Danger;
+        if ["Running…", "Loading…"].contains(&shown.as_str()) {
+            tone = Role::Muted;
+        }
+        // A message that is not told at a field is news of its own.
+        if tone == Role::Danger && !shown.is_empty() && *self.said.borrow() != shown && ![form_rules::MARKED, form_rules::EMPTY].contains(&shown.as_str()) {
+            parts::announce(&self.form, &shown);
+        }
+        *self.said.borrow_mut() = shown.clone();
+        notice.setStringValue(&NSString::from_str(&shown));
+        notice.setAccessibilityLabel(Some(&NSString::from_str(&shown)));
+        notice.setHidden(shown.is_empty());
+        notice.setFont(Some(&ui::font(Type::Secondary)));
+        notice.setTextColor(Some(&ui::color(tone)));
+        notice.setUsesSingleLineMode(false);
+        notice.setLineBreakMode(NSLineBreakMode::ByWordWrapping);
+        notice.setMaximumNumberOfLines(0);
+        let width = self.form.bounds().size.width;
+        self.bar.view.setFrameSize(NSSize::new(width, self.bar.height(&shown, width)));
+        self.place_form();
+        notice.setFrame(self.bar.message_frame(notice, width));
+    }
+    /// What stands below the field of a small form.
+    pub fn note_text(&self) -> Option<String> {
+        (!self.note.isHidden()).then(|| self.note.stringValue().to_string())
+    }
+    /// After typing in the form: what was wrong may be repaired.
+    pub fn edited(&self, notice: &NSTextField, editor: Option<&EditorView>) {
+        self.command.edited();
+        let shown = notice.stringValue().to_string();
+        let repaired = editor.is_some_and(|editor| match editor.mode {
+            Mode::Alias | Mode::Hotkey if !editor.inline => {
+                let repaired = self.refusals.borrow_mut().edited(|_| self.simple_value(editor.mode));
+                if repaired {
+                    self.simple_note(editor.mode);
+                    self.place_form();
+                }
+                repaired
+            }
+            Mode::Edit => shown == form_rules::MARKED && !self.command.marked(),
+            Mode::Input => shown == form_rules::EMPTY && !self.template.marked_fields(),
+            _ => false,
         });
-        self.actions_button.setFont(Some(&NSFont::systemFontOfSize(if management { 13. } else { 11. })));
-        self.actions_button.setAlignment(NSTextAlignment::Right);
-        let mut menu = self.menu.frame();
-        menu.origin.x = width - menu.size.width - 16.;
-        self.menu.setFrame(menu);
+        if repaired {
+            notice.setStringValue(ns_string!(""));
+            notice.setHidden(true);
+        }
+    }
+    /// Moves the focus by name or with Tab, and tells where it is and what
+    /// VoiceOver says there.
+    #[cfg(feature = "test-tools")]
+    pub fn focus_probe(&self, panel: &NSWindow, request: &serde_json::Value) -> Result<serde_json::Value, String> {
+        fn find(view: &NSView, name: &str) -> Option<Retained<NSView>> {
+            view.subviews().iter().find_map(|child| {
+                let own = child.accessibilityLabel().is_some_and(|label| label.to_string() == name) && child.acceptsFirstResponder() && !child.isHiddenOrHasHiddenAncestor();
+                if own { Some(child) } else { find(&child, name) }
+            })
+        }
+        if let Some(name) = request["name"].as_str() {
+            let view = find(&self.form, name).ok_or("No such control in the form")?;
+            panel.makeFirstResponder(Some(&view));
+        }
+        if let Some(back) = request["back"].as_bool() {
+            let text = panel.firstResponder().and_then(|first| first.downcast::<NSTextView>().ok());
+            let selector = if back { objc2::sel!(insertBacktab:) } else { objc2::sel!(insertTab:) };
+            match text {
+                Some(text) => unsafe { let _: () = msg_send![&*text, doCommandBySelector: selector]; },
+                None if back => panel.selectPreviousKeyView(None),
+                None => panel.selectNextKeyView(None),
+            }
+        }
+        let first = panel.firstResponder().ok_or("No focus")?;
+        // A one-line field is edited by the shared text view of the window.
+        let field = first.downcast_ref::<NSTextView>().filter(|text| text.isFieldEditor()).and_then(|text| {
+            let owner: Option<Retained<objc2::runtime::AnyObject>> = unsafe { msg_send![text, delegate] };
+            owner?.downcast::<NSTextField>().ok()
+        });
+        let view: Option<Retained<NSView>> = field.map(|field| field.into_super().into_super()).or_else(|| first.downcast::<NSView>().ok());
+        let text = |value: Option<Retained<NSString>>| value.map(|value| value.to_string());
+        Ok(serde_json::json!({
+            "focused": view.as_ref().and_then(|view| text(view.accessibilityLabel())),
+            "help": view.as_ref().and_then(|view| text(view.accessibilityHelp())),
+            "announced": parts::ANNOUNCED.with(|last| last.borrow().clone()),
+        }))
+    }
+    /// Whether Cancel or the way back has the keyboard.
+    pub fn leaves(&self, panel: &NSWindow) -> bool {
+        panel.firstResponder().is_some_and(|first| {
+            let first = Retained::as_ptr(&first).cast::<NSView>();
+            [&***self.cancel as &NSView, &**self.back as &NSView].into_iter().any(|button| std::ptr::eq(first, button))
+        })
+    }
+    pub fn change_argument(&self, main: MainThreadMarker, remove: Option<usize>) -> Result<(), String> {
+        self.command.change_argument(main, remove, &self.record)?;
+        self.key_loop(Mode::Edit);
+        Ok(())
+    }
+    /// From the first field to the last button, and back to the first field.
+    fn key_loop(&self, mode: Mode) {
+        let view = |view: &NSView| view.retain();
+        let mut order = match mode {
+            Mode::Alias => vec![view(&self.alias)],
+            Mode::Hotkey => vec![view(&self.record)],
+            Mode::Edit | Mode::Input => self.command.controls(),
+            Mode::Remove | Mode::ForceQuit => vec![],
+        };
+        let buttons = [view(&self.cancel), view(&self.save), view(&self.back)];
+        order.extend(buttons);
+        ruycast_native::form_parts::key_loop(&order);
     }
     pub fn position_inline(
         &self,
@@ -649,18 +768,7 @@ impl Surface {
         let inline = inline_editor && row.is_some();
         let changed = self.inline_visible.replace(inline) != inline;
         if changed {
-            self.alias
-                .setFont(Some(&NSFont::systemFontOfSize(if inline {
-                    12.
-                } else {
-                    16.
-                })));
-            self.record
-                .setFont(Some(&NSFont::systemFontOfSize(if inline {
-                    12.
-                } else {
-                    13.
-                })));
+            self.place_form();
         }
         self.inline_clip.setHidden(!inline_editor);
         if inline_editor {
@@ -691,12 +799,7 @@ impl Surface {
                 // Recover the same input in the ordinary form area without
                 // detaching its native field editor or marked text.
                 let frame = self.form.convertRect_toView(
-                    rect(
-                        18.,
-                        self.form.frame().size.height - 152.,
-                        self.form.frame().size.width - 36.,
-                        34.,
-                    ),
+                    self.simple_field(),
                     Some(parent),
                 );
                 self.inline_clip.setFrame(frame);
@@ -725,61 +828,21 @@ impl Surface {
                 self.form.addSubview(&self.alias);
                 self.form.addSubview(&self.record);
             }
-            self.alias.setFrame(rect(
-                18.,
-                self.form.frame().size.height - 152.,
-                self.form.frame().size.width - 36.,
-                34.,
-            ));
-            self.record
-                .setFrame(rect(18., self.form.frame().size.height - 152., 230., 34.));
-        }
-    }
-    fn clear_input_buttons(&self) {
-        for b in self.input_buttons.borrow_mut().drain(..) {
-            unsafe {
-                b.setTarget(None);
-                b.setAction(None);
+            if editor.is_some() {
+                self.place_form();
             }
-            b.removeFromSuperview();
         }
-        self.input_menu_token.set(0);
-    }
-    pub fn menu_buttons(&self) -> Vec<Retained<NSButton>> {
-        self.buttons
-            .borrow()
-            .iter()
-            .chain(self.input_buttons.borrow().iter())
-            .cloned()
-            .collect()
-    }
-    pub fn input_button_current(&self, sender: &NSButton, token: u64) -> bool {
-        self.input_menu_token.get() == token
-            && !self.menu.isHidden()
-            && self
-                .input_buttons
-                .borrow()
-                .iter()
-                .any(|b| std::ptr::eq::<NSButton>(&**b, sender))
-    }
-    pub fn action_button_current(&self, sender: &NSButton) -> bool {
-        !self.menu.isHidden()
-            && self.buttons.borrow().iter().any(|b| std::ptr::eq::<NSButton>(&**b, sender))
     }
     pub fn bind(&self, owner: &Controller) {
         self.command.bind(owner);
         self.template.bind(owner);
         self.record.bind_owner(owner);
-        for b in self.buttons.borrow().iter() {
-            unsafe {
-                b.setTarget(Some(owner));
-                b.setAction(Some(objc2::sel!(chooseAction:)));
-            }
-        }
+        self.actions.bind(owner);
         for (b, selector) in [
             (&*self.actions_button, objc2::sel!(toggleActions:)),
-            (&*self.cancel, objc2::sel!(cancelEditor:)),
-            (&*self.save, objc2::sel!(saveEditor:)),
+            (&**self.cancel as &NSButton, objc2::sel!(cancelEditor:)),
+            (&*self.back, objc2::sel!(cancelEditor:)),
+            (&**self.save as &NSButton, objc2::sel!(saveEditor:)),
             (&*self.record, objc2::sel!(recordShortcut:)),
         ] {
             unsafe {
@@ -789,17 +852,12 @@ impl Surface {
         }
     }
     pub fn cleanup(&self) {
-        self.clear_input_buttons();
+        self.actions.cleanup();
         self.command.cleanup();
         self.template.cleanup();
         self.stop();
         self.record.clear_owner();
-        for b in self.buttons.borrow().iter().map(|b| &**b).chain([
-            &*self.actions_button,
-            &*self.cancel,
-            &*self.save,
-            &*self.record,
-        ]) {
+        for b in [&*self.actions_button, &**self.cancel as &NSButton, &*self.back, &**self.save as &NSButton, &*self.record] {
             unsafe {
                 b.setTarget(None);
                 b.setAction(None);
@@ -812,64 +870,6 @@ impl Surface {
     pub fn stop(&self) {
         self.record.stop();
     }
-    fn update_menu_buttons(&self, data: &SurfaceData, run_inline: bool) {
-        self.menu_heading
-            .setStringValue(&NSString::from_str(&data.title));
-        let has_heading=!data.title.is_empty();self.menu_heading.setHidden(!has_heading);
-        let height = (if has_heading{40.}else{18.}) + data.items.len() as f64 * 30.;
-        self.menu.setFrameSize(NSSize::new(280., height));
-        if let Some(parent) = unsafe { self.menu.superview() } {
-            let mut frame = self.menu.frame();
-            frame.origin.y = 52_f64.min(parent.bounds().size.height - height - 8.).max(8.);
-            self.menu.setFrame(frame);
-        }
-        self.menu_heading
-            .setFrame(rect(12., height - 30., 256., 20.));
-        if self.menu_generation.get() != data.menu_token || self.buttons.borrow().len() != data.items.len() {
-            for old in self.buttons.borrow_mut().drain(..) {
-                unsafe {
-                    old.setTarget(None);
-                    old.setAction(None);
-                }
-                old.removeFromSuperview();
-            }
-            for i in 0..data.items.len() {
-                let b = button(self.form.mtm(), "", rect(0., 0., 256., 28.));
-                b.setBordered(false);
-                b.setAlignment(NSTextAlignment::Left);
-                b.setTag(i as isize);
-                if let Some(owner) = self.record.owner() {
-                    unsafe {
-                        b.setTarget(Some(&owner));
-                        b.setAction(Some(objc2::sel!(chooseAction:)));
-                    }
-                }
-                self.menu.addSubview(&b);
-                self.buttons.borrow_mut().push(b);
-            }
-            self.menu_generation.set(data.menu_token);
-        }
-        let mut selected_frame = None;
-        for (i, button) in self.buttons.borrow().iter().enumerate() {
-            let frame = menu_row_frame(height, has_heading, i);
-            button.setFrame(frame);
-            let item = data.items.get(i);
-            button.setHidden(run_inline || item.is_none());
-            if let Some(item) = item {
-                let selected = i == data.action_selection;
-                if selected && !run_inline {
-                    selected_frame = Some(rect(8., frame.origin.y, 264., frame.size.height));
-                }
-                style_menu_row(button, item, selected);
-            }
-        }
-        self.menu_selection.setHidden(selected_frame.is_none());
-        if let Some(frame) = selected_frame {
-            self.menu_selection.setFrame(frame);
-            self.menu_selection.setNeedsDisplay(true);
-        }
-    }
-
     pub fn apply(&self, data: &SurfaceData, panel: &NSWindow) {
         let run_inline = data.editor.as_ref().is_some_and(|e| e.run_inline);
         if data
@@ -886,62 +886,25 @@ impl Surface {
                 self.template.retire();
             }
         }
-        self.actions_button
-            .setHidden(data.editor.is_some() && !run_inline);
+        if !self.launcher {
+            self.actions_button.setHidden(data.editor.is_some() && !run_inline);
+        }
         self.actions_button
             .setEnabled(!run_inline || (!data.execution_running && self.pending.get().is_none()));
-        self.menu.setHidden(
-            !data.actions_open || !data.visible || (data.editor.is_some() && !run_inline),
-        );
-        if self.menu.isHidden() {
-            self.menu_generation.set(0);
+        let menu_open = data.actions_open && data.visible && (data.editor.is_none() || run_inline);
+        if let Some(owner) = self.record.owner().filter(|_| menu_open) {
+            let height = panel.contentView().map_or(0., |view| view.bounds().size.height);
+            let (bottom, room) = if self.launcher {
+                (size::ACTION_BAR + space::S, ruycast_native::launcher_layout::menu_room(height))
+            } else {
+                (52., height - 52. - space::S)
+            };
+            self.actions.apply(&owner, data, bottom, room);
         } else {
-            self.update_menu_buttons(data, run_inline);
-        }
-        if run_inline && data.actions_open && data.visible {
-            if self.input_menu_token.get() != data.menu_token {
-                self.clear_input_buttons();
-                if let Some(owner) = self.record.owner() {
-                    for (i, item) in data.items.iter().enumerate() {
-                        let b = button(
-                            self.form.mtm(),
-                            &item.title,
-                            menu_row_frame(self.menu.frame().size.height, !data.title.is_empty(), i),
-                        );
-                        b.setBordered(false);
-                        b.setAlignment(NSTextAlignment::Left);
-                        b.setTag(i as isize);
-                        unsafe {
-                            b.setTarget(Some(&owner));
-                            b.setAction(Some(objc2::sel!(chooseAction:)));
-                        }
-                        self.menu.addSubview(&b);
-                        self.input_buttons.borrow_mut().push(b);
-                    }
-                    self.input_menu_token.set(data.menu_token);
-                }
-            }
-            let mut selected_frame = None;
-            for (i, (b, item)) in self.input_buttons.borrow().iter().zip(&data.items).enumerate() {
-                let selected = i == data.action_selection;
-                style_menu_row(b, item, selected);
-                if selected {
-                    let frame = b.frame();
-                    selected_frame = Some(rect(8., frame.origin.y, 264., frame.size.height));
-                }
-            }
-            self.menu_selection.setHidden(selected_frame.is_none());
-            if let Some(frame) = selected_frame {
-                self.menu_selection.setFrame(frame);
-                self.menu_selection.setNeedsDisplay(true);
-            }
-        } else {
-            self.clear_input_buttons();
+            self.actions.close();
         }
         if let Some(editor) = data.editor.as_ref().filter(|_| data.visible) {
             self.form.setHidden(self.inline_visible.get());
-            self.menu
-                .setHidden(!editor.run_inline || !data.actions_open || !data.visible);
             let acknowledged = self
                 .pending
                 .get()
@@ -986,10 +949,8 @@ impl Surface {
                 editor.template_fields.is_some()
                     || ![Mode::Edit, Mode::Input].contains(&editor.mode),
             );
-            self.field_label.setHidden(
-                ([Mode::Edit, Mode::Input].contains(&editor.mode)&&editor.command["captureInput"]!=true) || self.inline_visible.get(),
-            );
-            self.field_label.setFrame(if editor.mode==Mode::Input&&editor.command["captureInput"]==true{rect(18.,58.,self.form.bounds().size.width-36.,18.)}else{rect(22.,self.form.bounds().size.height-100.,self.form.bounds().size.width-44.,24.)});
+            let simple = Some(editor.mode).filter(|mode| ![Mode::Edit, Mode::Input].contains(mode));
+            self.field_label.setHidden(simple.is_none() || self.inline_visible.get());
             self.set_alias_enabled(!pending);
             self.record.setEnabled(!pending);
             self.save.setEnabled(
@@ -998,47 +959,55 @@ impl Surface {
                     || self.template.choice_open()
                     || self.command.app_list.is_open()),
             );
-            self.heading
-                .setStringValue(&NSString::from_str(&if editor.mode == Mode::Remove {
-                    "Remove this command?".into()
-                } else if editor.mode == Mode::ForceQuit {
-                    "Force quit? Unsaved changes are lost.".into()
-                } else {
-                    editor.title.clone()
-                }));
-            let field = match editor.mode {
-                Mode::Alias => "Alias".to_string(),
-                Mode::Hotkey => "Hotkey".to_string(),
-                Mode::Remove | Mode::ForceQuit => editor.title.clone(),
-                Mode::Input if editor.command["captureInput"]==true=>"⇧↵ New line".to_string(),
-                Mode::Edit | Mode::Input => "".to_string(),
+            let title = match editor.mode {
+                Mode::Remove => "Remove this command?".into(),
+                Mode::ForceQuit => "Force quit this process?".into(),
+                Mode::Hotkey => format!("Hotkey for {}", form_rules::shown_name(&editor.title)),
+                Mode::Alias => format!("Aliases for {}", form_rules::shown_name(&editor.title)),
+                Mode::Edit => edit_title(editor),
+                Mode::Input => form_rules::shown_name(&editor.title),
             };
-            self.field_label.setStringValue(&NSString::from_str(&field));
+            self.heading.setStringValue(&NSString::from_str(&title));
+            self.heading.setAccessibilityLabel(Some(&NSString::from_str(&title)));
+            self.heading.setToolTip(Some(&NSString::from_str(&title)));
+            let asks = matches!(editor.mode, Mode::Remove | Mode::ForceQuit);
+            let field = match editor.mode {
+                Mode::Alias => "Aliases".to_owned(),
+                Mode::Hotkey => "Hotkey".to_owned(),
+                Mode::Remove | Mode::ForceQuit => form_rules::question(editor).0,
+                Mode::Edit | Mode::Input => String::new(),
+            };
+            parts::write_note(&self.field_label, &field, if asks { Role::Ink } else { Role::Muted });
+            self.field_label.setFont(Some(&ui::font(if asks { Type::BodyStrong } else { Type::Body })));
+            if asks {
+                parts::write_note(&self.note, form_rules::question(editor).1, Role::Muted);
+                self.note.setHidden(false);
+            }
             self.alias
                 .setAccessibilityLabel(Some(&NSString::from_str(&format!(
                     "Aliases for {}",
-                    editor.title
+                    form_rules::shown_name(&editor.title)
                 ))));
             self.alias.setHidden(editor.mode != Mode::Alias);
             self.record
                 .setHidden(![Mode::Hotkey, Mode::Edit].contains(&editor.mode));
             self.save.setHidden(editor.mode == Mode::Hotkey);
-            self.save.setTitle(if editor.mode==Mode::Input&&editor.command["captureInput"]==true {
-                ns_string!("Save ↵")
-            }else if editor.mode == Mode::Input {
-                ns_string!("Run ⌘↵")
-            } else if editor.mode == Mode::Remove {
-                ns_string!("Remove")
-            } else if editor.mode == Mode::ForceQuit {
-                ns_string!("Force Quit")
-            } else {
-                ns_string!("Save")
-            });
-            self.save.setAccessibilityLabel(Some(&self.save.title()));
-            if [Mode::Edit,Mode::Input].contains(&editor.mode){
-                self.cancel.setTitle(ns_string!("Back"));self.cancel.setAccessibilityLabel(Some(ns_string!("Back")));self.cancel.setFrame(rect(18.,self.form.frame().size.height-56.,70.,30.));
-                self.heading.setFrame(rect(100.,self.form.frame().size.height-56.,self.form.frame().size.width-118.,30.));self.heading.setFont(Some(&NSFont::systemFontOfSize_weight(16.,unsafe{NSFontWeightSemibold})));
-            }else{self.cancel.setTitle(ns_string!("Cancel"));self.cancel.setAccessibilityLabel(Some(ns_string!("Cancel")));}
+            let (action, keys, emphasis) = match editor.mode {
+                Mode::Input if editor.command["captureInput"] == true => ("Save", "↵", Emphasis::Primary),
+                Mode::Input => ("Run", "⌘↵", Emphasis::Primary),
+                Mode::Remove => ("Remove", "⌘↵", Emphasis::Destructive),
+                Mode::ForceQuit => ("Force Quit", "⌘↵", Emphasis::Destructive),
+                _ => ("Save", "⌘↵", Emphasis::Primary),
+            };
+            self.save.label(action, keys);
+            self.save.emphasize(emphasis);
+            if self.simple.replace(simple) != simple {
+                *self.refusals.borrow_mut() = Default::default();
+                if !asks {
+                    parts::write_note(&self.note, simple.map_or("", simple_hint), Role::Muted);
+                }
+            }
+            self.place_form();
             self.record.ivars().separate.set(data.separate);
             if self.shown_token.replace(editor.token) != editor.token {
                 if let Some(manager) = panel.undoManager() {
@@ -1078,9 +1047,11 @@ impl Surface {
                         panel.makeFirstResponder(Some(&self.command.text));
                     }
                 } else if !editor.inline {
-                    self.record
-                        .setFrame(rect(18., self.form.frame().size.height - 152., 230., 34.));
                     self.form.addSubview(&self.record);
+                    self.place_form();
+                }
+                if !editor.inline && editor.template_fields.is_none() {
+                    self.key_loop(editor.mode);
                 }
                 if editor.mode == Mode::Alias {
                     panel.makeFirstResponder(Some(&self.alias));
@@ -1088,7 +1059,8 @@ impl Surface {
                 {
                     self.record.begin();
                 } else if [Mode::Remove, Mode::ForceQuit].contains(&editor.mode) {
-                    panel.makeFirstResponder(Some(&self.cancel));
+                    // Return does what the ring says: here the button that asks.
+                    panel.makeFirstResponder(Some(&self.save));
                 }
             } else if [Mode::Edit, Mode::Input].contains(&editor.mode)
                 && !pending
@@ -1130,6 +1102,7 @@ impl Surface {
             self.command.update_date_preview(editor.task_date.as_ref());
         } else {
             self.form.setHidden(true);
+            self.simple.set(None);
             if self.shown_token.get() != 0 {
                 self.command.clear();
                 self.alias.setStringValue(ns_string!(""));

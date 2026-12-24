@@ -1,6 +1,7 @@
 //! Shared Rustcast domain logic. The Mac host is a native platform adapter.
 pub mod calculator;
 pub mod placeholder;
+pub mod placeholder_check;
 pub mod script;
 pub mod script_folder;
 pub mod link;

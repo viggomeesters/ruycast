@@ -70,7 +70,7 @@ fn open(h: &Bridge) -> Value {
             && v["screenText"]
                 .as_array()
                 .unwrap()
-                .contains(&json!("Run ⌘↵"))
+                .contains(&json!("Run"))
     })
 }
 fn type_text(h: &Bridge, text: &str) {

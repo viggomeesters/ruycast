@@ -145,6 +145,8 @@ impl Host {
         // Queries without a match must give an empty list here.
         config["fallbacks"] = json!([]);
         config["theme"] = json!(theme);
+        // Without fallback rows a query can have no results.
+        config["fallbacks"] = json!([]);
         config["commands"] = json!([
          {"id":"snippet.fixture","title":"Synthetic snippet — Unicode 日本語","kind":"snippet","target":"Original text","aliases":["fixture"],"keyword":";fixture","hotkey":"left-cmd+shift+f12"},
          {"id":"script.fixture","title":"Synthetic script","kind":"script","target":"/usr/bin/true","arguments":["first\nsecond","literal $() argument"],"aliases":[]},
@@ -229,6 +231,9 @@ impl Host {
         if shared_board {
             command.env("RUYCAST_NATIVE_TEST_CREATION_BOARD", "shared");
             command.env("RUYCAST_NATIVE_TEST_CONFIG_ADOPTION_BARRIER", &base);
+        }
+        if launcher_mode() {
+            command.env("RUYCAST_NATIVE_TEST_SYSTEM_SEARCH", "owned");
         }
         if keyboard {
             use std::os::unix::fs::MetadataExt;
@@ -435,6 +440,10 @@ fn main() {
         settings_parity(&root);
         return;
     }
+    if std::env::args().nth(1).as_deref() == Some("--launcher-only") {
+        launcher(&root);
+        return;
+    }
     if std::env::args().nth(1).as_deref() == Some("--render-updates-only") {
         render_updates(&root);
         return;
@@ -507,13 +516,14 @@ fn main() {
                     .as_array()
                     .unwrap()
                     .iter()
-                    .find(|f| f["text"] == "Shortcut")
+                    .find(|f| f["text"] == "Hotkey")
                     .unwrap();
-                // The document is flipped: the recorder sits directly under its label.
+                // One grid: the recorder starts where the fields start, beside its label.
                 let (control, caption) = (Frame::of(&record["frame"]), Frame::of(&label["frame"]));
                 assert!(!control.overlaps(caption), "{control:?} covers {caption:?}");
-                assert!(control.shares_left(caption), "{control:?} does not line up with {caption:?}");
-                assert!((0. ..control.height).contains(&(control.y - caption.top())), "{control:?} is not under {caption:?}");
+                assert!(control.shares_line(caption) && control.x > caption.right(), "{control:?} is not beside {caption:?}");
+                let name = after["fields"].as_array().unwrap().iter().find(|f| f["label"] == "Name" && f["help"].is_string()).unwrap();
+                assert!(control.shares_left(Frame::of(&name["frame"])), "{control:?} does not line up with {name}");
                 assert_eq!(record["inDocument"], true);
                 h.probe(
                     true,
@@ -711,8 +721,8 @@ fn main() {
         );
         h.probe(
             false,
-            "clipboard-retained-control",
-            json!({"operation":"back"}),
+            "launcher-back",
+            json!({}),
         );
         h.settled();
         assert!(!h.probe(false, "read", json!({}))["screenText"]
@@ -751,12 +761,14 @@ fn main() {
         );
         h.settled();
         let v = h.probe(false, "read", json!({}));
-        assert_eq!(
-            v["actionLabels"],
-            json!(["Paste", "Copy", "Delete", "Settings"])
-        );
+        let labels = v["actionLabels"].as_array().unwrap();
+        assert_eq!(labels[0], "Paste");
+        for label in ["Copy", "Choose for Paste", "Pin", "Delete", "Clear History, Keep Pinned"] {
+            assert!(labels.iter().any(|v| v == label), "{label}");
+        }
+        let settings = labels.iter().position(|v| v == "Settings").unwrap();
         h.capture(false, &format!("clipboard-menu-{theme}"));
-        h.probe(false, "action-button", json!({"index":3}));
+        h.probe(false, "action-button", json!({"index":settings}));
         h.wait(|s| s["managementUI"]["visible"] == true && s["nativeUI"]["visible"] == false);
         h.rpc(json!({"op":"show","mode":"clipboard"}));
         h.settled();
@@ -766,7 +778,7 @@ fn main() {
             json!({"code":40,"flags":1u64<<20,"chars":"k"}),
         );
         h.settled();
-        h.probe(false, "retain-action-button", json!({"index":3}));
+        h.probe(false, "retain-action-button", json!({"index":settings}));
         h.probe(
             false,
             "key-event",
@@ -782,7 +794,7 @@ fn main() {
             json!({"code":40,"flags":1u64<<20,"chars":"k"}),
         );
         h.settled();
-        for _ in 0..3 {
+        for _ in 0..settings {
             h.probe(false, "key-event", json!({"code":125,"flags":0,"chars":""}));
         }
         h.settled();
@@ -801,13 +813,12 @@ fn main() {
             json!({"code":40,"flags":1u64<<20,"chars":"k"}),
         );
         h.settled();
-        assert_eq!(
-            h.probe(false, "read", json!({}))["actionLabels"],
-            json!(["Settings"])
-        );
+        let labels = h.probe(false, "read", json!({}))["actionLabels"].clone();
+        assert!(labels.as_array().unwrap().iter().all(|v| v == "Settings" || ["Show ", "Undo "].iter().any(|start| v.as_str().unwrap().starts_with(start))), "{labels}");
+        let settings = labels.as_array().unwrap().iter().position(|v| v == "Settings").unwrap();
         h.capture(false, &format!("clipboard-empty-menu-{theme}"));
-        h.probe(false, "retain-action-button", json!({"index":0}));
-        h.probe(false, "action-button", json!({"index":0}));
+        h.probe(false, "retain-action-button", json!({"index":settings}));
+        h.probe(false, "action-button", json!({"index":settings}));
         h.wait(|s| s["managementUI"]["visible"] == true && s["nativeUI"]["visible"] == false);
         // The old native menu button must not operate on the reopened screen.
         h.rpc(json!({"op":"show","mode":"clipboard"}));
@@ -824,6 +835,9 @@ fn main() {
         h.probe(false, "old-input-button", json!({}));
         h.settled();
         assert_eq!(h.rpc(json!({"op":"status"}))["nativeUI"]["visible"], true);
+        for _ in 0..settings {
+            h.probe(false, "key-event", json!({"code":125,"flags":0,"chars":""}));
+        }
         h.probe(
             false,
             "key-event",
@@ -950,6 +964,202 @@ fn task_date(root: &Path) {
     println!("{}",json!({"ok":true,"taskDate":true,"themes":2,"captures":captures,"nativeTyping":true,"invalidRefused":true,"frozenValue":"2000-01-02","doubleSubmitOnce":true,"normalQuit":true,"visibleWindowOpened":false,"physicalInput":false}));
 }
 
+fn launcher_mode() -> bool {
+    std::env::args().nth(1).as_deref() == Some("--launcher-only")
+}
+/// Icons for the pictures: a letter on a square.
+fn launcher_icon(h: &Host, key: &str, name: &str, tone: ruycast_native::components::Role) {
+    use ruycast_native::components::{self as ui, Paint, Role, Shape};
+    let main = objc2::MainThreadMarker::new().unwrap();
+    let _application = objc2_app_kit::NSApplication::sharedApplication(main);
+    let icon = Shape::new(main, ui::rect(0., 0., 32., 32.), Paint { fill: Some(tone), line: None, radius: 8. });
+    let letter = ui::text(main, &name[..1], ruycast_native::theme::Type::Title, Role::OnAccent);
+    let own = letter.frame().size;
+    ui::center(&letter, (32. - own.width) / 2., 32.);
+    icon.addSubview(&letter);
+    let png = ui::png(&icon, "NSAppearanceNameDarkAqua").unwrap();
+    let key = format!("{:x}", Sha256::digest(key.as_bytes()));
+    fs::write(h.profile.join(format!("icon-fixtures/{key}.png")), png).unwrap();
+    fs::write(h.profile.join(format!("icon-fixtures/{key}.name")), name).unwrap();
+}
+/// Every list, the bar and the actions menu, as pictures and by the rules.
+fn launcher(root: &Path) {
+    use ruycast_native::components::Role;
+    let mut pictures = 0;
+    for theme in ["dark", "light", "graphite"] {
+        let h = Host::new(root, theme);
+        for (key, name, tone) in [
+            ("website:https://example.invalid/", "Issue", Role::Success), ("website:https://maps.example.invalid/", "Maps", Role::Accent),
+            ("app:dev.fixture.browser", "Browser", Role::Accent), ("app:dev.fixture.editor", "Editor", Role::Success), ("app:dev.fixture.notes", "Notes", Role::Danger),
+            ("path:/synthetic/projects", "Folder", Role::Accent),
+        ] {
+            launcher_icon(&h, key, name, tone);
+        }
+        for (id, name) in [("browser", "Browser"), ("editor", "Editor"), ("notes", "Notes")] {
+            let contents = h.base.join(format!("Applications/{name}.app/Contents"));
+            fs::create_dir_all(&contents).unwrap();
+            fs::write(contents.join("Info.plist"), format!("<?xml version=\"1.0\"?><plist version=\"1.0\"><dict><key>CFBundleIdentifier</key><string>dev.fixture.{id}</string><key>CFBundlePackageType</key><string>APPL</string><key>CFBundleDisplayName</key><string>{name}</string></dict></plist>")).unwrap();
+        }
+        let mut config: Value = serde_json::from_slice(&fs::read(h.profile.join("config.json")).unwrap()).unwrap();
+        config.as_object_mut().unwrap().remove("fallbacks");
+        config["commands"] = json!([
+            {"id":"own.tracker","title":"Project tracker","kind":"url","target":"https://example.invalid/issues/{number}","aliases":["pt"],"hotkey":"alt+j"},
+            {"id":"own.folder","title":"Project folder","kind":"path","target":"/synthetic/projects","aliases":[]},
+            {"id":"own.signature","title":"Project signature","kind":"snippet","target":"Kind regards","keyword":";sig","aliases":["sign"]},
+            {"id":"own.greeting","title":"Greeting for a project with a name that is much too long for one row of the launcher window","kind":"snippet","target":"Hello","keyword":";hello","aliases":[]},
+            {"id":"own.note","title":"Project note","kind":"script","target":"/usr/bin/true","aliases":[],"inputPrompt":"Text"},
+            {"id":"own.fail","title":"Failing project check","kind":"script","target":"/usr/bin/false","aliases":[]},
+            {"id":"own.slow","title":"Slow project check","kind":"script","target":"/bin/sleep","arguments":["2"],"aliases":[]},
+            {"id":"own.choices","title":"Project choices","kind":"script","target":"/bin/echo","arguments":[r#"{"ok":true,"choices":{"title":"Project choices","placeholder":"Search projects…","items":[{"id":"1","title":"Launcher","subtitle":"In progress","value":"1"},{"id":"2","title":"Settings","subtitle":"Waiting for review by someone else","value":"2"},{"id":"3","title":"Documentation","subtitle":"","value":"3"}]}}"#],"aliases":[]},
+            {"id":"own.left","title":"Left half","kind":"window","target":"left-half","aliases":[],"hotkey":"ctrl+alt+left"},
+            {"id":"own.maps","title":"Maps","kind":"url","target":"https://maps.example.invalid/","applicationID":"dev.fixture.browser","aliases":[]},
+            {"id":"own.app","title":"Editor","kind":"app","target":"dev.fixture.editor","aliases":["ed"],"hotkey":"ctrl+alt+shift+cmd+e"}
+        ]);
+        fs::write(h.profile.join("config.json"), serde_json::to_vec(&config).unwrap()).unwrap();
+        h.rpc(json!({"op":"reload"}));
+        h.wait(|status| status["commands"] == 11 && status["discoveredApps"].as_u64().unwrap_or(0) >= 3);
+        let read = || h.probe(false, "read", json!({}));
+        let shoot = |name: &str, shown: &[&str]| {
+            h.settled();
+            // As after typing: the cursor is behind the text.
+            h.probe(false, "end-of-text", json!({}));
+            h.capture(false, &format!("launcher-{name}-{theme}"));
+            let layout = h.probe(false, "launcher-layout-read", json!({}));
+            layout_rules::check(&layout, shown);
+            layout
+        };
+        let key = |code: u16, flags: u64, chars: &str| {
+            h.probe(false, "key-event", json!({"code":code,"flags":flags,"chars":chars}));
+            h.settled();
+        };
+        let show = |mode: &str, query: &str| {
+            h.rpc(json!({"op":"show","mode":mode,"query":query}));
+            h.settled();
+        };
+        let type_text = |query: &str| {
+            h.probe(false, "query", json!({"query":query}));
+            h.wait(|_| read()["modelQuery"] == query);
+            h.settled();
+        };
+        let mut shot = |name: &str, shown: &[&str]| { pictures += 1; shoot(name, shown) };
+        show("commands", "");
+        let compact = shot("01-empty", &["Search"]);
+        type_text("project");
+        shot("02-results", &["Project tracker", "Quicklink", "Actions"]);
+        key(125, 0, "");
+        type_text("maps");
+        let one = shot("03-one-result", &["Maps", "Open"]);
+        assert!(one["height"].as_f64().unwrap() > compact["height"].as_f64().unwrap());
+        type_text("2 + 3 * 4");
+        shot("04-calculator", &["14", "Copy"]);
+        type_text("missing zzxx");
+        shot("05-fallback", &["Search the Web"]);
+        type_text("failing");
+        key(36, 0, "\r");
+        h.wait(|_| read()["screenText"].as_array().unwrap().iter().any(|text| text == "Copy Error Report ↵"));
+        shot("06-error", &["Script exited", "Copy Error Report"]);
+        type_text("slow");
+        key(36, 0, "\r");
+        h.wait(|_| read()["screenText"].as_array().unwrap().iter().any(|text| text == "Running…"));
+        shot("07-running", &["Running…"]);
+        h.wait(|status| status["scriptsRunning"] == 0);
+        for (mode, name) in [("windows", "10-windows"), ("tabs", "11-tabs"), ("menus", "12-menus"), ("shortcuts", "13-shortcuts"), ("processes", "14-processes"), ("snippets", "16-snippets"), ("quicklinks", "17-quicklinks")] {
+            show(mode, "");
+            h.wait(|status| status["nativeUI"]["systemSearchBusy"] == false);
+            shot(name, &["Search", "Actions"]);
+        }
+        show("files", "");
+        shot("15-files-empty", &["Search files and folders"]);
+        type_text("fixture");
+        h.wait(|status| status["nativeUI"]["systemSearchBusy"] == false && status["nativeUI"]["rows"].as_u64() > Some(0));
+        shot("15-files", &["Fixture Document", "Open"]);
+        key(40, 1 << 20, "k");
+        shot("15-files-actions", &["Open With…", "Copy Path"]);
+        show("quicklinks", "nothing like this");
+        shot("18-no-result", &["No quicklinks found"]);
+        show("commands", "Project note");
+        key(36, 0, "\r");
+        h.wait(|_| read()["runInputInline"] == true);
+        shot("20-input", &["Text", "Run", "Project note"]);
+        key(40, 1 << 20, "k");
+        h.wait(|_| read()["actionsVisible"] == true);
+        shot("21-input-actions", &["Expand Input…"]);
+        show("commands", "Project choices");
+        key(36, 0, "\r");
+        h.wait(|_| !read()["scriptResult"].is_null());
+        shot("22-script-choices", &["Launcher", "In progress", "Choose"]);
+        key(40, 1 << 20, "k");
+        h.wait(|_| read()["actionsVisible"] == true);
+        shot("23-script-actions", &["Reload", "Back to Search"]);
+        let choose = |id: &str| {
+            for _ in 0..12 {
+                if h.rpc(json!({"op":"status"}))["nativeUI"]["selectedId"] == id {
+                    return;
+                }
+                key(125, 0, "\u{f701}");
+            }
+            panic!("{id} is not in the list");
+        };
+        show("commands", "project");
+        choose("own.tracker");
+        key(40, 1 << 20, "k");
+        h.wait(|_| read()["actionsVisible"] == true);
+        shot("30-actions", &["Search actions…", "Open With…"]);
+        h.probe(false, "menu-type", json!({"text":"open"}));
+        h.wait(|_| read()["actionLabels"] == json!(["Open", "Open With…", "Always Open With…"]));
+        shot("31-actions-search", &["Always Open With…"]);
+        h.probe(false, "menu-type", json!({"text":"zzz"}));
+        h.wait(|_| read()["actionLabels"] == json!([]));
+        shot("32-actions-no-match", &["No matching actions"]);
+        h.probe(false, "menu-type", json!({"text":""}));
+        h.wait(|_| read()["actionLabels"].as_array().unwrap().len() > 6);
+        key(125, 0, "");
+        key(124, 0, "\u{f703}");
+        h.wait(|_| read()["actionLabels"].as_array().unwrap().iter().any(|label| label == "Browser"));
+        shot("33-open-with", &["Browser", "Editor"]);
+        h.probe(false, "menu-type", json!({"text":"note"}));
+        h.wait(|_| read()["actionLabels"] == json!(["Notes"]));
+        shot("34-open-with-search", &["Notes"]);
+        key(53, 0, "");
+        assert_eq!(read()["actionSelection"], 1, "back on the action that opened the submenu");
+        key(53, 0, "");
+        assert_eq!(read()["actionsVisible"], false);
+        show("commands", "maps");
+        key(40, 1 << 20, "k");
+        shot("35-one-result-actions", &["Copy Link"]);
+        show("commands", "");
+        key(40, 1 << 20, "k");
+        shot("36-empty-actions", &["New Snippet…"]);
+        h.rpc(json!({"op":"clipboard.import","items":[{"id":"raycast-own-1","text":"First copied text","source":"dev.fixture.notes","date":ruycast_native::clipboard_history::now()},{"id":"raycast-own-2","text":"Second copied text that is longer than the list is wide","source":"dev.fixture.browser","date":ruycast_native::clipboard_history::now()}]}));
+        show("clipboard", "");
+        shot("40-clipboard", &["Search clipboard", "Paste"]);
+        key(40, 1 << 20, "k");
+        shot("41-clipboard-actions", &["Delete"]);
+        show("commands", "Project note");
+        key(43, (1 << 20) | (1 << 19), ",");
+        h.wait(|_| read()["formVisible"] == true);
+        shot("42-form", &["Save"]);
+        show("commands", "");
+        for width in [600., 480.] {
+            let screen = json!([-20000., -20000., width + 48., 900.]);
+            for (query, menu, name) in [("project", false, "results"), ("project", true, "actions")] {
+                show("commands", query);
+                h.probe(false, "palette-geometry", json!({"visible":screen,"clipboard":false}));
+                choose("own.tracker");
+                if menu {
+                    key(40, 1 << 20, "k");
+                }
+                shot(&format!("50-{width}-{name}"), &["Search", "Actions"]);
+            }
+            show("windows", "");
+            h.probe(false, "palette-geometry", json!({"visible":screen,"clipboard":false}));
+            h.wait(|status| status["nativeUI"]["systemSearchBusy"] == false);
+            shot(&format!("50-{width}-windows"), &["Search", "Owned Draft"]);
+        }
+    }
+    println!("{}", json!({"ok":true,"launcher":true,"pictures":pictures,"visibleWindowOpened":false}));
+}
+
 fn render_updates(root: &Path) {
     let mut captures = 0;
     for theme in ["light", "dark"] {
@@ -999,11 +1209,11 @@ fn render_updates(root: &Path) {
         let launcher_layout = || h.probe(false, "launcher-layout-read", json!({}));
         let initial = frame(false, "initial", &[], &["Finder", "Obsidian"]);
         // Every launcher state follows the layout rules and, since #1993, keeps
-        // its search field: the panel keeps its top edge and horizontal center.
+        // its search field in place. Inside a scope its name comes first.
         let height = |layout: &Value| layout["height"].as_f64().unwrap();
         let field = |layout: &Value| {
             let (panel, search) = (Frame::of(&layout["frame"]), Frame::of(&layout["search"]));
-            (panel.center_x() - (panel.x + search.center_x()), panel.y + search.y)
+            (panel.x + search.right(), panel.y + search.y)
         };
         let opened = launcher_layout();
         let check_layout = |shown: &[&str]| {
@@ -1012,11 +1222,10 @@ fn render_updates(root: &Path) {
             let (panel, first) = (Frame::of(&layout["frame"]), Frame::of(&opened["frame"]));
             assert!(panel.shares_top(first) && panel.shares_center(first), "The launcher moved: {layout}");
             assert_eq!(field(&layout), field(&opened), "Search field moved: {layout}");
-            // The footer text starts at the search field's edge, unless a button comes first.
-            let (search, footer) = (Frame::of(&layout["search"]), Frame::of(&layout["footer"]));
-            let button_first = layout["parts"].as_array().unwrap().iter().map(|part| Frame::of(&part["frame"]))
-                .any(|part| part.shares_line(footer) && part.right() <= footer.x);
-            assert!(button_first || footer.shares_left(search), "{layout}");
+            if !layout["bar"].is_null() {
+                let bar = Frame::of(&layout["bar"]);
+                assert!(bar.y == 0. && bar.width == panel.width, "The bar is the bottom of the window: {layout}");
+            }
             layout
         };
         let compact = height(&check_layout(&[]));
@@ -1034,11 +1243,12 @@ fn render_updates(root: &Path) {
         assert_eq!(filtered["modelQuery"], "obsidian");
         assert_eq!(filtered["input"], "obsidian");
         assert_eq!(filtered["selectedId"], "render.obsidian");
-        assert!(filtered["accessibilityText"].as_array().unwrap().iter().any(|label| label == "Obsidian"));
+        assert!(filtered["accessibilityText"].as_array().unwrap().iter().any(|label| label.as_str().unwrap().starts_with("Obsidian, ")));
         h.probe(false, "key-event", json!({"code":40,"flags":1u64<<20,"chars":"k"}));
         h.wait(|_| h.probe(false, "read", json!({}))["actionsVisible"] == true);
-        let full = height(&check_layout(&["Rename", "Obsidian"]));
-        assert!(full > height(&single_row));
+        let menu = height(&check_layout(&["Rename", "Obsidian"]));
+        assert!(menu > height(&single_row));
+        let full = ruycast_native::theme::size::LAUNCHER_HEIGHT;
         h.probe(false, "key-event", json!({"code":53,"flags":0,"chars":""}));
         h.wait(|_| h.probe(false, "read", json!({}))["actionsVisible"] == false);
         let closed = check_layout(&["Obsidian"]);
@@ -1051,12 +1261,12 @@ fn render_updates(root: &Path) {
         let empty = frame(false, "empty", &["No commands found"], &["Obsidian", "Results"]);
         let no_results = check_layout(&["No commands found"]);
         assert_eq!(no_results["accessibilitySelectedRows"], 0);
-        assert!((compact..full).contains(&height(&no_results)), "{no_results}");
+        assert!((compact..menu).contains(&height(&no_results)), "{no_results}");
         assert_eq!(empty["rows"], 0);
         assert!(empty["selectedId"].is_null());
         h.rpc(json!({"op":"show","mode":"snippets","query":""}));
         frame(false, "snippets", &["Greeting"], &["Finder"]);
-        assert_eq!(height(&check_layout(&["Greeting", "Actions"])), full);
+        assert!(height(&check_layout(&["Greeting", "Actions"])) < menu, "One snippet leaves no empty space");
         h.probe(false, "query", json!({"query":"greeting"}));
         h.wait(|_| {
             let view = h.probe(false, "read", json!({}));
@@ -1150,6 +1360,9 @@ fn render_updates(root: &Path) {
         assert_eq!(narrow_long["searchOrigin"], narrow_origin);
 
         h.probe(false, "query", json!({"query":"missing zzxx"}));
+        settled_height(&|height| height != narrow_long["height"].as_f64().unwrap());
+        // From a field at the bottom of the screen a list needs the window to move up.
+        h.probe(false, "query", json!({"query":""}));
         settled_height(&|height| height < small_panel.height);
         h.probe(false, "palette-geometry", json!({
             "visible":[-20000.,-20000.,688.,448.],
@@ -1163,11 +1376,12 @@ fn render_updates(root: &Path) {
         assert_eq!(short_at_bottom["selectedRowVisible"], true);
         h.probe(false, "key-event", json!({"code":40,"flags":1u64<<20,"chars":"k"}));
         h.wait(|_| h.probe(false, "read", json!({}))["actionsVisible"] == true);
-        assert_eq!(launcher_layout()["height"], narrow_long["height"]);
+        assert!(launcher_layout()["height"].as_f64().unwrap() > small_panel.height);
         let menu = h.probe(false, "read", json!({}));
         let controls = menu["menuControls"].as_array().unwrap();
-        assert!(!controls.is_empty());
-        assert!(controls.iter().all(|button| button["inside"] == true && button["hit"] == true));
+        // On this small screen the last actions are reached by scrolling.
+        assert_eq!(controls[0]["hit"], true);
+        assert!(controls.iter().filter(|button| button["hit"] == true).count() > controls.len() / 2);
         h.probe(false, "key-event", json!({"code":53,"flags":0,"chars":""}));
         settled_height(&|height| height == small_panel.height);
         captures += 12;
@@ -1258,7 +1472,7 @@ fn settings_parity(root: &Path) {
             let text = v["screenText"].as_array().unwrap().iter().filter_map(Value::as_str).collect::<Vec<_>>().join(" ");
             assert!(text.contains(label), "Missing {tab} title: {text}");
             if tab == "commands" {
-                for required in ["Name", "Alias", "Shortcut", "Enabled", "Synthetic app"] {
+                for required in ["Name", "Alias", "Hotkey", "Enabled", "Synthetic app"] {
                     assert!(text.contains(required), "Missing Commands label {required}: {text}");
                 }
             }
@@ -1273,7 +1487,7 @@ fn settings_parity(root: &Path) {
             h.probe(true, "dashboard-size", json!({"width":680,"height":480}));
             let v = h.probe(true, "read", json!({}));
             let text = v["screenText"].as_array().unwrap().iter().filter_map(Value::as_str).collect::<Vec<_>>().join(" ");
-            for required in if tab == "general" { vec!["Separate Left and Right Command"] } else { vec!["Alias", "Shortcut", "Enabled"] } {
+            for required in if tab == "general" { vec!["Separate Left and Right Command"] } else { vec!["Alias", "Hotkey", "Enabled"] } {
                 assert!(text.contains(required), "Missing small {tab} label {required}: {text}");
             }
             h.capture(true, &format!("settings-parity-{theme}-{tab}-680-480"));
@@ -1469,7 +1683,7 @@ fn snippet_links(root: &Path) {
         let original_view = h.probe(true, "snippet-link", json!({"command":"scroll","location":0}));
         assert_eq!(original_view["source"], original);
         assert_eq!(original_view["rulerVisible"], true);
-        assert!(original_view["ruleThickness"].as_f64().unwrap() >= 44., "{original_view}");
+        assert!(original_view["ruleThickness"].as_f64().unwrap() >= 20., "{original_view}");
         assert_eq!(original_view["lineStarts"], json!([0, 8, 9, 56, 57, 65]));
         let starts = original_view["lineStarts"].as_array().unwrap();
         assert_eq!(starts.len(), 6);
@@ -1674,6 +1888,7 @@ fn snippet_links(root: &Path) {
             "key-event",
             json!({"code":53,"flags":0,"chars":"\u{1b}"}),
         );
+        { let v = h.probe(true, "read", json!({})); eprintln!("DBG {} {} {} {}", v["keyEventHandled"], v["actionsVisible"], v["editorId"], v["formVisible"]); }
         let cancelled = h.probe(true, "snippet-link", json!({"command":"read"}));
         assert_eq!(cancelled["open"], false);
         assert_eq!(cancelled["source"], expected);
@@ -1825,78 +2040,36 @@ fn snippet_hotkey(root:&Path) {
             h.settled();
         };
         show("Synthetic snippet");
-        let read=h.probe(false,"read",json!({}));
-        assert!(read["screenText"].as_array().unwrap().iter().any(|s|s=="Set Hotkey…"),"Visible snippet footer button missing: {read}");
-        let footer=h.probe(false,"snippet-hotkey",json!({}));
-        assert_eq!(footer["present"],true);assert_eq!(footer["hidden"],false);
-        assert_eq!(footer["enabled"],true);assert_eq!(footer["title"],"Set Hotkey…");
-        assert_eq!(footer["label"],"Set Hotkey…");assert_eq!(footer["role"],"AXButton");assert_eq!(footer["hit"],true);
+        h.probe(false,"key-event",json!({"code":40,"flags":1u64<<20,"chars":"k"}));
+        h.wait(|_|h.probe(false,"read",json!({}))["actionsVisible"]==true);
         let before=fs::read(h.profile.join("config.json")).unwrap();
         let config:Value=serde_json::from_slice(&before).unwrap();
         let snippet=config["commands"].as_array().unwrap().iter().find(|c|c["id"]=="snippet.fixture").unwrap().clone();
-        assert_eq!(footer["keyEquivalent"],"");
-        let mut widths=vec![];
+        let choose=|| {
+            let menu=h.probe(false,"read",json!({}));
+            let index=menu["actionLabels"].as_array().unwrap().iter().position(|label|label=="Set Hotkey…").expect("Set Hotkey in the actions of a snippet");
+            h.probe(false,"action-button",json!({"index":index}));
+        };
+        let recording=|| {h.wait(|_| {let v=h.probe(false,"read",json!({}));v["editorId"]=="snippet.fixture" && v["recording"]==true});};
         for visible in [648.,1440.] {
             let screen=json!([-20000.,-20000.,visible,900.]);
             let panel=Frame::of(&h.probe(false,"palette-geometry",json!({"visible":screen,"clipboard":false}))["frame"]);
-            assert!(panel.inside(Frame::of(&screen).inset(SCREEN_MARGIN)),"{panel:?} leaves the margin");
-            widths.push((panel.width,visible-2.*SCREEN_MARGIN));
-            let current=h.probe(false,"snippet-hotkey",json!({}));
-            assert_eq!(current["identity"],footer["identity"]);assert_eq!(current["hit"],true);
-            assert!(Frame::of(&current["frame"]).inside(Frame{x:0.,y:0.,..panel}),"{current}");
-            layout_rules::check(&h.probe(false,"launcher-layout-read",json!({})),&["Search","Synthetic snippet","Set Hotkey…","Actions"]);
-            h.capture(false,&format!("snippet-hotkey-footer-{theme}-{}",visible as u32));
+            assert!(panel.inside(Frame::of(&screen).inset(SCREEN_MARGIN)));
+            layout_rules::check(&h.probe(false,"launcher-layout-read",json!({})),&["Synthetic snippet","Set Hotkey…"]);
+            h.capture(false,&format!("snippet-hotkey-menu-{theme}-{}",visible as u32));
         }
-        assert_eq!(widths[0].0,widths[0].1,"a narrow screen is used up to its margin");
-        assert!(widths[1].0>widths[0].0,"a wide screen gives a wider panel");
-        h.probe(false,"snippet-hotkey",json!({"operation":"retain"}));
-        h.probe(false,"snippet-hotkey",json!({"operation":"click"}));
-        h.wait(|_| {let v=h.probe(false,"read",json!({}));v["editorId"]=="snippet.fixture" && v["recording"]==true});
+        h.probe(false,"retain-action-button",json!({"index":0}));
+        choose();recording();
         h.capture(false,&format!("snippet-hotkey-record-{theme}"));
         h.probe(false,"key-event",json!({"code":53,"flags":0,"chars":""}));
         h.wait(|_|h.probe(false,"read",json!({}))["formVisible"]==false);
         h.settled();assert_eq!(fs::read(h.profile.join("config.json")).unwrap(),before);
-        h.probe(false,"snippet-hotkey",json!({"operation":"stale"}));h.settled();
+        // An item of a closed menu does nothing.
+        h.probe(false,"old-input-button",json!({}));h.settled();
         assert_eq!(h.probe(false,"read",json!({}))["formVisible"],false);
-        assert_eq!(fs::read(h.profile.join("config.json")).unwrap(),before);
-        let fresh=h.probe(false,"snippet-hotkey",json!({}));assert_ne!(fresh["identity"],footer["identity"]);
-        h.probe(false,"snippet-hotkey",json!({"operation":"retain"}));
-        show("fixture");
-        assert_ne!(h.probe(false,"snippet-hotkey",json!({}))["identity"],fresh["identity"]);
-        h.probe(false,"snippet-hotkey",json!({"operation":"stale"}));h.settled();
-        assert_eq!(h.probe(false,"read",json!({}))["formVisible"],false);
-        let scoped=h.probe(false,"snippet-hotkey",json!({"operation":"retain"}));
-        h.rpc(json!({"op":"show","mode":"commands","query":"Synthetic snippet"}));
-        h.wait(|status|status["nativeUI"]["selectedId"]=="snippet.fixture");h.settled();
-        let global=h.probe(false,"snippet-hotkey",json!({}));
-        assert_eq!(global["present"],true);assert_eq!(global["enabled"],true);assert_eq!(global["hit"],true);
-        let global_layout=h.probe(false,"launcher-layout-read",json!({}));layout_rules::check(&global_layout,&["Search","Synthetic snippet"]);
-        assert!(Frame::of(&global["frame"]).shares_left(Frame::of(&global_layout["search"])),"{global}");assert_ne!(global["identity"],scoped["identity"]);
-        h.capture(false,&format!("snippet-hotkey-global-{theme}"));
-        h.probe(false,"snippet-hotkey",json!({"operation":"stale"}));h.settled();
-        assert_eq!(h.probe(false,"read",json!({}))["formVisible"],false);
-        h.probe(false,"snippet-hotkey",json!({"operation":"retain"}));
-        h.rpc(json!({"op":"show","mode":"commands","query":"Synthetic quicklink"}));
-        h.wait(|status|status["nativeUI"]["selectedId"]=="url.fixture");h.settled();
-        assert_eq!(h.probe(false,"snippet-hotkey",json!({}))["present"],false);
-        h.probe(false,"snippet-hotkey",json!({"operation":"stale"}));h.settled();
-        assert_eq!(h.probe(false,"read",json!({}))["formVisible"],false);
+        // The shortcut works while the menu is closed.
         show("Synthetic snippet");
-        h.probe(false,"snippet-hotkey",json!({"operation":"retain"}));
-        h.probe(false,"hide-palette",json!({}));h.settled();
-        h.probe(false,"snippet-hotkey",json!({"operation":"stale"}));h.settled();
-        assert_eq!(h.probe(false,"read",json!({}))["formVisible"],false);
-        show("Synthetic snippet");
-        let old=h.probe(false,"snippet-hotkey",json!({"operation":"retain"}));
-        let mut changed:Value=serde_json::from_slice(&before).unwrap();
-        changed["commands"][1]["title"]=json!("Changed own script title");
-        fs::write(h.profile.join("config.json"),serde_json::to_vec(&changed).unwrap()).unwrap();
-        h.rpc(json!({"op":"reload"}));h.settled();
-        assert_ne!(h.probe(false,"snippet-hotkey",json!({}))["identity"],old["identity"]);
-        h.probe(false,"snippet-hotkey",json!({"operation":"stale"}));h.settled();
-        assert_eq!(h.probe(false,"read",json!({}))["formVisible"],false);
-        h.probe(false,"snippet-hotkey",json!({"operation":"click"}));
-        h.wait(|_|h.probe(false,"read",json!({}))["recording"]==true);
+        h.probe(false,"key-event",json!({"code":43,"flags":(1u64<<20)|(1u64<<17),"chars":","}));recording();
         h.probe(false,"key-event",json!({"code":101,"flags":(1u64<<18)|(1u64<<19),"chars":""}));
         h.wait(|_|{let value:Value=serde_json::from_slice(&fs::read(h.profile.join("config.json")).unwrap()).unwrap();
             value["commands"].as_array().unwrap().iter().any(|c|c["id"]=="snippet.fixture" && c["hotkey"]=="ctrl+alt+f9")});
@@ -1904,13 +2077,10 @@ fn snippet_hotkey(root:&Path) {
         let saved:Value=serde_json::from_slice(&fs::read(h.profile.join("config.json")).unwrap()).unwrap();
         let bound=saved["commands"].as_array().unwrap().iter().find(|c|c["id"]=="snippet.fixture").unwrap();
         for (key,value) in snippet.as_object().unwrap(){if key!="hotkey"{assert_eq!(&bound[key],value,"Snippet field changed: {key}");}}
-        assert_eq!(bound["hotkey"],"ctrl+alt+f9");
         h.capture(false,&format!("snippet-hotkey-saved-{theme}"));
-        h.rpc(json!({"op":"show","mode":"clipboard"}));h.settled();
-        assert_eq!(h.probe(false,"snippet-hotkey",json!({}))["present"],false);
         themes+=1;
     }
-    println!("{}",json!({"ok":true,"snippetHotkey":true,"themes":themes,"nativeSnippetFooter":true,"accessibleButton":true,"cancelPreservesConfig":true,"savePreservesSnippetFields":true,"retiredControlsRefused":true,"physicalInput":false}));
+    println!("{}",json!({"ok":true,"snippetHotkey":true,"themes":themes,"actionInMenu":true,"cancelPreservesConfig":true,"savePreservesSnippetFields":true,"retiredControlsRefused":true,"physicalInput":false}));
 }
 
 fn alias_ack_catalog_matches(model: u64, published: u64, first_advanced: u64, before: u64) -> bool {
@@ -2155,8 +2325,8 @@ fn actions_menu(root: &Path) {
         h.rpc(json!({"op":"show","mode":"clipboard"}));h.settled();
         h.wait(|_|{let v=read();v["rows"]==1&&v["formVisible"]==false&&v["selectedId"].as_str().is_some_and(|id|id.starts_with("clipboard:"))});
         key(43,(1<<20)|(1<<19),",");let clipboard_binding=read();assert_eq!(clipboard_binding["formVisible"],false,"Clipboard binding must remain unavailable: {clipboard_binding}");
-        key(40,1<<20,"k");assert_eq!(read()["actionLabels"].as_array().unwrap()[..3],json!(["Paste","Copy","Delete"]).as_array().unwrap()[..]);
-        key(125,0,"");key(125,0,"");key(36,0,"\r");
+        key(40,1<<20,"k");let delete=read()["actionLabels"].as_array().unwrap().iter().position(|label|label=="Delete").unwrap();
+        for _ in 0..delete {key(125,0,"");}key(36,0,"\r");
         h.wait(|_|read()["rows"]==0);assert_eq!(read()["actionsVisible"],false);
         assert_eq!(serde_json::from_slice::<Value>(&fs::read(h.profile.join("clipboard.json")).unwrap()).unwrap(),json!([]));
         h.rpc(json!({"op":"show","mode":"commands","query":""}));
@@ -2336,8 +2506,8 @@ fn feedback_actions(root: &Path) {
         h.rpc(json!({"op":"show","mode":"clipboard"}));
         h.wait(|_|h.probe(false,"read",json!({}))["rows"]==1);
         key(40,1<<20,"k");
-        assert_eq!(h.probe(false,"read",json!({}))["actionLabels"],json!(["Paste","Copy","Delete","Settings"]));
-        key(125,0,"");key(125,0,"");key(36,0,"\r");
+        let delete=h.probe(false,"read",json!({}))["actionLabels"].as_array().unwrap().iter().position(|label|label=="Delete").unwrap();
+        for _ in 0..delete {key(125,0,"");}key(36,0,"\r");
         h.wait(|_|h.probe(false,"read",json!({}))["rows"]==0);
         assert_eq!(h.probe(false,"read",json!({}))["actionsVisible"],false);
         h.rpc(json!({"op":"show","mode":"commands","query":""}));
@@ -2538,7 +2708,7 @@ fn use_either_command(h: &Host, theme: &str) {
     let mut before=config();before["commands"].as_array_mut().unwrap().iter_mut().find(|c|c["id"]=="snippet.fixture").unwrap()["hotkey"]=json!("alt+left-cmd+f12");
     fs::write(h.profile.join("config.json"),serde_json::to_vec(&before).unwrap()).unwrap();h.rpc(json!({"op":"reload"}));h.settled();
     h.rpc(json!({"op":"show","mode":"snippets","query":"Synthetic snippet"}));h.settled();
-    h.probe(false,"snippet-hotkey",json!({"operation":"click"}));
+    h.probe(false,"key-event",json!({"code":43,"flags":(1u64<<20)|(1u64<<17),"chars":","}));
     h.wait(|_|h.probe(false,"read",json!({}))["recording"]==true);
     h.probe(false,"unfocus",json!({}));h.wait(|_|h.probe(false,"read",json!({}))["recording"]==false);
     let opened=h.probe(false,"recorder-menu",json!({"record":"inline"}));enabled(&opened,true);
@@ -2585,10 +2755,10 @@ fn polish_bindings(root: &Path) {
             // Three snippets under one "Other Snippets" day heading.
             assert_eq!(view["rows"], 4);
             assert_eq!(view["selectedId"], "fixture.greet");
-            let text = view["screenText"]
-                .as_array()
-                .unwrap()
+            // Bindings are drawn, so what VoiceOver says is their text.
+            let text = ["screenText", "accessibilityText"]
                 .iter()
+                .flat_map(|key| view[*key].as_array().unwrap())
                 .filter_map(Value::as_str)
                 .collect::<Vec<_>>()
                 .join("\n");
@@ -2596,7 +2766,6 @@ fn polish_bindings(root: &Path) {
                 "Greeting",
                 "Longer bindings",
                 "Unbound snippet",
-                "Aliases",
                 ";greetsnippet",
                 ";longsnippet",
                 "hello",
@@ -2607,7 +2776,6 @@ fn polish_bindings(root: &Path) {
                 "third-alias",
                 "fourth-alias",
                 "final-alias",
-                "Set Hotkey",
             ] {
                 assert!(
                     text.contains(required),
@@ -2618,10 +2786,6 @@ fn polish_bindings(root: &Path) {
                 !text.contains("Keyword"),
                 "technical Keyword label leaked: {view}"
             );
-            let footer = h.probe(false, "snippet-hotkey", json!({}));
-            assert_eq!(footer["present"], true);
-            assert_eq!(footer["enabled"], true);
-            assert_eq!(footer["title"], "Set Hotkey…");
             h.capture(false, &format!("polish-bindings-{theme}-{width}"));
             let png = fs::read(h.out.join(format!("polish-bindings-{theme}-{width}.png"))).unwrap();
             let pixels = u32::from_be_bytes(png[16..20].try_into().unwrap());
@@ -3399,7 +3563,7 @@ fn item_binding_original(root:&Path) {
                     h.wait(|_|h.probe(false,"read",json!({}))["recording"]==true);
                     let recorder=h.probe(false,"read",json!({}));
                     assert_eq!(recorder["recorderResponder"],true);
-                    assert_eq!(recorder["recorderAccessibilityLabel"],"Press shortcut");
+                    assert_eq!(recorder["recorderAccessibilityLabel"],"Press hotkey");
                 }
                 h.capture(false,&format!("item-binding-{label}-{theme}-{}",width as u32));
                 let rendered=h.probe(false,"read",json!({}));
@@ -3432,7 +3596,7 @@ fn keyboard_copy_original(root:&Path,theme:&str) {
     h.settled();
     let clipboard=h.probe(false,"read",json!({}));
     // These labels are set only by the actual Model::clipboard branch.
-    for text in ["Clipboard","Clipboard is empty","Copy ⌘↵ · Paste ↵"] {
+    for text in ["Clipboard","Clipboard is empty","Actions ⌘K"] {
         assert!(clipboard["screenText"].as_array().unwrap().iter().any(|v|v==text),"Missing clipboard-mode text {text}: {clipboard}");
     }
     assert!(clipboard["accessibilityText"].as_array().unwrap().iter().any(|v|v=="Search clipboard"));

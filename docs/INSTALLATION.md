@@ -28,7 +28,7 @@ The two fetch commands fill Cargo's cache for the locked offline build. The inst
 
 ## 3. Open the launcher and enable what you use
 
-Press **Control–Option–Space**, type an app name, and press Return. If the shortcut does not open the launcher, open Ruycast from Finder and check **Settings → General** for the configured shortcut.
+Press **Control–Option–Space**, type an app name, and press Return. If this hotkey does not open the launcher, open Ruycast from Finder and check **Settings → General** for the configured hotkey.
 
 - Enable **Accessibility** under **System Settings → Privacy & Security** for window management and pasting into other apps.
 - Enable **Input Monitoring** for keyboard features such as Hyper and automatic snippet expansion, then turn on the features you want in Ruycast Settings.

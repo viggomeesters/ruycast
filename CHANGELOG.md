@@ -4,6 +4,24 @@
 
 - A quicklink with a letter such as é or a space in its address no longer encodes the search text twice.
 
+- The launcher looks new. Rows show the icon, title, kind, alias and hotkey in one line, the selection is a soft fill, and the window keeps one width and is exactly as tall as its results, also with a message. Inside Snippets, Windows, Files or another list, its name is in front of the search field; click it to go back.
+
+- One bar at the bottom of every launcher screen. Messages and errors are on the left; what Return does and Actions (⌘K) are on the right. The extra buttons of script results and snippets are now in that menu, with the same shortcuts.
+
+- Find an action by typing. The ⌘K menu has a search field, groups, and submenus (Right Arrow or Return opens one, Left Arrow or Escape goes back). Remove and Delete come last, in red. Every shortcut also works while the menu is closed.
+
+- Open a quicklink, file or folder with another app. Open With… (⌘O) lists the apps that can open it and opens it once; Always Open With… saves the app on the quicklink. `ruycast run ID --app com.apple.Safari` does the same from the command line.
+
+- Edit in one clear form. Every editor, question and input form has the same layout: labels beside their fields, a bar with Cancel and Save, and an explanation at the field when something cannot be saved. The window that asks for the fields of a snippet now follows your theme too, graphite included.
+
+- Insert Placeholder in the snippet and quicklink editors lists every placeholder. While you type, the editor says which values it will ask for and names a placeholder that is unknown or not complete.
+
+- Open with shows the icons of your apps.
+
+- Forms are clearer about what is wrong. A refused save is explained every time and the mark goes as soon as you repair the field, VoiceOver reads the reason with the field, and only inputs that a script needs are marked. A question about removing or force quitting shows the whole name, and the process number. Return presses the button that has the focus.
+
+- One word for keys that work in any app: hotkey.
+
 - Do more with the clipboard history. Pin items so they outlive the limits, show only text, links, images, files or colors, edit a text, save it as a snippet, choose several items and paste them in that order, and delete the last hour or day. Clearing keeps pinned items and says so.
 
 - Find text in copied images. Ruycast reads it on this Mac in the background; search finds it and Copy Text from Image copies it. Set `clipboard.recognizeText` to `false` to switch it off.
@@ -230,7 +248,6 @@
 - Preserve existing files, symlinks and active control endpoints during startup; recover only verified stale sockets. Remove only the socket identity created by this instance when stopping or rolling back.
 - Reject linked or nonregular instance locks without blocking, clean up failed startup and return a failure exit status. Add eight real headless-process recovery tests with disposable profiles.
 
-
 ## 0.8.6 — 2026-10-27
 
 - Skip foreground-app attribution lookups for unchanged clipboard polls, while preserving activation settling, capture cadence, excluded/concealed sources and snapshot validation.
@@ -247,7 +264,6 @@
 
 - Prepare stable title/catalog ordering once per immutable search index; avoid repeated Unicode-length scans and eager title comparisons per query. Preserve relevance, recency and tied-result order.
 - Roll back instance locks and socket descriptors when control-server startup fails, allowing the same instance to retry without an explicit stop. Preserve active-owner socket handling.
-
 
 ## 0.8.3 — 2026-10-27
 
@@ -277,7 +293,6 @@
 - Align recency scores only when catalog or persisted ranking changes; repeated typing reuses the immutable snapshot. Reset, reload and failed-save behavior are checked.
 - Add real linked-ABI, architecture-boundary and production search invalidation checks. Keep per-query output buffers local after a prototype found no worthwhile reuse benefit.
 - This is the first architecture migration step for Issue #33. Feature-state isolation and the complete native concurrency migration remain separate work; no total UI-speed or physical-frame claim.
-
 
 ## 0.7.16 — 2026-10-26
 
@@ -312,11 +327,9 @@
 - Insert with Return or keypad Enter and cancel with Escape, without opening the dropdown first.
 - Preserve free-text editing, IME composition and modifier shortcuts; suppress repeated insertion.
 
-
 ## 0.7.8 — 2026-10-26 · Natural dates
 
 - Accept English and Dutch natural dates in existing ISO date script inputs, with a live date preview before Enter. Invalid or incomplete dates keep the input open.
-
 
 ## 0.7.6 — 2026-10-26 · Accessibility read recovery
 

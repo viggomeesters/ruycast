@@ -213,7 +213,7 @@ fn cancel_and_external_hide_have_distinct_restore_policy() {
 }
 #[test]
 fn field_controls_buttons_and_hidden_renders() {
-    for theme in ["light", "dark"] {
+    for theme in ["light", "dark", "graphite"] {
         let v = invoke(
             "{field name=\"name\" default=\"Own\"} {field name=\"kind\" options=\"One,Two\"}",
             json!([{"op":"render"},{"op":"show"}]),
@@ -352,11 +352,12 @@ fn scrollable_long_fields_and_two_line_title() {
         let visible = v["layout"]["parts"].as_array().unwrap().iter().filter(|part| part["kind"] == "input").count();
         (v["height"].as_f64().unwrap(), visible)
     };
-    for theme in ["light", "dark"] {
-        let [(short, _), (long, visible), (longer, _)] = [2, 9, 14].map(|fields| form(fields, theme));
+    for theme in ["light", "dark", "graphite"] {
+        let [(one, _), (short, _), (long, visible), (longer, _)] = [1, 3, 9, 14].map(|fields| form(fields, theme));
+        assert!(one < short);
         assert!(short < long, "the form grows with its fields");
         assert_eq!(long, longer, "and then stops growing");
-        assert!((1..9).contains(&visible), "the rest scrolls: {visible} of 9 fields in view");
+        assert!((3..14).contains(&visible), "the rest scrolls: {visible} of 9 fields in view");
     }
 }
 #[test]

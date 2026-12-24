@@ -12,7 +12,9 @@ struct Binding {
     dismissal: u64,
 }
 define_class!(#[unsafe(super=NSPopUpButton)]#[thread_kind=MainThreadOnly]#[ivars=RefCell<Option<Binding>>]struct Popup;
-    impl Popup{#[unsafe(method(invoke:))]fn invoke(&self,_:Option<&NSObject>){let binding=self.ivars().borrow().as_ref().map(|b|(b.owner.clone(),b.epoch,b.dismissal));if let Some((owner,epoch,dismissal))=binding{if let Some(owner)=owner.load(){let sort=match self.indexOfSelectedItem(){1=>Sort::Memory,2=>Sort::Name,_=>Sort::Cpu};owner.process_sort_bound(sort,epoch,dismissal);}}}}
+    impl Popup{
+        #[unsafe(method(drawRect:))]fn draw(&self,_:NSRect){ruycast_native::components::draw_popup(self);}
+        #[unsafe(method(invoke:))]fn invoke(&self,_:Option<&NSObject>){let binding=self.ivars().borrow().as_ref().map(|b|(b.owner.clone(),b.epoch,b.dismissal));if let Some((owner,epoch,dismissal))=binding{if let Some(owner)=owner.load(){let sort=match self.indexOfSelectedItem(){1=>Sort::Memory,2=>Sort::Name,_=>Sort::Cpu};owner.process_sort_bound(sort,epoch,dismissal);}}}}
 );
 pub struct Controls {
     popup: Retained<Popup>,
@@ -28,6 +30,8 @@ impl Controls {
             popup.addItemWithTitle(&NSString::from_str(title));
         }
         popup.setAccessibilityLabel(Some(&NSString::from_str("Sort processes")));
+        popup.setBordered(false);
+        popup.setFont(Some(&ruycast_native::components::font(ruycast_native::theme::Type::Body)));
         unsafe {
             popup.setTarget(Some(&*popup));
             popup.setAction(Some(sel!(invoke:)));
@@ -43,14 +47,8 @@ impl Controls {
         &self,
         owner: &Controller,
         state: Option<(Sort, u64, u64)>,
-        width: f64,
-        height: f64,
     ) {
         self.popup.setHidden(state.is_none());
-        self.popup.setFrame(NSRect::new(
-            NSPoint::new(width - 175., height - 109.),
-            NSSize::new(148., 26.),
-        ));
         if let Some((sort, epoch, dismissal)) = state {
             *self.popup.ivars().borrow_mut() = Some(Binding {
                 owner: Weak::new(owner),
@@ -67,6 +65,9 @@ impl Controls {
         } else {
             *self.popup.ivars().borrow_mut() = None;
         }
+    }
+    pub fn place(&self, frame: NSRect) {
+        self.popup.setFrame(frame);
     }
     pub fn cleanup(&self) {
         *self.popup.ivars().borrow_mut() = None;

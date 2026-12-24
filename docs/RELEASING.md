@@ -40,7 +40,7 @@ The separate local beta documented here uses the source prerelease [v0.9.0-beta.
 The beta is a separate macOS app alongside Ruycast 0.8.26. It uses the
 `nl.viggomeesters.ruycast.preview` bundle ID and stores data under
 `~/Library/Application Support/Ruycast Rust Preview`. It starts with its own
-configuration and history. Set a distinct launcher shortcut when both apps
+configuration and history. Set a distinct launcher hotkey when both apps
 are running. Review the clipboard setting before starting the beta if you
 share this Mac.
 

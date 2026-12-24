@@ -185,10 +185,10 @@ mod tests {
         // No website icon: showing the row must not contact the site.
         assert!(matches!(crate::presentation::icon(&row), crate::presentation::Icon::Symbol(_)));
         assert!(matches!(crate::presentation::icon(&web_search()), crate::presentation::Icon::Symbol(_)));
-        let items = crate::actions::items(Some(&row), false);
-        let ids = |items: Vec<crate::actions::Item>| items.into_iter().map(|i| i.id).collect::<Vec<_>>();
-        let without_a_row = ids(crate::actions::items(None, false));
+        use crate::action_menu::{available_actions, Context};
+        let ids = |command| available_actions(&Context::launcher(command, false)).into_iter().map(|item| item.id).collect::<Vec<_>>();
+        let without_a_row = ids(None);
         assert!(without_a_row.contains(&"new-snippet") && without_a_row.contains(&"new-quicklink"));
-        assert_eq!(ids(items), [vec!["open"], without_a_row].concat());
+        assert_eq!(ids(Some(&row)), [vec!["open"], without_a_row].concat());
     }
 }
