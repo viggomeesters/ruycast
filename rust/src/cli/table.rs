@@ -384,6 +384,9 @@ pub const COMMANDS: &[Spec] = &[
     Spec { options: &[CONFIRM], ..spec("analytics reset", "Delete analytics", View::Done("Analytics cleared.")) },
     spec("performance", "Show response times of the interface", View::Fields),
     spec("performance summary", "Show response times of the interface", View::Fields),
+    spec("performance check", "Compare speed, memory and idle processor use with the budgets", View::Table(&[
+        ("CHECK", "title"), ("MEASURED", "measured"), ("BUDGET", "budget"), ("UNIT", "unit"), ("SAMPLES", "samples"), ("NOT FINISHED", "unfinished"), ("RESULT", "result"),
+    ])),
     Spec { options: &[CONFIRM], ..spec("performance reset", "Clear the response times", View::Done("Response times cleared.")) },
     spec("search-ranking", "Show how many recent choices rank search results", View::Fields),
     spec("search-ranking summary", "Show how many recent choices rank search results", View::Fields),

@@ -74,8 +74,10 @@ incomplete detection, not a claim that unknown activity is inactive.
 }
 ```
 
-The native monitor queries only enabled configured bundle identifiers every two
-seconds. A fresh interval begins when an application is first observed in the
+The native monitor queries only enabled configured bundle identifiers: every two
+seconds while an app counts down, otherwise when an app starts or comes forward,
+when the settings change and every 30 seconds. With no enabled app it does not
+run. A fresh interval begins when an application is first observed in the
 background. Foreground activation, sleep/wake, session locking, process restart,
 missing/unknown app state and changes to duration or acknowledgement reset it.
 Startup restores no elapsed time. Multiple instances have separate process
@@ -188,7 +190,7 @@ standard output: `{"ok":true,...}` or `{"ok":false,"error":"..."}`.
 | Exit code | Meaning |
 |---|---|
 | 0 | Done |
-| 1 | The command failed, or Ruycast refused it |
+| 1 | The command failed, or Ruycast refused it. Also when `performance check` finds something over budget |
 | 2 | Wrong usage: an unknown command or option, or a missing or invalid argument. Nothing was attempted |
 
 `ruycast help`, `ruycast help snippets add` and `ruycast snippets add --help`
@@ -405,7 +407,7 @@ A script adapter can return `{"ok":true,"choices":{"title":"Choose","placeholder
 
 This works for every script, without configuration. Two older conventions make the reading stricter and remain for saved configurations: a script with an argument ending in `personal_bridge.py` must return such an object, and a command whose ID starts with `capture.` must return a JSON object, where a `daily_error` text reports a saved item with a failed follow-up. `capture.quick-note` also opens the returned `note_path` in Obsidian.
 
-Interaction durations are available through `ruycast performance`; `performance reset --confirm` clears the bounded in-memory samples. These contain no command IDs, queries or clipboard contents and are not persisted.
+Interaction durations are available through `ruycast performance`; `performance reset --confirm` clears the bounded in-memory samples. `performance check` compares opening, typing, start, memory and idle processor use of the running app with the [budgets](PERFORMANCE.md) and says `pass`, `over budget` or `too few samples` for each; it exits 1 only when something is over budget. `unfinished` counts slow openings and queries that were closed or replaced before they finished. It opens no window. With `--json`, `withinBudget` holds the outcome and `result` the lines. These contain no command IDs, queries or clipboard contents and are not persisted.
 
 
 ### Search ranking

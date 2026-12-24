@@ -437,10 +437,16 @@ struct State {
     pending_input: Option<(Span, u64)>,
     runs: BTreeMap<u64, RunEntry>,
     completed_runs: VecDeque<CompletedRun>,
+    /// Apart from `completed_runs`, which scripts share.
+    openings: VecDeque<f64>,
+    unfinished_openings: u64,
+    unfinished_queries: u64,
+    ready_ms: Option<f64>,
+    idle: crate::performance_budget::IdleMeter,
 }
 impl Default for State {
     fn default() -> Self {
-        Self { sequence: 0, active: BTreeMap::new(), metrics: std::array::from_fn(|_| Metric::default()), pending_input: None, runs: BTreeMap::new(), completed_runs: VecDeque::new() }
+        Self { sequence: 0, active: BTreeMap::new(), metrics: std::array::from_fn(|_| Metric::default()), pending_input: None, runs: BTreeMap::new(), completed_runs: VecDeque::new(), openings: VecDeque::new(), unfinished_openings: 0, unfinished_queries: 0, ready_ms: None, idle: Default::default() }
     }
 }
 impl State {
@@ -612,6 +618,14 @@ impl Trace {
         let mut state = self.lock();
         if let Some(entry) = run.id.and_then(|id| state.runs.remove(&id)) {
             let value = CompletedRun { kind: entry.kind, outcome, elapsed_ms: entry.started.elapsed().as_secs_f64() * 1000., points: entry.points, opening: entry.opening };
+            if matches!(value.kind, RunKind::Launcher) {
+                if matches!(value.outcome, RunOutcome::Ready) {
+                    if state.openings.len() == SAMPLE_LIMIT { state.openings.pop_front(); }
+                    state.openings.push_back(value.elapsed_ms);
+                } else if value.elapsed_ms > crate::performance_budget::OPENING_LIMIT_MS {
+                    state.unfinished_openings += 1;
+                }
+            }
             if state.completed_runs.len() == RUN_LIMIT { state.completed_runs.pop_front(); }
             state.completed_runs.push_back(value);
         }
@@ -832,6 +846,42 @@ impl Trace {
         state.pending_input = None;
         state.runs.clear();
         state.completed_runs.clear();
+        state.idle.reset();
+        state.openings.clear();
+        (state.unfinished_openings, state.unfinished_queries) = (0, 0);
+    }
+    /// The next key came before the results of this one were shown.
+    pub(crate) fn query_replaced(&self, after: Duration) {
+        if after.as_secs_f64() * 1000. > crate::performance_budget::TYPING_LIMIT_MS {
+            self.lock().unfinished_queries += 1;
+        }
+    }
+    /// The launcher can find apps now. Only the first call counts.
+    pub fn note_ready(&self) {
+        let age = crate::performance_budget::process_age();
+        let mut state = self.lock();
+        if state.ready_ms.is_none() {
+            state.ready_ms = age.map(|age| age.as_secs_f64() * 1000.);
+        }
+    }
+    /// One pass of the runtime; `busy` when someone used Ruycast meanwhile.
+    pub fn idle_pass(&self, busy: bool) {
+        self.lock().idle.pass(Instant::now(), busy, crate::performance_budget::processor_time);
+    }
+    pub fn check_budgets(&self) -> Value {
+        let samples = {
+            let state = self.lock();
+            crate::performance_budget::Samples {
+                opening: state.openings.iter().copied().collect(),
+                unfinished_openings: state.unfinished_openings,
+                unfinished_queries: state.unfinished_queries,
+                typing: state.metrics[Stage::TypingTotal.index()].samples.iter().copied().collect(),
+                start: state.ready_ms.into_iter().collect(),
+                memory: crate::performance_budget::footprint_megabytes().into_iter().collect(),
+                idle_cpu: state.idle.samples(),
+            }
+        };
+        crate::performance_budget::check(&samples)
     }
     pub fn snapshot(&self) -> Value {
         let (active, metrics, active_runs, completed_runs) = {
@@ -869,6 +919,22 @@ impl Trace {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn openings_survive_many_scripts_and_unfinished_slow_ones_are_counted() {
+        let trace = Trace::default();
+        let run = |kind, ago, outcome| trace.finish_run(trace.begin_run(kind, Instant::now() - Duration::from_millis(ago)), outcome);
+        run(RunKind::Launcher, 5, RunOutcome::Ready);
+        run(RunKind::Launcher, 5, RunOutcome::Cancelled);
+        run(RunKind::Launcher, 900, RunOutcome::Cancelled);
+        for _ in 0..RUN_LIMIT + 1 { run(RunKind::Script, 5, RunOutcome::OwnerProcessed); }
+        trace.query_replaced(Duration::from_millis(3));
+        trace.query_replaced(Duration::from_millis(40));
+        let rows = trace.check_budgets()["result"].clone();
+        assert_eq!((&rows[0]["samples"], &rows[0]["unfinished"], &rows[1]["unfinished"]), (&json!(1), &json!(1), &json!(1)));
+        trace.reset();
+        let rows = trace.check_budgets()["result"].clone();
+        assert_eq!((&rows[0]["samples"], &rows[0]["unfinished"], &rows[1]["unfinished"]), (&json!(0), &json!(0), &json!(0)));
+    }
     #[test]
     fn permission_snapshot_short_circuits_and_reset_is_atomic() {
         let trace = Trace::default();

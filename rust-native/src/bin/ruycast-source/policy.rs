@@ -64,6 +64,7 @@ rust-native/src/analytics_dashboard.rs
 rust-native/src/benchmark_host.rs
 rust-native/src/benchmark_host/rpc.rs
 rust-native/src/app_choice.rs
+rust-native/src/application_watch.rs
 rust-native/src/applications.rs
 rust-native/src/bin/analytics_probe.rs
 rust-native/src/bin/caps_probe.rs
@@ -123,6 +124,7 @@ rust-native/src/caps_lock.rs
 rust-native/src/carbon_hotkeys.rs
 rust-native/src/catalog.rs
 rust-native/src/clipboard_history.rs
+rust-native/src/clipboard_pace.rs
 rust-native/src/clipboard_restore.rs
 rust-native/src/clipboard_import.rs
 rust-native/src/clipboard_items.rs
@@ -194,6 +196,7 @@ rust-native/src/outside.rs
 rust-native/src/paste.rs
 rust-native/src/presentation.rs
 rust-native/src/profile.rs
+rust-native/src/performance_budget.rs
 rust-native/src/performance_trace.rs
 rust-native/src/performance_signposts.rs
 rust-native/src/ranking.rs

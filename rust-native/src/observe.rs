@@ -1,5 +1,7 @@
-//! Coalesced vnode notifications with a five-second metadata fallback. One
-//! worker owns registrations; it never sends native objects or config payloads.
+//! Coalesced vnode notifications for the configuration folders and files, with
+//! a slow metadata check behind them and a quicker one where macOS cannot report
+//! every change. One worker owns registrations; it never sends native objects or
+//! config payloads.
 use crate::{control::HostEvent, profile::ProfilePaths};
 use rustcast_core::script_folder;
 use std::{
@@ -19,7 +21,7 @@ use std::{
 };
 
 /// Files watched one by one; each takes a descriptor.
-const WATCHED: usize = 128;
+const WATCHED_SCRIPTS: usize = 128;
 /// The script folder this configuration names; the default one when unreadable.
 fn scripts_beside(config: &Path, home: &Path) -> std::path::PathBuf {
     let value = fs::metadata(config).ok()
@@ -41,6 +43,15 @@ fn stamp(path: &Path) -> Stamp {
         m.ctime(),
         m.ctime_nsec(),
     ))
+}
+/// Changes nobody reports, such as another folder behind the same link.
+const WATCHED: Duration = Duration::from_secs(60);
+/// A folder or file that is missing, not registered or on another computer.
+const UNWATCHED: Duration = Duration::from_secs(5);
+fn local(file: &File) -> bool {
+    let mut info = std::mem::MaybeUninit::<libc::statfs>::zeroed();
+    // SAFETY: fstatfs fills the owned structure when it returns zero.
+    unsafe { libc::fstatfs(file.as_raw_fd(), info.as_mut_ptr()) == 0 && info.assume_init().f_flags & libc::MNT_LOCAL as u32 != 0 }
 }
 fn key(ident: usize, filter: i16, flags: u16, fflags: u32) -> libc::kevent {
     libc::kevent {
@@ -85,11 +96,11 @@ impl ObserverQueue {
             );
         Self(ready.then_some(file))
     }
-    fn poll(&self) -> Result<bool, ()> {
+    fn poll(&self, limit: Duration) -> Result<bool, ()> {
         let queue = self.0.as_ref().ok_or(())?;
         let mut event = key(0, 0, 0, 0);
         let timeout = libc::timespec {
-            tv_sec: 5,
+            tv_sec: limit.as_secs() as libc::time_t,
             tv_nsec: 0,
         };
         let count = unsafe {
@@ -133,6 +144,7 @@ impl ConfigurationObserver {
             .spawn(move || {
                 let mut registrations: Vec<File> = vec![];
                 let mut registered = vec![];
+                let mut complete = false;
                 let mut previous = None;
                 let mut script_folder = (None, None);
                 let mut use_queue = worker_queue.0.is_some();
@@ -155,38 +167,55 @@ impl ConfigurationObserver {
                     let scripts = script_folder.1.as_deref().map(script_folder::Signature::of);
                     // An edit in place changes the file, not its folder. The
                     // rest is seen by the timed check when there are many.
-                    directories.extend(scripts.iter().flat_map(|scripts| scripts.paths()).take(WATCHED));
-                    let identities: Vec<_> = directories
-                        .iter()
-                        .map(|p| (p.clone(), stamp(p).map(|s| (s.0, s.1))))
+                    let mut watched: Vec<_> = scripts.iter().flat_map(|scripts| scripts.paths()).take(WATCHED_SCRIPTS + 1).collect();
+                    let every_script = watched.len() <= WATCHED_SCRIPTS;
+                    watched.truncate(WATCHED_SCRIPTS);
+                    directories.extend(watched);
+                    // Folders first: they report a file that is replaced while
+                    // it is being registered. A file reports edits in place.
+                    let folders = directories.len();
+                    let location = paths.root.join("config-location.json");
+                    let targets = directories.into_iter().chain(config.clone()).chain([location]);
+                    let identities: Vec<_> = targets
+                        .map(|p| {
+                            let identity = stamp(&p).map(|s| (s.0, s.1));
+                            (p, identity)
+                        })
                         .collect();
                     if identities != registered {
                         registrations.clear();
                         registered = identities;
-                        if let Some(queue) = &worker_queue.0 {
-                            for path in &directories {
-                                if let Ok(file) = OpenOptions::new()
-                                    .read(true)
-                                    .custom_flags(libc::O_EVTONLY | libc::O_CLOEXEC)
-                                    .open(path)
-                                {
-                                    if change(
-                                        queue,
-                                        &key(
-                                            file.as_raw_fd() as usize,
-                                            libc::EVFILT_VNODE,
-                                            libc::EV_ADD | libc::EV_CLEAR,
-                                            libc::NOTE_WRITE
-                                                | libc::NOTE_RENAME
-                                                | libc::NOTE_DELETE
-                                                | libc::NOTE_ATTRIB
-                                                | libc::NOTE_REVOKE,
-                                        ),
-                                    ) {
-                                        registrations.push(file);
-                                    }
-                                }
+                        complete = true;
+                        for (index, (path, identity)) in registered.iter().enumerate() {
+                            // The folder reports a file that does not exist yet.
+                            if identity.is_none() && index >= folders && fs::symlink_metadata(path).is_err() {
+                                continue;
                             }
+                            let file = OpenOptions::new()
+                                .read(true)
+                                .custom_flags(libc::O_EVTONLY | libc::O_CLOEXEC)
+                                .open(path)
+                                .ok()
+                                .filter(|file| {
+                                    worker_queue.0.as_ref().is_some_and(|queue| {
+                                        change(
+                                            queue,
+                                            &key(
+                                                file.as_raw_fd() as usize,
+                                                libc::EVFILT_VNODE,
+                                                libc::EV_ADD | libc::EV_CLEAR,
+                                                libc::NOTE_WRITE
+                                                    | libc::NOTE_EXTEND
+                                                    | libc::NOTE_RENAME
+                                                    | libc::NOTE_DELETE
+                                                    | libc::NOTE_ATTRIB
+                                                    | libc::NOTE_REVOKE,
+                                            ),
+                                        )
+                                    })
+                                });
+                            complete &= file.as_ref().is_some_and(local);
+                            registrations.extend(file);
                         }
                     }
                     let current = (
@@ -214,7 +243,7 @@ impl ConfigurationObserver {
                         break;
                     }
                     if use_queue {
-                        match worker_queue.poll() {
+                        match worker_queue.poll(if complete && every_script && !retry { WATCHED } else { UNWATCHED }) {
                             Err(()) => {
                                 use_queue = false;
                             }
@@ -226,7 +255,7 @@ impl ConfigurationObserver {
                             Ok(false) => (),
                         }
                     } else {
-                        thread::park_timeout(Duration::from_secs(5));
+                        thread::park_timeout(UNWATCHED);
                     }
                 }
             })

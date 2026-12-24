@@ -1,9 +1,10 @@
 //! Main-owned AppKit service adapter, shared by GUI and headless entrypoints.
-use objc2::{rc::autoreleasepool, MainThreadMarker};
-use objc2_app_kit::{NSPasteboard, NSPasteboardTypeString};
-use ruycast_native::{main_services, profile::ProfilePaths};
+use objc2::{rc::{autoreleasepool, Retained}, MainThreadMarker};
+use objc2_app_kit::{NSPasteboard, NSPasteboardTypeString, NSRunningApplication};
+use ruycast_native::{clipboard_pace::Pace, main_services, profile::ProfilePaths};
 use std::rc::Rc;
 use std::sync::{mpsc, Arc};
+use std::time::{Duration, Instant};
 
 /// Timer callbacks only mark work and wake the source. The source retires the
 /// completed timer and rearms outside its callback stack, including common modes.
@@ -20,13 +21,35 @@ impl ClipboardMonitor {
     pub fn new(main:MainThreadMarker,clipboard:Rc<Clipboard>,port:ruycast_native::clipboard_history::CapturePort,events:mpsc::SyncSender<ruycast_native::control::HostEvent>)->Self{
         Self{main:crate::native_thread_boundary::MainThreadState::new(main),clipboard,port,events,due:Rc::new(std::cell::Cell::new(false)),timer:None,wake:None}
     }
-    pub fn start(&mut self,wake:Arc<dyn Fn()+Send+Sync>)->Result<(),String>{self.wake=Some(wake);self.arm()}
+    pub fn start(&mut self,wake:Arc<dyn Fn()+Send+Sync>)->Result<(),String>{
+        self.wake=Some(wake.clone());
+        // Attached before the first look at the policy, so no switch is missed.
+        self.port.on_switch(Some(wake));
+        self.pump()
+    }
     fn arm(&mut self)->Result<(),String>{
         let due=self.due.clone();let wake=self.wake.clone().ok_or("Clipboard observer source unavailable.")?;
-        self.timer=Some(crate::main_loop::Timer::new_common(self.main.marker(),0.4,move||{due.set(true);wake();})?);Ok(())
+        let seconds=self.clipboard.pace().seconds();
+        self.timer=Some(crate::main_loop::Timer::new_common(self.main.marker(),seconds,move||{due.set(true);wake();})?.tolerant(seconds));Ok(())
     }
-    pub fn pump(&mut self)->Result<(),String>{if self.due.replace(false){self.timer.take();self.clipboard.poll(&self.port,&self.events);self.arm()?;}Ok(())}
-    pub fn stop(&mut self){self.timer.take();self.wake=None;self.due.set(false);}
+    pub fn pump(&mut self)->Result<(),String>{
+        let Some(wake)=&self.wake else{return Ok(())};
+        if self.clipboard.switched_app.borrow().is_none(){
+            let due=self.due.clone();let wake=wake.clone();
+            *self.clipboard.switched_app.borrow_mut()=Some(Rc::new(move||{due.set(true);wake();}));
+        }
+        if !self.port.wanted(){
+            self.timer.take();self.due.set(false);
+            self.clipboard.last_look(&self.port,&self.events);
+            return Ok(())
+        }
+        let asked=self.port.take_asked();
+        if self.due.replace(false)||asked||self.timer.is_none()||self.clipboard.recording.get()!=self.port.switches().0.count{
+            self.timer.take();self.clipboard.poll(&self.port,&self.events);self.arm()?;
+        }
+        Ok(())
+    }
+    pub fn stop(&mut self){self.timer.take();self.wake=None;self.due.set(false);self.port.on_switch(None);self.clipboard.switched_app.borrow_mut().take();}
 }
 impl Drop for ClipboardMonitor {fn drop(&mut self){self.stop();}}
 
@@ -34,6 +57,18 @@ impl Drop for ClipboardMonitor {fn drop(&mut self){self.stop();}}
 pub fn shared_fixture_board()->Option<objc2::rc::Retained<NSPasteboard>>{unsafe{let symbol=libc::dlsym(libc::RTLD_DEFAULT,c"ruycast_clipboard_history_fixture_board".as_ptr());if symbol.is_null(){return None}let provider:unsafe extern "C" fn()->*mut NSPasteboard=std::mem::transmute(symbol);let board=objc2::rc::Retained::retain(provider())?;if !board.name().to_string().starts_with("ruycast-clipboard-history-fixture-"){return None}Some(board)}}
 pub struct Clipboard {
     attribution_uncertain:std::cell::Cell<bool>,
+    /// Asks the monitor for a look, right after an app switch.
+    switched_app:std::cell::RefCell<Option<Rc<dyn Fn()>>>,
+    /// A copy found at that switch, with the app that was in front until then.
+    left:std::cell::RefCell<Option<(isize,Retained<NSRunningApplication>)>>,
+    /// The app of `observation`.
+    in_front:std::cell::RefCell<Option<Retained<NSRunningApplication>>>,
+    /// The app that came forward, until the first look after it.
+    arriving:std::cell::Cell<Option<i32>>,
+    looked:std::cell::Cell<Option<Instant>>,
+    presence:ruycast_native::clipboard_pace::Presence,
+    /// The recording period the observation belongs to.
+    recording:std::cell::Cell<u64>,
     observation: std::cell::RefCell<(Option<isize>,Option<i32>)>,
     history_board: std::cell::RefCell<Option<objc2::rc::Retained<NSPasteboard>>>,
     _main: crate::native_thread_boundary::MainThreadState,
@@ -62,6 +97,13 @@ impl Clipboard {
         let _ = paths;
         Ok(Self {
             attribution_uncertain:std::cell::Cell::new(false),
+            switched_app: Default::default(),
+            left: Default::default(),
+            in_front: Default::default(),
+            arriving: Default::default(),
+            looked: Default::default(),
+            presence: Default::default(),
+            recording: Default::default(),
             observation: Default::default(),
             history_board: Default::default(),
             _main: crate::native_thread_boundary::MainThreadState::new(main),
@@ -81,17 +123,61 @@ impl Clipboard {
     pub fn watch(self:&Rc<Self>)->ruycast_native::workspace_activation::Watch {
         let center=if self.fixture{objc2_foundation::NSNotificationCenter::new()}else{objc2_app_kit::NSWorkspace::sharedWorkspace().notificationCenter()};
         let weak=Rc::downgrade(self);let failed=Rc::downgrade(self);
-        ruycast_native::workspace_activation::Watch::new(self._main.marker(),center,Rc::new(||Some(1)),Rc::new(move|_|{if let Some(owner)=weak.upgrade(){owner.attribution_uncertain.set(true);}}),Rc::new(move||{if let Some(owner)=failed.upgrade(){owner.attribution_uncertain.set(true);}}))
+        ruycast_native::workspace_activation::Watch::new(self._main.marker(),center,Rc::new(||Some(1)),Rc::new(move|event|{if let Some(owner)=weak.upgrade(){owner.app_switched(event.application().map(|app|app.processIdentifier()));}}),Rc::new(move||{if let Some(owner)=failed.upgrade(){owner.attribution_uncertain.set(true);}}))
+    }
+    /// A copy and an app switch can both fall between two looks. No other app
+    /// came forward since the last look, so what is new was copied in the app
+    /// in front then. After a longer silence, such as a busy main thread, that
+    /// is no longer certain and the copy is left alone.
+    fn app_switched(&self,arriving:Option<i32>){
+        let recent=self.looked.get().is_some_and(|at|at.elapsed()<Duration::from_secs(1));
+        if recent&&!self.attribution_uncertain.get(){
+            let (count,_)=*self.observation.borrow();
+            let now=self.history_board.borrow().as_ref().map(|board|board.changeCount());
+            if let (Some(now),true,Some(app))=(now,count.is_some()&&count!=now,self.in_front.borrow().clone()){*self.left.borrow_mut()=Some((now,app));}
+        }
+        self.arriving.set(arriving);
+        self.attribution_uncertain.set(true);
+        let look=self.switched_app.borrow().clone();if let Some(look)=look{look();}
+    }
+    /// Fixtures never ask about the real user; they name the pace they need.
+    fn pace(&self)->Pace{
+        if !self.fixture{return self.presence.pace()}
+        if std::env::var("RUYCAST_NATIVE_TEST_CLIPBOARD_PACE").as_deref()==Ok("away"){Pace::Away}else{Pace::Active}
     }
     /// Main-only bounded snapshot. Hidden tests must own their board and source;
     /// they never consult the real foreground process or the general pasteboard.
     pub fn poll(&self,port:&ruycast_native::clipboard_history::CapturePort,events:&mpsc::SyncSender<ruycast_native::control::HostEvent>){
-        self.poll_with_application(port,events,||if self.fixture{None}else{objc2_app_kit::NSWorkspace::sharedWorkspace().frontmostApplication()});
+        self.look(port,events,||self.front(),false);
     }
-    fn poll_with_application(&self,port:&ruycast_native::clipboard_history::CapturePort,events:&mpsc::SyncSender<ruycast_native::control::HostEvent>,application:impl Fn()->Option<objc2::rc::Retained<objc2_app_kit::NSRunningApplication>>){
-        use ruycast_native::clipboard_history::{Payload,Capture};
-        let Some(policy)=port.policy() else{return};
-        if policy.paused||!policy.settings.enabled||port.admission_busy()||self.own_write.active(){return}
+    fn front(&self)->Option<Retained<NSRunningApplication>>{
+        if self.fixture{None}else{objc2_app_kit::NSWorkspace::sharedWorkspace().frontmostApplication()}
+    }
+    /// Once, right after a pause began, for what was copied just before it.
+    fn last_look(&self,port:&ruycast_native::clipboard_history::CapturePort,events:&mpsc::SyncSender<ruycast_native::control::HostEvent>){
+        let (switches,_)=port.switches();
+        if switches.count==self.recording.get(){return}
+        if switches.count==self.recording.get()+1&&switches.last.is_some_and(|at|at.elapsed()<ruycast_native::clipboard_history::LAST_LOOK){
+            self.look(port,events,||self.front(),true);
+        }
+        self.recording.set(switches.count);
+    }
+    #[cfg(feature="test-tools")]
+    fn poll_with_application(&self,port:&ruycast_native::clipboard_history::CapturePort,events:&mpsc::SyncSender<ruycast_native::control::HostEvent>,application:impl Fn()->Option<Retained<NSRunningApplication>>){
+        self.look(port,events,application,false);
+    }
+    fn look(&self,port:&ruycast_native::clipboard_history::CapturePort,events:&mpsc::SyncSender<ruycast_native::control::HostEvent>,application:impl Fn()->Option<Retained<NSRunningApplication>>,last:bool){
+        use ruycast_native::clipboard_history::{Payload,Policy,Capture};
+        let taken=Instant::now();
+        let refused=|policy:&Policy|!policy.settings.enabled||policy.paused&&!last;
+        let (switches,Some(policy))=port.switches() else{return};
+        if refused(&policy){return}
+        if !last&&self.recording.replace(switches.count)!=switches.count{
+            // Copied while nothing was recorded: only note where the clipboard
+            // stands, however short the pause was.
+            *self.observation.borrow_mut()=(None,None);self.left.borrow_mut().take();
+        }
+        if port.admission_busy()||self.own_write.active(){return}
         if self.fixture {
             #[cfg(feature="test-tools")]
             if std::env::var("RUYCAST_NATIVE_TEST_CLIPBOARD").as_deref()!=Ok("named")||!ruycast_native::workspace::fixture_installed(&self.home){return}
@@ -100,22 +186,31 @@ impl Clipboard {
         }
         let board=self.history_board.borrow_mut().get_or_insert_with(||self.new_history_board()).clone();
         let count=board.changeCount();let mut observed=self.observation.borrow_mut();
+        self.looked.set(Some(taken));
         // Settle activation uncertainty once, but unchanged ordinary polls need
         // neither foreground attribution nor clipboard payload reads.
         if observed.0==Some(count)&&!self.attribution_uncertain.get(){return}
-        let app=application();
-        let pid=app.as_ref().map(|a|a.processIdentifier());
-        let uncertain=self.attribution_uncertain.replace(false);
-        let previous=observed.0.replace(count);let old_pid=std::mem::replace(&mut observed.1,pid);
-        if uncertain||previous.is_none()||previous==Some(count)||old_pid!=pid||!self.own_write.allows_capture(count){return}
+        let front=application();
+        let front_pid=front.as_ref().map(|a|a.processIdentifier());
+        let old_app=self.in_front.replace(front.clone());
+        let left=self.left.take().filter(|(copied,_)|*copied==count);
+        // Right after a switch macOS can still name the previous app.
+        let arriving=self.arriving.take();
+        let uncertain=self.attribution_uncertain.replace(arriving.is_some()&&arriving!=front_pid);
+        let previous=observed.0.replace(count);let old_pid=std::mem::replace(&mut observed.1,front_pid);
+        if left.is_none()&&(uncertain||old_pid!=front_pid)||previous.is_none()||previous==Some(count)||!self.own_write.allows_capture(count){return}
         if marked_private(&board){return}
-        let source=app.as_ref().and_then(|a|a.bundleIdentifier()).map(|s|s.to_string()).unwrap_or_else(||if self.fixture{"fixture".into()}else{"unknown".into()});
+        let named=|app:&Option<Retained<NSRunningApplication>>|app.as_ref().and_then(|a|a.bundleIdentifier()).map(|s|s.to_string());
+        // An excluded app now in front could have copied this itself.
+        if left.is_some()&&named(&front).is_some_and(|app|policy.settings.excluded_apps.contains(&app)){return}
+        let app=left.as_ref().map(|(_,app)|app.clone()).or(front);
+        let source=named(&app).unwrap_or_else(||if self.fixture{"fixture".into()}else{"unknown".into()});
         if policy.settings.excluded_apps.contains(&source){return}
-        let Some(lease)=port.acquire()else{observed.0=previous;observed.1=old_pid;return};
+        let Some(lease)=port.acquire()else{observed.0=previous;observed.1=old_pid;*self.in_front.borrow_mut()=old_app;*self.left.borrow_mut()=left;return};
         // The first policy clone may precede a complete settings adoption.
         // The admitted lease now excludes the next writer's metadata phase.
-        let Some(policy)=port.policy()else{return};
-        if policy.paused||!policy.settings.enabled||policy.settings.excluded_apps.contains(&source){return}
+        let (now,Some(policy))=port.switches()else{return};
+        if now.count!=switches.count||refused(&policy)||policy.settings.excluded_apps.contains(&source){return}
         let payload=(||->Result<Option<Payload>,String>{
             use objc2::{ClassType,runtime::AnyObject};
             use objc2_foundation::{NSArray,NSDictionary,NSNumber,NSURL};
@@ -131,10 +226,10 @@ impl Clipboard {
             for kind in ["public.png","public.tiff"] {if let Some(data)=board.dataForType(&objc2_foundation::NSString::from_str(kind)){if data.is_empty()||data.length()>policy.settings.max_asset_bytes.unwrap_or(15_000_000){return Err("Clipboard image exceeds its storage limit.".into())}return Ok(Some(Payload::Image(data.to_vec())))}}
             Ok(board.stringForType(unsafe{NSPasteboardTypeString}).filter(|s|s.length()<=policy.settings.max_text_bytes).map(|s|ruycast_native::native_text::repaired(&s)).filter(|s|!s.is_empty()&&s.len()<=policy.settings.max_text_bytes).map(Payload::Text))
         })();
-        let after=application().map(|a|a.processIdentifier());
-        if board.changeCount()!=count||after!=pid{return}
+        let moved=left.is_none()&&application().map(|a|a.processIdentifier())!=front_pid;
+        if board.changeCount()!=count||moved{return}
         match payload {
-            Ok(Some(payload))=>{let _=events.try_send(ruycast_native::control::HostEvent::ClipboardCapture(Capture{payload,source,at:ruycast_native::clipboard_history::now(),_lease:lease}));},
+            Ok(Some(payload))=>{let _=events.try_send(ruycast_native::control::HostEvent::ClipboardCapture(Capture{payload,source,at:ruycast_native::clipboard_history::now(),taken,_lease:lease}));},
             Err(error)=>{let _=events.try_send(ruycast_native::control::HostEvent::ClipboardCaptureError(error));},
             Ok(None)=>{}
         }
@@ -486,7 +581,7 @@ pub fn check_owned_poll(root:&std::path::Path)->Result<(),String>{
     let main=MainThreadMarker::new().ok_or("Owned polling test requires the real main thread")?;
     if !root.is_absolute()||!ruycast_native::workspace::fixture_installed(root){return Err("Explicit attested owned root required".into())}
     let board=NSPasteboard::pasteboardWithUniqueName();
-    let clipboard=Clipboard{attribution_uncertain:Cell::new(false),observation:Default::default(),history_board:RefCell::new(Some(board.clone())),_main:crate::native_thread_boundary::MainThreadState::new(main),fixture:true,own_write:Rc::new(Default::default()),home:root.into()};
+    let clipboard=Clipboard{attribution_uncertain:Cell::new(false),switched_app:Default::default(),left:Default::default(),in_front:Default::default(),arriving:Default::default(),looked:Default::default(),presence:Default::default(),recording:Default::default(),observation:Default::default(),history_board:RefCell::new(Some(board.clone())),_main:crate::native_thread_boundary::MainThreadState::new(main),fixture:true,own_write:Rc::new(Default::default()),home:root.into()};
     let default:serde_json::Value=serde_json::from_str(include_str!("../../config/default.json")).map_err(|e|e.to_string())?;
     let settings=serde_json::from_value(default["clipboard"].clone()).map_err(|e|e.to_string())?;
     let port=ruycast_native::clipboard_history::CapturePort::default();port.publish(&settings,false);
@@ -529,8 +624,44 @@ pub fn check_owned_poll(root:&std::path::Path)->Result<(),String>{
     port.busy.store(false,std::sync::atomic::Ordering::SeqCst);
     clipboard.poll_with_application(&port,&tx,application);
     match rx.try_recv().map_err(|_|"Next poll lost an admission-refused owned board")? {ruycast_native::control::HostEvent::ClipboardCapture(c)=>assert!(matches!(c.payload,ruycast_native::clipboard_history::Payload::Text(ref s) if s=="own capture admission raced")),_=>return Err("Unexpected own event".into())}
-    for lane in 0..4 {
+    let copy=|text:&str|{board.clearContents();assert!(board.setString_forType(&NSString::from_str(text),unsafe{NSPasteboardTypeString}));};
+    let took=|expected:Option<&str>,why:&str|{
+        let text=rx.try_recv().ok().map(|event|match event {ruycast_native::control::HostEvent::ClipboardCapture(c)=>match c.payload{ruycast_native::clipboard_history::Payload::Text(text)=>text,_=>"another kind".into()},_=>"another event".into()});
+        assert_eq!(text.as_deref(),expected,"{why}");
+    };
+    let me=objc2_app_kit::NSRunningApplication::currentApplication();
+    let own=Some(me.processIdentifier());
+    copy("copied, then switched");clipboard.app_switched(own);clipboard.poll_with_application(&port,&tx,application);
+    took(Some("copied, then switched"),"a copy followed at once by an app switch");
+    copy("busy at the switch");clipboard.app_switched(own);port.busy.store(true,std::sync::atomic::Ordering::SeqCst);
+    clipboard.poll_with_application(&port,&tx,application);took(None,"history is busy");
+    port.busy.store(false,std::sync::atomic::Ordering::SeqCst);
+    clipboard.poll_with_application(&port,&tx,application);took(Some("busy at the switch"),"kept until history is free");
+    clipboard.app_switched(own);clipboard.poll_with_application(&port,&tx,application);
+    copy("copied after the switch");clipboard.poll_with_application(&port,&tx,application);
+    took(Some("copied after the switch"),"the look at the switch settles the new app");
+    copy("first");clipboard.app_switched(own);copy("second");clipboard.poll_with_application(&port,&tx,application);
+    took(None,"copied by an unknown app after the switch");
+    clipboard.looked.set(Instant::now().checked_sub(Duration::from_secs(2)));
+    copy("long silence");clipboard.app_switched(own);clipboard.poll_with_application(&port,&tx,application);
+    took(None,"too long ago to know the app");
+    clipboard.app_switched(Some(1));clipboard.poll_with_application(&port,&tx,application);
+    copy("front still names the old app");clipboard.poll_with_application(&port,&tx,application);took(None,"the source is not settled");
+    if let Some(bundle)=me.bundleIdentifier(){
+        let mut excluding=settings.clone();excluding.excluded_apps=vec![bundle.to_string()];port.publish(&excluding,false);
+        copy("an excluded app is in front");clipboard.app_switched(own);clipboard.poll_with_application(&port,&tx,application);took(None,"excluded");
         port.publish(&settings,false);
+    }
+    copy("settle");clipboard.poll_with_application(&port,&tx,application);let _=rx.try_recv();
+    // A pause that began and ended between two looks, such as behind a busy
+    // main thread or while the service was stopped.
+    port.publish(&settings,true);copy("copied during a short pause");port.publish(&settings,false);
+    clipboard.poll_with_application(&port,&tx,application);took(None,"copied during a pause");
+    copy("after the pause");clipboard.poll_with_application(&port,&tx,application);took(Some("after the pause"),"recording again");
+    port.publish(&settings,true);std::thread::sleep(ruycast_native::clipboard_history::LAST_LOOK);copy("late");
+    clipboard.last_look(&port,&tx);took(None,"a last look that came too late");
+    for lane in 0..4 {
+        port.publish(&settings,false);clipboard.poll_with_application(&port,&tx,application);
         board.clearContents();assert!(board.setString_forType(&NSString::from_str("own policy changed before admission"),unsafe{NSPasteboardTypeString}));
         let mut newer=settings.clone();
         if lane==0{newer.enabled=false;}
@@ -557,7 +688,7 @@ pub fn check_owned_poll(root:&std::path::Path)->Result<(),String>{
     reads.set(0);clipboard.poll_with_application(&port,&tx,application);
     assert_eq!(reads.get(),0,"in-flight poll consulted attribution");
     assert!(rx.try_recv().is_err(),"In-flight poll queued a replacement capture");
-    let ruycast_native::clipboard_history::Capture{payload,source,at,_lease}=accepted;
+    let ruycast_native::clipboard_history::Capture{payload,source,at,_lease,..}=accepted;
     assert!(store.capture(payload,source,at,&settings,||true)?.durable);
     assert!(port.admission_busy(),"Accepted capture retains its lease through persistence");
     assert_eq!(store.items.len(),1);assert_eq!(store.items[0].text,"own already in flight");
@@ -567,7 +698,7 @@ pub fn check_owned_poll(root:&std::path::Path)->Result<(),String>{
     clipboard.poll_with_application(&port,&tx,application);
     let next=match rx.try_recv().map_err(|_|"Poll lost the changed board after accepted capture completed")? {ruycast_native::control::HostEvent::ClipboardCapture(c)=>c,_=>return Err("Unexpected own event".into())};
     assert!(matches!(next.payload,ruycast_native::clipboard_history::Payload::Text(ref s) if s=="own after in flight"));
-    let ruycast_native::clipboard_history::Capture{payload,source,at,_lease}=next;
+    let ruycast_native::clipboard_history::Capture{payload,source,at,_lease,..}=next;
     assert!(store.capture(payload,source,at,&settings,||true)?.durable);
     drop(_lease);assert!(!port.admission_busy());
     assert_eq!(store.items.iter().map(|clip|clip.text.as_str()).collect::<Vec<_>>(),["own after in flight","own already in flight"]);
@@ -701,6 +832,7 @@ pub fn benchmark_clipboard_poll(args: &[String]) -> Result<serde_json::Value, St
                     source,
                     at,
                     _lease,
+                    ..
                 } = capture;
                 let result = store.capture(payload, source, at, settings, || true)?;
                 drop(_lease);

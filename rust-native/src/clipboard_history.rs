@@ -62,12 +62,25 @@ pub struct Policy {
     pub settings: ClipboardSettings,
     pub paused: bool,
 }
+type Wake = Arc<dyn Fn() + Send + Sync>;
 #[derive(Clone, Default)]
 pub struct CapturePort {
     pub policy: Arc<Mutex<Option<Policy>>>,
     pub busy: Arc<AtomicBool>,
     retention: Arc<Mutex<Option<Arc<AtomicBool>>>>,
+    switched: Arc<Mutex<Option<Wake>>>,
+    switches: Arc<Mutex<Switches>>,
+    asked: Arc<AtomicBool>,
 }
+#[derive(Clone, Copy, Default)]
+pub struct Switches {
+    pub count: u64,
+    pub last: Option<std::time::Instant>,
+}
+/// A pause keeps what was copied just before it: the last look follows the
+/// switch within this time, or not at all, since a later one could find
+/// something copied during the pause.
+pub const LAST_LOOK: std::time::Duration = std::time::Duration::from_millis(100);
 impl CapturePort {
     pub(crate) fn bind_retention(&self, phase: Arc<AtomicBool>) {
         let mut bound = self.retention.lock().unwrap_or_else(|p|p.into_inner());
@@ -85,10 +98,47 @@ impl CapturePort {
             .clone()
     }
     pub fn publish(&self, settings: &ClipboardSettings, paused: bool) {
-        *self.policy.lock().unwrap_or_else(|p| p.into_inner()) = Some(Policy {
-            settings: settings.clone(),
-            paused,
-        });
+        let switched = {
+            let mut switches = self.switches.lock().unwrap_or_else(|p| p.into_inner());
+            let was = self.wanted();
+            *self.policy.lock().unwrap_or_else(|p| p.into_inner()) = Some(Policy {
+                settings: settings.clone(),
+                paused,
+            });
+            let switched = was != self.wanted();
+            if switched {
+                *switches = Switches { count: switches.count + 1, last: Some(std::time::Instant::now()) };
+            }
+            switched
+        };
+        if switched { self.wake(); }
+    }
+    /// The policy together with the number of times recording was switched, so
+    /// an observer notices a pause that began and ended between two looks.
+    pub fn switches(&self) -> (Switches, Option<Policy>) {
+        let switches = self.switches.lock().unwrap_or_else(|p| p.into_inner());
+        (*switches, self.policy())
+    }
+    fn wake(&self) {
+        let wake = self.switched.lock().unwrap_or_else(|p| p.into_inner()).clone();
+        if let Some(wake) = wake { wake(); }
+    }
+    /// The history is about to be shown: do not wait for the next look.
+    pub fn look_now(&self) {
+        self.asked.store(true, Ordering::SeqCst);
+        self.wake();
+    }
+    pub fn take_asked(&self) -> bool {
+        self.asked.swap(false, Ordering::SeqCst)
+    }
+    /// Whether history records at all; nothing looks at the clipboard if not.
+    pub fn wanted(&self) -> bool {
+        self.policy.lock().unwrap_or_else(|p| p.into_inner()).as_ref().is_some_and(|p| p.settings.enabled && !p.paused)
+    }
+    /// Called when recording starts or stops, a pause included, and when the
+    /// history is shown.
+    pub fn on_switch(&self, switched: Option<Wake>) {
+        *self.switched.lock().unwrap_or_else(|p| p.into_inner()) = switched;
     }
     pub fn acquire(&self) -> Option<CaptureLease> {
         self.busy.compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst).ok()?;
@@ -106,6 +156,7 @@ pub struct Capture {
     pub payload: Payload,
     pub source: String,
     pub at: String,
+    pub taken: std::time::Instant,
     pub _lease: CaptureLease,
 }
 pub fn now() -> String {
@@ -441,6 +492,8 @@ pub struct Store {
     root: PathBuf,
     pub items: Arc<Vec<Clip>>,
     pub paused: bool,
+    /// Since when, in this process.
+    paused_since: Option<std::time::Instant>,
     pub revision: u64,
     pub cleanup_error: Option<String>,
     /// Names unreadable histories kept beside the current one.
@@ -467,6 +520,7 @@ impl Store {
             root: root.into(),
             items: Arc::new(vec![]),
             paused: false,
+            paused_since: None,
             revision: 0,
             cleanup_error: None,
             pause_error: None,
@@ -538,7 +592,7 @@ impl Store {
         publication: Option<Arc<crate::configuration_jobs::Publication>>,
     ) -> Result<SaveReceipt> {
         let mut stage = Self {
-            root: root.into(), items: Arc::new(vec![]), paused: false, revision: 0,
+            root: root.into(), items: Arc::new(vec![]), paused: false, paused_since: None, revision: 0,
             cleanup_error: None, pause_error: None, recovery: None, set_aside_now: false, warning: None,
             publication: publication.map(|p|Arc::new(Publication::for_configuration(p))),
             metadata_confirmed: false,
@@ -777,6 +831,17 @@ impl Store {
         let keep = self.needed_assets();
         Ok(dir.names()?.iter().any(|name|asset_name(&format!("clipboard-assets/{name}")).is_ok() && !keep.contains(name) && dir.open(name).is_ok()))
     }
+    /// Saves a capture that may have been on its way when a pause began.
+    pub fn capture_taken(&mut self, capture: Capture, settings: &ClipboardSettings) -> Result<SaveReceipt> {
+        let paused = self.paused;
+        // Publishing the pause and the last look each take a moment.
+        if self.paused_since.is_some_and(|since| capture.taken < since + 2 * LAST_LOOK) {
+            self.paused = false;
+        }
+        let saved = self.capture(capture.payload, capture.source, capture.at, settings, || true);
+        self.paused = paused;
+        saved
+    }
     pub fn capture(
         &mut self,
         payload: Payload,
@@ -1013,6 +1078,9 @@ impl Store {
         if self.paused != paused || self.pause_error.is_some() {
             self.revision = self.revision.wrapping_add(1);
         }
+        if self.paused != paused {
+            self.paused_since = paused.then(std::time::Instant::now);
+        }
         self.paused = paused;
         self.pause_error = if receipt.durable {
             None
@@ -1127,6 +1195,7 @@ pub fn preview_asset(root: &Path, path: &str) -> Result<Vec<u8>> {
         root: root.into(),
         items: Arc::new(vec![]),
         paused: false,
+        paused_since: None,
         revision: 0,
         cleanup_error: None,
         pause_error: None,

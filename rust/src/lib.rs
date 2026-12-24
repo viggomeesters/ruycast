@@ -1370,8 +1370,7 @@ mod tests {
             "keyword": "abc"
         }));
         let error = validate(&config)
-            .err()
-            .expect("duplicate snippet keywords must be rejected");
+            .expect_err("duplicate snippet keywords must be rejected");
         assert_eq!(error, "Duplicate or non-snippet keyword.");
     }
 
@@ -1904,7 +1903,7 @@ mod tests {
             }))
             .unwrap()
         }
-        fn ids<'a>(commands: &'a [Command], results: Vec<usize>) -> Vec<&'a str> {
+        fn ids(commands: &[Command], results: Vec<usize>) -> Vec<&str> {
             results
                 .iter()
                 .map(|index| commands[*index].id.as_str())

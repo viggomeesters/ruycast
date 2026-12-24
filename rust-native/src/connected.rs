@@ -460,6 +460,8 @@ pub struct Connection {
     open_hide: Mutex<Option<(HideKey, u8)>>,
     performance_open: Mutex<Option<OpenTrace>>,
     typing_probe: Mutex<Option<TypingProbe>>,
+    /// The launcher shows its ordinary list, the only one typing is timed in.
+    typing_timed: AtomicBool,
     sender: SyncSender<HostEvent>,
     inputs: Mutex<Inputs>,
     epoch: AtomicU64,
@@ -506,6 +508,7 @@ impl Connection {
             open_hide: Mutex::new(None),
             performance_open: Mutex::new(None),
             typing_probe: Mutex::new(None),
+            typing_timed: AtomicBool::new(false),
             sender,
             probes: Mutex::new(VecDeque::new()),
             hidden_tests,
@@ -808,6 +811,9 @@ impl Connection {
             let mut slot = self.typing_probe.lock().unwrap_or_else(|p| p.into_inner());
             if let Some(mut previous) = slot.take() {
                 let outcome = if previous.dismissal == self.latest_dismissal() {
+                    if self.typing_timed.load(Ordering::Acquire) {
+                        performance_trace::shared().query_replaced(previous.submitted.elapsed());
+                    }
                     EditOutcome::Superseded
                 } else {
                     EditOutcome::Cancelled
@@ -1193,11 +1199,12 @@ impl Connection {
             let _ = self.advance_open_trace(next.show_serial, Stage::OpenPublish, Stage::OpenMainQueue);
         }
         self.palette_visible.store(next.visible, Ordering::Release);
+        let typing_timed = next.visible && !self.is_management && next.clipboard.is_none()
+            && next.script_result.is_none() && next.editor.as_ref().is_none_or(|editor| editor.run_inline);
+        self.typing_timed.store(typing_timed, Ordering::Release);
         if next.show_serial != view.show_serial || !next.visible {
             self.typing_probe.lock().unwrap_or_else(|p| p.into_inner()).take();
-        } else if !self.is_management && next.clipboard.is_none()
-            && next.script_result.is_none() && next.editor.as_ref().is_none_or(|editor| editor.run_inline)
-        {
+        } else if typing_timed {
             if let Some(probe) = self.typing_probe.lock().unwrap_or_else(|p| p.into_inner()).as_mut()
                 .filter(|probe| probe.epoch == next.epoch && probe.dismissal == next.dismissal)
             {

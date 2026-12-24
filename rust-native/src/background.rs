@@ -41,6 +41,9 @@ struct State {
     restart: Vec<Service>,
     tried: Vec<(Service, Instant)>,
     wake: Option<Wake>,
+    auto_quit: Option<u64>,
+    #[cfg(any(test, feature = "test-tools"))]
+    auto_quit_changed: Option<Instant>,
     #[cfg(any(test, feature = "test-tools"))]
     fail_next: Option<Service>,
 }
@@ -54,6 +57,28 @@ impl Board {
     }
     pub fn attach_wake(&self, wake: Wake) {
         self.lock().wake = Some(wake);
+    }
+    /// The configuration revision while Auto Quit is on for at least one app.
+    /// Any change wakes the main thread, so Auto Quit needs no timer when off.
+    pub fn want_auto_quit(&self, revision: Option<u64>) {
+        let wake = {
+            let mut state = self.lock();
+            if state.auto_quit == revision {
+                return;
+            }
+            state.auto_quit = revision;
+            #[cfg(any(test, feature = "test-tools"))]
+            {
+                state.auto_quit_changed = Some(Instant::now());
+            }
+            state.wake.clone()
+        };
+        if let Some(wake) = wake {
+            wake();
+        }
+    }
+    pub fn auto_quit_wanted(&self) -> Option<u64> {
+        self.lock().auto_quit
     }
     /// Runs one step of a service that is not stopped. Returns true when this
     /// step failed; the caller then retires the service.
@@ -109,7 +134,11 @@ impl Board {
         }
         stopped
     }
-    /// The runtime calls this on its regular pass; no extra timer is needed.
+    /// When `retry_due` has something to do.
+    pub fn next_retry(&self) -> Option<Instant> {
+        self.lock().failures.iter().filter_map(|f| f.retry).min()
+    }
+    /// The runtime calls this on every pass; no extra timer is needed.
     pub fn retry_due(&self, now: Instant) {
         let wake = {
             let mut state = self.lock();
@@ -138,6 +167,11 @@ impl Board {
         let restart = std::mem::take(&mut state.restart);
         state.failures.retain(|f| !restart.contains(&f.service));
         restart
+    }
+    /// How long ago Auto Quit heard of its current settings.
+    #[cfg(any(test, feature = "test-tools"))]
+    pub fn auto_quit_age(&self) -> Option<Duration> {
+        self.lock().auto_quit_changed.map(|at| at.elapsed())
     }
     #[cfg(any(test, feature = "test-tools"))]
     pub fn fail_next(&self, service: Service) {
@@ -187,6 +221,19 @@ mod tests {
         assert!(!board.failed_step(Service::AutoQuit, || Ok(())));
     }
     #[test]
+    fn auto_quit_wakes_the_main_thread_only_when_its_settings_change() {
+        let board = Board::default();
+        let wakes = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let count = wakes.clone();
+        board.attach_wake(Arc::new(move || {
+            count.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        }));
+        for (revision, expected) in [(None, 0), (Some(4), 1), (Some(4), 1), (Some(5), 2), (None, 3)] {
+            board.want_auto_quit(revision);
+            assert_eq!((board.auto_quit_wanted(), wakes.load(std::sync::atomic::Ordering::Relaxed)), (revision, expected));
+        }
+    }
+    #[test]
     fn a_stopped_service_is_retried_twice_and_then_left_to_the_user() {
         let board = Board::default();
         let late = Instant::now() + Duration::from_secs(120);
@@ -195,6 +242,7 @@ mod tests {
             assert!(message(&board.failures()).unwrap().contains("shortly"));
             board.retry_due(Instant::now());
             assert!(board.take_restart().is_empty(), "not before its time");
+            assert!(board.next_retry().is_some_and(|at| at > Instant::now() && at < late));
             board.retry_due(late);
             assert_eq!(board.take_restart(), [Service::AutoQuit]);
         }

@@ -31,9 +31,13 @@ pub struct Roots {
     /// System Settings pane extensions; only the real system discovery reads them.
     settings: Option<PathBuf>,
 }
+impl Roots {
+    pub fn folders(&self) -> &[PathBuf] {
+        &self.paths
+    }
+}
 /// What changes when an app is added, removed or renamed: the modification
 /// times of each root and of its visible subfolders (such as Utilities).
-/// Comparing two of these is cheap enough to do every few seconds.
 pub type Signature = Vec<(PathBuf, Option<std::time::SystemTime>)>;
 pub fn signature(roots: &Roots) -> Signature {
     let modified = |path: &Path| std::fs::metadata(path).and_then(|m| m.modified()).ok();

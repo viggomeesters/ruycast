@@ -120,6 +120,33 @@ fn test_pause_disable_and_source_exclusion() {
     );
     fixture(&h, "resumed");
     h.wait(|s| s["clipboardCount"] == 1);
+    // Copied during a pause, and still on the clipboard when it ends.
+    assert_eq!(h.rpc(&json!({"op":"clipboard.pause","paused":true}))["ok"], true);
+    fixture(&h, "copied while paused");
+    assert_eq!(h.rpc(&json!({"op":"clipboard.pause","paused":false}))["ok"], true);
+    std::thread::sleep(std::time::Duration::from_secs(1));
+    let found = items(&h);
+    assert_eq!(found.as_array().unwrap().len(), 1, "{found}");
+    assert_eq!(found[0]["text"], "resumed");
+    // Copied just before a pause, before anyone looked.
+    fixture_fields(&h, json!({"Text":"just before"}), json!({"defer":true}));
+    assert_eq!(h.rpc(&json!({"op":"clipboard.pause","paused":true}))["ok"], true);
+    h.wait(|s| s["clipboardCount"] == 2);
+    assert_eq!(items(&h)[0]["text"], "just before");
+    // The service is stopped during the pause and starts again after it.
+    assert_eq!(h.rpc(&json!({"op":"services.fixture"}))["ok"], true);
+    h.wait(|s| s["stoppedServices"].as_array().is_some_and(|stopped| stopped.len() == 1));
+    fixture(&h, "copied while paused and stopped");
+    assert_eq!(h.rpc(&json!({"op":"clipboard.pause","paused":false}))["ok"], true);
+    assert_eq!(h.rpc(&json!({"op":"services.restart"}))["ok"], true);
+    std::thread::sleep(std::time::Duration::from_secs(1));
+    assert_eq!(items(&h).as_array().unwrap().len(), 2, "{}", items(&h));
+    // Opening the history does not wait for the next look, however slow.
+    fixture_fields(&h, json!({"Text":"just copied"}), json!({"defer":true}));
+    let opened = Instant::now();
+    assert_eq!(h.rpc(&json!({"op":"show","mode":"clipboard"}))["ok"], true);
+    h.wait(|s| s["clipboardCount"] == 3);
+    assert!(opened.elapsed() < Duration::from_millis(1500), "{:?}", opened.elapsed());
     hosts.push(h);
 }
 

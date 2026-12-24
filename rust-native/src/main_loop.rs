@@ -219,6 +219,13 @@ impl Timer {
             _main: main,
         })
     }
+    /// Lets macOS fire a repeated check up to a tenth late, together with
+    /// other work, so it wakes the processor less often.
+    pub fn tolerant(self, seconds: f64) -> Self {
+        // SAFETY: a live timer that only the main thread uses.
+        unsafe { self.timer.set_tolerance(seconds / 10.) };
+        self
+    }
     pub fn valid(&self) -> bool {
         self.timer.is_valid()
     }

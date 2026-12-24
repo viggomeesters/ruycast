@@ -1,6 +1,56 @@
 # Performance
 
-## Current performance checks and limits
+## Budgets
+
+| Check | Budget | Needs |
+|---|---|---|
+| Shortcut to launcher, p95 | 50 ms | 20 openings |
+| Key to results, p95 | 16 ms, one frame at 60 Hz | 20 typed queries |
+| Start of the process to searchable apps | 1,000 ms | the last start |
+| Memory footprint | 120 MB, as Activity Monitor counts them | now |
+| Processor while idle, median | 0.5% of one core | 3 idle stretches of 30 to 60 seconds |
+
+The table is `BUDGETS` in `rust-native/src/performance_budget.rs`. Start is a single sample, often taken at login while other apps start too, so its limit is wide: about 0.1 seconds is normal, and 0.8 seconds was seen with seven copies starting at once.
+
+## Check the running app
+
+```sh
+ruycast performance check
+```
+
+Each line says `pass`, `over budget` or `too few samples`. `NOT FINISHED` counts openings and queries that passed their limit and then got no duration, because the launcher was closed or the next key replaced the query. They do not fail the check: look at them when the number grows. The command exits 1 only when a line is over budget. It reads what the running app recorded in memory since its start, opens no window and sends nothing. Any use of Ruycast ends an idle stretch, and so do a copy, a snippet expansion, an open window, text recognition in images and a configuration change. Leave the Mac alone for a few minutes first. `ruycast performance summary` shows every stage, and `ruycast performance reset --confirm` clears all but the start time.
+
+## Last measurement, 23 and 24 December 2026
+
+On one Apple silicon Mac with macOS 26.6. The installed 0.9.0, before these changes, in daily use:
+
+| Check | Result |
+|---|---|
+| Shortcut to launcher | median 27.6 ms, p95 44.6 ms (16 openings) |
+| Key to results | median 7 ms, p95 12.7 ms, maximum 29.6 ms |
+| Memory footprint | 88 MB |
+| Processor while idle | 0.2–0.5% |
+
+Background work, before and after polling was reduced, from isolated hidden hosts running side by side for three minutes:
+
+| Host | Wakeups per second | Processor |
+|---|---|---|
+| No interface: app folders, configuration, Auto Quit off | 1.04 → 0.19 | 0.110% → 0.006% |
+| Hidden interface, session unlocked | 3.07 → 2.62 | 0.44% → 0.44% |
+| Hidden interface, screen locked or display asleep | 3.07 → 0.66 | 0.44% → 0.10% |
+| Hidden interface, clipboard history paused | 3.08 → 0.16 | 0.32% → 0.016% |
+
+The hidden interface runs fixture checks at every clipboard look, which cost most of its processor time; its app folder is empty. Read its rows as a comparison, not as the cost of the installed app. The locked pace was set by the fixture, not by locking a Mac. Sixteen warm starts took 90 to 145 ms.
+
+What still looks at intervals: the clipboard, because macOS does not announce a copy (0.4 seconds, since a missed copy is worse than a wakeup; 2 seconds behind the lock screen or a sleeping display after 30 seconds without input; at once when another app comes forward or the history opens; not at all while history is off or paused), Auto Quit while an app counts down (2 seconds), keyboard health while Hyper or snippet keywords are on (2 seconds), and the runtime itself (10 seconds, or 3 while a window is open). App folders and configuration files are reported by macOS, with a slow check behind them.
+
+These numbers cover software stages. They do not establish physical keyboard-to-display latency, energy use or a comparison with another launcher.
+
+# History and tools
+
+Everything below describes earlier campaigns and the tools they used.
+
+## Performance probes and limits
 
 The full Swift-comparison/F1 campaign ended on 10 November 2026. It is not a current issue or release gate. Run focused behavior checks for each change; when a task needs performance evidence, use the Rust passive sampler or isolated host driver below with a short, explicitly chosen duration.
 
