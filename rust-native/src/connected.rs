@@ -41,6 +41,8 @@ pub struct PassiveNotice {
     pub dismissal: u64,
     pub text: String,
     pub success: bool,
+    /// The removal that this notice can bring back.
+    pub undo: Option<u64>,
 }
 impl PassiveNotice {
     pub fn live(&self, ui: &Connection) -> bool {
@@ -54,6 +56,8 @@ impl PassiveNotice {
 pub struct View {
     pub launcher_scope: Option<crate::session::LauncherScope>,
     pub clipboard: Option<crate::clipboard_history::Surface>,
+    /// The removal that ⌘Z brings back now.
+    pub undo: Option<u64>,
     pub monitor:Option<Arc<crate::monitor::Surface>>,
     pub process_sort:crate::processes::Sort,
     pub system_scope: Option<crate::system_search::Scope>,
@@ -211,6 +215,7 @@ impl View {
         };
         Self {
             launcher_scope: session.launcher_scope,
+            undo: None,
             clipboard: None,
             monitor:None,
             process_sort:Default::default(),
@@ -1579,6 +1584,7 @@ mod tests {
             dismissal: 0,
             text: "Done".into(),
             success: true,
+            undo: None,
         };
         assert!(notice.live(&ui));
         let mut later = View {

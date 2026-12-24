@@ -294,6 +294,8 @@ impl Model {
     }
     pub fn epoch(&self)->u64{match self{Self::Live{view,..}=>view.epoch,_=>0}}
     pub fn clipboard(&self)->Option<&ruycast_native::clipboard_history::Surface>{match self{Self::Live{view,..}=>view.clipboard.as_ref(),_=>None}}
+    pub fn undo_id(&self)->Option<u64>{match self{Self::Live{view,..}=>view.undo,_=>None}}
+    pub fn undo(&self,id:u64){if let Self::Live{connection,..}=self{connection.action(Action::Named{name:format!("undo:{id}"),target:None,menu_token:None});}}
     pub fn clipboard_action(&self,operation:&str,id:Option<String>,revision:u64,epoch:u64,dismissal:u64){if let Self::Live{connection,..}=self{connection.action(Action::Clipboard{operation:operation.into(),id,revision,epoch,dismissal});}}
     pub fn surface(&self) -> crate::native_surface::SurfaceData {
         match self {

@@ -1,6 +1,7 @@
 //! Demand-only OS searches. Opaque session tokens never become persistent IDs.
 //! Native handles stay in the backend; neither diagnostic logs nor configuration
 //! receive browser addresses, window titles or menu paths.
+pub mod active_tab;
 pub mod apple_shortcuts;
 #[cfg(any(test, feature = "test-tools"))]
 pub mod fixture;
@@ -251,6 +252,12 @@ pub trait Platform: Send + Sync {
         apple_shortcuts::run(id, ticket)
     }
     fn safari_consent(&self, ticket: &Ticket) -> Result<(), String>;
+    /// The tab in the front window. Never makes macOS ask for permission.
+    fn active_tab(&self, _browser: active_tab::Browser, _app: Identity, _ticket: &Ticket) -> Result<active_tab::Answer, String> { Err(UNAVAILABLE.into()) }
+    /// macOS has not asked the user about this app yet.
+    fn undecided(&self, _app: Identity) -> bool { false }
+    /// Lets macOS ask, and waits for the answer.
+    fn ask_consent(&self, _app: Identity, _ticket: &Ticket) -> Result<(), String> { Err(UNAVAILABLE.into()) }
 }
 pub type Activate = Arc<dyn Fn(Identity, &Ticket) -> Result<(), String> + Send + Sync>;
 pub type Prepare = Arc<dyn Fn(&Ticket) -> Result<(), String> + Send + Sync>;
@@ -284,6 +291,7 @@ pub fn commands(saved: &[Command]) -> Vec<Command> {
         ("builtin.window-search","Search Windows","switch-windows",vec!["windows","switch-windows"]),
         ("builtin.menu-actions","Search Menu Actions","search-menu-items",vec!["menu-actions","menu-items"]),
         ("builtin.safari-tabs","Search Safari Tabs","search-safari-tabs",vec!["tabs","safari-tabs","tabbladen"]),
+        ("builtin.search-files","Search Files","search-files",vec!["files","search-files"]),
         ("builtin.apple-shortcuts","Search Apple Shortcuts","apple-shortcuts",vec!["apple-shortcuts","opdrachten"]),
     ].into_iter().filter(|(id,_,target,_)|!saved.iter().any(|s|s.id==*id || (s.kind=="builtin" && s.target==*target))).map(|(id,title,target,aliases)|serde_json::from_value(serde_json::json!({"id":id,"title":title,"kind":"builtin","target":target,"aliases":aliases})).expect("fixed builtin")).collect()
 }

@@ -200,6 +200,9 @@ fn main() {
             std::fs::write(directory.join(format!("{part}-{name}.png")), png(&view, appearance).expect("render")).unwrap();
         }
     }
+    if let Err(error) = ruycast_native::quick_look::check(main, &directory.join("form-light.png")) {
+        problems.push(format!("quick look: {error}"));
+    }
     problems.sort();
     problems.dedup();
     println!("{}", serde_json::json!({"ok": problems.is_empty(), "problems": problems}));

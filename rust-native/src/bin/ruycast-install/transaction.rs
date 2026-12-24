@@ -175,7 +175,7 @@ pub fn install(o: &Options, lease: &Lease, r: &mut dyn tools::Runner) -> Result<
             )?;
         }
         profile::adapter(o, &app, &candidate)?;
-        let mut info = json!({"CFBundleIdentifier":NEW_ID,"CFBundleName":"Ruycast","CFBundleDisplayName":"Ruycast","CFBundleExecutable":"RuycastApp","CFBundlePackageType":"APPL","CFBundleShortVersionString":VERSION,"CFBundleVersion":build.to_string(),"LSMinimumSystemVersion":"14.0","LSUIElement":true,"NSHighResolutionCapable":true,"NSAppleEventsUsageDescription":"Ruycast searches open Safari tabs and switches to the tab you select.","NSCameraUsageDescription":"Ruycast shows a live preview from your camera when you run Open Webcam."});
+        let mut info = json!({"CFBundleIdentifier":NEW_ID,"CFBundleName":"Ruycast","CFBundleDisplayName":"Ruycast","CFBundleExecutable":"RuycastApp","CFBundlePackageType":"APPL","CFBundleShortVersionString":VERSION,"CFBundleVersion":build.to_string(),"LSMinimumSystemVersion":"14.0","LSUIElement":true,"NSHighResolutionCapable":true,"NSAppleEventsUsageDescription":"Ruycast searches open Safari tabs, switches to the tab you select, and fills in new quicklinks from the browser in front.","NSCameraUsageDescription":"Ruycast shows a live preview from your camera when you run Open Webcam."});
         if icon_present {
             info["CFBundleIconFile"] = json!("AppIcon");
         }

@@ -144,7 +144,7 @@ impl Fixture {
     }
 }
 impl Platform for Fixture {
-    fn files(&self,query:&str,ticket:&Ticket)->Result<Vec<Command>,String>{self.read(ticket)?;let query=crate::file_search::query(query)?;if query.is_empty(){return Ok(vec![]);}let mut parser=crate::file_search::Parser::default();for path in self.file_paths.lock().unwrap().iter(){parser.feed(path.as_bytes());parser.feed(&[0]);}Ok(parser.commands().into_iter().filter(|c|super::matches(&c.title,&query)).collect())}
+    fn files(&self,query:&str,ticket:&Ticket)->Result<Vec<Command>,String>{self.read(ticket)?;let query=crate::file_search::query(query)?;if query.is_empty(){return Ok(vec![]);}let mut parser=crate::file_search::Parser::default();for path in self.file_paths.lock().unwrap().iter(){parser.feed(path.as_bytes());parser.feed(&[0]);}Ok(parser.commands(&query).into_iter().filter(|c|super::matches(&c.title,&query)).collect())}
     fn processes(&self,ticket:&Ticket)->Result<Vec<crate::processes::Resource>,String>{self.read(ticket)?;crate::processes::table(&self.process_fixture,ticket)}
     fn end_process(&self, identity: Identity, force: bool, ticket: &Ticket) -> Result<(), String> {
         self.read(ticket)?;
@@ -404,5 +404,11 @@ impl Platform for Fixture {
         self.safari_identity()?;
         self.effects.lock().unwrap().push("consent".into());
         Ok(())
+    }
+    fn active_tab(&self, browser: active_tab::Browser, _app: Identity, t: &Ticket) -> Result<active_tab::Answer, String> {
+        self.read(t)?;
+        if self.safari_denied.load(Ordering::SeqCst) { return Err(SAFARI_PERMISSION.into()); }
+        let tab = self.selected.lock().unwrap().clone().ok_or(UNAVAILABLE)?;
+        Ok(active_tab::Answer { mode: (browser == active_tab::Browser::Chromium).then(|| "normal".into()), title: tab.title, address: tab.url })
     }
 }

@@ -115,11 +115,13 @@ pub struct Service {
     main_lane: Mutex<Lane>,
     dedicated_lane: Mutex<Lane>,
     action_lane: Mutex<Lane>,
-    consent_lane: Mutex<Lane>,
+    consent_lane: Arc<Mutex<Lane>>,
+    /// Keeps a permission question alive after the request that led to it.
+    asked: Arc<Mutex<Option<Pending<()>>>>,
     main_retry: Arc<Mutex<Option<Instant>>>,
 }
 impl Service {
-    pub fn effect(&self,ticket:Ticket,wake:Arc<dyn Fn()+Send+Sync>,job:impl FnOnce(Ticket)->Result<(),String>+Send+'static)->Result<Pending<()>,String>{self.action_lane.lock().unwrap_or_else(|p|p.into_inner()).spawn(ticket,wake,job)}
+    pub fn effect<T:Send+'static>(&self,ticket:Ticket,wake:Arc<dyn Fn()+Send+Sync>,job:impl FnOnce(Ticket)->Result<T,String>+Send+'static)->Result<Pending<T>,String>{self.action_lane.lock().unwrap_or_else(|p|p.into_inner()).spawn(ticket,wake,job)}
     pub fn resource<T:Send+'static>(&self,ticket:Ticket,wake:Arc<dyn Fn()+Send+Sync>,job:impl FnOnce(Ticket)->Result<T,String>+Send+'static)->Result<Pending<T>,String>{self.resource_lane.lock().unwrap_or_else(|p|p.into_inner()).spawn(ticket,wake,job)}
     pub fn layout(
         &self,
@@ -193,6 +195,7 @@ impl Service {
             dedicated_lane: Default::default(),
             action_lane: Default::default(),
             consent_lane: Default::default(),
+            asked: Default::default(),
             main_retry: Default::default(),
         }
     }
@@ -360,6 +363,28 @@ impl Service {
     }
     pub(crate) fn action_idle(&self) -> bool {
         !self.action_lane.lock().unwrap_or_else(|p| p.into_inner()).busy.load(Ordering::Acquire)
+    }
+    /// Reads the tab in front for a new quicklink. `None` is any reason not to:
+    /// another kind of app, a private window or no permission.
+    pub fn active_tab(&self, foreground: main_bridge::Client, previous: Option<Application>, ticket: Ticket, wake: Arc<dyn Fn() + Send + Sync>) -> Result<Pending<Option<active_tab::Page>>, String> {
+        let platform = self.dedicated.platform.clone();
+        let service_wake = wake.clone();
+        let consent = self.consent_lane.clone();
+        let asked = self.asked.clone();
+        self.resource(ticket, wake, move |ticket| {
+            let app = match previous { Some(app) => Some(app), None => foreground.foreground(&ticket)? };
+            let Some(app) = app else { return Ok(None) };
+            if let Some(identity) = active_tab::needs_consent(&*platform, &app) {
+                // The question can stay open for a while and must not hold up the form.
+                let ask = Ticket { deadline: Instant::now() + std::time::Duration::from_secs(120), live: Arc::new(|| true) };
+                let mut lane = consent.lock().unwrap_or_else(|p| p.into_inner());
+                if let Ok(pending) = lane.spawn(ask, service_wake, move |ticket| platform.ask_consent(identity, &ticket)) {
+                    *asked.lock().unwrap_or_else(|p| p.into_inner()) = Some(pending);
+                }
+                return Ok(None);
+            }
+            Ok(active_tab::read(&*platform, &app, &ticket))
+        })
     }
     pub(crate) fn main_tabs_backing_off(&self) -> bool {
         self.main_retry.lock().unwrap_or_else(|p| p.into_inner())

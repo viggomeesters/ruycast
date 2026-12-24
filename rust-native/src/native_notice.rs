@@ -2,24 +2,48 @@
 //! keyboard responder changes. Hidden fixtures only render its own content.
 use crate::main_loop::Timer;
 use objc2::rc::Retained;
-use objc2::{define_class, msg_send, MainThreadMarker, MainThreadOnly};
+use objc2::{define_class, msg_send, sel, DefinedClass, MainThreadMarker, MainThreadOnly};
 use objc2_app_kit::*;
-use objc2_foundation::{ns_string, NSPoint, NSRect, NSSize, NSString};
+use objc2_foundation::{ns_string, NSPoint, NSRect, NSSize};
+use ruycast_native::components::{color, draw_button, paragraph, rect, Emphasis, Paint, PushButton, Role, Shape};
 use ruycast_native::connected::PassiveNotice;
+use ruycast_native::theme::{radius, size, space, Type};
+use std::rc::Rc;
+
+const WIDTH: f64 = 380.;
+/// Time to read one line; a notice that can be undone stays longer.
+const SECONDS: f64 = 5.;
+const UNDO_SECONDS: f64 = 10.;
 
 define_class!(
-    #[unsafe(super=NSView)]
+    // SAFETY: a button that acts on the first click, as its panel never
+    // becomes key; no Drop implementation.
+    #[unsafe(super=NSButton)]
     #[thread_kind=MainThreadOnly]
-    #[ivars=()]
-    struct NoticeContent;
-    impl NoticeContent {
+    #[ivars=Rc<dyn Fn()>]
+    struct UndoButton;
+    impl UndoButton {
+        #[unsafe(method(acceptsFirstMouse:))]
+        fn first_mouse(&self, _: Option<&NSEvent>) -> bool { true }
         #[unsafe(method(drawRect:))]
-        fn draw(&self,_dirty:NSRect){
-            NSColor::windowBackgroundColor().setFill();
-            NSBezierPath::bezierPathWithRoundedRect_xRadius_yRadius(self.bounds(),12.,12.).fill();
-        }
+        fn draw(&self, _: NSRect) { draw_button(self, Emphasis::Normal, ""); }
+        #[unsafe(method(undo:))]
+        fn undo(&self, _: Option<&objc2_foundation::NSObject>) { (self.ivars())(); }
     }
 );
+fn undo_button(main: MainThreadMarker, act: Rc<dyn Fn()>) -> Retained<UndoButton> {
+    let button = UndoButton::alloc(main).set_ivars(act);
+    let width = PushButton::new(main, "Undo", "", Emphasis::Normal).fitting_width();
+    let button: Retained<UndoButton> = unsafe { msg_send![super(button), initWithFrame: rect(0., 0., width, size::CONTROL)] };
+    button.setBordered(false);
+    button.setTitle(ns_string!("Undo"));
+    button.setAccessibilityLabel(Some(ns_string!("Undo")));
+    unsafe {
+        button.setTarget(Some(&*button));
+        button.setAction(Some(sel!(undo:)));
+    }
+    button
+}
 pub struct Service {
     main: MainThreadMarker,
     seen: Option<u64>,
@@ -44,6 +68,7 @@ impl Service {
         notice: &PassiveNotice,
         hidden: bool,
         appearance: &NSAppearance,
+        undo: impl Fn(u64) + 'static,
         live: impl Fn() -> bool,
     ) -> Result<(), String> {
         if !live() || self.seen == Some(notice.serial) {
@@ -53,7 +78,7 @@ impl Service {
         if let Some(panel) = self.panel.take() {
             panel.orderOut(None);
         }
-        let bounds = NSRect::new(NSPoint::new(-20000., -20000.), NSSize::new(380., 88.));
+        let bounds = NSRect::new(NSPoint::new(-20000., -20000.), NSSize::new(WIDTH, 88.));
         let panel = NSPanel::initWithContentRect_styleMask_backing_defer(
             NSPanel::alloc(self.main),
             bounds,
@@ -68,53 +93,42 @@ impl Service {
         panel.setOpaque(false);
         panel.setBackgroundColor(Some(&NSColor::clearColor()));
         panel.setLevel(NSStatusWindowLevel);
-        panel.setIgnoresMouseEvents(true);
         panel.setHasShadow(true);
         panel.setAppearance(Some(appearance));
-        let content = unsafe {
-            let content = NoticeContent::alloc(self.main).set_ivars(());
-            msg_send![super(content),initWithFrame:NSRect::new(NSPoint::new(0.,0.),bounds.size)]
-        };
-        let content: Retained<NoticeContent> = content;
-        let icon = NSTextField::labelWithString(
-            if notice.success {
-                ns_string!("✓")
-            } else {
-                ns_string!("!")
-            },
-            self.main,
-        );
-        icon.setFrame(NSRect::new(NSPoint::new(16., 32.), NSSize::new(20., 24.)));
-        icon.setFont(Some(&NSFont::systemFontOfSize(18.)));
-        let color = if notice.success {
-            NSColor::systemGreenColor()
-        } else {
-            NSColor::systemOrangeColor()
-        };
-        icon.setTextColor(Some(&color));
-        content.addSubview(&icon);
-        let label =
-            NSTextField::wrappingLabelWithString(&NSString::from_str(&notice.text), self.main);
-        label.setFrame(NSRect::new(NSPoint::new(46., 14.), NSSize::new(318., 60.)));
-        label.setFont(Some(&NSFont::systemFontOfSize(13.)));
-        label.setTextColor(Some(&NSColor::labelColor()));
+        let button = notice.undo.map(|removal| {
+            let hide = panel.clone();
+            undo_button(self.main, Rc::new(move || {
+                hide.orderOut(None);
+                undo(removal);
+            }))
+        });
+        panel.setIgnoresMouseEvents(button.is_none());
+        let text_at = space::L + size::GLYPH + space::M;
+        let right = button.as_ref().map_or(space::L, |button| button.frame().size.width + 2. * space::L);
+        let label = paragraph(self.main, &notice.text, Type::Body, Role::Ink, WIDTH - text_at - right);
         label.setMaximumNumberOfLines(3);
-        let text_height = label
-            .sizeThatFits(NSSize::new(318., 60.))
-            .height
-            .clamp(18., 60.);
-        let height = (text_height + 28.).max(65.);
-        panel.setContentSize(NSSize::new(380., height));
-        content.setFrameSize(NSSize::new(380., height));
-        icon.setFrameOrigin(NSPoint::new(16., (height - 24.) / 2.));
-        label.setFrame(NSRect::new(
-            NSPoint::new(46., (height - text_height) / 2.),
-            NSSize::new(318., text_height),
-        ));
+        let text_height = label.frame().size.height.min(3. * Type::Body.line());
+        label.setFrameSize(NSSize::new(label.frame().size.width, text_height));
+        let height = (text_height + 2. * space::L).max(size::CONTROL + 2. * space::M);
+        let content = Shape::new(self.main, rect(0., 0., WIDTH, height), Paint { fill: Some(Role::Raised), line: Some(Role::Line), radius: radius::MENU });
+        let symbol = if notice.success { ns_string!("checkmark.circle.fill") } else { ns_string!("exclamationmark.triangle.fill") };
+        if let Some(image) = NSImage::imageWithSystemSymbolName_accessibilityDescription(symbol, None) {
+            let icon = NSImageView::imageViewWithImage(&image, self.main);
+            icon.setContentTintColor(Some(&color(if notice.success { Role::Success } else { Role::Danger })));
+            icon.setAccessibilityElement(false);
+            icon.setFrame(rect(space::L, ((height - size::GLYPH) / 2.).round(), size::GLYPH, size::GLYPH));
+            content.addSubview(&icon);
+        }
+        label.setFrameOrigin(NSPoint::new(text_at, ((height - text_height) / 2.).round()));
         content.addSubview(&label);
+        if let Some(button) = &button {
+            button.setFrameOrigin(NSPoint::new(WIDTH - space::L - button.frame().size.width, ((height - size::CONTROL) / 2.).round()));
+            content.addSubview(button);
+        }
+        panel.setContentSize(NSSize::new(WIDTH, height));
         panel.setContentView(Some(&content));
         let later = panel.clone();
-        let timer = Timer::new_default(self.main, 5., move || later.orderOut(None))?;
+        let timer = Timer::new_default(self.main, if notice.undo.is_some() { UNDO_SECONDS } else { SECONDS }, move || later.orderOut(None))?;
         if !live() {
             return Ok(());
         }
@@ -173,7 +187,7 @@ impl Service {
         }
         let layout = panel.contentView().map(|view| ruycast_native::layout_parts::read(&view, None));
         Ok(
-            serde_json::json!({"present":true,"layout":layout,"success":self.success,"text":self.label.as_ref().map(|l|l.stringValue().to_string()),"serial":self.seen,"windowShown":panel.isVisible(),"appearance":panel.effectiveAppearance().name().to_string(),"canBecomeKey":panel.canBecomeKeyWindow(),"nonactivating":panel.styleMask().contains(NSWindowStyleMask::NonactivatingPanel),"ignoresMouse":panel.ignoresMouseEvents(),"height":panel.contentView().map(|v|v.bounds().size.height),"level":panel.level(),"timer":self.timer.as_ref().is_some_and(Timer::valid)}),
+            serde_json::json!({"present":true,"layout":layout,"success":self.success,"text":self.label.as_ref().map(|l|l.stringValue().to_string()),"serial":self.seen,"windowShown":panel.isVisible(),"appearance":panel.effectiveAppearance().name().to_string(),"canBecomeKey":panel.canBecomeKeyWindow(),"nonactivating":panel.styleMask().contains(NSWindowStyleMask::NonactivatingPanel),"undo":!panel.ignoresMouseEvents(),"ignoresMouse":panel.ignoresMouseEvents(),"height":panel.contentView().map(|v|v.bounds().size.height),"level":panel.level(),"timer":self.timer.as_ref().is_some_and(Timer::valid)}),
         )
     }
 }

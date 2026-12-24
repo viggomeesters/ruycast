@@ -315,6 +315,8 @@ impl Main {
                         }
                         Operation::Effect(crate::system_actions::Effect::Lock) => "lock",
                         Operation::Effect(crate::system_actions::Effect::Webcam) => "webcam",
+                        Operation::Effect(crate::system_actions::Effect::Reveal(_)) => "reveal",
+                        Operation::Effect(crate::system_actions::Effect::QuickLook(_)) => "quick-look",
                     };
                     *self
                         .audit

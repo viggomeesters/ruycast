@@ -116,6 +116,8 @@ enum Kind {
     Clipboard(usize),
     Selection,
     Uuid,
+    /// An opening brace that starts no placeholder.
+    Brace,
     Date { style: String, format: Option<String>, offset: Vec<(i32, DateUnit)> },
     /// The older date forms, `{date}` to `{datetime:HH:mm}`.
     PlainDate,
@@ -128,6 +130,7 @@ impl Kind {
             "cursor" => return Self::Cursor,
             "selection" => return Self::Selection,
             "uuid" => return Self::Uuid,
+            BRACE => return Self::Brace,
             _ => {}
         }
         if let Some(back) = placeholder::clipboard(body) {
@@ -310,6 +313,20 @@ fn drop_characters(value: &str, count: usize) -> String {
     }
     value.substringFromIndex(at).to_string()
 }
+const BRACE: &str = "literal-brace";
+/// A template that gives back exactly this text, placeholders included.
+pub fn literal(text: &str) -> String {
+    let mut output = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(open) = rest.find('{') {
+        output.push_str(&rest[..open]);
+        rest = &rest[open + 1..];
+        // Only `{…}` with something other than a brace inside is a token.
+        let token = rest.find(['{', '}']).is_some_and(|end| end > 0 && rest.as_bytes()[end] == b'}');
+        output.push_str(if token { "{literal-brace}" } else { "{" });
+    }
+    output + rest
+}
 /// The value of a script argument that is exactly one placeholder: the typed
 /// input with modifiers, or a date with a step, format or modifier. Nothing for any other text, which a script
 /// receives as it is.
@@ -491,6 +508,7 @@ impl Plan {
                         in_url = self.url;
                         context.selection.ok_or("Selected text is unavailable here.")?.to_string()
                     }
+                    Kind::Brace => "{".into(),
                     Kind::Uuid => NSUUID::new().UUIDString().to_string(),
                     Kind::Invalid(error) => return Err(error.clone()),
                     Kind::Date { style, format, offset } => format_date(
@@ -587,6 +605,13 @@ mod tests {
     }
     fn rendered(command: &Command, context: &Context<'_>) -> Result<String, String> {
         Plan::parse(command, Limits::application())?.render(&[], context).map(|r| r.0)
+    }
+    #[test]
+    fn a_literal_template_gives_back_its_text() {
+        for text in ["plain", "{clipboard}", "a {date +1d} b {name} {", "{{x}} {} }{ {\n\"a\": {\"b\": 1}\n}", "{snippet name=\"x\"}", "{literal-brace}", "é{ü}"] {
+            assert_eq!(rendered(&command(&literal(text)), &context()).unwrap(), text, "{}", literal(text));
+        }
+        assert_eq!(literal("fn a() {}"), "fn a() {}", "ordinary text is not changed");
     }
     #[test]
     fn date_offsets_follow_the_calendar_through_month_ends_and_summer_time() {

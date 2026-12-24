@@ -2,6 +2,18 @@
 
 ## 0.9.0 — current development
 
+- A quicklink with a letter such as é or a space in its address no longer encodes the search text twice.
+
+- Do more with the clipboard history. Pin items so they outlive the limits, show only text, links, images, files or colors, edit a text, save it as a snippet, choose several items and paste them in that order, and delete the last hour or day. Clearing keeps pinned items and says so.
+
+- Find text in copied images. Ruycast reads it on this Mac in the background; search finds it and Copy Text from Image copies it. Set `clipboard.recognizeText` to `false` to switch it off.
+
+- Search Files is in the launcher by default. Every word may appear anywhere in the name, and the best names come first. Files and folders can be shown in Finder, previewed with Quick Look, copied, and moved to the Trash.
+
+- A new quicklink starts with the address and title of the browser tab in front (Safari, Chrome, Brave, Edge and Vivaldi, with the permission macOS asks for), or else with a copied link. Other copied text is no longer filled in.
+
+- Undo a removal. Removing a command, clipboard items or a file shows Undo for a moment, and ⌘Z in the launcher brings the last one back within a minute.
+
 - Read the command line without JSON. In a terminal `ruycast` prints readable text and short tables; pipes, scripts and `--json` get the same single JSON line as before. `ruycast help COMMAND` and `--help` explain each command, `ruycast completion zsh|bash|fish` prints a completion script, and mistyped names get a suggestion. Write `--` before text that starts with two dashes, such as `ruycast search -- --json`. Wrong usage, including unknown options that used to be ignored, now exits with code 2; other failures keep code 1.
 
 - Add snippets and quicklinks with plain options, such as `ruycast snippets add --name 'Best regards' --keyword ';br' --text 'Best regards,'`, or pipe the text in. `snippets show ID` and `quicklinks show ID` print one item. `add` and `remove` refuse an item of another kind.

@@ -80,6 +80,10 @@ impl PreparedItem {
                 validate_files(files).ok()?;
                 for file in files {let item=NSPasteboardItem::new();if !item.setString_forType(&NSString::from_str(file),&NSString::from_str("public.file-url")){return None}values.push(item);}
             }
+            Payload::Several(payloads)=>{
+                for payload in payloads {let part=Self::history(main,payload)?;values.push(part.item);values.extend(part.extra);}
+                if values.is_empty(){return None}
+            }
         }
         let item=values.remove(0);Some(Self{item,extra:values,_main:main})
     }

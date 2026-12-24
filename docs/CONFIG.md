@@ -28,6 +28,7 @@ The shipped version-1 example is `config/default.json`. Unknown fields, invalid 
 | `clipboard.maxTextBytes` | Per-item UTF-8 limit, 1–1000000; default 100000 |
 | `clipboard.retentionDays` | 1–365 days; default 30 |
 | `clipboard.excludedApps` | Bundle IDs excluded while in the foreground; concealed/transient items and uncertain app-switch intervals are also skipped |
+| `clipboard.recognizeText` | Read the text in copied images so that you can search it; on unless `false`, and only while `clipboard.enabled` is on. It runs on this Mac with the Vision framework of macOS, one image at a time in a separate short-lived process, and uses no network. An image that cannot be read is not tried again. Text that was already found stays with its image until the image is deleted |
 | `calculator` | Answers to sums, units, dates and time zones in the launcher; on unless `false` |
 | `fallbacks` | At most 10 command IDs offered with the typed text when nothing matches well; see [Fallbacks](#fallbacks) |
 | `commands` | Ordered command array; exact aliases rank first for typed searches, and usage ranks `ruycast search` without a query |
@@ -217,7 +218,7 @@ Config commands work with the host stopped; execution/history commands require i
 - `run ID_OR_ALIAS [--dry-run]`: execute or inspect; dry run neither executes nor increments usage. For an ID from `processes` this asks the process to quit; `--force-quit --confirm` ends it at once without saving.
 - `window LAYOUT`: execute the configured `window.LAYOUT` action.
 - `show [MODE]`: explicit UI open, such as `show clipboard`; `reload` validates and applies config in the background.
-- `clipboard list [QUERY]`, `copy ID`, `paste ID`, `delete ID`, `clear`, `pause`, `resume`.
+- `clipboard list [QUERY]`, `copy ID`, `paste ID`, `delete ID`, `clear [--pinned]`, `pause`, `resume`. `clear` keeps pinned items unless you add `--pinned`, and reports how many it kept.
 - `usage`: successful action counts collected since Ruycast started recording them; historical Raycast evidence is separate.
 - `config directory [ABSOLUTE_PATH]`: inspect or change the portable configuration folder.
 - `config path|get|init|validate [PATH]|reload|set KEY JSON|add JSON|remove ID`.
@@ -230,9 +231,21 @@ For direct local integrations the profile contains `control.sock`. Send one JSON
 
 `config.json` is never replaced while it cannot be read or validated. Ruycast then runs on `config.last-good.json`, a private copy of the last configuration that worked, kept in the profile. Without that copy it runs on the defaults with clipboard history off; existing history is not trimmed. Changes from Settings and the CLI are refused until the file is fixed, and the fixed file loads without a restart; Auto Quit is paused until then. The same happens when `config.json` has disappeared: put it back, or run `ruycast config init` to start over with defaults. A new default file is only made when there is no last-good copy either. A `clipboard.json` that cannot be read at start becomes `clipboard.damaged-DATE.json`, with its images in `clipboard-assets.damaged-DATE`; Ruycast never deletes either by itself. The clipboard view and `status` keep naming them until you answer: repair the JSON and run `ruycast clipboard restore` to merge the entries and images back (the copies stay), or run `ruycast recovery dismiss` to stop the report. Do not move the images back by hand while Ruycast runs: images the current history does not use are cleaned up. `ruycast clipboard clear` names leftover copies and deletes them only with `--with-damaged-copies`. `usage.json`, `utilities.json`, `search-ranking.json` and `search-queries.json` with its key are set aside the same way. A damaged command log or `analytics.json` stays in place, unused, until you reset it.
 
-`config.json` in the selected directory owns settings; `clipboard.json` holds text history; `usage.json` holds action counts; `paused.json` holds the capture pause preference. `control.sock`, `instance.lock`, `config.lock` and `launcher.log` are runtime files. Keep runtime/history files outside configuration Git. `RUYCAST_HOME` selects a separate local runtime profile; the production LaunchAgent pins that profile explicitly.
+`config.json` in the selected directory owns settings; `clipboard.json` holds the clipboard history, with pins and the text found in images; `usage.json` holds action counts; `paused.json` holds the capture pause preference. `control.sock`, `instance.lock`, `config.lock` and `launcher.log` are runtime files. Keep runtime/history files outside configuration Git. `RUYCAST_HOME` selects a separate local runtime profile; the production LaunchAgent pins that profile explicitly.
 
 Do not start a second profile casually: each non-headless profile registers its own hotkeys and observes the same system clipboard. The instance lock guarantees one host per profile, not a machine-wide singleton across deliberately separate profiles.
+
+## Clipboard history
+
+Pinned items stay when the number and age limits remove others; an item of an app that you exclude later loses that protection and cannot be pinned or edited. Clearing the history or deleting the last hour or day keeps pinned items. Deleting a pinned item by itself, or unpinning it, still works as asked; an old item starts its time again when you unpin it.
+
+When the image storage is full, the oldest images that are not pinned make room for a new one. When pinned images fill it, a new image is refused and Ruycast says so.
+
+An edit is saved as a new item and the original stays. Several chosen items paste in the order in which you chose them: texts become lines of one text, files become one list, and a mix of kinds is offered to the app as separate items, of which some apps take only the first.
+
+An older version of Ruycast reads the same `clipboard.json`. It does not know pins or found text, applies its own limits to all items and drops those two fields the next time it saves.
+
+A removed clipboard item, command or file can be brought back for one minute, from the notice or with ⌘Z in the launcher. Until then a removed item stays in memory, and its image in the private profile; quitting Ruycast ends that earlier and deletes those images. After a crash or a forced quit nothing can be brought back, and the images left behind are deleted at the next start. A notice brings back its own removal; ⌘Z brings back the latest, but first undoes what you typed in the search field since. Items that you bring back stay at least until the limits are applied again, within a minute. A file from the search goes to the Trash of macOS.
 
 ## Calculator
 
@@ -297,6 +310,7 @@ URL quicklinks support `{query}`, `{argument}`, named `{Place}` and `{argument n
 | `{date +3d}`, `{time -30m}`, `{date offset="+1M -1d"}` | Now with steps: `m` minutes, `h` hours, `d` days, `w` weeks, `M` months, `y` years. A month ends on the last day of a shorter month |
 | `{clipboard}` | Copied text |
 | `{clipboard offset=1}` | Text copied before the current one, from clipboard history |
+| `{literal-brace}` | An opening brace that starts no placeholder: `{literal-brace}date}` gives `{date}`. Save as Snippet uses it to keep copied text as it is |
 | `{selection}` | Text selected in the app in front; needs Accessibility. Never read from apps in `clipboard.excludedApps` or while a password is typed |
 | `{snippet name="Signature"}` | Another snippet, by title, keyword, alias or ID, at most 8 levels deep; its own placeholders work as if typed here |
 | `{uuid}` | A new random identifier |
@@ -396,7 +410,7 @@ Interaction durations are available through `ruycast performance`; `performance 
 
 Search supports title word starts (`mic tea` → Microsoft Teams), initials (`mt`) and ordered title subsequences (`mft`). Exact IDs, aliases and snippet keywords keep first priority, followed by exact titles. With no exact, prefix, word-start/initial or literal substring match, one alphanumeric query term of 4–64 Unicode scalars can recover a substituted, inserted, deleted or adjacent-transposed character in a title word. A corrected full single-word title precedes a corrected word inside a longer title; both precede weak ordered subsequences (`fnider` → Finder before Find Reminders). Any stronger existing match preserves the whole established result list. Queries containing punctuation or multiple terms, and shorter/longer tokens, keep ordinary matching. Execution IDs, aliases and argument text remain literal. Recent successful choices from the launcher break ties only within the same relevance tier. `ruycast search` without a query keeps its usage ordering.
 
-`ruycast search-ranking` shows the local entry count and bounds; `ruycast search-ranking reset --confirm` clears these choice timestamps. This does not reset existing usage counters. At most 512 IDs/timestamps are stored in the runtime profile's private `search-ranking.json`; 90-day retention is applied at load/save. CLI/hotkey execution, dry runs and failed actions do not add entries. Query and argument text are never recorded here. The configuration file does not change.
+`ruycast search-ranking` shows the local entry count and bounds; `ruycast search-ranking reset --confirm` clears these choice timestamps, including copies of a damaged file that were set aside. This does not reset existing usage counters. At most 512 IDs/timestamps are stored in the runtime profile's private `search-ranking.json`; 90-day retention is applied at load/save. CLI/hotkey execution, dry runs and failed actions do not add entries. Query and argument text are never recorded here. The configuration file does not change.
 
 Search also learns per query. The item you open after typing a query rises for that query and for longer versions of it. An exact alias stays first, and an exact title too until you have chosen the other item twice. For a longer version, the choice only decides between items that match equally well. Choosing another item twice is enough to change the order. A choice loses half its weight in 30 days and is dropped after 90; at most 512 queries are kept, of at most 64 characters.
 

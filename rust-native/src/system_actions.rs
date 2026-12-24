@@ -9,6 +9,8 @@ pub enum Effect {
     Configuration(PathBuf),
     Lock,
     Webcam,
+    Reveal(PathBuf),
+    QuickLook(PathBuf),
 }
 #[link(name = "ApplicationServices", kind = "framework")]
 extern "C" {
@@ -118,6 +120,13 @@ pub fn perform(effect: Effect, ticket: &Ticket) -> Result<(), String> {
     match effect {
         Effect::Lock => Keyboard::production().lock(ticket),
         Effect::Webcam => crate::webcam::open(main),
+        Effect::QuickLook(path) => crate::quick_look::toggle(main, &path),
+        Effect::Reveal(path) => {
+            let url = crate::file_actions::url(&path)?;
+            let url = objc2_foundation::NSURL::URLWithString(&objc2_foundation::NSString::from_str(&url)).ok_or("This file name cannot be used here.")?;
+            objc2_app_kit::NSWorkspace::sharedWorkspace().activateFileViewerSelectingURLs(&objc2_foundation::NSArray::from_slice(&[&*url]));
+            Ok(())
+        }
         Effect::ActivityMonitor | Effect::Configuration(_) => {
             let path = match effect {
                 Effect::Configuration(path) => path,

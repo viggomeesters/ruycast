@@ -250,7 +250,7 @@ mod tests {
             source: "fixture".into(),
             content_type: Some("image".into()),
             data_file: Some(asset.into()),
-            file_urls: None,
+            ..Clip::default()
         }
     }
 
@@ -309,7 +309,7 @@ mod tests {
             source: "fixture".into(),
             content_type: Some("image".into()),
             data_file: Some(asset.into()),
-            file_urls: None,
+            ..Clip::default()
         };
         let image = preview(&root, &clip).unwrap().unwrap();
         let file = root.join("owned-preview.png");
@@ -386,7 +386,7 @@ mod tests {
             source: "fixture".into(),
             content_type: Some("image".into()),
             data_file: Some("clipboard-assets/11111111-1111-4111-8111-111111111111.png".into()),
-            file_urls: None,
+            ..Clip::default()
         };
         worker.load(&root, Some(&clip));
         let until = std::time::Instant::now() + std::time::Duration::from_secs(3);

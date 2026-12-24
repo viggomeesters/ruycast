@@ -109,6 +109,9 @@ pub struct ClipboardSettings {
     pub max_asset_bytes: Option<usize>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_total_asset_bytes: Option<usize>,
+    /// Reads the text in copied images on this Mac; on unless set to false.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recognize_text: Option<bool>,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -815,7 +818,9 @@ pub unsafe extern "C" fn rustcast_index_free(index: *mut SearchIndex) {
         drop(Box::from_raw(index))
     }
 }
-#[derive(Clone, Debug, Serialize, Deserialize)]
+/// Older versions ignore fields they do not know, so new ones stay optional and
+/// the stored order stays newest first.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Clip {
     pub id: String,
     pub text: String,
@@ -831,6 +836,18 @@ pub struct Clip {
     pub data_file: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none", rename = "fileURLs")]
     pub file_urls: Option<Vec<String>>,
+    /// Kept beyond the age and number limits.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub pinned: bool,
+    /// Text found in an image. Empty means that it was read and holds none.
+    #[serde(default, skip_serializing_if = "Option::is_none", rename = "recognizedText")]
+    pub recognized_text: Option<String>,
+}
+impl Clip {
+    /// A pin does not hold an item of an app that the user has excluded since.
+    pub fn held(&self, settings: &ClipboardSettings) -> bool {
+        self.pinned && !settings.excluded_apps.contains(&self.source)
+    }
 }
 pub fn history(
     items: &[Clip],
@@ -844,30 +861,41 @@ pub fn history(
     let mut kept = items
         .iter()
         .filter(|c| {
-            c.text.len() <= settings.max_text_bytes
-                && DateTime::parse_from_rfc3339(&c.date)
-                    .map(|d| now - d.timestamp() < i64::from(settings.retention_days) * 86400)
-                    .unwrap_or(false)
+            c.held(settings)
+                || c.text.len() <= settings.max_text_bytes
+                    && DateTime::parse_from_rfc3339(&c.date)
+                        .map(|d| now - d.timestamp() < i64::from(settings.retention_days) * 86400)
+                        .unwrap_or(false)
         })
         .cloned()
         .collect::<Vec<_>>();
-    if let Some(c) = clip {
+    if let Some(mut c) = clip {
         if settings.enabled
             && !c.text.trim().is_empty()
             && c.text.len() <= settings.max_text_bytes
             && !settings.excluded_apps.contains(&c.source)
         {
             kept.retain(|x| {
-                x.id != c.id
-                    && !(x.text == c.text
+                let again = x.id == c.id
+                    || (x.text == c.text
                         && x.content_type == c.content_type
                         && x.data_file == c.data_file
-                        && x.file_urls == c.file_urls)
+                        && x.file_urls == c.file_urls);
+                // Copying a pinned text again keeps its pin.
+                c.pinned |= again && x.pinned;
+                !again
             });
             kept.insert(0, c)
         }
     }
-    kept.truncate(settings.limit);
+    let mut room = settings.limit;
+    kept.retain(|c| {
+        c.held(settings) || {
+            let fits = room > 0;
+            room = room.saturating_sub(1);
+            fits
+        }
+    });
     Ok(kept)
 }
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -2054,6 +2082,7 @@ mod tests {
             excluded_apps: vec!["secret".into()],
             max_asset_bytes: None,
             max_total_asset_bytes: None,
+            recognize_text: None,
         };
         let now = "2026-10-24T10:00:00Z";
         let clip = |id: &str, text: &str, date: &str, source: &str| Clip {
@@ -2062,8 +2091,7 @@ mod tests {
             date: date.into(),
             source: source.into(),
             content_type: None,
-            data_file: None,
-            file_urls: None,
+            ..Clip::default()
         };
         let b = clip("b", "b", now, "app");
         let a = clip("a", "a", now, "app");
@@ -2100,5 +2128,46 @@ mod tests {
                 serde_json::to_value(&ordered).unwrap()
             );
         }
+    }
+    #[test]
+    fn pins_outlive_the_limits_until_their_app_is_excluded() {
+        let mut settings = ClipboardSettings {
+            enabled: true,
+            limit: 2,
+            max_text_bytes: 20,
+            retention_days: 1,
+            excluded_apps: vec![],
+            max_asset_bytes: None,
+            max_total_asset_bytes: None,
+            recognize_text: None,
+        };
+        let now = "2026-10-24T10:00:00Z";
+        let clip = |id: &str, date: &str, pinned| Clip { id: id.into(), text: id.into(), date: date.into(), source: "app".into(), pinned, ..Clip::default() };
+        let old = "2026-01-01T10:00:00Z";
+        let items = [clip("a", now, false), clip("b", now, false), clip("c", now, false), clip("pin", old, true), clip("old", old, false)];
+        let ids = |items: &[Clip]| items.iter().map(|c| c.id.clone()).collect::<Vec<_>>();
+        assert_eq!(ids(&history(&items, None, &settings, now).unwrap()), ["a", "b", "pin"]);
+        // Copying the pinned text again moves it up and keeps the pin.
+        let mut again = clip("again", now, false);
+        again.text = "pin".into();
+        let kept = history(&items, Some(again), &settings, now).unwrap();
+        assert_eq!(ids(&kept), ["again", "a", "b"]);
+        assert!(kept[0].pinned);
+        settings.excluded_apps.push("app".into());
+        assert_eq!(ids(&history(&items, None, &settings, now).unwrap()), ["a", "b"]);
+    }
+    #[test]
+    fn history_files_of_older_and_newer_versions_read_each_other() {
+        #[derive(serde::Deserialize)]
+        #[allow(dead_code)]
+        struct Older { id: String, text: String, date: String, source: String }
+        let older = r#"[{"id":"1","text":"x","date":"2026-10-24T10:00:00Z","source":"app"}]"#;
+        let mut items: Vec<Clip> = serde_json::from_str(older).unwrap();
+        assert!(!items[0].pinned && items[0].recognized_text.is_none());
+        assert_eq!(serde_json::to_value(&items).unwrap(), serde_json::from_str::<Value>(older).unwrap());
+        items[0].pinned = true;
+        items[0].recognized_text = Some("words".into());
+        let bytes = serde_json::to_vec(&items).unwrap();
+        assert_eq!(serde_json::from_slice::<Vec<Older>>(&bytes).unwrap()[0].text, "x");
     }
 }

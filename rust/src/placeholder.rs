@@ -81,6 +81,33 @@ pub fn encode_for_url(text: String, modifiers: &[Modifier], before: &str) -> Str
     }
     in_url(if before.contains(['?', '#']) { &text } else { text.trim() }, before)
 }
+/// A finished address with only its invalid characters encoded. macOS encodes
+/// a whole address again, `%20` included, as soon as one character is invalid,
+/// so `https://example.com/café?q=a%20b` would search for `a%20b`.
+pub fn valid_url(url: &str) -> String {
+    let start = url.find(':').map_or(0, |at| at + 1);
+    // macOS translates a host name such as münchen.de itself.
+    let start = match url[start..].strip_prefix("//") {
+        Some(rest) => start + 2 + rest.find(['/', '?', '#']).unwrap_or(rest.len()),
+        None => start,
+    };
+    let rest = &url[start..];
+    let mut output = url[..start].to_owned();
+    let mut fragment = false;
+    for (at, byte) in rest.bytes().enumerate() {
+        let valid = match byte {
+            b'%' => rest.as_bytes().get(at + 1..at + 3).is_some_and(|hex| hex.iter().all(u8::is_ascii_hexdigit)),
+            b'#' => !std::mem::replace(&mut fragment, true),
+            _ => byte.is_ascii_alphanumeric() || b"-._~:/?@!$&'()*+,;=".contains(&byte),
+        };
+        if valid {
+            output.push(byte.into());
+        } else {
+            output.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    output
+}
 fn in_url(text: &str, before: &str) -> String {
     let query = before.contains(['?', '#']);
     percent_encode(text, |byte| !query && b"-._~:/?#[]@!$&'()*+,;=%".contains(&byte))
@@ -354,6 +381,21 @@ mod tests {
         assert_eq!(run("clipboard | json", "say \"hi\"\n"), ("clipboard".into(), "\"say \\\"hi\\\"\\n\"".into()));
         for legacy in ["Yes|No", "argument name=\"a|trim\" options=\"x|y\"", "clipboard | shout"] {
             assert_eq!(run(legacy, " A "), (legacy.into(), " A ".into()));
+        }
+    }
+    #[test]
+    fn an_address_is_completed_without_encoding_twice() {
+        for (raw, expected) in [
+            ("https://example.com/café?q=a%20b", "https://example.com/caf%C3%A9?q=a%20b"),
+            ("https://example.com/?a[]=1&b=100%&c={x}#one#two", "https://example.com/?a%5B%5D=1&b=100%25&c=%7Bx%7D#one%23two"),
+            ("http://[::1]:80/a b", "http://[::1]:80/a%20b"),
+            ("https://münchen.de", "https://münchen.de"),
+            ("mailto:a@example.com?subject=één", "mailto:a@example.com?subject=%C3%A9%C3%A9n"),
+            ("obsidian://open?vault=a%2Fb&file=c d", "obsidian://open?vault=a%2Fb&file=c%20d"),
+            ("https://example.com/a%", "https://example.com/a%25"),
+        ] {
+            assert_eq!(valid_url(raw), expected);
+            assert_eq!(valid_url(expected), expected);
         }
     }
     #[test]

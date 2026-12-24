@@ -155,7 +155,8 @@ pub fn write_replaceable(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     }
     written
 }
-fn rename_new(from: &Path, to: &Path) -> std::io::Result<()> {
+/// Renames without ever replacing something at the new name.
+pub fn rename_new(from: &Path, to: &Path) -> std::io::Result<()> {
     use std::os::unix::ffi::OsStrExt;
     let from = std::ffi::CString::new(from.as_os_str().as_bytes())?;
     let to = std::ffi::CString::new(to.as_os_str().as_bytes())?;
@@ -208,7 +209,7 @@ mod tests {
             source: String::new(),
             content_type: None,
             data_file: None,
-            file_urls: None,
+            ..Default::default()
         };
         let items = [old("a"), old("b")];
         let kept = rustcast_core::history(&items, Some(old("new")), &config.clipboard, &crate::clipboard_history::now()).unwrap();

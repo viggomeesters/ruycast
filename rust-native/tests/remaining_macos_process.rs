@@ -346,8 +346,9 @@ fn real_cli_window_files_processes_and_monitor_data_use_owned_backends() {
     assert_eq!(restored["result"]["width"], 600.);
     let files = host.ok(json!({"op":"search","mode":"files","query":"Fixture"}));
     assert_eq!(files["result"].as_array().unwrap().len(), 2);
-    assert_eq!(files["result"][0]["kind"], "path");
-    let dry = host.ok(json!({"op":"execute","id":files["result"][0]["id"],"dryRun":true}));
+    let document = files["result"].as_array().unwrap().iter().find(|file| file["title"] == "Fixture Document.txt").unwrap();
+    assert_eq!(document["kind"], "path");
+    let dry = host.ok(json!({"op":"execute","id":document["id"],"dryRun":true}));
     assert_eq!(
         dry["result"]["target"],
         host.base.join("Fixture Document.txt").to_str().unwrap()

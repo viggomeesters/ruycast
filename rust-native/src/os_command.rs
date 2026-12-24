@@ -6,6 +6,7 @@ use std::{
     process::{Command, Stdio},
     time::{Duration, Instant},
 };
+pub const NOT_STARTED: &str = "Could not start the system query.";
 pub fn stream(
     executable: &str,
     args: &[&str],
@@ -44,7 +45,7 @@ fn stream_inner(
         .stderr(Stdio::piped())
         .process_group(0)
         .spawn()
-        .map_err(|_| "Could not start the system query.")?;
+        .map_err(|_| NOT_STARTED)?;
     let collection_deadline = collection_budget.map(|budget| Instant::now() + budget);
     struct Owned(std::process::Child);
     impl Drop for Owned {

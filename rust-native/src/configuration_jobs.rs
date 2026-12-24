@@ -566,6 +566,9 @@ mod tests {
         let cleared_asset = root.join(history.items[0].data_file.as_ref().unwrap());
         writer.retention_phase().store(true, Ordering::Release);
         assert!(history.delete(None, &old, ||true).unwrap().durable);
+        // Undo held the image; once that ends the cleanup is only deferred.
+        history.undo.clear();
+        history.reconcile_settings(&old, false, ||true).unwrap();
         assert!(history.items.is_empty());
         assert!(cleared_asset.exists());
         assert!(history.cleanup_error.as_deref().is_some_and(|e|e.contains("pending configuration activation")));

@@ -238,6 +238,11 @@ impl QueryRanking {
                 _ => {}
             }
         }
+        // Damaged files set aside earlier hold choices too.
+        let root = self.shared.data.parent().unwrap_or(Path::new("."));
+        for name in crate::storage_recovery::copies(root).iter().filter(|name| name.starts_with("search-")) {
+            std::fs::remove_file(root.join(name)).map_err(|error| error.to_string())?;
+        }
         Ok(())
     }
 }
@@ -348,6 +353,7 @@ mod tests {
         std::fs::write(root.0.join(KEY), key).unwrap();
         let mut ranking = QueryRanking::open(&root.0, NOW + 9.);
         assert_eq!(ranking.entries(), LIMIT);
+        std::fs::write(root.0.join("search-queries.damaged-20260101-000000.key"), b"old").unwrap();
         ranking.reset().unwrap();
         assert_eq!(ranking.entries(), 0);
         assert_eq!(std::fs::read_dir(&root.0).unwrap().count(), 0);

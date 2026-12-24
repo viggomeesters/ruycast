@@ -172,7 +172,7 @@ pub fn unused(document: &Document, saved: &[Command], now: f64) -> Vec<String> {
         .collect()
 }
 
-fn plural(count: i64, one: &str, many: &str) -> String {
+pub fn plural(count: i64, one: &str, many: &str) -> String {
     format!("{count} {}", if count == 1 { one } else { many })
 }
 pub fn uses_text(count: i64) -> String {

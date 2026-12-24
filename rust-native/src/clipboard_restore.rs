@@ -113,7 +113,9 @@ impl Store {
         let present = dir.names()?;
         let limit = settings.max_total_asset_bytes.unwrap_or(100_000_000) as u64;
         let mut total = 0;
-        for name in &present {
+        // Images that only undo still needs do not count.
+        let used = |name: &String| clips.iter().any(|clip| clip.data_file.as_deref().and_then(|f| asset_name(f).ok()) == Some(name));
+        for name in present.iter().filter(|name| used(name)) {
             if let Ok(file) = dir.open(name) {
                 total += file.metadata().map_err(|e| e.to_string())?.len();
             }

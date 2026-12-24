@@ -181,6 +181,32 @@ pub struct Preview {
 pub fn preview(input: &[u8]) -> Result<Preview, String> {
     thumbnail(input, 1600, 32768, 64_000_000)
 }
+/// Small enough for text recognition, large enough to read small letters.
+pub fn for_recognition(input: &[u8]) -> Result<Vec<u8>, String> {
+    Ok(thumbnail(input, 4096, 32768, 64_000_000)?.png)
+}
+/// Black words on white, drawn without a window.
+#[cfg(any(test, feature = "test-tools"))]
+pub fn drawn_for_test(words: &str) -> Vec<u8> {
+    use objc2::AnyThread;
+    use objc2_app_kit::*;
+    use objc2_foundation::{NSDictionary, NSPoint, NSRect, NSSize, NSString};
+    let bitmap = unsafe {
+        NSBitmapImageRep::initWithBitmapDataPlanes_pixelsWide_pixelsHigh_bitsPerSample_samplesPerPixel_hasAlpha_isPlanar_colorSpaceName_bytesPerRow_bitsPerPixel(
+            NSBitmapImageRep::alloc(), std::ptr::null_mut(), 640, 240, 8, 4, true, false, NSDeviceRGBColorSpace, 0, 32,
+        )
+    }
+    .expect("own bitmap");
+    NSGraphicsContext::saveGraphicsState_class();
+    NSGraphicsContext::setCurrentContext(NSGraphicsContext::graphicsContextWithBitmapImageRep(&bitmap).as_deref());
+    NSColor::whiteColor().setFill();
+    NSBezierPath::fillRect(NSRect::new(NSPoint::new(0., 0.), NSSize::new(640., 240.)));
+    let font = NSFont::systemFontOfSize(44.);
+    let attributes = unsafe { NSDictionary::from_slices(&[NSFontAttributeName], &[&*font as &objc2::runtime::AnyObject]) };
+    unsafe { NSString::from_str(words).drawAtPoint_withAttributes(NSPoint::new(32., 90.), Some(&attributes)) };
+    NSGraphicsContext::restoreGraphicsState_class();
+    unsafe { bitmap.representationUsingType_properties(NSBitmapImageFileType::PNG, &NSDictionary::new()) }.expect("own PNG").to_vec()
+}
 pub fn website_icon(input: &[u8]) -> Result<Vec<u8>, String> {
     if input.len() > 1_048_576 {
         return Err("Website icon is too large.".into());
