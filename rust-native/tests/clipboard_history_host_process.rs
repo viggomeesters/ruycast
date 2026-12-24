@@ -21,6 +21,13 @@ fn host(clipboard: Value) -> Bridge {
     host_options(clipboard, 760, "light")
 }
 fn host_options(clipboard: Value, width: u64, theme: &str) -> Bridge {
+    host_reading(clipboard, width, theme, false)
+}
+/// With `recognize` the host also reads the text in images, as the app does.
+fn host_reading(clipboard: Value, width: u64, theme: &str, recognize: bool) -> Bridge {
+    host_with(clipboard, width, theme, if recognize { &["RUYCAST_NATIVE_TEST_RECOGNIZE"] } else { &[] })
+}
+fn host_with(clipboard: Value, width: u64, theme: &str, switches: &[&str]) -> Bridge {
     let mut h = Bridge::new(runtime_host::Config::current(), false);
     let mut config = runtime_host::default_config();
     config["theme"] = json!(theme);
@@ -51,6 +58,9 @@ fn host_options(clipboard: Value, width: u64, theme: &str) -> Bridge {
         ("RUYCAST_NATIVE_TEST_WIDTH", width.to_string().into()),
     ] {
         h.env.insert(key.into(), value);
+    }
+    for name in switches {
+        h.env.insert((*name).into(), "1".into());
     }
     binding(&h, &artifact, &private);
     h.start();
@@ -657,5 +667,99 @@ fn test_native_text_image_empty_error_busy_light_dark_narrow_wide() {
             .to_lowercase()
             .contains("unavailable")));
         hosts.push(h);
+    }
+}
+
+fn control(h: &Bridge, operation: &str) {
+    h.probe("clipboard-control", json!({"operation":operation}));
+    h.settled(|_| true);
+}
+fn words(view: &Value) -> Vec<String> {
+    view["screenText"].as_array().unwrap().iter().filter_map(|text| text.as_str().map(str::to_owned)).collect()
+}
+fn until(h: &Bridge, ready: impl Fn(&Value) -> bool) -> Value {
+    let end = Instant::now() + Duration::from_secs(30);
+    loop {
+        let now = items(h);
+        if ready(&now) {
+            return now;
+        }
+        assert!(Instant::now() < end, "{now}");
+        thread::sleep(Duration::from_millis(50));
+    }
+}
+#[test]
+fn an_image_that_crashes_its_reader_leaves_the_app_running_and_is_not_read_again() {
+    let _serial = HOST_SCENARIOS.lock().unwrap();
+    let mut h = host_with(json!({}), 760, "light", &["RUYCAST_NATIVE_TEST_RECOGNIZE", "RUYCAST_NATIVE_TEST_IMAGE_CRASH"]);
+    fixture_payload(&h, json!({"Image":ruycast_native::clipboard_image::drawn_for_test("Invoice 2041")}));
+    let read = until(&h, |items| items[0]["recognizedText"].is_string());
+    assert_eq!(read[0]["recognizedText"], "", "read once, without a result");
+    let end = Instant::now() + Duration::from_secs(3);
+    while h.profile.join("clipboard-reading").exists() {
+        assert!(Instant::now() < end);
+        thread::sleep(Duration::from_millis(20));
+    }
+    fixture(&h, "still running");
+    until(&h, |items| items.as_array().unwrap().len() == 2);
+    // A clean quit ends undo: the image of a deleted item does not stay.
+    let id = read[0]["id"].as_str().unwrap();
+    assert_eq!(h.rpc(&json!({"op":"clipboard.delete","id":id}))["ok"], true);
+    let asset = h.profile.join(read[0]["dataFile"].as_str().unwrap());
+    assert!(asset.exists());
+    assert_eq!(h.rpc(&json!({"op":"quit"}))["ok"], true);
+    h.wait_exit(Duration::from_secs(4), false);
+    assert!(!asset.exists());
+}
+#[test]
+fn pins_filters_edits_undo_and_text_in_images_in_the_real_view() {
+    let _serial = HOST_SCENARIOS.lock().unwrap();
+    for (width, theme) in [(600, "dark"), (760, "light"), (760, "graphite")] {
+        let mut h = host_reading(json!({}), width, theme, true);
+        let shot = |h: &Bridge, name: &str| capture(h, &format!("view-{name}-{width}-{theme}"));
+        fixture(&h, "Kind regards,\nThe project team\nwith a second line that is much longer than the pane is wide, so that it has to wrap");
+        fixture(&h, "https://example.org/a/long/address?with=several&parts=of-it#and-a-fragment");
+        fixture(&h, "#D9662B");
+        fixture_payload(&h, json!({"Files":["file:///synthetic/Quarterly%20report.pdf","file:///synthetic/Budget.xlsx"]}));
+        fixture_payload(&h, json!({"Image":ruycast_native::clipboard_image::drawn_for_test("Invoice 2041")}));
+        let read = until(&h, |items| items[0]["recognizedText"].is_string());
+        assert!(read[0]["recognizedText"].as_str().unwrap().contains("2041"), "{read}");
+        assert_eq!(h.rpc(&json!({"op":"clipboard.list","query":"invoice 2041"}))["result"].as_array().unwrap().len(), 1);
+        assert_eq!(h.rpc(&json!({"op":"show", "mode":"clipboard"}))["ok"], true);
+        h.settled(|s| s["nativeUI"]["visible"] == true);
+        thread::sleep(Duration::from_millis(200));
+        let image = words(&shot(&h, "image"));
+        assert!(image.iter().any(|text| text.contains("2041")) && image.contains(&"Text in this image".into()), "{image:?}");
+        for (name, expected) in [("files", "/synthetic/Budget.xlsx"), ("color", "#D9662B"), ("link", "Type  Link"), ("text", "Kind regards,")] {
+            h.probe("key-event", json!({"code":125,"chars":"\u{f701}","flags":0}));
+            h.settled(|_| true);
+            let seen = words(&shot(&h, name));
+            assert!(seen.iter().any(|text| text.contains(expected)), "{name}: {seen:?}");
+        }
+        // The text moves to the top once it is pinned.
+        control(&h, "pin");
+        until(&h, |items| items.as_array().unwrap().last().unwrap()["pinned"] == true);
+        control(&h, "choose");
+        let pinned = words(&shot(&h, "pinned"));
+        assert!(pinned.contains(&"Type  Text, pinned".into()) && pinned.contains(&"Chosen  1 of 1".into()), "{pinned:?}");
+        control(&h, "choose");
+        control(&h, "filter:Links");
+        assert!(words(&shot(&h, "filter")).contains(&"Links ▾".into()));
+        control(&h, "filter:Files");
+        control(&h, "filter:All");
+        // Clearing spares the pin, and undo brings everything back in place.
+        let before = items(&h);
+        control(&h, "clear");
+        assert_eq!(items(&h).as_array().unwrap().len(), 1);
+        let notice = h.probe("notice-screenshot", json!({}));
+        assert_eq!((&notice["undo"], notice["text"].as_str()), (&json!(true), Some("4 items deleted. 1 pinned item stays.")));
+        let output = runtime_host::root().join("rust-native/target/clipboard-evidence");
+        fs::copy(h.profile.join("native-notice-probe.png"), output.join(format!("view-notice-{width}-{theme}.png"))).unwrap();
+        h.probe("key-event", json!({"code":6,"chars":"z","flags":1048576}));
+        assert_eq!(until(&h, |items| items.as_array().unwrap().len() == 5), before);
+        control(&h, "edit");
+        shot(&h, "edit");
+        assert_eq!(h.rpc(&json!({"op":"quit"}))["ok"], true);
+        h.wait_exit(Duration::from_secs(4), false);
     }
 }

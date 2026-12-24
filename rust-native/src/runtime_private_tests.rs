@@ -1760,3 +1760,223 @@ fn clipboard_pipeline_admitted_maintenance_waits_for_held_capture() {
     );
     println!("owned held-capture admission and owner results: {results:?}");
 }
+#[test]
+fn a_removed_command_comes_back_in_its_place_with_its_alias_and_hotkey() {
+    let (_temp, mut state, mut window, ui, _) = setup();
+    let _server = install_writer(&mut state);
+    window.editing.cancel_all();
+    let mut value: Value = serde_json::from_slice(state.configuration.snapshot()).unwrap();
+    let at = value["commands"].as_array().unwrap().iter().position(|c| c["id"] == "app.finder").unwrap();
+    value["commands"][at]["aliases"] = json!(["own-alias"]);
+    value["commands"][at]["hotkey"] = json!("ctrl+alt+f8");
+    state.configuration.save(&value).unwrap();
+    let before = state.configuration.snapshot().to_vec();
+    let command = state.configuration.current().commands[at].clone();
+    let undo = || Action::Named { name: "undo".into(), target: None, menu_token: None };
+    for changed in [false, true] {
+        window.editing.open(&state.configuration, &command, crate::actions::Mode::Remove);
+        ui.save_editor(window.editing.token().unwrap(), None, None, None);
+        process_inputs(&mut state, &mut window, &ui);
+        settle(&mut state, &mut window);
+        assert!(!state.configuration.current().commands.iter().any(|c| c.id == command.id));
+        assert!(window.passive_notice.as_ref().is_some_and(|notice| notice.undo.is_some() && notice.success));
+        if changed {
+            // The same ID was added again meanwhile: it is not replaced.
+            let mut value: Value = serde_json::from_slice(state.configuration.snapshot()).unwrap();
+            value["commands"].as_array_mut().unwrap().push(json!({"id":command.id,"title":"Other","kind":"url","target":"https://example.org"}));
+            state.configuration.save(&value).unwrap();
+        }
+        ui.action(undo());
+        process_inputs(&mut state, &mut window, &ui);
+        settle(&mut state, &mut window);
+        if changed {
+            assert!(window.message.contains("exists again"), "{}", window.message);
+            assert!(state.undo.latest().is_some(), "a failed undo can be tried again");
+        } else {
+            assert_eq!(serde_json::from_slice::<Value>(state.configuration.snapshot()).unwrap(), serde_json::from_slice::<Value>(&before).unwrap());
+            assert!(state.undo.latest().is_none());
+        }
+    }
+}
+#[test]
+fn a_new_quicklink_takes_the_browser_tab_and_else_only_a_real_link() {
+    use crate::system_search::Tab;
+    let tab = |url: &str| Tab { window: 1, index: 1, title: "Own page".into(), url: url.into() };
+    for (browser, shown, copied, expected) in [
+        ("com.apple.Safari", Some("https://example.org/tab"), "https://example.org/copied", ("https://example.org/tab", "Own page")),
+        ("com.google.Chrome", Some("chrome://settings"), "https://me:secret@example.org/{copied}", ("https://example.org/%7Bcopied%7D", "New Quicklink")),
+        ("com.apple.Safari", None, "words that are not a link", ("https://", "New Quicklink")),
+        ("invalid.ruycast.owned", Some("https://example.org/tab"), "", ("https://", "New Quicklink")),
+    ] {
+        let (_temp, mut state, mut window, ui, _) = setup();
+        window.editing.cancel_all();
+        let fixture = state.system.fixture.as_ref().unwrap().clone();
+        let mut apps = crate::system_search::fixture::Fixture::default().apps.into_inner().unwrap();
+        apps[0].bundle_identifier = Some(browser.into());
+        *fixture.apps.lock().unwrap() = apps;
+        *fixture.selected.lock().unwrap() = shown.map(tab);
+        let (client, server) = crate::main_services::channel();
+        state.services = Some(client);
+        let until = Instant::now() + Duration::from_secs(4);
+        perform_named(&mut state, &mut window, "new-quicklink", &ui, None, ui.latest_dismissal(), until).unwrap();
+        while window.creation_request.is_some() {
+            assert!(Instant::now() < until);
+            finish_creation(&mut state, &mut window, &ui);
+            server.drain_with_prefill(|| panic!("not a snippet"), |_| panic!("not a run"), || Ok(Some(copied.into())));
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        let command = window.editing.view().unwrap().command;
+        assert_eq!((command["target"].as_str().unwrap(), command["title"].as_str().unwrap()), expected, "{browser}");
+    }
+}
+#[test]
+fn clipboard_actions_have_their_own_keys_and_act_on_the_chosen_items() {
+    let (_temp, mut state, _, _, _) = setup();
+    let settings = state.configuration.current().clipboard.clone();
+    let mut store = crate::clipboard_history::Store::open(&state.configuration.paths.root, &settings).unwrap();
+    store.undo = state.undo.clone();
+    for text in ["one", "two", "three"] {
+        store.capture(crate::clipboard_history::Payload::Text(text.into()), "fixture".into(), crate::clipboard_history::now(), &settings, || true).unwrap();
+    }
+    state.clipboard = Some(store);
+    let (tx, _rx) = mpsc::sync_channel(32);
+    let ui = Connection::new(tx, true);
+    let mut window = WindowRuntime::new(crate::session::Session::new(vec![]), Default::default(), &state);
+    show_clipboard(&state, &mut window, &ui, Instant::now()).unwrap();
+    let act = |state: &mut SharedState, window: &mut WindowRuntime, name: &str| {
+        ui.action(Action::Named { name: name.into(), target: None, menu_token: None });
+        process_inputs(state, window, &ui);
+        window.publish(state, &ui);
+    };
+    let texts = |state: &SharedState| state.clipboard.as_ref().unwrap().items.iter().map(|clip| clip.text.clone()).collect::<Vec<_>>();
+    window.publish(&state, &ui);
+    act(&mut state, &mut window, "clipboard.choose");
+    window.session.select_row(Some(2));
+    window.clipboard_selection = 2;
+    act(&mut state, &mut window, "clipboard.choose");
+    let items = ui.view().action_items;
+    assert_eq!(items[0].title, "Paste 2 Chosen Items");
+    let mut keys: Vec<_> = items.iter().filter_map(|item| item.shortcut).collect();
+    let all = keys.len();
+    keys.sort_unstable();
+    keys.dedup();
+    assert_eq!(keys.len(), all);
+    act(&mut state, &mut window, "clipboard.delete");
+    assert_eq!(texts(&state), ["two"]);
+    assert!(window.session.selected().is_some(), "the next item is selected");
+    act(&mut state, &mut window, "undo");
+    assert_eq!(texts(&state), ["three", "two", "one"]);
+    act(&mut state, &mut window, "clipboard.edit");
+    let token = window.editing.token().expect("text form");
+    let mut command = window.editing.view().unwrap().command;
+    command["target"] = json!("edited");
+    ui.save_editor(token, None, None, Some(command));
+    process_inputs(&mut state, &mut window, &ui);
+    assert!(window.editing.token().is_none() && window.session.clipboard_mode);
+    assert_eq!(texts(&state)[0], "edited");
+    assert_eq!(texts(&state).len(), 4);
+}
+
+#[test]
+fn hidden_items_are_never_touched_and_one_chosen_item_counts() {
+    let (_temp, mut state, _, _, _) = setup();
+    let settings = state.configuration.current().clipboard.clone();
+    let mut store = crate::clipboard_history::Store::open(&state.configuration.paths.root, &settings).unwrap();
+    store.undo = state.undo.clone();
+    for text in ["https://example.org", "two {clipboard}", "three"] {
+        store.capture(crate::clipboard_history::Payload::Text(text.into()), "fixture".into(), crate::clipboard_history::now(), &settings, || true).unwrap();
+    }
+    state.clipboard = Some(store);
+    let (tx, _rx) = mpsc::sync_channel(32);
+    let ui = Connection::new(tx, true);
+    let mut window = WindowRuntime::new(crate::session::Session::new(vec![]), Default::default(), &state);
+    show_clipboard(&state, &mut window, &ui, Instant::now()).unwrap();
+    let act = |state: &mut SharedState, window: &mut WindowRuntime, name: &str| {
+        ui.action(Action::Named { name: name.into(), target: None, menu_token: None });
+        process_inputs(state, window, &ui);
+        window.publish(state, &ui);
+    };
+    let texts = |state: &SharedState| state.clipboard.as_ref().unwrap().items.iter().map(|clip| clip.text.clone()).collect::<Vec<_>>();
+    let titles = |ui: &Connection| ui.view().action_items.iter().map(|item| item.title.clone()).collect::<Vec<_>>();
+    window.publish(&state, &ui);
+    // One chosen item, and another one highlighted: the titles say it.
+    act(&mut state, &mut window, "clipboard.choose");
+    window.session.select_row(Some(1));
+    window.clipboard_selection = 1;
+    window.stamp = None;
+    window.publish(&state, &ui);
+    for title in ["Paste 1 Chosen Item", "Copy 1 Chosen Item", "Pin 1 Chosen Item", "Delete 1 Chosen Item"] {
+        assert!(titles(&ui).contains(&title.to_string()), "{title}: {:?}", titles(&ui));
+    }
+    let id = |state: &SharedState, at: usize| state.clipboard.as_ref().unwrap().items[at].id.clone();
+    assert_eq!(clipboard::paste_values(&state, &window, false)["_ids"], id(&state, 0));
+    // A filter that hides the chosen item also ends its choice.
+    act(&mut state, &mut window, "clipboard.filter:Links");
+    assert!(window.clipboard_view.chosen.is_empty());
+    act(&mut state, &mut window, "clipboard.delete");
+    assert_eq!(texts(&state), ["three", "two {clipboard}"]);
+    // So does a search.
+    act(&mut state, &mut window, "clipboard.filter:All");
+    window.session.select_row(Some(0));
+    window.clipboard_selection = 0;
+    act(&mut state, &mut window, "clipboard.choose");
+    window.begin_clipboard_scan("two", None);
+    while window.clipboard_scan.is_some() {
+        window.advance_clipboard_scan(&ui);
+    }
+    assert!(window.clipboard_view.chosen.is_empty());
+    act(&mut state, &mut window, "clipboard.delete");
+    assert_eq!(texts(&state), ["three"]);
+    // A notice brings back its own removal, whatever was removed later.
+    let latest = window.passive_notice.as_ref().unwrap().undo.unwrap();
+    act(&mut state, &mut window, &format!("undo:{}", latest - 1));
+    assert_eq!(texts(&state).len(), 2);
+    assert!(texts(&state).contains(&"https://example.org".to_string()));
+    act(&mut state, &mut window, "undo");
+    assert_eq!(texts(&state), ["three", "two {clipboard}", "https://example.org"]);
+    act(&mut state, &mut window, "undo");
+    assert!(window.message.contains("nothing to undo"));
+    // A snippet made from a text gives that text back.
+    window.begin_clipboard_scan("two", None);
+    while window.clipboard_scan.is_some() {
+        window.advance_clipboard_scan(&ui);
+    }
+    act(&mut state, &mut window, "clipboard.snippet");
+    assert_eq!(window.editing.view().unwrap().command["target"], "two {literal-brace}clipboard}");
+}
+#[test]
+fn an_undo_that_is_refused_or_cancelled_can_be_tried_again() {
+    let (_temp, mut state, mut window, ui, _) = setup();
+    window.editing.cancel_all();
+    let removed = crate::undo::Removed::Command { file: state.configuration.file.clone(), index: 0, value: json!({"id":"own.gone","title":"Gone","kind":"url","target":"https://example.org"}) };
+    state.undo.offer("Remove Gone".into(), removed).unwrap();
+    // No writer: refused at once.
+    let until = Instant::now() + Duration::from_secs(3);
+    assert!(clipboard::undo(&mut state, &mut window, &ui, None, until).is_err());
+    assert!(state.undo.latest().is_some());
+    // Started, and given up before it ran.
+    let _server = install_writer(&mut state);
+    let _ = clipboard::undo(&mut state, &mut window, &ui, None, Instant::now());
+    settle(&mut state, &mut window);
+    assert!(!state.configuration.current().commands.iter().any(|c| c.id == "own.gone"));
+    assert!(state.undo.latest().is_some());
+    clipboard::undo(&mut state, &mut window, &ui, None, until).unwrap();
+    settle(&mut state, &mut window);
+    assert_eq!(state.configuration.current().commands[0].id, "own.gone");
+    assert!(state.undo.latest().is_none());
+}
+#[test]
+fn quitting_ends_undo_and_leaves_no_image_behind() {
+    let (_temp, mut state, _, _, _) = setup();
+    let settings = state.configuration.current().clipboard.clone();
+    let root = state.configuration.paths.root.clone();
+    let mut store = crate::clipboard_history::Store::open(&root, &settings).unwrap();
+    store.undo = state.undo.clone();
+    store.capture(crate::clipboard_history::Payload::Image(include_bytes!("../../assets/app-icon.png").to_vec()), "fixture".into(), crate::clipboard_history::now(), &settings, || true).unwrap();
+    let asset = root.join(store.items[0].data_file.as_ref().unwrap());
+    store.delete(None, &settings, || true).unwrap();
+    state.clipboard = Some(store);
+    assert!(asset.exists());
+    clipboard::finish(&mut state);
+    assert!(!asset.exists() && state.undo.latest().is_none());
+}

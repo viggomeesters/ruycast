@@ -16,6 +16,8 @@ mod utilities;
 mod private;
 #[path = "runtime_answers.rs"]
 mod answers;
+#[path = "runtime_clipboard.rs"]
+mod clipboard;
 use std::{
     sync::{mpsc, Arc},
     time::{Duration, Instant},
@@ -118,6 +120,8 @@ struct SharedState {
     recovered_files: Vec<String>,
     permissions:crate::permissions::Source,
     clipboard: Option<crate::clipboard_history::Store>,
+    reader: crate::clipboard_text::Reader,
+    undo: crate::undo::Stack,
     clipboard_queries: Option<crate::clipboard_queries::Worker>,
     system: system::Shared,
     utility:utilities::State,
@@ -147,6 +151,8 @@ enum ConfigAfter {
     Navigate { kind: String, value: String },
     Named { name: String, origin: Option<u64> },
     Select(String),
+    /// Says that it worked, and which removal can be undone.
+    Notify(String, Option<u64>),
 }
 struct ConfigPayload {
     editing: Option<crate::actions::Editing>,
@@ -364,6 +370,8 @@ struct CreationRequest {
     deadline: Instant,
     _permit: crate::main_services::Permit,
     reply: Option<crate::main_services::Prefill>,
+    /// The browser tab in front, asked before the clipboard.
+    tab: Option<crate::system_search::service::Pending<Option<crate::system_search::active_tab::Page>>>,
     fixture_at: Option<Instant>,
     requested: bool,
 }
@@ -405,6 +413,8 @@ impl InlineCommandKeys {
 struct WindowRuntime {
     inline_command_keys: InlineCommandKeys,
     clipboard_scan: Option<ClipboardScan>,
+    clipboard_view: clipboard::View,
+    file_job: Option<clipboard::FileJob>,
     clipboard_unpublished: bool,
     clipboard_hidden_cleared: bool,
     clipboard_hidden_selected: Option<Option<String>>,
@@ -504,6 +514,8 @@ impl WindowRuntime {
             field_request: None,
             session,
             clipboard_scan: None,
+            clipboard_view: Default::default(),
+            file_job: None,
             clipboard_unpublished: false,
             clipboard_hidden_cleared: false,
             clipboard_hidden_selected: None,
@@ -610,6 +622,8 @@ impl WindowRuntime {
             self.clipboard_selection=0;
         }
         if let Some(index)=self.session.selection {self.clipboard_selection=index as isize;}
+        // An action never touches an item that a search or filter hides.
+        self.clipboard_view.chosen.retain(|id|self.filtered_clip_ids.contains(id));
     }
     fn prune_hidden_clipboard_results(&mut self,state:&SharedState) {
         let Some(store)=&state.clipboard else {self.filtered_clip_ids.clear();return;};
@@ -677,7 +691,7 @@ impl WindowRuntime {
                 });
                 let query = self.session.query.clone();
                 self.session.set_query("");
-                self.session.replace_commands(store.items.iter().map(clipboard_command).collect());
+                let rows=clipboard::rows(store,self);self.session.replace_commands(rows);
                 self.clipboard_revision=store.revision;self.stamp=None;
                 if query.is_empty() {
                     if let Some(selected) = preserve { self.clipboard_selection=selected.and_then(|id|self.session.rows().position(|row|row.id==id)).map_or(-1,|i|i as isize); }
@@ -738,7 +752,14 @@ impl WindowRuntime {
             dismissal: self.dismissal,
             text,
             success,
+            undo: None,
         });
+    }
+    /// Adds Undo to the notice that was just given.
+    fn offer_undo(&mut self, removal: Option<u64>) {
+        if let Some(notice) = &mut self.passive_notice {
+            notice.undo = removal;
+        }
     }
     fn publish(&mut self, state: &SharedState, ui: &Arc<Connection>) {
         if !ui.is_management {
@@ -749,7 +770,7 @@ impl WindowRuntime {
         }
         self.sync(state);
         self.advance_clipboard_scan(ui);
-        let clipboard=if self.session.clipboard_mode && self.session.visible {
+        let clipboard=if self.session.clipboard_mode && self.session.visible && self.editing.token().is_none() {
             state.clipboard.as_ref().map(|store|{
                 let clip=if self.clipboard_unpublished{None}else{usize::try_from(self.clipboard_selection).ok().and_then(|i|self.filtered_clip_ids.get(i)).and_then(|id|store.items.iter().find(|c|&c.id==id))};
                 let key=clip.map(|c|(c.id.clone(),store.revision));
@@ -760,7 +781,9 @@ impl WindowRuntime {
                 }
                 if let Some(preview)=&mut self.clipboard_preview{if preview.poll(){self.stamp=None;}}
                 let preview=self.clipboard_preview.as_ref();
-                crate::clipboard_history::Surface{searching:self.clipboard_unpublished,revision:store.revision,selected_id:clip.map(|c|c.id.clone()),text:clip.map(|c|c.text.clone()).unwrap_or_default(),source:clip.map(|c|c.source.clone()).unwrap_or_default(),date:clip.map(|c|c.date.clone()).unwrap_or_default(),kind:clip.and_then(|c|c.content_type.clone()).unwrap_or_else(||"text".into()),files:clip.and_then(|c|c.file_urls.clone()).unwrap_or_default(),paused:store.paused,loading:preview.is_some_and(|p|p.loading),preview:preview.and_then(|p|p.image.clone()),error:preview.and_then(|p|p.error.clone())}
+                crate::clipboard_history::Surface{searching:self.clipboard_unpublished,revision:store.revision,selected_id:clip.map(|c|c.id.clone()),text:clip.map(|c|c.text.clone()).unwrap_or_default(),source:clip.map(|c|c.source.clone()).unwrap_or_default(),date:clip.map(|c|c.date.clone()).unwrap_or_default(),kind:clip.and_then(|c|c.content_type.clone()).unwrap_or_else(||"text".into()),files:clip.and_then(|c|c.file_urls.clone()).unwrap_or_default(),paused:store.paused,loading:preview.is_some_and(|p|p.loading),preview:preview.and_then(|p|p.image.clone()),error:preview.and_then(|p|p.error.clone()),
+                    pinned:clip.is_some_and(|c|c.pinned),filter:self.clipboard_view.filter,recognized:clip.and_then(|c|c.recognized_text.clone()),
+                    chosen:self.clipboard_view.chosen.len(),place:clip.and_then(|c|self.clipboard_view.chosen.iter().position(|id|id==&c.id))}
             })
         }else{if let Some(mut preview)=self.clipboard_preview.take(){preview.load(&state.configuration.paths.root,None);}self.clipboard_preview_key=None;None};
         let clipboard_status=state.clipboard.as_ref().map(|s|crate::settings_surface::ClipboardStatus{count:s.items.len(),paused:s.paused,pause_error:s.pause_error.clone(),cleanup_error:s.cleanup_error.clone(),warning:s.warning.clone(),recovery:s.recovery.clone()});
@@ -852,8 +875,7 @@ impl WindowRuntime {
                 let clips = clipboard_lookup(&store.items, view.rows.len());
                 for row in Arc::make_mut(&mut view.rows) {
                     if let Some(clip) = row.id.strip_prefix("clipboard:").and_then(|id| lookup_clip(&store.items, clips.as_ref(), id)) {
-                        row.icon = crate::presentation::Icon::Symbol(match clip.content_type.as_deref() { Some("image")=>"photo", Some("files")=>"doc", _=>"doc.text" });
-                        row.detail = Some(clip.date.clone());
+                        clipboard::describe(row, clip, &self.clipboard_view);
                     }
                 }
             }
@@ -899,6 +921,7 @@ impl WindowRuntime {
         } else { message };
         if self.utility.busy && view.message.is_empty(){view.message="Loading…".into();}
         view.passive_notice = self.passive_notice.clone();
+        view.undo = state.undo.latest().map(|(id, _)| id);
         view.dismissal = self.dismissal;
         view.show_serial = self.show_serial;
         view.selection_scroll_serial = self.session.selection_scroll_serial;
@@ -923,6 +946,7 @@ impl WindowRuntime {
             library_items(&mut view.action_items);
         }
         system::extend_items(&mut view.action_items,self);
+        view.action_items.extend(clipboard::undo_item(state));
         if self.editing.run_inline() {
             view.action_items = input_items(&self.editing);
             view.action_target = None;
@@ -988,8 +1012,7 @@ impl WindowRuntime {
         }
         if view.clipboard.is_some() {
             view.rows=Arc::new(view.rows.iter().cloned().map(|mut r|{r.action="Paste";r.kind="Clipboard".into();r}).collect());
-            view.action_items = if self.session.selected().is_some(){[("clipboard.paste","Paste","return"),("clipboard.copy","Copy","cmd+return"),("clipboard.delete","Delete","ctrl+x")].into_iter().map(|(id,title,shortcut)|crate::actions::Item{id,title:title.into(),shortcut:Some(shortcut)}).collect()}else{vec![]};
-            view.action_items.push(crate::actions::Item{id:"clipboard.settings",title:"Settings".into(),shortcut:Some("cmd+,")});
+            view.action_items=clipboard::actions(state,self);
             view.action_target=crate::actions::target(&self.session,self.epoch);
         }
         self.last_view = Some(view.clone());
@@ -1124,6 +1147,8 @@ pub fn run_with_services(
         recovered_files,
         permissions:crate::permissions::Source::new(fixture),
         clipboard,
+        reader: crate::clipboard_text::Reader::open(&paths.root),
+        undo: Default::default(),
         clipboard_queries: None,
         system,
         utility:utilities::State::new(&paths,fixture,Some(server.profile_lease()),tx.clone())?,
@@ -1148,6 +1173,7 @@ pub fn run_with_services(
         discovery_pending: true,
         discovery_error: None,
     };
+    if let Some(store)=&mut state.clipboard{store.undo=state.undo.clone();}
     if let (Some(store),Some(services))=(&state.clipboard,&state.services){services.clipboard_capture.publish(&state.configuration.current().clipboard,store.paused);}
     let analytics_events = tx.clone();
     state.analytics.client().attach_wake(Arc::new(move || {
@@ -1248,6 +1274,8 @@ pub fn run_with_services(
             .chain(Some(last_clipboard_maintenance+Duration::from_secs(60)))
             .chain(palette.clipboard_preview.as_ref().is_some_and(|p|p.loading).then(||Instant::now()+Duration::from_millis(20)))
             .chain(palette.clipboard_scan.is_some().then(||Instant::now()+Duration::from_millis(1)))
+            .chain(state.undo.deadline())
+            .chain(state.reader.deadline())
             .chain(state.diagnostics.busy().then(||Instant::now()+Duration::from_millis(20)))
             .chain(
                 palette
@@ -1296,10 +1324,11 @@ pub fn run_with_services(
             record_snippet_edits(&mut state, &snippet_baseline);
             snippet_baseline = snippet_snapshot(&state);
         }
+        clipboard::tick(&mut state,[(&mut palette,ui.as_ref()),(&mut management,management_ui.as_ref())]);
         if clipboard_settings_revision!=state.configuration.revision || last_clipboard_maintenance.elapsed()>=Duration::from_secs(60) {
             clipboard_settings_revision=state.configuration.revision;
             last_clipboard_maintenance=Instant::now();let settings=&state.configuration.current().clipboard;
-            if let Some(store)=&mut state.clipboard {if let Err(error)=store.update(settings,||true,|base|rustcast_core::history(base,None,settings,&crate::clipboard_history::now())){store.cleanup_error=Some(error);}}
+            if let Some(store)=&mut state.clipboard {if let Err(error)=store.reconcile_settings(settings,false,||true){store.cleanup_error=Some(error);}}
         }
 
         system::poll_cli(&mut state);
@@ -1811,6 +1840,7 @@ pub fn run_with_services(
     for delivery in shutdown_deliveries {
         let _ = delivery.recv_timeout(reply_deadline.saturating_duration_since(Instant::now()));
     }
+    clipboard::finish(&mut state);
     state.diagnostics.finish();
     discovery.stop();
     observer.stop();
@@ -2265,6 +2295,11 @@ fn finish_configuration(
                                             window.session.select_row(row);
                                             Ok(None)
                                         }
+                                        ConfigAfter::Notify(text, undo) => {
+                                            window.notify(text, true);
+                                            window.offer_undo(undo);
+                                            Ok(None)
+                                        }
                                     };
                                     if let Err(error) = result {
                                         window.editing.fail(error.clone());
@@ -2688,13 +2723,13 @@ fn start_snippet(
         return Err(error.into());
     };
     let clipboard_prepared=if matches!(origin,ExecutionOrigin::Clipboard(_)) {
-        match state.clipboard.as_ref().ok_or_else(||String::from("Clipboard history unavailable.")).and_then(|s|s.payload(command.id.strip_prefix("clipboard:").unwrap_or(""))) {
+        match state.clipboard.as_ref().ok_or_else(||String::from("Clipboard history unavailable.")).and_then(|s|s.chosen(command.id.strip_prefix("clipboard:").unwrap_or(""),&values)) {
             Ok(payload)=>Some(crate::paste::Prepared::clipboard(payload,values["_copyOnly"]==true)),
             Err(error)=>{if let ExecutionDestination::Cli(request)=destination {let _=request.respond(json!({"ok":false,"error":error}));}return Err(error)}
         }
     }else if matches!(origin,ExecutionOrigin::Copy(_)) {
         // The raw target, placeholders included: nothing is rendered or pasted.
-        Some(crate::paste::Prepared::utility(command.target.clone(),false,true))
+        Some(if values["_file"]==true {crate::paste::Prepared::clipboard(crate::clipboard_history::Payload::Files(vec![command.target.clone()]),true)} else {crate::paste::Prepared::utility(command.target.clone(),false,true)})
     }else{None};
     let trace = uuid();
     let logged_id =
@@ -4698,6 +4733,25 @@ fn finish_creation(state: &mut SharedState, window: &mut WindowRuntime, ui: &Arc
         window.stamp = None;
         return;
     }
+    if let Some(page) = r.tab.as_ref().map(|tab| tab.poll()) {
+        let Some(page) = page else { return };
+        let request = window.creation_request.as_mut().expect("creation request");
+        request.tab = None;
+        // The time a slow browser took is not taken from the form.
+        request.deadline = request.deadline.max(Instant::now() + Duration::from_secs(2));
+        if let Ok(Some(page)) = page {
+            let fresh = state.reload_watched().is_ok();
+            let r = window.creation_request.take().expect("creation request");
+            window.stamp = None;
+            if fresh && creation_live(&r, state, window, ui) {
+                window.editing.prefill_created(r.token, &page.address, Some(&page.title));
+            } else {
+                window.editing.cancel(r.token);
+            }
+            return;
+        }
+    }
+    let r = window.creation_request.as_ref().expect("creation request");
     if !r.requested && r.fixture_at.is_none() {
         // Bind after InlineGlobal has attached its actual originating editor.
         let parent = window.editing.view().and_then(|v| v.origin_inline);
@@ -4756,8 +4810,8 @@ fn finish_creation(state: &mut SharedState, window: &mut WindowRuntime, ui: &Arc
         window.editing.cancel(r.token);
         return;
     }
-    if let Some(text) = text {
-        window.editing.prefill_created(r.token, text);
+    if let Some(link) = text.as_deref().and_then(crate::clipboard_items::link_template) {
+        window.editing.prefill_created(r.token, &link, None);
     }
 }
 fn start_creation(
@@ -4775,6 +4829,15 @@ fn start_creation(
     let fixture_at = ui
         .take_test_prefill()
         .then(|| Instant::now() + Duration::from_millis(500));
+    // A named app that is not a browser needs no look at its tab.
+    let previous = state.system.previous();
+    let may_browse = previous.as_ref().map_or(!state.fixture, |app| crate::system_search::active_tab::browser(app).is_some());
+    let tab = state.services.as_ref().filter(|_| may_browse && fixture_at.is_none()).and_then(|services| {
+        let (weak, events) = (Arc::downgrade(ui), state.events.clone());
+        let live = Arc::new(move || weak.upgrade().is_some_and(|ui| !ui.stop_requested() && ui.latest_dismissal() == dismissal));
+        let ticket = crate::system_search::Ticket { deadline: deadline.min(Instant::now() + Duration::from_millis(1200)), live };
+        state.system.service.active_tab(services.system.clone(), previous, ticket, Arc::new(move || drop(events.try_send(HostEvent::UiWake)))).ok()
+    });
     window.creation_request = Some(CreationRequest {
         token,
         file: state.configuration.file.clone(),
@@ -4786,6 +4849,7 @@ fn start_creation(
         deadline,
         _permit: permit,
         reply: None,
+        tab,
         fixture_at,
         requested: false,
     });
@@ -4909,6 +4973,12 @@ fn process_inputs(
                 || state.clipboard.as_ref().map(|s|s.revision) != Some(*store_revision)
                 || input.epoch != ui.latest_epoch() || input.dismissal != ui.latest_dismissal() { continue; }
             input.action = *action.clone();
+        }
+        if let Some(id) = match &input.action { Action::Named { name, .. } => clipboard::undo_id(name), _ => None } {
+            // Also from the notice, after the launcher has closed.
+            window.input_intent = input.intent;
+            if let Err(error) = clipboard::undo(state, window, ui, id, input.deadline) { window.message = error; }
+            continue;
         }
         // A native request can already be queued when its result is closed or
         // replaced. Retired tokens have no UI/message/intent authority.
@@ -5693,6 +5763,7 @@ fn process_inputs(
                     library_items(&mut items);
                 }
                 system::extend_items(&mut items,window);
+                items.extend(clipboard::undo_item(state));
                 match key.as_str() {
                     "moveDown:" | "insertTab:" => {
                         window.editing.action_selection =
@@ -5738,6 +5809,14 @@ fn process_inputs(
                     }
                     continue;
                 }
+                if let Some(saved) = clipboard::save_text(state, window, ui, token) {
+                    if let Err(error) = saved {
+                        window.editing.fail(error.clone());
+                        window.message = error;
+                    }
+                    continue;
+                }
+                let undo = state.undo.clone();
                 if let Err(error) = start_configuration_edit(
                     state,
                     window,
@@ -5745,7 +5824,13 @@ fn process_inputs(
                     input.deadline,
                     move |store, editing, apps, _| {
                         let receipt = editing.save_with_apps(store, token, None, None, apps)?;
-                        Ok((saved_warning(receipt), ConfigAfter::None))
+                        let after = editing.removed.take().map_or(ConfigAfter::None, |(index, value)| {
+                            let title = format!("“{}”", value["title"].as_str().unwrap_or("Command"));
+                            let removed = crate::undo::Removed::Command { file: store.file.clone(), index, value };
+                            let offered = undo.offer(format!("Remove {title}"), removed);
+                            ConfigAfter::Notify(format!("{title} removed."), offered)
+                        });
+                        Ok((saved_warning(receipt), after))
                     },
                 ) {
                     window.editing.fail(error.clone());
@@ -6117,6 +6202,7 @@ fn perform_named(
                 .any(|saved| saved.id == c.id)
         }),
     );
+    if name == "undo" { return clipboard::undo(state, window, ui, None, deadline).map(|()| None); }
     if name=="safari-access" && window.session.library.is_none(){system::consent(state,window,ui,system::ConsentOrigin::Explicit)?;return Ok(None);}
     if name=="refresh-system" && window.session.library.is_none() {
         state.system.service.refresh();window.system.refresh();window.message.clear();window.session.actions_open=false;return Ok(None);
@@ -6195,6 +6281,11 @@ fn perform_named(
             }
             Ok(None)
         }
+        name if name.starts_with("file.") => {
+            let path = command.and_then(|c| crate::file_actions::path(&c, &state.configuration.paths.home)).ok_or("Select a file.")?;
+            clipboard::file_action(state, window, ui, dismissal, name, path)?;
+            Ok(None)
+        }
         "copy-template" => {
             let command = command.ok_or("No command selected")?;
             if command.target.is_empty() {
@@ -6266,12 +6357,12 @@ fn lookup_clip<'a>(items: &'a [rustcast_core::Clip], index: Option<&std::collect
     match index { Some(index) => index.get(id).copied(), None => items.iter().find(|clip| clip.id == id) }
 }
 fn clipboard_command(c:&rustcast_core::Clip)->rustcast_core::Command {
-    let title=if c.content_type.as_deref()==Some("image"){String::from("Image")}
+    let title=if c.content_type.as_deref()==Some("image"){c.recognized_text.as_deref().filter(|text|!text.is_empty()).map_or_else(||String::from("Image"),crate::clipboard_items::name)}
     else if let Some(files)=c.file_urls.as_ref().filter(|_|c.content_type.as_deref()==Some("files")){
         let name=files.first().and_then(|raw|objc2_foundation::NSURL::URLWithString(&objc2_foundation::NSString::from_str(raw))).and_then(|url|url.lastPathComponent()).map(|s|s.to_string()).unwrap_or_else(||c.text.clone());
         format!("{name}{}",if files.len()>1{format!(" +{}",files.len()-1)}else{String::new()})
     }else{c.text.chars().take(240).map(|ch| if ch == '\n' || ch == '\r' { ' ' } else { ch }).collect::<String>()};
-    rustcast_core::Command { id: format!("clipboard:{}",c.id), title, kind: "snippet".into(), target: c.text.clone(), aliases: vec![], arguments: vec![], hotkey: None, imported_hotkey: None, timeout: None, input_prompt: None, keyword: None, application_id: None, enabled: None, snippet_output: None, windows: vec![] }
+    rustcast_core::Command { id: format!("clipboard:{}",c.id), title, kind: "snippet".into(), target: crate::clipboard_items::searchable(c).into_owned(), aliases: vec![], arguments: vec![], hotkey: None, imported_hotkey: None, timeout: None, input_prompt: None, keyword: None, application_id: None, enabled: None, snippet_output: None, windows: vec![] }
 }
 fn show_launcher_scope(window: &mut WindowRuntime, ui: &Connection, mode: &str, query: Option<&str>, received: Instant) -> Result<(), String> {
     let scope = crate::session::LauncherScope::parse(mode).ok_or("Unknown launcher mode.")?;
@@ -6284,7 +6375,7 @@ fn show_launcher_scope(window: &mut WindowRuntime, ui: &Connection, mode: &str, 
 }
 fn show_clipboard(state:&SharedState,window:&mut WindowRuntime,ui:&Connection,received:Instant)->Result<(),String>{
     let return_query=if window.session.clipboard_mode{window.clipboard_return_query.clone()}else{Some(window.session.query.clone())};
-    window.show(Some(""),received,ui)?;window.clipboard_return_query=return_query;window.session.clipboard_mode=true;window.clipboard_selection=0;window.clipboard_query.clear();window.clipboard_results_revision=None;window.clipboard_revision=u64::MAX;window.sync(state);window.session.set_query("");window.capture_clipboard_results();window.message.clear();window.stamp=None;Ok(())
+    window.show(Some(""),received,ui)?;window.clipboard_return_query=return_query;window.session.clipboard_mode=true;window.clipboard_view=Default::default();window.clipboard_selection=0;window.clipboard_query.clear();window.clipboard_results_revision=None;window.clipboard_revision=u64::MAX;window.sync(state);window.session.set_query("");window.capture_clipboard_results();window.message.clear();window.stamp=None;Ok(())
 }
 fn clipboard_request(state:&mut SharedState,window:&mut WindowRuntime,ui:Option<&Arc<Connection>>,request:crate::control::Envelope){
     let op=request.value["op"].as_str().unwrap_or("");
@@ -6314,14 +6405,16 @@ fn clipboard_request(state:&mut SharedState,window:&mut WindowRuntime,ui:Option<
         match op {
             "clipboard.import"=>store.import(&request.value["items"],settings,live),
             "clipboard.restore"=>store.restore(settings,live),
-            "clipboard.clear"|"clipboard.delete"=>{let id=if op=="clipboard.delete"{Some(request.value["id"].as_str().ok_or("Missing clipboard id.")?)}else{None};let receipt=store.delete(id,settings,live)?;Ok(json!({"ok":true,"result":{"count":store.items.len()},"durabilityWarning":receipt.warning,"cleanupError":store.cleanup_error})).and_then(|mut response|{
+            "clipboard.clear"|"clipboard.delete"=>{let ids:Vec<_>=if op=="clipboard.delete"{vec![request.value["id"].as_str().ok_or("Missing clipboard id.")?.to_owned()]}else{vec![]};
+                let deleted=store.remove(if op=="clipboard.delete"{crate::clipboard_history::Which::Ids(&ids)}else{crate::clipboard_history::Which::All{pinned:request.value["pinned"]==true}},settings,live)?;
+                let mut response=json!({"ok":true,"result":{"count":store.items.len(),"deleted":deleted.items,"pinnedKept":deleted.pins_kept},"durabilityWarning":deleted.warning,"cleanupError":store.cleanup_error});
                 if op=="clipboard.clear" {
                     let copies=store.damaged_copies();
                     if request.value["withDamagedCopies"]==true {response["result"]["deletedCopies"]=json!(store.delete_damaged_copies()?);}
                     else if !copies.is_empty() {response["result"]["damagedCopiesLeft"]=json!(copies);response["damagedCopiesWarning"]=json!("Older unreadable histories are still on disk. Run ruycast clipboard clear --with-damaged-copies to delete them too.");}
                 }
                 Ok(response)
-            })},
+            },
             "clipboard.pause"=>{let receipt=store.pause(request.value["paused"].as_bool().unwrap_or(true),live)?;Ok(json!({"ok":true,"result":{"paused":store.paused},"durabilityWarning":receipt.warning}))},
             _=>Err("Unknown clipboard operation.".into())
         }
@@ -6330,7 +6423,9 @@ fn clipboard_request(state:&mut SharedState,window:&mut WindowRuntime,ui:Option<
     window.stamp=None;let _=request.respond(response);
 }
 fn clipboard_input(state:&mut SharedState,window:&mut WindowRuntime,ui:&Arc<Connection>,input:&crate::connected::Input)->bool{
+    if window.editing.token().is_some() {return false}
     let mut operation=None;
+    let menu;
     match &input.action {
         // Clipboard rows project private payloads as transient commands. They
         // must never enter the saved-command editor or configuration writer.
@@ -6343,30 +6438,32 @@ fn clipboard_input(state:&mut SharedState,window:&mut WindowRuntime,ui:&Arc<Conn
         Action::Key(key) if key=="insertNewline:"=>operation=Some("paste"),
         Action::Key(key) if key=="deleteBackward:" && window.session.query.is_empty()=>operation=Some("delete"),
         Action::Activate{id,catalog_revision,epoch}=>{if *catalog_revision==window.session.results_revision()&&*epoch==window.epoch{let index=window.session.rows().position(|c|&c.id==id);window.session.select_row(index);operation=Some("paste");}},
-        Action::Named{name,target,menu_token} if name.starts_with("clipboard.")=>{
+        Action::Named{name,target,menu_token} if name.starts_with("clipboard.")||name.starts_with("file.")=>{
             if menu_token.is_some_and(|t|t!=window.editing.menu_token||!window.session.actions_open||ui.menu_cancelled(t)){return true}
             if target.as_ref().is_some_and(|t|t.epoch!=window.epoch||t.catalog_revision!=window.session.results_revision()||window.session.selected().is_none_or(|c|c.id!=t.id)){return true}
             operation=Some(name.trim_start_matches("clipboard."));
         },
         Action::MenuKey{key,target,menu_token}=>{
             if *menu_token!=window.editing.menu_token||!window.session.actions_open||ui.menu_cancelled(*menu_token)||target.as_ref().is_some_and(|t|t.epoch!=window.epoch||t.catalog_revision!=window.session.results_revision()||window.session.selected().is_none_or(|c|c.id!=t.id)){return true}
-            let items=if window.session.selected().is_some(){&["paste","copy","delete","settings"][..]}else{&["settings"][..]};
-            match key.as_str(){"moveDown:"|"insertTab:"=>window.editing.action_selection=(window.editing.action_selection+1).min(items.len()-1),"moveUp:"|"insertBacktab:"=>window.editing.action_selection=window.editing.action_selection.saturating_sub(1),"insertNewline:"=>operation=items.get(window.editing.action_selection).copied(),_=>{}}
+            menu=clipboard::actions(state,window);let items=&menu;
+            match key.as_str(){"moveDown:"|"insertTab:"=>window.editing.action_selection=(window.editing.action_selection+1).min(items.len()-1),"moveUp:"|"insertBacktab:"=>window.editing.action_selection=window.editing.action_selection.saturating_sub(1),"insertNewline:"=>operation=items.get(window.editing.action_selection).map(|item|item.id.trim_start_matches("clipboard.")),_=>{}}
         },
         Action::ToggleActions=>{window.session.actions_open = !window.session.actions_open;if window.session.actions_open{window.editing.begin_menu();}return true},
         _=>return false
     }
     if let Some(operation)=operation {
-        if !["back","settings","pause","delete","copy","paste"].contains(&operation){return true;}
         window.session.actions_open=false;
         let result=(||->Result<(),String>{
             if operation=="back" {let query=window.clipboard_return_query.take().unwrap_or_default();window.show(Some(&query),input.received,ui)?;window.sync(state);window.stamp=None;return Ok(())}
             if operation=="settings" {let peer=ui.peer().ok_or("Settings window is unavailable.")?;peer.action(Action::Show);window.session.visible=false;window.stamp=None;return Ok(())}
             if operation=="pause" {let s=state.clipboard.as_mut().ok_or("Clipboard history unavailable.")?;s.pause(!s.paused,||!ui.stop_requested())?;window.stamp=None;return Ok(())}
-            let command=window.session.selected().cloned().ok_or("Select a clipboard item.")?;
-            if operation=="delete"{let store=state.clipboard.as_mut().ok_or("Clipboard history unavailable.")?;store.delete(command.id.strip_prefix("clipboard:"),&state.configuration.current().clipboard,||!ui.stop_requested())?;window.sync(state);return Ok(())}
-            let copy=operation=="copy";let mut command=command;if copy{command.target="copy-only".into();}
-            start_native_snippet(state,window,ui,input.dismissal,command,json!({"_copyOnly":copy}),None)
+            if operation=="undo" {return clipboard::undo(state,window,ui,None,input.deadline)}
+            if !["copy","paste"].contains(&operation) {return clipboard::perform(state,window,ui,input.dismissal,operation)}
+            let mut command=window.session.selected().cloned().ok_or("Select a clipboard item.")?;
+            let copy=operation=="copy";if copy{command.target="copy-only".into();}
+            let values=clipboard::paste_values(state,window,copy);
+            start_native_snippet(state,window,ui,input.dismissal,command,values,None)?;
+            window.clipboard_view.chosen.clear();window.last_view=None;Ok(())
         })();if let Err(error)=result{window.message=error;window.stamp=None;}
     }true
 }
@@ -6419,7 +6516,7 @@ mod inline_tests {
         process_inputs(&mut state,&mut window,&ui);
         window.publish(&state,&ui);
         let view=ui.view();
-        assert_eq!(view.action_items.iter().map(|i|i.title.as_str()).collect::<Vec<_>>(),["Paste","Copy","Delete","Settings"]);
+        assert_eq!(view.action_items.iter().map(|i|i.title.as_str()).collect::<Vec<_>>(),["Paste","Copy","Choose for Paste","Edit…","Save as Snippet…","Pin","Delete","Show Pinned","Delete Last Hour","Delete Last 24 Hours","Clear History, Keep Pinned","Settings"]);
         assert!(view.actions_open);
         let stale=Action::Named{name:"clipboard.delete".into(),target:view.action_target.clone(),menu_token:Some(view.menu_token+1)};
         ui.action(stale);
@@ -6604,6 +6701,8 @@ mod inline_tests {
             recovered_files: vec![],
             permissions:crate::permissions::Source::new(true),
             clipboard: None,
+            reader: Default::default(),
+            undo: Default::default(),
             clipboard_queries: None,
             system: system::Shared::new(true, None),
             utility:utilities::State::new(&configuration.paths,true,None,execution_tx.clone()).unwrap(),

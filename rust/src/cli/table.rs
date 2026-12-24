@@ -248,8 +248,11 @@ pub const COMMANDS: &[Spec] = &[
     Spec { arguments: &[required("ID", "Item ID")], ..spec("clipboard paste", "Paste an item in the frontmost app", View::Done("Pasted.")) },
     Spec { arguments: &[required("ID", "Item ID")], ..spec("clipboard delete", "Delete one item", View::Done("Deleted.")) },
     Spec {
-        options: &[switch("--with-damaged-copies", "Also delete unreadable older histories that were set aside")],
-        ..spec("clipboard clear", "Delete the whole clipboard history", View::Done("Clipboard history cleared."))
+        options: &[
+            switch("--pinned", "Delete the pinned items too"),
+            switch("--with-damaged-copies", "Also delete unreadable older histories that were set aside"),
+        ],
+        ..spec("clipboard clear", "Delete the clipboard history except pinned items", View::Fields)
     },
     spec("clipboard restore", "Merge a repaired set-aside history back, with its images", View::Fields),
     spec("clipboard pause", "Stop recording the clipboard", View::Done("Clipboard history is paused.")),

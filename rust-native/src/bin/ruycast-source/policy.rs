@@ -124,6 +124,8 @@ rust-native/src/catalog.rs
 rust-native/src/clipboard_history.rs
 rust-native/src/clipboard_restore.rs
 rust-native/src/clipboard_import.rs
+rust-native/src/clipboard_items.rs
+rust-native/src/clipboard_text.rs
 rust-native/src/clipboard_image.rs
 rust-native/src/clipboard_ownership.rs
 rust-native/src/clipboard_preview.rs
@@ -133,6 +135,7 @@ rust-native/src/configuration_jobs.rs
 rust-native/src/connected.rs
 rust-native/src/control.rs
 rust-native/src/creation.rs
+rust-native/src/file_actions.rs
 rust-native/src/deadline.rs
 rust-native/src/execution.rs
 rust-native/src/hid_io.rs
@@ -193,9 +196,11 @@ rust-native/src/performance_trace.rs
 rust-native/src/performance_signposts.rs
 rust-native/src/ranking.rs
 rust-native/src/query_ranking.rs
+rust-native/src/quick_look.rs
 rust-native/src/answers.rs
 rust-native/src/fallback.rs
 rust-native/src/runtime_answers.rs
+rust-native/src/runtime_clipboard.rs
 rust-native/src/selection.rs
 rust-native/src/raycast_import.rs
 rust-native/src/recorder.rs
@@ -218,6 +223,7 @@ rust-native/src/native_background.rs
 rust-native/src/crash_record.rs
 rust-native/src/storage_recovery.rs
 rust-native/src/supervision.rs
+rust-native/src/system_search/active_tab.rs
 rust-native/src/system_search/apple_shortcuts.rs
 rust-native/src/system_search/fixture.rs
 rust-native/src/system_search/main_bridge.rs
@@ -439,6 +445,7 @@ rust-native/src/runtime_utilities.rs
 rust-native/src/startup.rs
 rust-native/src/system_actions.rs
 rust-native/src/system_settings.rs
+rust-native/src/undo.rs
 rust-native/src/utilities.rs
 rust-native/src/utility_jobs.rs
 rust-native/src/utility_storage.rs

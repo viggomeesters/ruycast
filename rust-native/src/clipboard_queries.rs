@@ -73,7 +73,7 @@ impl Worker {
                         }
                         if matcher
                             .as_ref()
-                            .is_none_or(|matcher| matcher.matches(&clip.text))
+                            .is_none_or(|matcher| matcher.matches(&crate::clipboard_items::searchable(clip)))
                         {
                             indices.push(index);
                         }

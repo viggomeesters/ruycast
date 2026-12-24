@@ -22,6 +22,8 @@ ruycast run safari --dry-run
 
 Press **Control–Option–V**. Search or select an item; Return pastes into the previous app, and Command–Return copies. Image and local image-file previews appear beside the list. Command–K provides copy, paste and delete actions.
 
+Press ⌘K for what you can do with an item: pin it (⌘P), edit it (⌘E), save it as a snippet (⌘N) or choose it with others for one paste (⌘S). ⌘F shows one kind of item at a time.
+
 Choose history limits, retention and excluded apps in Settings. Pause recording from the clipboard view. A clipboard watcher samples changes; it does not promise to capture every transition during rapid copying or app switches.
 
 ## Hyper and snippets

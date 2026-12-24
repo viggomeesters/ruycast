@@ -469,6 +469,8 @@ pub(crate) struct State {
     settings: crate::native_settings::Settings,
     menu_bar:crate::native_menu_bar::Service,
     handled_dashboard_request: Cell<u64>,
+    /// The removal that ⌘Z brings back, as last seen.
+    undo_seen: Cell<Option<u64>>,
     table_height: f64,
     surface: crate::native_surface::Surface,
     result_panel: crate::native_result::ResultPanel,
@@ -1041,6 +1043,10 @@ impl Controller {
         if self.ivars().session.borrow().dashboard().is_some() {return;}
         self.library_navigate("tab","dashboard");
     }
+    fn undo_action(&self) -> impl Fn(u64) + 'static {
+        let owner = Weak::new(self);
+        move |removal| if let Some(owner) = owner.load() { owner.guard_callback(|| owner.ivars().session.borrow().undo(removal)); }
+    }
     pub(crate) fn clipboard_control(&self,operation:&str,id:Option<String>,revision:u64,epoch:u64,dismissal:u64){self.guard_callback(||self.ivars().session.borrow().clipboard_action(operation,id,revision,epoch,dismissal));}
     pub(crate) fn dashboard_control(&self,token:u64,operation:ruycast_native::analytics_dashboard::Operation) {
         self.guard_callback(|| {
@@ -1303,6 +1309,7 @@ impl Controller {
             settings:crate::native_settings::Settings::new(mtm,&view,width,height),
             menu_bar:Default::default(),
             handled_dashboard_request:Cell::new(0),
+            undo_seen: Cell::new(None),
             table_height: if management { crate::native_library::list_frame(NSSize::new(width, height), "").size.height } else { 322. + search_offset },
             surface,
             result_panel,
@@ -1676,6 +1683,14 @@ impl Controller {
             && (compact != state.launcher_compact.get()
                 || fitted_height != state.launcher_fitted_height.get());
         let viewport_resized = needs_resize && self.resize_launcher(compact, fitted_height);
+        let removal = state.session.borrow().undo_id();
+        if state.undo_seen.replace(removal) != removal && removal.is_some() {
+            // Text undo starts again here: what it holds later was typed after
+            // the removal, and then ⌘Z is about that text first.
+            if let Some(manager) = state.input.currentEditor().and_then(|_| state.panel.undoManager()) {
+                manager.removeAllActions();
+            }
+        }
         let show_scroller = {
             let model = state.session.borrow();
             model.management() || model.clipboard().is_some()
@@ -2131,7 +2146,7 @@ impl Controller {
             state.surface.inline_clip.setHidden(true);state.surface.actions_button.setHidden(true);
         }
         {let model=state.session.borrow();state.table.setRowHeight(if model.clipboard().is_some(){58.}else{39.});state.clipboard_panel.apply(self,model.clipboard(),model.epoch(),model.dismissal(),&state.scroll,!state.panel.ivars().ordering_allowed);if model.clipboard().is_none()&&!model.management(){for column in state.table.tableColumns(){column.setHidden(false);if column.identifier().to_string()=="title"{column.setWidth(state.scroll.frame().size.width-260.);}}}
-        if model.clipboard().is_some(){state.heading.setStringValue(&NSString::from_str("Clipboard"));state.input.setPlaceholderString(Some(&NSString::from_str("Search clipboard")));state.input.setAccessibilityLabel(Some(&NSString::from_str("Search clipboard")));state.footer.setStringValue(&NSString::from_str("Copy ⌘↵ · Paste ↵"));state.footer.setFrame(rect(100.,14.,state.panel.contentView().map_or(760.,|v|v.bounds().size.width)-270.,22.));state.surface.actions_button.setHidden(false);state.empty.setStringValue(&NSString::from_str(if model.clipboard().is_some_and(|s|s.searching){"Searching…"}else if model.query().is_empty(){"Clipboard is empty"}else{"No clipboard items found"}));state.empty.setFrame(rect(26.,230.,state.scroll.frame().size.width-20.,24.));state.empty.setTextColor(Some(&NSColor::secondaryLabelColor()));
+        if model.clipboard().is_some(){state.heading.setStringValue(&NSString::from_str("Clipboard"));state.input.setPlaceholderString(Some(&NSString::from_str("Search clipboard")));state.input.setAccessibilityLabel(Some(&NSString::from_str("Search clipboard")));state.footer.setStringValue(&NSString::from_str("Copy ⌘↵ · Paste ↵"));state.footer.setFrame(rect(100.,14.,state.panel.contentView().map_or(760.,|v|v.bounds().size.width)-270.,22.));state.surface.actions_button.setHidden(false);state.empty.setStringValue(&NSString::from_str(&model.clipboard().map(|s|s.empty(model.query())).unwrap_or_default()));state.empty.setFrame(rect(26.,230.,state.scroll.frame().size.width-20.,24.));state.empty.setTextColor(Some(&NSColor::secondaryLabelColor()));
             for column in state.table.tableColumns(){let title=column.identifier().to_string()=="title";column.setHidden(!title);if title{column.setWidth(state.scroll.frame().size.width-16.);}}
             state.input.setAccessibilityLabel(Some(&NSString::from_str("Search clipboard")));}}
         let hide_empty_main_actions = {
@@ -3867,6 +3882,7 @@ fn apply_connected_view(current: &Controller, connected: &ruycast_native::connec
                 &notice,
                 hidden,
                 &current.ivars().panel.effectiveAppearance(),
+                current.undo_action(),
                 || notice.live(connected),
             );
             *current.ivars().toast.borrow_mut() = Some(service);
@@ -8096,7 +8112,10 @@ impl Controller {
             let composing = self.ivars().panel.firstResponder().and_then(|r| {
                 r.downcast_ref::<NSTextView>().map(|t| unsafe { msg_send![t, hasMarkedText] })
             }).unwrap_or(false);
-            if let Some(id) = shortcut_action(&data.items, event).filter(|_| !composing) {
+            let typed_since = !data.actions_open && self.ivars().panel.firstResponder()
+                .and_then(|r| r.downcast_ref::<NSTextView>().and_then(|text| text.undoManager()))
+                .is_some_and(|manager| manager.canUndo());
+            if let Some(id) = shortcut_action(&data.items, event).filter(|id| !(composing || *id == "undo" && typed_since)) {
                 if !event.isARepeat() {
                     self.sync_query();
                     self.ivars().session.borrow_mut().named(

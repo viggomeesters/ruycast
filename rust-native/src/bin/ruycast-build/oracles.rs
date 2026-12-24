@@ -863,6 +863,8 @@ fn settings_sources(id: &str) -> &'static [&'static str] {
             "rust-native/examples/ui_completion.rs",
             "rust-native/src/runtime.rs",
             "rust-native/src/runtime_system.rs",
+            "rust-native/src/runtime_clipboard.rs",
+            "rust-native/src/clipboard_items.rs",
             "rust-native/src/actions.rs",
             "rust-native/src/native.rs",
             "rust-native/src/native_model.rs",
@@ -1647,7 +1649,7 @@ const FROZEN_REFERENCES: &[(&str, &str)] = &[
     ("rust-native/tests/fixtures/analytics_retention_reference.json", "ddaea60e8771a91a4a51332b14e2e1a0d58f3b361155759eaa6919da1397f7e6"),
     ("rust-native/tests/fixtures/dashboard_presentation_reference.json", "3e1bf1619960487cf831ad00001a7b575b1b434c89bb395522734e44a2cba283"),
     ("rust-native/tests/keyword_reference.json", "e97caacfc15356947d680e4da24c1ff8dc0087dcb1c7b73cd8041fcc90612368"),
-    ("rust-native/tests/snippet_reference.json", "b19d5abc788642df64402065797d255db3fa399b0b763eb2cf66544746f1f746"),
+    ("rust-native/tests/snippet_reference.json", "22a6a260e43d2d238d5ea8f8ea4cdab8c434d92a1a353004ad5e4aeb4ca88b8b"),
 ];
 fn source_root() -> &'static Path {
     Path::new(env!("CARGO_MANIFEST_DIR")).parent().expect("The build tool has a repository root.")

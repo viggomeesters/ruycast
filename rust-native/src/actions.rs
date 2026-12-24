@@ -120,6 +120,8 @@ pub struct Editing {
     serial: std::sync::Arc<std::sync::atomic::AtomicU64>,
     pub action_selection: usize,
     pub menu_token: u64,
+    /// The command that the last save removed and where it stood, for undo.
+    pub removed: Option<(usize, Value)>,
 }
 impl Editing {
     pub fn liveness_guard(&self) -> Option<crate::execution::Live> {
@@ -482,7 +484,8 @@ impl Editing {
         self.editor.as_mut().unwrap().view.is_new = true;
         Ok(())
     }
-    pub fn prefill_created(&mut self, token: u64, text: String) {
+    /// Fills in a new quicklink with one real link, and its title when known.
+    pub fn prefill_created(&mut self, token: u64, link: &str, title: Option<&str>) {
         if let Some(d) = self.editor.as_mut().filter(|d| {
             d.view.token == token
                 && d.view.is_new
@@ -490,8 +493,31 @@ impl Editing {
                 && d.base.kind == "url"
                 && d.view.command["target"] == "https://"
         }) {
-            d.view.command["target"] = json!(text);
+            d.view.command["target"] = json!(link);
+            if let Some(title) = title.filter(|title| !title.is_empty()) {
+                d.view.command["title"] = json!(title);
+            }
         }
+    }
+    /// Opens the snippet form with this text, to look over before saving.
+    pub fn create_snippet(&mut self, store: &ConfigStore, title: &str, text: &str) -> Result<(), String> {
+        self.create(store, "snippet", None)?;
+        let command = &mut self.editor.as_mut().expect("new snippet").view.command;
+        command["title"] = json!(title);
+        command["target"] = json!(text);
+        Ok(())
+    }
+    /// A form for the text of something that is not in the configuration.
+    /// Saving it is up to the owner of that text.
+    pub fn open_text(&mut self, store: &ConfigStore, id: &str, title: &str, text: &str) {
+        let command: Command = serde_json::from_value(json!({"id":id,"title":title,"kind":"snippet","target":text,"aliases":[]})).expect("text form");
+        self.open(store, &command, Mode::Edit);
+        self.scope("text");
+    }
+    /// The edited text, when this is the open text form.
+    pub fn text_form(&self, token: u64) -> Option<(String, String)> {
+        let view = &self.editor.as_ref().filter(|d| d.view.token == token && d.view.command["_editScope"] == "text")?.view;
+        Some((view.id.clone(), view.command["target"].as_str()?.to_owned()))
     }
     pub fn update_draft(
         &mut self,
@@ -643,6 +669,7 @@ impl Editing {
         if let Some(hotkey) = hotkey {
             draft.view.hotkey = hotkey;
         }
+        let mut removed = None;
         let result = (|| {
             store.reload_limited(Some(32_000_000))?;
             if store.file != draft.file {
@@ -766,7 +793,7 @@ impl Editing {
                     if before != now {
                         return Err("Command changed. Reopen it before removing.".into());
                     }
-                    commands.remove(index);
+                    removed = Some((index, commands.remove(index)));
                 }
             }
             if draft.view.mode == Mode::Edit && draft.base.kind == "app" {
@@ -794,6 +821,7 @@ impl Editing {
         match result {
             Ok(receipt) => {
                 if draft.view.mode == Mode::Remove {
+                    self.removed = removed;
                     self.suspended_input = None;
                 } else if let Some(input) = self.suspended_input.as_mut() {
                     // A successful writer receipt owns only fields actually edited
@@ -858,6 +886,20 @@ impl Editing {
             }
         }
     }
+}
+/// Puts a removed command back where it stood, as it was in the file.
+pub fn restore(store: &mut ConfigStore, file: &std::path::Path, index: usize, command: Value) -> Result<SaveReceipt, String> {
+    store.reload_limited(Some(32_000_000))?;
+    if store.file != file {
+        return Err("Configuration folder changed. This command cannot be brought back.".into());
+    }
+    let mut value: Value = serde_json::from_slice(store.snapshot()).map_err(|e| e.to_string())?;
+    let commands = value["commands"].as_array_mut().ok_or("Invalid command configuration.")?;
+    if commands.iter().any(|other| other["id"] == command["id"]) {
+        return Err("A command with this ID exists again.".into());
+    }
+    commands.insert(index.min(commands.len()), command);
+    store.save(&value)
 }
 const EXECUTION_FIELDS: [&str; 8] = [
     "id",
@@ -973,7 +1015,7 @@ pub fn matches(target: &Target, session: &Session, epoch: u64) -> bool {
         && session.selected().is_some_and(|c| c.id == target.id)
 }
 pub fn global(name: &str) -> bool {
-    ["settings", "clipboard.settings", "new-snippet", "new-quicklink", "new-script", "refresh-system", "safari-access"].contains(&name)
+    ["settings", "clipboard.settings", "new-snippet", "new-quicklink", "new-script", "refresh-system", "safari-access", "undo"].contains(&name)
 }
 pub fn items(command: Option<&Command>, saved: bool) -> Vec<Item> {
     let mut items = vec![];
@@ -1004,6 +1046,7 @@ pub fn items(command: Option<&Command>, saved: bool) -> Vec<Item> {
                 shortcut: Some("cmd+shift+c"),
             });
         }
+        items.extend(crate::file_actions::items(c));
         // Paste Text pastes what Set Text saved: offer that from its menu.
         if c.kind == "builtin" && c.target == "utility-paste-text" {
             items.push(Item {

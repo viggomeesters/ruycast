@@ -116,7 +116,7 @@ impl Shared {
             excluded: state.configuration.current().clipboard.excluded_apps.clone(),
         }
     }
-    fn previous(&self) -> Option<Application> {
+    pub(super) fn previous(&self) -> Option<Application> {
         #[cfg(any(test, feature = "test-tools"))]
         if let Some(f) = &self.fixture {
             return f.previous();

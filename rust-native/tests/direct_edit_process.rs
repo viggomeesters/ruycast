@@ -10,6 +10,7 @@ use serde_json::json;
 fn command_e_opens_selected_snippet_from_list_and_menu() {
     let mut h = Bridge::new(Config::current(), false);
     let mut fixture = default_config();
+    fixture["fallbacks"] = json!([]);
     fixture["commands"] = json!([
         {"id":"snippet.first","title":"Fixture Alpha","kind":"snippet","target":"One"},
         {"id":"snippet.second","title":"Fixture Beta","kind":"snippet","target":"Two"}

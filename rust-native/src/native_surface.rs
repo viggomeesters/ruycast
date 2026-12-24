@@ -1074,6 +1074,8 @@ impl Surface {
                     }
                     if let Some(field) = self.command.fields.borrow().first() {
                         panel.makeFirstResponder(Some(&field.input));
+                    } else if editor.command["_editScope"] == "text" {
+                        panel.makeFirstResponder(Some(&self.command.text));
                     }
                 } else if !editor.inline {
                     self.record

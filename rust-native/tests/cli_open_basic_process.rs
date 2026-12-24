@@ -278,9 +278,9 @@ fn fixture_clipboard_without_explicit_named_enablement_is_never_read() {
     assert_eq!(events.len(), 1);
 }
 #[test]
-fn named_clipboard_url_uses_main_thread_and_preserves_raw_substitution() {
+fn named_clipboard_url_uses_main_thread_and_encodes_unless_raw() {
     let h = host_clipboard(
-        command("url", "https://example.invalid/?q={clipboard}"),
+        command("url", "https://example.invalid/?q={clipboard}&raw={clipboard | raw}"),
         true,
         Some("raw/Ω&x=1"),
     );
@@ -295,7 +295,8 @@ fn named_clipboard_url_uses_main_thread_and_preserves_raw_substitution() {
     assert_eq!(reads[0]["mainThread"], true);
     let opened = opens(&h);
     assert_eq!(opened[0]["mainThread"], false);
-    assert!(opened[0]["url"].as_str().unwrap().contains("&x=1"));
+    let url = opened[0]["url"].as_str().unwrap();
+    assert_eq!(url, "https://example.invalid/?q=raw%2F%CE%A9%26x%3D1&raw=raw/%CE%A9&x=1");
     assert!(h.base.join("clipboard-read").exists());
     assert_eq!(h.cli(&["usage"])["result"]["fixture.open"], 1);
 }

@@ -892,6 +892,15 @@ impl CommandFields {
                 &mut y,
             );
         }
+        if scope.as_deref() == Some("text") {
+            self.document.addSubview(&label(main, "Text", y, self.width.get()));
+            y += 24.;
+            self.text_scroll.setFrame(rect(0., y, self.width.get(), 260.));
+            self.text.setString(&NSString::from_str(command["target"].as_str().unwrap_or("")));
+            self.text.setAccessibilityLabel(Some(ns_string!("Text")));
+            self.document.addSubview(&self.text_scroll);
+            y += 276.;
+        }
         if !full {
         } else if kind == "snippet" {
             let heading = label(main, "Text", y, self.width.get());

@@ -206,7 +206,7 @@ fn tabs_groups_filters_and_query_reset_keep_all_saved_items() {
             .filter(|r| r["group"] == false)
             .map(|r| r["id"].clone())
             .collect::<Vec<_>>(),
-        vec![json!("path.documents"), json!("link.test")]
+        vec![json!("path.documents"), json!("link.test"), json!("quicklink.web-search")]
     );
     nav(&h, "library-tab", json!({"tab":"snippets"}));
     settings(&h, "query", json!({"query":"snippetfind"}));
@@ -222,7 +222,7 @@ fn library_has_no_launcher_hundred_item_cap() {
     assert_eq!(
         rows(&h)
             .iter()
-            .filter(|r| r["group"] == false && !r["id"].as_str().unwrap().starts_with("builtin."))
+            .filter(|r| r["group"] == false && r["id"].as_str().unwrap().starts_with("url."))
             .count(),
         5000
     );

@@ -752,27 +752,56 @@ impl Platform for Native {
         apple_shortcuts::list(t)
     }
     fn safari_consent(&self, t: &Ticket) -> Result<(), String> {
-        let browser = self.safari(t)?;
+        self.ask_consent(self.safari(t)?, t)
+    }
+    fn ask_consent(&self, app: Identity, t: &Ticket) -> Result<(), String> {
         t.check()?;
-        let address = D::descriptorWithProcessIdentifier(browser.pid);
-        #[link(name = "CoreServices", kind = "framework")]
-        extern "C" {
-            fn AEDeterminePermissionToAutomateTarget(
-                target: *const c_void,
-                class: u32,
-                id: u32,
-                ask: u8,
-            ) -> i32;
-        }
-        complete_safari_consent(t, || unsafe {
-            AEDeterminePermissionToAutomateTarget(
-                address.aeDesc().cast(),
-                code("****"),
-                code("****"),
-                1,
-            )
+        complete_safari_consent(t, || automation_permission(app, true))
+    }
+    fn undecided(&self, app: Identity) -> bool {
+        // errAEEventWouldRequireUserConsent
+        automation_permission(app, false) == -1744
+    }
+    fn active_tab(&self, browser: active_tab::Browser, app: Identity, t: &Ticket) -> Result<active_tab::Answer, String> {
+        autoreleasepool(|_| {
+            let first = object("cwin", &D::nullDescriptor(), "indx", &D::descriptorWithInt32(1))?;
+            // From here on this one window, also when another comes in front.
+            let window = object("cwin", &D::nullDescriptor(), "ID  ", &*send("getd", app, t, &property("ID  ", &first), None)?)?;
+            let text = |reference: &D| -> Result<String, String> {
+                Ok(send("getd", app, t, reference, None)?.stringValue().ok_or(EXPIRED)?.to_string())
+            };
+            let mode = || match browser {
+                active_tab::Browser::Safari => Ok(None),
+                active_tab::Browser::Chromium => text(&property("mode", &window)).map(Some),
+            };
+            let (tab, address) = match browser {
+                active_tab::Browser::Safari => ("cTab", "pURL"),
+                active_tab::Browser::Chromium => ("acTa", "URL "),
+            };
+            // A private window is not even asked for its address.
+            if mode()?.is_some_and(|mode| mode != "normal") {
+                return Err(UNAVAILABLE.into());
+            }
+            let tab = property(tab, &window);
+            let address = || text(&property(address, &tab));
+            let (before, title) = (address()?, text(&property("pnam", &tab))?);
+            // Title and address belong together, still in an ordinary window.
+            if address()? != before {
+                return Err(EXPIRED.into());
+            }
+            Ok(active_tab::Answer { mode: mode()?, title, address: before })
         })
     }
+}
+/// The answer of macOS about sending Apple events to this app; with `ask` the
+/// user is asked when that has not happened before.
+fn automation_permission(app: Identity, ask: bool) -> i32 {
+    #[link(name = "CoreServices", kind = "framework")]
+    extern "C" {
+        fn AEDeterminePermissionToAutomateTarget(target: *const c_void, class: u32, id: u32, ask: u8) -> i32;
+    }
+    let address = D::descriptorWithProcessIdentifier(app.pid);
+    unsafe { AEDeterminePermissionToAutomateTarget(address.aeDesc().cast(), code("****"), code("****"), u8::from(ask)) }
 }
 /// Completion of the explicit permission request is separate from whether the
 /// subsequent non-prompting tab read is authorized.

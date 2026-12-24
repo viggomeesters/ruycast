@@ -61,7 +61,7 @@ fn run(parsed: &Parsed) -> std::result::Result<Value, Failure> {
         path @ ("clipboard copy" | "clipboard paste" | "clipboard delete") => {
             Ok(rpc(json!({"op":path.replace(' ', "."),"id":parsed.argument(0)}))?)
         }
-        "clipboard clear" => Ok(rpc(json!({"op":"clipboard.clear","withDamagedCopies":parsed.has("--with-damaged-copies")}))?),
+        "clipboard clear" => Ok(rpc(json!({"op":"clipboard.clear","pinned":parsed.has("--pinned"),"withDamagedCopies":parsed.has("--with-damaged-copies")}))?),
         path @ ("clipboard restore" | "services restart" | "recovery dismiss") => op(&path.replace(' ', ".")),
         path @ ("clipboard pause" | "clipboard resume") => Ok(rpc(json!({"op":"clipboard.pause","paused":path.ends_with("pause")}))?),
         "logs" => Ok(rpc(logs_request(parsed)?)?),

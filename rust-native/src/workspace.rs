@@ -415,7 +415,7 @@ fn execute_inner(
             Kind::Url => {
                 let Some(url) = NSURL::initWithString_encodingInvalidCharacters(
                     NSURL::alloc(),
-                    &NSString::from_str(&request.target),
+                    &NSString::from_str(&rustcast_core::placeholder::valid_url(&request.target)),
                     true,
                 ) else {
                     return failure("Invalid URL.", false, false);

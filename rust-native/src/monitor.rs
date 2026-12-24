@@ -242,14 +242,15 @@ pub fn percent(value: Option<f64>) -> String {
 }
 pub fn rows(snapshot: &Snapshot, tab: Tab) -> Vec<(String, String)> {
     use crate::resource_sampler::memory_label as memory;
+    let plural = |count: u64, one, many| crate::insights::plural(count as i64, one, many);
     let fields: Vec<(&str, String)> = match tab {
         Tab::System => vec![
             ("Uptime", {
                 let hours = (snapshot.uptime.max(0.) / 3600.) as u64;
                 if hours >= 24 {
-                    format!("{} days, {} hours", hours / 24, hours % 24)
+                    format!("{}, {}", plural(hours / 24, "day", "days"), plural(hours % 24, "hour", "hours"))
                 } else {
-                    format!("{hours} hours")
+                    plural(hours, "hour", "hours")
                 }
             }),
             ("Processes", snapshot.process_count.to_string()),

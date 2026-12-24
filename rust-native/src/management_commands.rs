@@ -78,16 +78,16 @@ pub fn validate_input(command: &Command, values: &serde_json::Value) -> Result<(
 mod catalog_tests {
     use super::*;
     #[test]
-    fn original_nine_defaults_keep_source_order_and_saved_overrides() {
+    fn defaults_keep_their_order_and_saved_overrides() {
         let defaults = system(&[]);
         assert_eq!(defaults.iter().map(|c|c.id.as_str()).collect::<Vec<_>>(), [
             "builtin.settings", "builtin.dashboard", "builtin.open-config", "builtin.reload-config", "builtin.restart", "builtin.system-monitor",
-            "builtin.open-webcam", "builtin.window-search", "builtin.menu-actions", "builtin.safari-tabs", "builtin.apple-shortcuts",
+            "builtin.open-webcam", "builtin.window-search", "builtin.menu-actions", "builtin.safari-tabs", "builtin.search-files", "builtin.apple-shortcuts",
             "window.top-half", "window.bottom-half", "window.top-left-quarter", "window.top-right-quarter",
             "window.bottom-left-quarter", "window.bottom-right-quarter", "window.center", "window.almost-maximize",
             "builtin.save-window-arrangement", "quicklink.web-search",
         ]);
-        assert!(!defaults.iter().any(|c|matches!(c.target.as_str(), "lock-screen"|"search-files"|"processes")));
+        assert!(!defaults.iter().any(|c|matches!(c.target.as_str(), "lock-screen"|"processes")));
         let saved: Vec<Command> = serde_json::from_value(serde_json::json!([
             {"id":"my-dashboard","title":"Mine","kind":"builtin","target":"analytics","enabled":false},
             {"id":"builtin.settings","title":"Overridden ID","kind":"url","target":"https://example.test"},
@@ -97,7 +97,7 @@ mod catalog_tests {
         assert!(!system(&saved).iter().any(|command|command.target=="system-monitor"));
         let catalog = catalog(&saved);
         assert_eq!(serde_json::to_value(&catalog[..saved.len()]).unwrap(), serde_json::to_value(&saved).unwrap());
-        assert_eq!(catalog.len(), 21);
+        assert_eq!(catalog.len(), 22);
         assert!(!catalog.iter().any(|c|matches!(c.id.as_str(),"builtin.dashboard"|"builtin.open-config"|"builtin.system-monitor")));
         for command in &catalog {
             assert_eq!(catalog.iter().filter(|c|c.id==command.id).count(),1);

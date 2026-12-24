@@ -955,6 +955,60 @@ pub fn draw_selection(bounds: NSRect) {
     );
 }
 
+const FACT: f64 = 24.;
+pub fn facts_height(rows: usize) -> f64 {
+    rows as f64 * FACT
+}
+/// Names and values of one thing, a line each: the name on the left and the
+/// value on the right, with a hairline above every line.
+pub fn facts(main: MainThreadMarker, rows: &[(&str, &str)], width: f64) -> Retained<Shape> {
+    let root = Shape::group(main, rect(0., 0., width, facts_height(rows.len())));
+    for (index, (name, value)) in rows.iter().enumerate() {
+        let line = Shape::group(main, rect(0., index as f64 * FACT, width, FACT));
+        line.addSubview(&divider(main, 0., 0., width));
+        let label = text(main, name, Type::Secondary, Role::Muted);
+        let taken = label.frame().size.width.ceil();
+        center(&label, 0., FACT);
+        line.addSubview(&label);
+        let shown = text(main, value, Type::Secondary, Role::Ink);
+        shown.setAlignment(NSTextAlignment::Right);
+        shown.setAccessibilityLabel(Some(&NSString::from_str(&format!("{name}: {value}"))));
+        shown.setToolTip(Some(&NSString::from_str(value)));
+        shown.setFrameSize(NSSize::new((width - taken - space::M).max(0.), shown.frame().size.height));
+        center(&shown, taken + space::M, FACT);
+        line.addSubview(&shown);
+        root.addSubview(&line);
+    }
+    root
+}
+define_class!(
+    // SAFETY: a drawing-only view without a Drop implementation.
+    #[unsafe(super = NSView)]
+    #[thread_kind = MainThreadOnly]
+    #[ivars = [f64; 4]]
+    struct Swatch;
+    impl Swatch {
+        #[unsafe(method(drawRect:))]
+        fn draw(&self, _: NSRect) {
+            let [red, green, blue, alpha] = *self.ivars();
+            let bounds = self.bounds();
+            let path = NSBezierPath::bezierPathWithRoundedRect_xRadius_yRadius(rect(0.5, 0.5, bounds.size.width - 1., bounds.size.height - 1.), radius::CONTROL, radius::CONTROL);
+            solid(Rgba(red, green, blue, alpha)).setFill();
+            path.fill();
+            color(Role::Line).setStroke();
+            path.setLineWidth(size::HAIRLINE);
+            path.stroke();
+        }
+    }
+);
+/// A sample of a color that belongs to the content, not to the theme.
+pub fn swatch(main: MainThreadMarker, value: [f64; 4], frame: NSRect) -> Retained<NSView> {
+    let view = Swatch::alloc(main).set_ivars(value);
+    let view: Retained<Swatch> = unsafe { msg_send![super(view), initWithFrame: frame] };
+    view.setAccessibilityElement(false);
+    view.into_super()
+}
+
 // Feedback -------------------------------------------------------------------
 
 /// The one bar at the bottom of every launcher screen: what happened on the
