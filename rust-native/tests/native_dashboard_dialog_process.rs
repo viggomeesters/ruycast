@@ -43,6 +43,7 @@ fn host_with_data(theme: Option<&str>, initial: Option<Value>, counts: Option<Va
     }
     cfg["commands"].as_array_mut().unwrap().extend([
         json!({"id":"analytics.fixture","title":"Own analytics fixture","kind":"script","target":"/usr/bin/true"}),
+        json!({"id":"analytics.long","title":"A command with a name that is much longer than any column on this page can show","kind":"snippet","target":"Text"}),
         json!({"id":"analytics.failure","title":"Own failure fixture","kind":"script","target":"/usr/bin/false"}),
     ]);
     h.replace(&cfg, None);
@@ -123,10 +124,10 @@ fn populated_paused_errors_confirmation_roles_values_and_local_key_loop() {
         probe(&h, "dashboard-focus", json!({"index":0}));
         assert_eq!(read(&h)["focused"], "Refresh");
         probe(&h, "dashboard-next-focus", json!({}));
-        assert_eq!(read(&h)["focused"], "Local analytics");
+        assert_eq!(read(&h)["focused"], "Collect Statistics");
         click(&h, 0);
         wait(&h, |v| v["surface"]["busy"] == false);
-        assert_eq!(read(&h)["focused"], "Local analytics");
+        assert_eq!(read(&h)["focused"], "Collect Statistics");
         click(&h, 1);
         wait(&h, |v| {
             v["surface"]["busy"] == false && v["surface"]["enabled"] == false
@@ -184,7 +185,7 @@ fn actual_dashboard_renders_themes_widths_and_preserves_scroll() {
             let v = probe(&h, "dashboard-screenshot", json!({}));
             assert_eq!(v["width"].as_f64().unwrap(), f64::from(width));
             let accessibility = v["accessibility"].as_array().unwrap();
-            assert!(accessibility.contains(&json!("Retention")));
+            assert!(accessibility.contains(&json!("Keep Recent Activity")));
             assert!(accessibility.contains(&json!("Own analytics fixture")));
             assert!(accessibility.contains(&json!("Own failure fixture")));
             if let Some(folder) = std::env::var_os("RUYCAST_NATIVE_EVIDENCE_DIR") {
@@ -208,6 +209,121 @@ fn actual_dashboard_renders_themes_widths_and_preserves_scroll() {
             wait(&h, |v| v["surface"]["busy"] == false);
             assert_eq!(read(&h)["scrollY"], before);
         }
+    }
+}
+fn focus_on(h: &Bridge, index: u32, title: &str) {
+    probe(h, "dashboard-focus", json!({"index":index}));
+    assert_eq!(read(h)["focused"], title);
+}
+#[test]
+fn the_keyboard_stays_where_it_is_when_the_page_changes() {
+    let h = host_with_data(None, Some(history(20)), None);
+    open(&h);
+    for (index, title) in [(2, "Export Diagnostics…"), (1, "Collect Statistics"), (3, "Reset Analytics…")] {
+        focus_on(&h, index, title);
+        let uses = read(&h)["surface"]["uses"].as_i64().unwrap();
+        assert_eq!(h.rpc(&json!({"op":"execute","id":"analytics.fixture"}))["ok"], true);
+        wait(&h, |v| v["surface"]["uses"].as_i64().unwrap() > uses);
+        assert_eq!(read(&h)["focused"], title);
+    }
+    // Turning it off and on again: the switch is off while it saves.
+    focus_on(&h, 1, "Collect Statistics");
+    for enabled in [false, true] {
+        click(&h, 1);
+        wait(&h, |v| v["surface"]["busy"] == false && v["surface"]["enabled"] == enabled);
+        assert_eq!(read(&h)["focused"], "Collect Statistics");
+        assert_eq!(read(&h)["buttons"][1]["value"], i32::from(enabled));
+    }
+    assert_eq!(read(&h)["surface"]["insights"]["week"]["paused"], true);
+    assert_eq!(read(&h)["surface"]["insights"]["unusedCommands"], 0);
+    click(&h, 3);
+    wait(&h, |v| v["focused"] == "Cancel");
+    assert_eq!(h.rpc(&json!({"op":"execute","id":"analytics.fixture"}))["ok"], true);
+    thread::sleep(Duration::from_millis(100));
+    assert_eq!(read(&h)["focused"], "Cancel");
+    click(&h, 5);
+    wait(&h, |v| v["focused"] == "Reset Analytics…");
+    click(&h, 3);
+    wait(&h, |v| v["focused"] == "Cancel");
+    probe(&h, "dashboard-next-focus", json!({}));
+    assert_eq!(read(&h)["focused"], "Reset Analytics");
+    click(&h, 4);
+    wait(&h, |v| v["surface"]["busy"] == false && v["focused"] == "Reset Analytics…");
+}
+use ruycast_native::layout_rules::check;
+#[test]
+fn an_unused_profile_gets_one_helpful_line_and_no_empty_charts() {
+    let h = host();
+    let v = open(&h);
+    assert!(v["bars"].as_array().unwrap().is_empty(), "{v}");
+    let text = v["text"].as_array().unwrap();
+    assert!(text.contains(&json!("Nothing to show yet")));
+    assert_eq!(text.iter().filter(|t| t.as_str().is_some_and(|t| t.starts_with("Nothing recorded"))).count(), 1);
+    check(&v["layout"], &["Nothing to show yet", "Refresh", "Nothing recorded", "Collect Statistics"]);
+    capture(&h, "unused");
+}
+/// Usage over some days, with a row for every kind of figure.
+fn history(days: i64) -> Value {
+    let now = ruycast_native::activity::now();
+    // Summer time may start or end in between.
+    let clock_change = if days > 1 { 3600. } else { 0. };
+    let mut document = serde_json::to_value(ruycast_native::analytics::Document::new(now - (days - 1) as f64 * 86_400. - clock_change)).unwrap();
+    document["retentionDays"] = json!(90);
+    document["legacyImported"] = json!(true);
+    let mut total = 0;
+    let today = std::process::Command::new("/bin/date").arg("+%Y-%m-%d").output().unwrap().stdout;
+    let today: chrono::NaiveDate = String::from_utf8(today).unwrap().trim().parse().unwrap();
+    for offset in 0..days {
+        let uses = 3 + (offset * 7) % 23;
+        let day = today - chrono::Duration::days(offset);
+        document["days"][day.to_string()] = json!({"uses":uses,"successes":uses,"failures":0});
+        total += uses;
+    }
+    for (id, part, source) in [("app.finder", 5, "launcher"), ("window.left-half", 3, "hotkey"), ("analytics.fixture", 2, "launcher"), ("analytics.long", 1, "snippet")] {
+        let uses = total * part / 11;
+        document["commands"][ruycast_native::analytics::command_key(id)] = json!({"attempts":uses,"successes":uses,"failures":0,"priorSuccesses":0,
+            "lastUsed":document["updatedAt"],"sources":{source:uses},"timing":{"count":1,"totalMS":4.0,"maxMS":4.0,"samples":[4.0]}});
+    }
+    for name in ["totalAttempts", "totalSuccesses"] {
+        document[name] = json!(total);
+    }
+    document
+}
+#[test]
+fn overview_shows_the_week_and_its_suggestions_lead_to_the_command() {
+    for (theme, days) in [("dark", 90), ("light", 1), ("graphite", 20)] {
+        let h = host_with_data(Some(theme), Some(history(days)), None);
+        let v = open(&h);
+        let insights = &v["surface"]["insights"];
+        assert_eq!(insights["week"]["previous"].is_null(), days == 1, "{insights}");
+        let shown = v["surface"]["trend"].as_array().unwrap().len() as i64;
+        assert!((days.max(14)..=days.max(14) + 1).contains(&shown), "{shown} of {days}");
+        assert_eq!(insights["topCommands"][0]["name"], "Finder");
+        assert_eq!(h.rpc(&json!({"op":"analytics"}))["insights"], *insights);
+        let text = v["text"].to_string();
+        assert!(text.contains("seconds saved for each successful use") && text.contains("10 per script"));
+        for (width, height) in [(680, 480), (760, 650), (1100, 760)] {
+            probe(&h, "dashboard-size", json!({"width":width,"height":height}));
+            check(&read(&h)["layout"], &["Most Used", "Time Saved", "Finder", "Technical Details", "Keep Recent Activity"]);
+            check(&probe(&h, "launcher-layout-read", json!({})), &["Dashboard", "Last 7 Days", "Refresh"]);
+            capture(&h, &format!("overview-{theme}-{days}-{width}"));
+        }
+        let suggestions = v["suggestions"].as_array().unwrap();
+        if days == 1 {
+            continue;
+        }
+        assert_eq!(suggestions[0], "Record Shortcut… for Finder");
+        probe(&h, "dashboard-suggestion", json!({"index":suggestions.len() - 1}));
+        settled(&h, |s| s["managementUI"]["tab"] == "commands");
+        let library = probe(&h, "library-read", json!({}));
+        assert_eq!(library["filter"], "unused");
+        let ids: Vec<_> = library["rows"].as_array().unwrap().iter().filter(|r| r["group"] == false).map(|r| r["id"].as_str().unwrap()).collect();
+        assert!(ids.contains(&"app.safari") && !ids.contains(&"app.finder"), "{ids:?}");
+        assert_eq!(ids.len() as i64, insights["unusedCommands"].as_i64().unwrap());
+        open(&h);
+        probe(&h, "dashboard-suggestion", json!({"index":0}));
+        settled(&h, |s| s["managementUI"]["tab"] == "commands" && s["managementUI"]["editorOpen"] == true);
+        assert!(!probe(&h, "library-read", json!({}))["editorToken"].is_null());
     }
 }
 fn settled(h: &Bridge, predicate: impl Fn(&Value) -> bool) {
@@ -371,7 +487,7 @@ fn management_routing_controls_custom_retention_and_reset() {
     assert_eq!(palette["result"]["windowShown"], false);
     assert_eq!(v["visible"], true);
     assert_eq!(v["surface"]["hours"].as_array().unwrap().len(), 24);
-    assert!(v["text"].as_array().unwrap().contains(&json!("Dashboard")));
+    assert!(v["text"].as_array().unwrap().contains(&json!("Last 7 Days")));
     assert_eq!(probe(&h, "read", json!({}))["windowShown"], false);
     click(&h, 1);
     wait(&h, |v| {

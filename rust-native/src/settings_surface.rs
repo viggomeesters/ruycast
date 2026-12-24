@@ -68,10 +68,15 @@ pub struct Surface {
     pub busy: bool,
     pub message: String,
     pub clipboard: Option<ClipboardStatus>,
+    /// Days that the command log keeps failures.
+    pub failure_days: i64,
+    /// Chosen fallbacks in order, and what could be added; only in General.
+    pub fallbacks: (Vec<crate::fallback::Choice>, Vec<crate::fallback::Choice>),
 }
 #[derive(Clone, Debug)]
 pub enum Operation {
     ClipboardPause(bool),
+    FailureDays(i64),
     Set { key: String, value: Value },
     Reload,
     Directory(String),
@@ -86,17 +91,24 @@ pub fn update(
 ) -> Result<Option<String>, String> {
     match key {
         "launcherHotkey" | "clipboardHotkey" if value.is_string() => {}
-        "hyperKeyEnabled" | "separateCommandKeys" | "menuBarVisible" if value.is_boolean() => {}
+        "hyperKeyEnabled" | "separateCommandKeys" | "menuBarVisible" | "snippetExpansionEnabled" | "calculator" if value.is_boolean() => {}
         "clipboard" if value.is_object() => {}
+        "fallbacks" if value.as_array().is_some_and(|ids| ids.iter().all(Value::is_string)) => {}
         "theme"
             if value
                 .as_str()
                 .is_some_and(|v| ["system", "light", "dark", "graphite"].contains(&v)) => {}
+        "optionalCommand" if value["target"].is_string() && value["enabled"].is_boolean() => {}
         _ => return Err("Invalid setting.".into()),
     }
     let mut document: Value =
         serde_json::from_slice(store.snapshot()).map_err(|_| "Configuration could not be read.")?;
-    document[key] = value;
+    if key == "optionalCommand" {
+        let target = value["target"].as_str().unwrap_or_default();
+        crate::optional_commands::set(&mut document, target, value["enabled"] == true)?;
+    } else {
+        document[key] = value;
+    }
     Ok(store.save(&document)?.warning)
 }
 

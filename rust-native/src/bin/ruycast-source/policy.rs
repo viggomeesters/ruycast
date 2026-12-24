@@ -148,6 +148,8 @@ rust-native/src/keyword_io.rs
 rust-native/src/keyword_matcher.rs
 rust-native/src/keyword_target.rs
 rust-native/src/lib.rs
+rust-native/src/command_icons.rs
+rust-native/src/insights.rs
 rust-native/src/library.rs
 rust-native/src/main.rs
 rust-native/src/main_loop.rs
@@ -178,6 +180,7 @@ rust-native/src/native_services.rs
 rust-native/src/native_thread_boundary.rs
 rust-native/src/native_settings.rs
 rust-native/src/native_snippet_choice.rs
+rust-native/src/optional_commands.rs
 rust-native/src/native_snippet_editor.rs
 rust-native/src/native_surface.rs
 rust-native/src/native_template.rs

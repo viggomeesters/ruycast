@@ -7,7 +7,9 @@ use objc2_app_kit::*;
 use objc2_foundation::{
     NSBundle, NSDate, NSDateFormatter, NSDateFormatterStyle, NSPoint, NSRect, NSSize, NSString,
 };
+use ruycast_native::components as ui;
 use ruycast_native::presentation::Icon;
+use ruycast_native::theme::{size, space, Type};
 use std::{
     cell::RefCell,
     rc::Rc,
@@ -795,6 +797,9 @@ pub fn time(raw: &str, date: bool) -> String {
         .unwrap_or_else(|| raw.into())
 }
 pub fn height(row: &RowRef<'_>, library: bool) -> f64 {
+    if library {
+        return if row.is_group { LIBRARY_GROUP } else { size::ROW };
+    }
     if !library && row.kind == "snippet" && row.aliases.len() > 1 {
         return 74.;
     }
@@ -808,20 +813,7 @@ pub fn height(row: &RowRef<'_>, library: bool) -> f64 {
         39.
     }
 }
-pub fn title(
-    main: MainThreadMarker,
-    row: &RowRef<'_>,
-    width: f64,
-    hidden: bool,
-    library: bool,
-) -> Retained<NSView> {
-    let height = height(row, library);
-    let subtitle = row
-        .system
-        .then_some(row.subtitle)
-        .flatten()
-        .filter(|s| !s.is_empty());
-    let root = NSView::initWithFrame(NSView::alloc(main), rect(0., 0., width, height));
+fn icon_image(row: &RowRef<'_>, hidden: bool) -> Option<Retained<NSImage>> {
     let (image, symbol) = match &row.icon {
         Icon::Application(id) => (application(id, hidden).0, "app"),
         Icon::Path(path) => {
@@ -854,12 +846,60 @@ pub fn title(
         }
         Icon::Window(_) => (None, "macwindow"),
     };
-    let image = image.or_else(|| {
+    image.or_else(|| {
         NSImage::imageWithSystemSymbolName_accessibilityDescription(
             &NSString::from_str(symbol),
             None,
         )
-    });
+    })
+}
+/// The heading of a group in the settings lists, close to its own rows.
+const LIBRARY_GROUP: f64 = size::SECTION + space::S;
+pub fn library_group(main: MainThreadMarker, title: &str, width: f64) -> Retained<NSView> {
+    let root = NSView::initWithFrame(NSView::alloc(main), rect(0., 0., width, LIBRARY_GROUP));
+    let label = ui::text(main, title, Type::Caption, ui::Role::Muted);
+    label.setFrame(rect(ui::TABLE_INSET - ui::TABLE_GAP / 2. - 2., space::S, width - space::S, Type::Caption.line()));
+    root.setAccessibilityElement(true);
+    root.setAccessibilityRole(Some(unsafe { NSAccessibilityStaticTextRole }));
+    root.setAccessibilityLabel(Some(&NSString::from_str(title)));
+    root.addSubview(&label);
+    root
+}
+/// The first cell of a settings list: the shared row, its icon in the gutter.
+pub fn library_title(main: MainThreadMarker, row: &RowRef<'_>, width: f64, hidden: bool) -> Retained<NSView> {
+    // `list_row` starts its icon after its own inset.
+    let shift = space::M - (ui::TABLE_INSET - ui::TABLE_GAP / 2.);
+    let root = NSView::initWithFrame(NSView::alloc(main), rect(0., 0., width, size::ROW));
+    let window = matches!(row.icon, Icon::Window(_));
+    let image = (!window).then(|| icon_image(row, hidden)).flatten();
+    let content = ui::list_row(main, &ui::Row { icon: image.as_deref(), title: row.title, subtitle: None, two_lines: false, enabled: row.enabled, accessories: vec![] }, width + shift);
+    content.setFrameOrigin(NSPoint::new(-shift, 0.));
+    if let Icon::Window(layout) = &row.icon {
+        let icon = WindowGlyph::alloc(main).set_ivars(layout.clone());
+        let icon: Retained<WindowGlyph> = unsafe { msg_send![super(icon),initWithFrame:rect(space::M,(size::ROW-size::ICON)/2.,size::ICON,size::ICON)] };
+        icon.setAccessibilityHidden(true);
+        content.addSubview(&icon);
+    }
+    root.addSubview(&content);
+    root.setAccessibilityRole(Some(unsafe { NSAccessibilityGroupRole }));
+    root.setAccessibilityLabel(Some(&NSString::from_str(row.title)));
+    root
+}
+pub fn title(
+    main: MainThreadMarker,
+    row: &RowRef<'_>,
+    width: f64,
+    hidden: bool,
+    library: bool,
+) -> Retained<NSView> {
+    let height = height(row, library);
+    let subtitle = row
+        .system
+        .then_some(row.subtitle)
+        .flatten()
+        .filter(|s| !s.is_empty());
+    let root = NSView::initWithFrame(NSView::alloc(main), rect(0., 0., width, height));
+    let image = icon_image(row, hidden);
     if let Icon::Window(layout) = &row.icon {
         let icon = WindowGlyph::alloc(main).set_ivars(layout.clone());
         let icon: Retained<WindowGlyph> =

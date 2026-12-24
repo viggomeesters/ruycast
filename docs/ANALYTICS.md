@@ -1,9 +1,9 @@
 # Local analytics
 
-Open **Ruycast Dashboard** from the launcher or the Dashboard tab in Settings. It shows command uses, successes/failures, hourly and daily activity, command latency and recent errors. All records stay in the local profile, in `analytics.json` (0600), with no telemetry service.
+Open **Ruycast Dashboard** from the launcher or the Dashboard tab in Settings. It starts with what the counts mean for you, followed by Technical Details with hourly activity, command latency and recent errors. All records stay in the local profile, in `analytics.json` (0600), with no telemetry service.
 
 ```sh
-ruycast analytics                         # local command-level data
+ruycast analytics                         # local command-level data and insights
 ruycast analytics export                  # privacy-reduced summary as JSON
 ruycast analytics pause
 ruycast analytics resume
@@ -11,6 +11,15 @@ ruycast analytics retention 7             # recent daily totals/errors; 1–90 d
 ruycast analytics reset --confirm          # analytics only
 ruycast show analytics
 ```
+
+## What the figures mean
+
+`insights` in the output of `ruycast analytics summary` and the top of the Dashboard hold the same figures. They are computed from the counts below when you look; nothing extra is stored.
+
+- **Last 7 days**: uses today and in the six days before, against the seven days before that. There is no comparison until those seven days were recorded, which also needs a retention of at least 14 days.
+- **Most used** and **how you start commands**: shares of all uses since the last reset. Uses imported from `usage.json` count, but how they were started is unknown.
+- **Time saved**: an estimate. It assumes a fixed number of seconds per successful use, compared with doing it by hand: 10 for a script, 8 for a snippet, 4 for a link or file, 3 for a window action, and 2 for an app or another command. `secondsPerUse` repeats the assumption, `secondsSaved` is the sum.
+- **Suggestions**: up to three enabled commands without a shortcut or keyword that you opened at least five times by searching. **Never used** counts enabled commands of your configuration without a recorded use; it stays silent in the first week and once the command table is full. **Show Commands** opens them with the Never Used filter, where you can turn them off.
 
 ## What is counted
 
@@ -30,7 +39,7 @@ Persisted analytics and saved summary exports use the private writer described i
 
 Counters update in memory under a short lock. One background writer coalesces persistence, normally within three seconds, and flushes at clean exit. A forced termination may lose the most recent unflushed records. No analytics failure blocks an action. A malformed existing file is preserved; **Reset Analytics** explicitly replaces it. A failed write is visible in Dashboard and retried on the next update or Refresh.
 
-Storage is bounded to 8 MB, 2,048 command summaries, a fixed set of timing names and bounded samples. Command identifiers are stored as stable opaque SHA-256 keys and resolved to titles from the current catalog only in Dashboard. The key is lowercase hex SHA-256 of UTF-8 `ruycast.command:` followed by the canonical command ID, so local agents can map the current catalog without storing raw IDs. No raw IDs, arbitrary metric names or diagnostic text are accepted. Pausing stops new collection; it does not delete existing data. Reset discards pre-reset in-flight analytics completions and preserves commands, shortcuts and clipboard history. `analytics.json` is separate from the shared action configuration and available through the CLI.
+Storage is bounded to 8 MB, 2,048 command summaries, a fixed set of timing names and bounded samples. Command identifiers are stored as stable opaque SHA-256 keys and resolved to titles from the current catalog only in Dashboard and in the local answer to `analytics summary`, never in the file or the export. The key is lowercase hex SHA-256 of UTF-8 `ruycast.command:` followed by the canonical command ID, so local agents can map the current catalog without storing raw IDs. No raw IDs, arbitrary metric names or diagnostic text are accepted. Pausing stops new collection; it does not delete existing data. Reset discards pre-reset in-flight analytics completions and preserves commands, shortcuts and clipboard history. `analytics.json` is separate from the shared action configuration and available through the CLI.
 
 The diagnostic export omits command IDs, titles, dates of individual events, profile paths and daily activity. It contains aggregate counts, fixed timing names and error categories/codes. Exporting is explicit and local; Ruycast does not upload it. Inspect any file before sharing it externally.
 

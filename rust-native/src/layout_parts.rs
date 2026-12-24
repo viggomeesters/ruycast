@@ -140,6 +140,10 @@ impl Reader<'_> {
         if table.is_some_and(|table| table.numberOfRows() == 0) {
             return;
         }
+        // A text box on a page may be scrolled out of view with its row.
+        if place.viewport.is_some_and(|viewport| !frame.inside(viewport)) {
+            return;
+        }
         self.areas += 1;
         let clip = scroll.contentView();
         let mut inside = place.clone();

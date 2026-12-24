@@ -6,6 +6,7 @@ pub mod activity;
 pub mod auto_quit;
 pub mod analytics;
 pub mod analytics_dashboard;
+pub mod insights;
 pub mod caps_io;
 pub mod caps_lock;
 pub mod carbon_hotkeys;
@@ -15,6 +16,7 @@ pub mod clipboard_import;
 pub mod clipboard_history;
 pub mod clipboard_queries;
 pub mod clipboard_image;
+pub mod command_icons;
 pub mod command_identity;
 pub mod config_effects;
 pub mod configuration_jobs;
@@ -67,6 +69,7 @@ pub mod creation;
 
 pub mod library;
 pub mod management_commands;
+pub mod optional_commands;
 pub mod settings_surface;
 pub mod menu_bar;
 

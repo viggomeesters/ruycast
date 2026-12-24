@@ -1,7 +1,7 @@
 //! Draws the shared components to PNG files, for review by eye, and checks
 //! their layout. Shows no window: `component-gallery DIRECTORY`.
 use objc2::rc::Retained;
-use objc2::MainThreadMarker;
+use objc2::{MainThreadMarker, MainThreadOnly};
 use objc2_app_kit::*;
 use objc2_foundation::NSString;
 use ruycast_native::components::*;
@@ -92,6 +92,85 @@ fn form(main: MainThreadMarker, problems: &mut Vec<String>) -> Retained<Shape> {
     problems.extend(layout_problems(&root).into_iter().map(|problem| format!("form: {problem}")));
     root
 }
+objc2::define_class!(
+    // SAFETY: a button that only draws itself; no Drop implementation.
+    #[unsafe(super = NSButton)]
+    #[thread_kind = MainThreadOnly]
+    #[ivars = &'static str]
+    struct Drawn;
+    impl Drawn {
+        #[unsafe(method(drawRect:))]
+        fn draw(&self, _: objc2_foundation::NSRect) {
+            let on = self.state() == NSControlStateValueOn;
+            match *objc2::DefinedClass::ivars(self) {
+                "switch" => draw_switch(self),
+                "cell" => draw_cell_button(self, !on),
+                icon => draw_side_button(self, icon, "40%", on),
+            }
+        }
+    }
+);
+fn drawn(main: MainThreadMarker, look: &'static str, title: &str, on: bool, width: f64) -> Retained<Drawn> {
+    let button = <Drawn as MainThreadOnly>::alloc(main).set_ivars(look);
+    let button: Retained<Drawn> = unsafe { objc2::msg_send![super(button), initWithFrame: rect(0., 0., width, size::CONTROL)] };
+    button.setButtonType(NSButtonType::Switch);
+    button.setTitle(&NSString::from_str(title));
+    button.setAccessibilityLabel(Some(&NSString::from_str(title)));
+    button.setState(if on { NSControlStateValueOn } else { NSControlStateValueOff });
+    button
+}
+/// Tabs, grouped rows with every kind of control, a list with column names,
+/// and the list at the side of a window.
+fn settings(main: MainThreadMarker, problems: &mut Vec<String>) -> Retained<Shape> {
+    let (window, width) = (680., 640.);
+    let root = Shape::new(main, rect(0., 0., window, 560.), Paint { fill: Some(Role::Window), line: Some(Role::Line), radius: radius::WINDOW });
+    let bar = TabBar::new(main, &["Dashboard", "General", "Commands", "Snippets", "Quicklinks", "Clipboard", "Advanced"], window);
+    bar.select(Some(1));
+    problems.extend(layout_problems(&bar.view).into_iter().filter(|p| !p.contains("unnamed")).map(|p| format!("tabs: {p}")));
+    root.addSubview(&bar.view);
+    let mut y = size::TAB_BAR + space::XL;
+    let heading = group_heading(main, "Keyboard");
+    heading.setFrameOrigin(rect(space::GUTTER, y, 0., 0.).origin);
+    root.addSubview(&heading);
+    y += heading.frame().size.height + space::S;
+    let theme = Popup::new(main, "Theme", &["Graphite", "Light"], false);
+    let add = Popup::new(main, "Add command", &["Add", "Snippet"], true);
+    let long = "A name that is far too long for one row and has to give way to the control beside it, whatever happens";
+    let rows = [
+        form_row(main, "Caps Lock as Hyper", "Hold Caps Lock instead of Control, Option, Shift and Command together.", Some(&drawn(main, "switch", "Caps Lock as Hyper", true, size::SWITCH)), width),
+        form_row(main, long, "An explanation that takes more than one line when the window is as small as it can be, and that stays readable then.", Some(&drawn(main, "switch", "Off", false, size::SWITCH)), width),
+        form_row(main, "Theme", "", Some(&theme), width),
+        form_row(main, "Another Command", "", Some(&add), width),
+    ];
+    for (index, row) in rows.iter().enumerate() {
+        problems.extend(layout_problems(row).into_iter().map(|p| format!("form row {index}: {p}")));
+    }
+    let card = card(main, &rows, space::GUTTER, y, width);
+    root.addSubview(&card);
+    y += card.frame().size.height + space::XL;
+    let mut x = space::GUTTER;
+    for (look, title, on, own) in [("cpu", "CPU", true, 180.), ("memorychip", "Memory", false, 180.), ("cell", "terminal", true, 90.), ("cell", "Add alias", false, 90.)] {
+        let button = drawn(main, look, title, on, own);
+        button.setFrameOrigin(rect(x, y, 0., 0.).origin);
+        root.addSubview(&button);
+        x += own + space::S;
+    }
+    y += size::CONTROL + space::L;
+    let table = NSTableView::new(main);
+    for (index, own) in [300., 112., 90.].into_iter().enumerate() {
+        let column = NSTableColumn::initWithIdentifier(<NSTableColumn as MainThreadOnly>::alloc(main), &NSString::from_str(&index.to_string()));
+        column.setWidth(own);
+        table.addTableColumn(&column);
+    }
+    dress_table(&table);
+    let names = ColumnNames::new(main, &["Name", "Aliases", "Enabled"]);
+    names.layout(&table, width);
+    problems.extend(layout_problems(&names.view).into_iter().filter(|p| !p.contains("unnamed")).map(|p| format!("columns: {p}")));
+    names.view.setFrameOrigin(rect(space::GUTTER, y, 0., 0.).origin);
+    root.addSubview(&names.view);
+    problems.extend(layout_problems(&root).into_iter().map(|p| format!("settings: {p}")));
+    root
+}
 fn main() {
     let directory = std::path::PathBuf::from(std::env::args().nth(1).expect("component-gallery DIRECTORY"));
     std::fs::create_dir_all(&directory).unwrap();
@@ -115,6 +194,7 @@ fn main() {
             ("launcher", launcher(main, size::LAUNCHER_WIDTH, &mut problems)),
             ("narrow", launcher(main, 480., &mut problems)),
             ("form", form(main, &mut problems)),
+            ("settings", settings(main, &mut problems)),
             ("empty", ground),
         ] {
             std::fs::write(directory.join(format!("{part}-{name}.png")), png(&view, appearance).expect("render")).unwrap();

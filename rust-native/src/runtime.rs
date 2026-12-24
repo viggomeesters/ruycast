@@ -620,6 +620,33 @@ impl WindowRuntime {
         self.filtered_clip_ids.retain(|id|current.contains(id.as_str()));
         self.clipboard_data_revision=store.revision;
     }
+    fn navigate_library(&mut self, state: &SharedState, kind: &str, value: &str) -> Result<(), String> {
+        if let (Some(navigation), ("filter", "unused")) = (self.session.library.as_mut(), (kind, value)) {
+            navigation.unused = crate::insights::unused(&state.analytics.client().snapshot(), &state.configuration.current().commands, crate::activity::now())
+                .into_iter().collect();
+        }
+        self.session.navigate(kind, value)
+    }
+    /// Leaves the dashboard for the commands that a suggestion is about.
+    fn follow_suggestion(&mut self, state: &SharedState, ui: &Connection, shortcut: Option<&str>) -> Result<(), String> {
+        let command = match shortcut {
+            Some(id) => Some(crate::management_commands::catalog(&state.configuration.current().commands).into_iter()
+                .chain(state.applications.iter().cloned()).find(|c| c.id == id).ok_or("This command is no longer available.")?),
+            None => None,
+        };
+        self.dashboard.retire();
+        self.message.clear();
+        self.navigate_library(state, "tab", "commands")?;
+        if let Some(command) = command {
+            let row = self.session.rows().position(|row| row.id == command.id);
+            self.session.select_row(row);
+            self.editing.open(&state.configuration, &command, crate::actions::Mode::Hotkey);
+        } else {
+            self.navigate_library(state, "filter", "unused")?;
+        }
+        ui.adopt_query(&self.session.query, self.epoch);
+        Ok(())
+    }
     fn sync(&mut self, state: &SharedState) {
         if !self.session.clipboard_mode {self.prune_hidden_clipboard_results(state);}
         state.system.invalidate_if_revision(state.configuration.revision);
@@ -744,7 +771,7 @@ impl WindowRuntime {
             if let Some(token)=self.results.token(){ui.cancel_result(token);self.results.clear();}
         }
         let dashboard = if dashboard_active {
-            Some(self.dashboard.surface(&state.analytics.client(), ||crate::management_commands::catalog(&state.configuration.current().commands).into_iter().chain(state.applications.iter().cloned()).collect(), crate::activity::now(), state.diagnostics.busy(), [state.configuration.revision,state.applications_revision], (state.activity.log_revision,||state.activity.summary(7))))
+            Some(self.dashboard.surface(&state.analytics.client(), ||known_commands(state), crate::activity::now(), state.diagnostics.busy(), [state.configuration.revision,state.applications_revision], (state.activity.log_revision,||state.activity.summary(7))))
         } else { None };
         let executing = state.execution.any(|c| matches!(&c.destination,ExecutionDestination::Native{ui:owner,..} if std::ptr::eq(owner.as_ptr(),ui.as_ref())));
         let stamp = (
@@ -840,7 +867,8 @@ impl WindowRuntime {
                 tab:n.tab.clone(),revision:state.configuration.revision,epoch:self.epoch,dismissal:self.dismissal,
                 configuration:serde_json::from_slice(state.configuration.snapshot()).unwrap_or_default(),
                 directory:state.configuration.file.parent().map(|p|p.display().to_string()).unwrap_or_default(),
-                path:state.configuration.file.display().to_string(),busy:state.config_busy(),message:message.clone(),clipboard:clipboard_status.clone(),
+                path:state.configuration.file.display().to_string(),busy:state.config_busy(),message:message.clone(),clipboard:clipboard_status.clone(),failure_days:state.activity.failure_days(),
+                fallbacks:if n.tab=="general"{crate::fallback::choices(state.configuration.current())}else{Default::default()},
             }))
         } else {None};
         view.clipboard=clipboard;
@@ -1898,7 +1926,12 @@ fn handle_hotkey(
     if press.action == "@clipboard" {
         window.input_intent = ui.global_action();
         window.dismissal = ui.latest_dismissal();
-        if let Err(error)=show_clipboard(state,window,ui,event.received){window.message=error;}
+        // Under the command that opens the same history, so it is not "never used".
+        let command = state.configuration.current().commands.iter().find(|c| c.kind == "builtin" && c.target == "clipboard").map(|c| c.id.clone());
+        let span = command.and_then(|id| crate::analytics::Span::new(state.analytics.client(), &id, "hotkey"));
+        let shown = show_clipboard(state, window, ui, event.received);
+        if let Some(span) = span { span.finish(shown.is_ok(), "unavailable"); }
+        if let Err(error) = shown { window.message = error; }
         return;
     }
     if state.config_busy() || state.config_dirty {
@@ -2206,7 +2239,7 @@ fn finish_configuration(
                                         ConfigAfter::None => Ok(None),
                                         ConfigAfter::Navigate { kind, value } => {
                                             window.session.actions_open = false;
-                                            let r = window.session.navigate(&kind, &value);
+                                            let r = window.navigate_library(state, &kind, &value);
                                             ui.adopt_query(&window.session.query, window.epoch);
                                             r.map(|_| None)
                                         }
@@ -4976,6 +5009,7 @@ fn process_inputs(
                     Operation::Set{key,value}=>start_configuration_edit(state,window,ui,input.deadline,move |store,_,_,_|Ok((crate::settings_surface::update(store,&key,value)?,ConfigAfter::None))),
                     Operation::Reload=>start_configuration_edit(state,window,ui,input.deadline,move |store,_,_,_|{store.reload()?;Ok((store.problem(),ConfigAfter::None))}),
                     Operation::Directory(directory)=>start_configuration_edit(state,window,ui,input.deadline,move |store,_,_,_|Ok((store.relocate(&directory)?.warning,ConfigAfter::None))),
+                    Operation::FailureDays(days)=>state.activity.set_failure_days(days).map(|()|{window.message.clear();window.stamp=None;}),
                     Operation::Feedback(message)=>{window.message=message;Ok(())}
                 };
                 if let Err(error)=result{window.message=error;}
@@ -4987,9 +5021,13 @@ fn process_inputs(
                 && window.session.library.as_ref().is_some_and(|n|n.tab=="dashboard")
                 && *token == window.dashboard.token() && input.epoch==window.epoch
                 && input.dismissal==ui.latest_dismissal() && Instant::now()<input.deadline;
-            if valid {
+            use crate::analytics_dashboard::Operation;
+            if let (true, Operation::Shortcut { .. } | Operation::ShowUnused) = (valid, operation) {
+                let shortcut = if let Operation::Shortcut { id } = operation { Some(id.as_str()) } else { None };
+                if let Err(error) = window.follow_suggestion(state, ui, shortcut) { window.dashboard.fail(error); }
+            } else if valid {
                 let result=window.dashboard.operation(&state.analytics.client(),operation,state.diagnostics.busy());
-                let result=result.and_then(|()|if let crate::analytics_dashboard::Operation::Export(path)=operation {
+                let result=result.and_then(|()|if let Operation::Export(path)=operation {
                     state.diagnostics.begin(&state.analytics.client(),path.clone(),*token,input.dismissal,state.events.clone())
                 } else {Ok(())});
                 if let Err(error)=result { window.dashboard.fail(error); }
@@ -5078,7 +5116,7 @@ fn process_inputs(
             } else {
                 window.editing.cancel_all();
                 window.session.actions_open = false;
-                match window.session.navigate(kind, value) {
+                match window.navigate_library(state, kind, value) {
                     Ok(()) => ui.adopt_query(&window.session.query, window.epoch),
                     Err(error) => window.message = error,
                 }
@@ -5927,7 +5965,12 @@ fn dispatch(
             }
             Some("usage") => Ok(json!({"ok":true,"result":state.activity.counts})),
             Some("analytics") => Ok(
-                json!({"ok":true,"result":state.analytics.client().snapshot(),"storageError":state.analytics.client().storage_error()}),
+                {
+                    let document = state.analytics.client().snapshot();
+                    let (commands, saved) = known_commands(state);
+                    let (insights, _) = crate::analytics_dashboard::insights(&document, &crate::analytics::Calendar::default(), &commands[..saved], &commands, crate::activity::now());
+                    json!({"ok":true,"result":document,"insights":insights,"storageError":state.analytics.client().storage_error()})
+                },
             ),
             Some("analytics.export") => Ok(
                 json!({"ok":true,"result":state.analytics.client().snapshot().export(rustcast_core::product_version::CURRENT)}),
@@ -6044,6 +6087,11 @@ fn utility_items(items: &mut Vec<crate::actions::Item>, window: &WindowRuntime, 
         let at = items.iter().position(|i| i.id == "open").map_or(0, |i| i + 1);
         items.insert(at, crate::actions::Item { id: "type-text", title: "Type Text".into(), shortcut: Some("cmd+return") });
     }
+}
+/// Every command by its current name, and how many come from the configuration.
+fn known_commands(state: &SharedState) -> (Vec<rustcast_core::Command>, usize) {
+    let saved = &state.configuration.current().commands;
+    (crate::management_commands::catalog(saved).into_iter().chain(state.applications.iter().cloned()).collect(), saved.len())
 }
 fn perform_named(
     state: &mut SharedState,

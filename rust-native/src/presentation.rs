@@ -54,7 +54,7 @@ pub fn icon(command: &Command) -> Icon {
             .unwrap_or(Icon::Symbol("link")),
         "snippet" => Icon::Symbol("text.quote"),
         "script" => Icon::Symbol("terminal"),
-        "builtin" => Icon::Symbol("doc.on.clipboard"),
+        "builtin" => Icon::Symbol(crate::command_icons::symbol(&command.target)),
         _ => Icon::Symbol("command"),
     }
 }

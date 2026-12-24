@@ -10,14 +10,14 @@ use objc2_foundation::{
 };
 use ruycast_native::{
     performance_trace::{OpeningLayoutPhase, OpeningRun},
-    presentation,
+    components as ui, presentation,
     session::{fixture, Session},
+    theme::Type,
 };
 use std::cell::{Cell, RefCell};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 
 const COMMANDS_SEARCH_PROMPT: &str = "Search commands…";
-const COMMANDS_TABLE_TOP_INSET: f64 = 156.;
 const LAUNCHER_RESULTS_INSET: f64 = 168.;
 const PLAIN_LAUNCHER_RESULTS_INSET: f64 = 132.;
 const LAUNCHER_RESULTS_MIN_HEIGHT: f64 = 250.;
@@ -240,6 +240,10 @@ define_class!(
             let dark = self.effectiveAppearance().name().to_string().to_lowercase().contains("dark");
             let outline = *self.ivars();
             let bounds = self.bounds();
+            if self.window().is_some_and(|window| window.downcast_ref::<PalettePanel>().is_some_and(|panel| panel.ivars().management)) {
+                ui::draw_selection(bounds);
+                return;
+            }
             let (left, right) = if outline {
                 // The table document can extend beyond its horizontal viewport.
                 // Keep the rim inside the visible width while rows scroll vertically.
@@ -456,6 +460,9 @@ pub(crate) struct State {
     toast: RefCell<Option<crate::native_notice::Service>>,
     peer: RefCell<Option<Weak<Controller>>>,
     toolbar: Option<crate::native_library::Toolbar>,
+    /// The settings page that was last on screen.
+    shown_tab: RefCell<String>,
+    graphite: Cell<bool>,
     clipboard_preferences:crate::native_clipboard_preferences::Preferences,
     clipboard_panel: crate::native_clipboard::Panel,
     dashboard: crate::native_dashboard::Dashboard,
@@ -722,6 +729,12 @@ define_class!(
                 let session = self.ivars().session.borrow();
                 let command = session.row(usize::try_from(row).ok()?)?;
                 if command.is_group && name!="title"{return None;}
+                if session.management() && name=="title" {
+                    #[cfg(feature = "test-tools")]
+                    crate::native_rows::record_website_work(|work| work.binds.push(row as usize));
+                    return Some(if command.is_group {crate::native_rows::library_group(self.mtm(),command.title,column.width())}
+                        else {crate::native_rows::library_title(self.mtm(),&command,column.width(),!self.ivars().panel.ivars().ordering_allowed)});
+                }
                 if name=="title" && !command.is_group {
                     #[cfg(feature = "test-tools")]
                     crate::native_rows::record_website_work(|work| work.binds.push(row as usize));
@@ -739,17 +752,17 @@ define_class!(
                     if let Model::Live{view,..}=&*session {
                         let target=ruycast_native::actions::Target{id:command.id.to_string(),epoch:view.epoch,catalog_revision:view.catalog_revision};
                         let button=crate::native_library::EnabledButton::new(self,target,view.dismissal,command.enabled,command.title,column.width());
-                        return Some(button.into_super().into_super().into_super());
+                        return Some(button.into_super().into_super().into_super().into_super());
                     }
                 }
                 if session.management() && ["aliases","shortcut"].contains(&name.as_str()) {
                     if let Model::Live{view,..}=&*session {
                         let mode=if name=="aliases"{ruycast_native::actions::Mode::Alias}else{ruycast_native::actions::Mode::Hotkey};
-                        let text=if mode==ruycast_native::actions::Mode::Alias {if command.aliases.is_empty(){"Add alias".into()}else{command.aliases.join(", ")}}else{command.hotkey.map(|k|presentation::shortcut(k).0).unwrap_or_else(||"Record Shortcut".into())};
+                        let text=if mode==ruycast_native::actions::Mode::Alias {(!command.aliases.is_empty()).then(||command.aliases.join(", "))}else{command.hotkey.map(|k|presentation::shortcut(k).0)};
                         let target=ruycast_native::actions::Target{id:command.id.to_string(),epoch:view.epoch,catalog_revision:view.catalog_revision};
-                        let button=crate::native_library::BindingButton::new(self,target,view.dismissal,mode,&text,command.title,column.width());
+                        let button=crate::native_library::BindingButton::new(self,target,view.dismissal,mode,text.as_deref(),command.title,column.width());
                         button.setHidden(view.editor.as_ref().is_some_and(|e|e.inline && e.id==command.id && e.mode==mode));
-                        return Some(button.into_super().into_super().into_super());
+                        return Some(button.into_super().into_super().into_super().into_super());
                     }
                 }
                 if command.system && name=="title" {
@@ -773,12 +786,13 @@ define_class!(
                     let library = session.management();
                     let height = crate::native_rows::height(&command, library);
                     let view = NSView::initWithFrame(NSView::alloc(self.mtm()), rect(0., 0., column.width(), height));
-                    let field = label(self.mtm(), &text, rect(0., 0., column.width(), 18.), if library { 11. } else { 12. });
+                    let field = if library {ui::text(self.mtm(), &text, Type::Secondary, ui::Role::Muted)} else {label(self.mtm(), &text, rect(0., 0., column.width(), 18.), 12.)};
                     let text_height = field.intrinsicContentSize().height.ceil();
                     let label_width = if library { column.width() } else { (column.width() - 12.).max(0.) };
-                    field.setFrame(rect(0., (height - text_height) / 2., label_width, text_height));
-                    field.setTextColor(Some(&NSColor::secondaryLabelColor()));
+                    // A label draws its text two points in, a button in the other columns does not.
+                    field.setFrame(rect(if library { -2. } else { 0. }, (height - text_height) / 2., label_width, text_height));
                     if !library {
+                        field.setTextColor(Some(&NSColor::secondaryLabelColor()));
                         field.setAlignment(NSTextAlignment::Right);
                     }
                     field.setLineBreakMode(NSLineBreakMode::ByTruncatingTail);
@@ -1160,25 +1174,26 @@ impl Controller {
         panel.setContentView(Some(&view));
         let input = NSTextField::textFieldWithString(ns_string!(""), mtm);
         input.setFrame(if management {
-            commands_search_frame(width, height, true)
+            crate::native_library::search_frame(NSSize::new(width, height), true)
         } else {
             rect(24., 420. + search_offset, width - 48., 44.)
         });
-        input.setFont(Some(&NSFont::systemFontOfSize(if management { 14. } else { 17. })));
+        if !management { input.setFont(Some(&NSFont::systemFontOfSize(17.))); }
         let prompt = if management {
             NSString::from_str(COMMANDS_SEARCH_PROMPT)
         } else {
             NSString::from_str("Search apps, tabs or commands…")
         };
         if management {
-            set_management_search_prompt(&input, &prompt);
+            ui::dress_field(mtm, &input);
+            ui::set_hint(&input, &prompt.to_string());
         } else {
             input.setPlaceholderString(Some(&prompt));
             input.setAccessibilityLabel(Some(&prompt));
         }
-        input.setBezeled(management);
-        input.setDrawsBackground(management);
         if !management {
+            input.setBezeled(false);
+            input.setDrawsBackground(false);
             input.setFocusRingType(NSFocusRingType::None);
             if let Some(cell) = input.cell() {
                 cell.setFocusRingType(NSFocusRingType::None);
@@ -1204,15 +1219,7 @@ impl Controller {
             msg_send![super(table), initWithFrame: rect(0.,0.,width-32.,322.+search_offset)]
         };
         table.setFrame(rect(0., 0., width - 32., 322. + search_offset));
-        if management {
-            let header = NSTableHeaderView::initWithFrame(
-                NSTableHeaderView::alloc(mtm),
-                rect(0., 0., width - 32., 24.),
-            );
-            table.setHeaderView(Some(&header));
-        } else {
-            table.setHeaderView(None);
-        }
+        table.setHeaderView(None);
         table.setRowHeight(39.);
         table.setIntercellSpacing(NSSize::new(10., 0.));
         table.setAllowsMultipleSelection(false);
@@ -1223,11 +1230,11 @@ impl Controller {
         );
         let columns = if management {
             vec![
-                ("title", width - 456.),
-                ("aliases", 106.),
+                ("title", crate::native_library::list_frame(NSSize::new(width, height), "").size.width - 5. * ui::TABLE_GAP - 366.),
+                ("aliases", 112.),
                 ("shortcut", 112.),
-                ("kind", 82.),
-                ("enabled", 64.),
+                ("kind", 86.),
+                ("enabled", 56.),
             ]
         } else {
             vec![("title", width - 292.), ("shortcut", 112.), ("kind", 108.)]
@@ -1250,6 +1257,7 @@ impl Controller {
             column.setMinWidth(if name == "title" { 120. } else { column_width });
             table.addTableColumn(&column);
         }
+        if management { ui::dress_table(&table); }
         unsafe {
             let _: () = msg_send![&*table, setAccessibilityLabel: ns_string!("Results")];
         }
@@ -1295,7 +1303,7 @@ impl Controller {
             settings:crate::native_settings::Settings::new(mtm,&view,width,height),
             menu_bar:Default::default(),
             handled_dashboard_request:Cell::new(0),
-            table_height: if management { height - COMMANDS_TABLE_TOP_INSET } else { 322. + search_offset },
+            table_height: if management { crate::native_library::list_frame(NSSize::new(width, height), "").size.height } else { 322. + search_offset },
             surface,
             result_panel,
             session: RefCell::new(session),
@@ -1359,6 +1367,8 @@ impl Controller {
             pending_input_menu: Cell::new(None),
             inline_autosave_allowed: Cell::new(true),
             inline_autosave: RefCell::new(None),
+            graphite: Cell::new(false),
+            shown_tab: RefCell::default(),
             rendered_revision: Cell::new(u64::MAX),
             rendered_navigation: RefCell::new(None),
             rendered_bindings: Cell::new(None),
@@ -1655,6 +1665,7 @@ impl Controller {
     }
     fn reconcile(&self) {
         let state = self.ivars();
+        ui::set_graphite(self.management_graphite());
         state.reconciling.set(true);
         #[cfg(feature = "test-tools")]
         let layout_started = std::time::Instant::now();
@@ -1694,18 +1705,23 @@ impl Controller {
         #[cfg(feature = "test-tools")]
         state.typing_layout_time.set(layout_started.elapsed());
         let management = state.session.borrow().management();
+        let graphite = self.management_graphite();
+        if management && state.graphite.replace(graphite) != graphite {
+            // Same appearance, other colors: AppKit does not see this change.
+            state.rendered_revision.set(u64::MAX);
+            if let Some(content) = state.panel.contentView() { redraw_all(&content); }
+        }
         let library_tab = state.session.borrow().library_info().map(|library| library.tab.clone());
         if management {
             if let Some(parent)=state.panel.contentView(){
                 let size=parent.bounds().size;
                 let has_filter = !matches!(library_tab.as_deref(), Some("snippets" | "quicklinks"));
-                state.input.setFrame(commands_search_frame(size.width, size.height, has_filter));
-                state.footer.setFrame(rect(24.,14.,size.width-48.,22.));
+                state.input.setFrame(crate::native_library::search_frame(size, has_filter));
+                state.footer.setFrame(crate::native_library::status_frame(size, ""));
+                state.footer.setFont(Some(&ui::font(Type::Secondary)));
+                state.footer.setTextColor(Some(&ui::color(ui::Role::Muted)));
                 state.notice.setFrame(notice_frame(state, size.width));
-                state.scroll.setFrameSize(NSSize::new(
-                    size.width - 32.,
-                    (size.height - COMMANDS_TABLE_TOP_INSET).max(80.),
-                ));
+                state.scroll.setFrame(crate::native_library::list_frame(size, state.session.borrow().message()));
             }
         }
         if let Some(surface)=state.session.borrow().monitor(){
@@ -1784,9 +1800,7 @@ impl Controller {
         state.notice.setHidden(message.is_empty());
         let content_size = state.panel.contentView().map(|content| content.bounds().size);
         let width = content_size.map_or_else(|| state.scroll.frame().size.width, |size| size.width - 32.);
-        let table_top_inset = if management {
-            COMMANDS_TABLE_TOP_INSET
-        } else if plain_results {
+        let table_top_inset = if plain_results {
             PLAIN_LAUNCHER_RESULTS_INSET
         } else if hide_suggestions {
             140.
@@ -1797,15 +1811,13 @@ impl Controller {
         let table_height = content_size
             .map(|size| (size.height - table_top_inset).max(min_table_height))
             .unwrap_or(state.table_height);
-        state.scroll.setFrame(if message.is_empty() {
+        if !management { state.scroll.setFrame(if message.is_empty() {
             rect(16., 50., width, table_height)
         } else {
             rect(16., 76., width, table_height - 26.)
-        });
+        }); }
         if let Some(size) = content_size {
-            let y = if management {
-                size.height - COMMANDS_TABLE_TOP_INSET
-            } else if plain_results {
+            let y = if plain_results {
                 (size.height - PLAIN_LAUNCHER_RESULTS_INSET + 8.).max(0.)
             } else {
                 presentation::empty_results_y(size.height)
@@ -2088,7 +2100,7 @@ impl Controller {
                         .unwrap_or("Search apps, tabs or commands…")
                 });
                 if management {
-                    set_management_search_prompt(&state.input, &prompt);
+                    ui::set_hint(&state.input, &prompt.to_string());
                 } else {
                     state.input.setPlaceholderString(Some(&prompt));
                     state.input.setAccessibilityLabel(Some(&prompt));
@@ -2164,7 +2176,8 @@ impl Controller {
             let owner=Weak::new(self);
             state.clipboard_preferences.authority([epoch,dismissal,navigation]);
             state.clipboard_preferences.apply(preferences.map(|s|&s.configuration["clipboard"]),preferences.map_or(0,|s|s.revision),preferences.is_some_and(|s|s.busy),std::rc::Rc::new(move|revision,value|{
-                if let Some(owner)=owner.load(){owner.clipboard_settings_control(revision,epoch,dismissal,navigation,"clipboard",value);}
+                let (key,value)=match value{Ok(value)=>("clipboard",value),Err(message)=>("feedback",serde_json::json!(message))};
+                if let Some(owner)=owner.load(){owner.clipboard_settings_control(revision,epoch,dismissal,navigation,key,value);}
             }));
             if let Some(p)=preferences {
                 let owner=Weak::new(self);let revision=p.revision;
@@ -2173,9 +2186,41 @@ impl Controller {
                     if let Some(owner)=owner.load(){owner.clipboard_settings_control(revision,epoch,dismissal,navigation,"clipboard-paused",serde_json::json!(false));}
                 })));
                 let message=status.and_then(|s|s.error()).unwrap_or(&p.message);
-                state.clipboard_preferences.layout(self.management_graphite(),message);
+                state.clipboard_preferences.layout(message);
                 state.scroll.setHidden(true);state.input.setHidden(true);state.heading.setHidden(true);state.empty.setHidden(true);state.footer.setHidden(true);
             }
+        }
+        if let Some(toolbar) = &state.toolbar {
+            let size = state.panel.contentView().map_or(NSSize::new(760., 480.), |view| view.bounds().size);
+            let model = state.session.borrow();
+            let list = dashboard.is_none() && settings.is_none() && !editing;
+            let empty = list && count == 0 && model.script_result().is_none();
+            let title = state.empty.stringValue().to_string();
+            toolbar.empty(model.library_info().filter(|_| empty), &title, !model.query().is_empty(), size);
+            state.empty.setHidden(true);
+            toolbar.columns(list.then_some(&*state.table), size);
+            // The bar holds one line: a message goes before the shortcuts.
+            state.footer.setHidden(!list || !state.notice.isHidden());
+            if list {
+                toolbar.status(&state.notice.stringValue().to_string(), None, size.width);
+            } else {
+                let (message, tone) = page_status(dashboard.as_deref(), settings.as_deref());
+                toolbar.status(&message, Some(tone), size.width);
+            }
+            let tab = model.library_info().map(|info| info.tab.clone()).unwrap_or_default();
+            drop(model);
+            if !editing {
+                toolbar.key_loop(if dashboard.is_some() { state.dashboard.order() }
+                    else if tab == "clipboard" { state.clipboard_preferences.controls() }
+                    else if settings.is_some() { state.settings.controls() }
+                    else { vec![state.input.clone().into_super().into_super()] });
+            }
+            // Type to search right after choosing a list, however it was chosen.
+            let entered = *state.shown_tab.borrow() != tab;
+            if entered && list && data.visible && !toolbar.has_focus(&state.panel) {
+                state.panel.makeFirstResponder(Some(&state.input));
+            }
+            if !editing { *state.shown_tab.borrow_mut() = tab; }
         }
         self.reconcile_snippet_hotkey();
         state.reconciling.set(false);
@@ -2374,32 +2419,6 @@ fn shortcut_action(items: &[ruycast_native::actions::Item], event: &NSEvent) -> 
             })
         })
         .map(|item| item.id)
-}
-
-fn commands_search_frame(width: f64, height: f64, has_filter: bool) -> NSRect {
-    let controls = if has_filter { 400. } else { 186. };
-    rect(24., height - 88., width - controls, 30.)
-}
-
-fn set_management_search_prompt(field: &NSTextField, prompt: &NSString) {
-    use objc2::AnyThread;
-    use objc2_foundation::{NSAttributedString, NSDictionary};
-
-    if field.placeholderAttributedString().is_some_and(|current| *current.string() == *prompt) {
-        return;
-    }
-    let foreground = NSColor::labelColor();
-    let attributes = NSDictionary::from_slices(
-        &[unsafe { NSForegroundColorAttributeName }],
-        &[&*foreground as &objc2::runtime::AnyObject],
-    );
-    let placeholder = unsafe {
-        NSAttributedString::initWithString_attributes(
-            NSAttributedString::alloc(), prompt, Some(&attributes),
-        )
-    };
-    field.setPlaceholderAttributedString(Some(&placeholder));
-    field.setAccessibilityLabel(Some(prompt));
 }
 
 fn label(mtm: MainThreadMarker, text: &str, frame: NSRect, size: f64) -> Retained<NSTextField> {
@@ -3002,8 +3021,29 @@ fn inline_tracking_trace(controller: &Controller, phase: &str) {
 }
 /// In an editor the notice is one line in the 16 pt gap between the Save
 /// row (top at 54) and the content (from 70), so it covers neither.
+fn redraw_all(view: &NSView) {
+    view.setNeedsDisplay(true);
+    for child in view.subviews() { redraw_all(&child); }
+}
+/// What the bar at the bottom says on the settings pages without a list.
+fn page_status(dashboard: Option<&ruycast_native::analytics_dashboard::Surface>, settings: Option<&ruycast_native::settings_surface::Surface>) -> (String, ui::Role) {
+    let clipboard = settings.filter(|s| s.tab == "clipboard").and_then(|s| s.clipboard.as_ref()).and_then(|s| s.error());
+    let message = dashboard
+        .map(|s| s.storage_error.clone().unwrap_or_else(|| s.message.clone()))
+        .or_else(|| clipboard.map(str::to_owned))
+        .or_else(|| settings.map(|s| s.message.clone()))
+        .unwrap_or_default();
+    let tone = match message.as_str() {
+        "Diagnostics exported" => ui::Role::Success,
+        "Running…" | "Loading…" => ui::Role::Muted,
+        _ => ui::Role::Danger,
+    };
+    (message, tone)
+}
 fn notice_frame(state: &State, width: f64) -> NSRect {
-    if state.surface.form.isHidden() {
+    if state.panel.ivars().management && state.surface.form.isHidden() {
+        crate::native_library::status_frame(NSSize::new(width, 0.), &state.notice.stringValue().to_string())
+    } else if state.surface.form.isHidden() {
         rect(24., 42., width - 48., 24.)
     } else {
         rect(24., 54., width - 48., 16.)
@@ -3063,7 +3103,7 @@ fn screen_text(controller: &Controller) -> Vec<String> {
     }
     let mut screen_text = state.toolbar.as_ref().map(|t| t.text()).unwrap_or_default();
     if !state.launcher_back.isHidden() { screen_text.push(state.launcher_back.title().to_string()); }
-    if state.table.headerView().is_some() {
+    if state.toolbar.is_some() {
         screen_text.extend(
             state
                 .table
@@ -3243,7 +3283,7 @@ fn accessibility_text(controller: &Controller) -> Vec<String> {
         .as_ref()
         .map(|t| t.accessibility_text())
         .unwrap_or_default();
-    if state.table.headerView().is_some() {
+    if state.toolbar.is_some() {
         result.extend(
             state
                 .table
@@ -3426,7 +3466,7 @@ pub fn run(
         }
 
         let management =
-            Controller::new(mtm, 900., false, Model::live(management_connection.clone()));
+            Controller::new(mtm, 760., false, Model::live(management_connection.clone()));
         let _management_cleanup = Cleanup(&management);
 
 
@@ -6782,6 +6822,8 @@ fn native_probe(
             Some("settings-stale")=>state.settings.stale(),
             Some("settings-control")=>{if !state.settings.click(request["index"].as_u64().unwrap_or(0) as usize){return Err("Setting unavailable".into());}},
             Some("settings-theme")=>{if !state.settings.theme(request["index"].as_i64().unwrap_or(0) as isize){return Err("Theme unavailable".into());}},
+            Some("settings-focus")=>{if !state.settings.focus_on(request["label"].as_str().unwrap_or("")){return Err("Setting cannot take the keyboard".into());}},
+            Some("settings-menu")=>{if !state.settings.choose_from(request["label"].as_str().unwrap_or(""),request["index"].as_i64().unwrap_or(0) as isize){return Err("Setting unavailable".into());}},
             Some("settings-record")=>state.settings.record(controller,request["index"].as_u64().unwrap_or(0) as usize),
             Some("settings-folder-complete")=>{
                 let accepted=state.settings.finish_dialog(request["serial"].as_u64().unwrap_or(0));
@@ -6791,8 +6833,8 @@ fn native_probe(
             Some("settings-screenshot")=>{let path=state.probe_output.borrow().clone().ok_or("Missing owned output")?.with_file_name("native-settings-preferences-probe.png");state.settings.snapshot(&path)?;return Ok(serde_json::json!({"ok":true,"result":state.settings.probe()}));},
             Some("clipboard-fixture")=>{let callback=state.clipboard_fixture.borrow().clone().ok_or("Owned clipboard fixture unavailable.")?;return Ok(serde_json::json!({"ok":true,"result":callback(request)?}));},
             Some("clipboard-preferences-save")=>{if !state.clipboard_preferences.fixture_save(request){return Err("Clipboard preferences unavailable.".into());}},
-            Some("clipboard-preferences-probe")=>{return Ok(serde_json::json!({"ok":true,"result":state.clipboard_preferences.probe(request["operation"].as_str().unwrap_or("read"),request["y"].as_f64().unwrap_or(0.))?}));},
-            Some("clipboard-preferences-screenshot")=>{let path=state.probe_output.borrow().clone().ok_or("Missing owned probe output")?.with_file_name("native-clipboard-preferences-probe.png");state.clipboard_preferences.snapshot(&path)?;return Ok(serde_json::json!({"ok":true,"result":state.clipboard_preferences.probe("read",0.)?}));},
+            Some("clipboard-preferences-probe")=>{return Ok(serde_json::json!({"ok":true,"result":state.clipboard_preferences.probe(request["operation"].as_str().unwrap_or("read"),request["y"].as_f64().or_else(||request["at"].as_f64()).unwrap_or(0.),request["text"].as_str().unwrap_or(""))?}));},
+            Some("clipboard-preferences-screenshot")=>{let path=state.probe_output.borrow().clone().ok_or("Missing owned probe output")?.with_file_name("native-clipboard-preferences-probe.png");state.clipboard_preferences.snapshot(&path)?;return Ok(serde_json::json!({"ok":true,"result":state.clipboard_preferences.probe("read",0.,"")?}));},
             Some("clipboard-preferences")=>{controller.library_navigate("tab","clipboard");},
             Some("clipboard-control")=>{let model=state.session.borrow();let s=model.clipboard().ok_or("Clipboard unavailable.")?;model.clipboard_action(request["operation"].as_str().unwrap_or(""),s.selected_id.clone(),s.revision,model.epoch(),model.dismissal());},
             Some("clipboard-retained-control")=>{state.clipboard_panel.probe(request["operation"].as_str().unwrap_or("read"))?;},
@@ -6868,6 +6910,7 @@ fn native_probe(
             Some("dashboard-control") => {
                 if !state.dashboard.click(request["index"].as_u64().unwrap_or(0) as usize){return Err("Dashboard control unavailable".into());}
             }
+            Some("dashboard-suggestion") => {if !state.dashboard.click_suggestion(request["index"].as_u64().unwrap_or(0) as usize){return Err("Suggestion unavailable".into());}}
             Some("dashboard-focus")=>{state.dashboard.focus(request["index"].as_u64().unwrap_or(0) as usize);},
             Some("dashboard-next-focus")=>state.dashboard.advance_focus(false),
             Some("dashboard-retention") => {if !state.dashboard.retention(request["days"].as_i64().unwrap_or(0)){return Err("Retention control unavailable".into());}}
@@ -7699,8 +7742,27 @@ impl Controller {
             self.reconcile();
         });
     }
+    /// Command and a digit open that settings page, as a click on its tab.
+    fn choose_page(&self, event: &NSEvent) -> bool {
+        let state = self.ivars();
+        let Some(toolbar) = &state.toolbar else { return false };
+        let flags = event.modifierFlags().intersection(NSEventModifierFlags::DeviceIndependentFlagsMask);
+        if event.r#type() != NSEventType::KeyDown || flags != NSEventModifierFlags::Command
+            || state.surface.record.active() || state.settings.records.iter().any(|record| record.active())
+            || state.settings.dialog_open() || state.dashboard.dialog_open()
+        {
+            return false;
+        }
+        let digit = event.charactersIgnoringModifiers().and_then(|text| text.to_string().parse::<usize>().ok());
+        let Some(tab) = digit.and_then(|digit| toolbar.tabs.get(digit.checked_sub(1)?)) else { return false };
+        if !event.isARepeat() && tab.isEnabled() {
+            unsafe { tab.performClick(None) };
+        }
+        true
+    }
     fn route_key(&self, event: &NSEvent) -> bool {
         self.guard_callback(|| {
+            if self.choose_page(event) { return true; }
             if self.ivars().settings.visible(){
                 if self.ivars().settings.dialog_open(){return false;}
                 if let Some(record)=self.ivars().settings.recorder(){
@@ -8101,6 +8163,8 @@ impl Controller {
             let operation=match key{
                 "clipboard-paused"=>{let Some(paused)=value.as_bool().filter(|_|s.tab=="clipboard")else{return;};ruycast_native::settings_surface::Operation::ClipboardPause(paused)},
                 "choose-folder"=>{self.ivars().settings.choose(self,connection.hidden_tests,&self.ivars().panel);return;},
+                "feedback"=>ruycast_native::settings_surface::Operation::Feedback(value.as_str().unwrap_or_default().into()),
+                "failure-days"=>{let Some(days)=value.as_i64()else{return;};ruycast_native::settings_surface::Operation::FailureDays(days)},
                 "reload"=>ruycast_native::settings_surface::Operation::Reload,
                 "open-config"|"accessibility"|"input-monitoring"=>ruycast_native::settings_surface::Operation::Feedback(self.ivars().settings.open(self,key,&s,connection.hidden_tests)),
                 _=>ruycast_native::settings_surface::Operation::Set{key:key.into(),value},

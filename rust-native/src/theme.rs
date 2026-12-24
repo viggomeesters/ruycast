@@ -103,6 +103,12 @@ pub mod size {
     pub const LAUNCHER_WIDTH: f64 = 760.;
     pub const LAUNCHER_HEIGHT: f64 = 492.;
     pub const MENU_WIDTH: f64 = 320.;
+    /// The column that every settings page shares, from the left gutter. It
+    /// just fits the settings window as it opens.
+    pub const PAGE_WIDTH: f64 = 720.;
+    /// The tab bar on top of the settings window.
+    pub const TAB_BAR: f64 = 58.;
+    pub const SWITCH: f64 = 36.;
     /// Text columns stay readable on a wide window.
     pub const FORM_WIDTH: f64 = 560.;
 }
@@ -248,8 +254,8 @@ mod tests {
     }
     /// Screens that still carry their own numbers. Lower these when a screen
     /// moves to the components; they never go up.
-    const OWN_FONT_SIZES: usize = 35;
-    const OWN_CORNERS: usize = 11;
+    const OWN_FONT_SIZES: usize = 32;
+    const OWN_CORNERS: usize = 10;
     #[test]
     fn screens_do_not_gain_their_own_sizes() {
         let source = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");

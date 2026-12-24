@@ -285,7 +285,7 @@ Run **Save Window Arrangement** in the launcher and type a name to save the open
 
 ## Snippets, inputs and quicklinks (0.2)
 
-`kind: "snippet"` uses `target` for its text and an optional `keyword` for automatic expansion. Keywords are unique, case-sensitive, at most 64 characters, without whitespace. Names and keywords are searchable. Snippet text is excluded from the normalized search haystack. `snippetExpansionEnabled` defaults to false; only this explicit flag enables a keystroke tap. Ruycast suspends expansion while Raycast runs, in secure entry, recognized password fields, excluded apps, or while its palette is visible. It requires Accessibility and possibly Input Monitoring. The Snippets tab shows the precise activation reason and a settings button. It never grants permission or quits Raycast automatically.
+`kind: "snippet"` uses `target` for its text and an optional `keyword` for automatic expansion. Keywords are unique, case-sensitive, at most 64 characters, without whitespace. Names and keywords are searchable. Snippet text is excluded from the normalized search haystack. `snippetExpansionEnabled` defaults to false; only this explicit flag enables a keystroke tap. Ruycast suspends expansion while Raycast runs, in secure entry, recognized password fields, excluded apps, or while its palette is visible. It requires Accessibility and possibly Input Monitoring. Turn it on with **Settings → General → Expand Snippets While Typing**, which also shows the permission that is missing. It never grants permission or quits Raycast automatically.
 
 URL quicklinks support `{query}`, `{argument}`, named `{Place}` and `{argument name="Name" options="One,Two" default="One"}` inputs. Values are percent-encoded individually. Snippets support named arguments, `{clipboard}`, `{cursor}`, `{date}`, `{time}`, `{day}`, `{datetime}` and `{date format="yyyyMMdd-HHmm"}`. `{datetime}` renders the current local date and time as `25 October 2025 19:35`, with the month in your system language. Use `{datetime:yyyy-MM-dd HH:mm}` for the previous numeric format. The existing imported token forms are covered. Automatic expansion uses defaults for argument fields; snippets needing a human value remain available in the launcher and prompt there.
 
@@ -322,6 +322,14 @@ ruycast snippets add '{"id":"snippet.hi","title":"Hi","kind":"snippet","target":
 ```
 
 Without `--text`, the text comes from standard input; the newline that ends it is dropped. Without `--id`, the ID is made from the name and returned as `id`. `snippets list [QUERY]` and `quicklinks list [QUERY]` return every enabled match, without a result limit; System Settings panes are not quicklinks. `show ID` and `remove ID` refuse an item of another kind; `config remove ID` removes any command. The SHA-guarded `config` commands remain available. GUI editors use the same locked CLI with an expected SHA; conflicts preserve external edits.
+
+## Settings and configuration keys
+
+Settings → General changes `launcherHotkey`, `clipboardHotkey`, `hyperKeyEnabled`, `separateCommandKeys`, `snippetExpansionEnabled`, `calculator`, `fallbacks`, `theme` and `menuBarVisible`. **When Nothing Matches** lists the [fallbacks](#fallbacks) in order; it offers only commands that take one text, and leaves IDs that it does not show in the file. Settings → Clipboard changes `clipboard`: `enabled`, `limit`, `retentionDays`, `maxTextBytes`, the optional `maxAssetBytes` (default 15 MB per image, at most 100 MB) and `maxTotalAssetBytes` (default 100 MB for all images, at most 1 GB), and `excludedApps`. The size fields show whole units; a value you do not change stays exactly as it is.
+
+**More Commands** in General adds built-in commands that a new configuration does not have: `search-files`, `kill-process`, `lock-screen`, `utility-set-text`, `utility-paste-text`, `utility-text-history`, `utility-generate-password`, `utility-generate-username`, `utility-generate-credentials`, `utility-password-history` and `utility-username-history`. Turning one off removes it again. A command that you changed, for example with a shortcut, is disabled instead and keeps your changes.
+
+Settings → Advanced → **Keep Failures** is the same as `ruycast logs retention`; it belongs to the command log, not to `config.json`.
 
 ## Appearance and launcher input
 

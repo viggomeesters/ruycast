@@ -5,7 +5,7 @@ Ruycast should feel quiet, quick and exact. The content is the interface; everyt
 ## Where it lives
 
 - `rust-native/src/theme.rs` holds every size and color: text roles, spacing, corners, row and bar heights, and the colors of the light, dark and graphite themes with their increased-contrast versions.
-- `rust-native/src/components.rs` holds the parts that every screen uses: text, key caps, buttons, fields, list rows, section headers, the action bar, empty states and the window ground.
+- `rust-native/src/components.rs` holds the parts that every screen uses: text, key caps, buttons, switches, popups, fields, tabs, grouped rows, tables, list rows, section headers, the action bar, empty states and the window ground.
 
 A screen arranges components. It does not choose a font size, a corner or a color of its own; a test counts the ones that are left and only lets that number go down.
 
