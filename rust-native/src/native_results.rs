@@ -4,7 +4,7 @@ use crate::native_model::RowRef;
 use objc2::rc::Retained;
 use objc2::{define_class, msg_send, MainThreadMarker, MainThreadOnly};
 use objc2_app_kit::*;
-use objc2_foundation::{NSPoint, NSRect, NSSize, NSString};
+use objc2_foundation::{NSPoint, NSRect, NSString};
 use ruycast_native::components::{self as ui, divider, rect, Accessory, ActionBar, Paint, PushButton, Role, Row, Shape, Tone};
 use ruycast_native::launcher_layout::Parts;
 use ruycast_native::presentation::{self, Icon};
@@ -246,13 +246,7 @@ impl ScopeButton {
     }
 }
 
-/// What the list says when it has no rows.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Empty {
-    pub symbol: &'static str,
-    pub title: String,
-    pub hint: String,
-}
+pub use ruycast_native::empty_states::Empty;
 /// Everything the bar shows.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Bar {
@@ -265,7 +259,7 @@ pub struct Chrome {
     pub back: Retained<ScopeButton>,
     pub bar: ActionBar,
     line: Retained<Shape>,
-    empty: RefCell<Option<(Empty, NSSize, Retained<Shape>)>>,
+    pub empty: RefCell<Option<crate::native::Shown>>,
     parent: Retained<NSView>,
     pub cells: Cells,
 }
@@ -315,8 +309,8 @@ impl Chrome {
         self.line.setHidden(compact);
         self.bar.view.setFrame(frame(parts.bar));
         self.bar.layout(parts.bar[2]);
-        if let Some((_, _, view)) = &*self.empty.borrow() {
-            view.setFrame(frame(parts.message));
+        if let Some(shown) = &*self.empty.borrow() {
+            shown.view().setFrame(frame(parts.message));
         }
     }
     pub fn show_bar(&self, bar: Option<&Bar>) {
@@ -326,29 +320,14 @@ impl Chrome {
             self.bar.set(&bar.feedback, bar.tone, primary, bar.actions);
         }
     }
-    pub fn show_empty(&self, empty: Option<Empty>, [x, y, w, h]: [f64; 4]) {
-        let size = NSSize::new(w, h);
-        let same = match (&*self.empty.borrow(), &empty) {
-            (Some((old, own, _)), Some(new)) => old == new && *own == size,
-            (None, None) => true,
-            _ => false,
-        };
-        if same {
-            return;
-        }
-        let old = self.empty.borrow_mut().take();
-        if let Some((_, _, view)) = old {
-            view.removeFromSuperview();
-        }
-        if let Some(empty) = empty {
-            let view = ui::empty_state(self.parent.mtm(), empty.symbol, &empty.title, &empty.hint, None, rect(x, y, w, h));
-            self.parent.addSubview_positioned_relativeTo(&view, NSWindowOrderingMode::Above, Some(&*self.line as &NSView));
-            *self.empty.borrow_mut() = Some((empty, size, view));
-        }
+    pub fn show_empty(&self, owner: &crate::native::Controller, empty: Option<Empty>, [x, y, w, h]: [f64; 4]) {
+        crate::native::show_empty(&self.empty, owner, empty.map(|empty| (empty, rect(x, y, w, h))), |view| {
+            self.parent.addSubview_positioned_relativeTo(view, NSWindowOrderingMode::Above, Some(&*self.line as &NSView));
+        });
     }
     /// The visible words, for readback in tests.
     pub fn empty_text(&self) -> Vec<String> {
-        self.empty.borrow().as_ref().map(|(empty, _, _)| vec![empty.title.clone(), empty.hint.clone()]).unwrap_or_default()
+        self.empty.borrow().as_ref().map(|shown| shown.text()).unwrap_or_default()
     }
     pub fn bar_text(&self) -> Vec<String> {
         if self.bar.view.isHidden() {

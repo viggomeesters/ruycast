@@ -20,13 +20,7 @@ pub struct Toolbar {
     status_line: Retained<ui::Shape>,
     status_text: Retained<NSTextField>,
     message: RefCell<String>,
-    empty: RefCell<Option<(Empty, Retained<ui::Shape>)>>,
-}
-#[derive(Clone, PartialEq)]
-struct Empty {
-    title: String,
-    hint: &'static str,
-    frame: [f64; 4],
+    pub empty: RefCell<Option<crate::native::Shown>>,
 }
 fn rect(x: f64, y: f64, w: f64, h: f64) -> NSRect {
     NSRect::new(NSPoint::new(x, y), NSSize::new(w, h))
@@ -129,32 +123,16 @@ impl Toolbar {
         window.firstResponder().is_some_and(|first| self.tabs.iter().any(|tab| std::ptr::eq(Retained::as_ptr(tab).cast::<NSResponder>(), &*first)))
     }
     /// Why a list is empty and what to do, instead of an empty table.
-    pub fn empty(&self, info: Option<&ruycast_native::library::Info>, title: &str, searching: bool, window: NSSize) {
-        let next = info.map(|info| {
-            let (own, hint) = match (searching, info.tab.as_str(), info.filter.as_str()) {
-                (true, ..) => (None, "Check the spelling, or search in all commands."),
-                (_, "snippets", _) => (Some("No snippets yet"), "Save a text once and insert it anywhere with a keyword. Choose Add to make one."),
-                (_, "quicklinks", _) => (Some("No quicklinks yet"), "Save a link once and open it with a few letters. Choose Add to make one."),
-                (_, _, "disabled") => (None, "Every command is enabled."),
-                (_, _, "unused") => (None, "Every enabled command was used, or the statistics are younger than a week."),
-                _ => (None, "Choose another filter to see more."),
-            };
-            let frame = list_frame(window, "");
-            Empty { title: own.unwrap_or(title).into(), hint, frame: [frame.origin.x, frame.origin.y, frame.size.width, frame.size.height] }
+    pub fn show_empty(&self, owner: &Controller, info: Option<&ruycast_native::library::Info>, searching: bool, window: NSSize) {
+        let next = info.map(|info| (ruycast_native::empty_states::library(&info.tab, &info.filter, searching), list_frame(window, "")));
+        crate::native::show_empty(&self.empty, owner, next, |view| {
+            if let Some(parent) = unsafe { self.bar.view.superview() } {
+                parent.addSubview_positioned_relativeTo(view, NSWindowOrderingMode::Above, Some(&self.status));
+            }
         });
-        if self.empty.borrow().as_ref().map(|(shown, _)| shown) == next.as_ref() {
-            return;
-        }
-        if let Some((_, view)) = self.empty.take() {
-            view.removeFromSuperview();
-        }
-        let Some(parent) = (unsafe { self.bar.view.superview() }) else { return };
-        if let Some(next) = next {
-            let [x, y, w, h] = next.frame;
-            let view = ui::empty_state(self.bar.view.mtm(), "magnifyingglass", &next.title, next.hint, None, rect(x, y, w, h));
-            parent.addSubview_positioned_relativeTo(&view, NSWindowOrderingMode::Above, Some(&self.status));
-            *self.empty.borrow_mut() = Some((next, view));
-        }
+    }
+    pub fn empty_button(&self) -> Option<Retained<NSView>> {
+        self.empty.borrow().as_ref()?.button().map(|button| button.into_super().into_super().into_super().into_super())
     }
     pub fn bind(&self, owner: &Controller) {
         for button in &self.tabs {
@@ -200,7 +178,7 @@ impl Toolbar {
     }
     fn shown_text(&self) -> Vec<String> {
         let message = self.message.borrow().clone();
-        let empty = self.empty.borrow().as_ref().map(|(shown, _)| vec![shown.title.clone(), shown.hint.into()]).unwrap_or_default();
+        let empty = self.empty.borrow().as_ref().map(|shown| shown.text()).unwrap_or_default();
         empty.into_iter().chain((!message.is_empty()).then_some(message)).collect()
     }
     pub fn accessibility_text(&self) -> Vec<String> {

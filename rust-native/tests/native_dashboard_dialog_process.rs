@@ -259,8 +259,19 @@ fn an_unused_profile_gets_one_helpful_line_and_no_empty_charts() {
     let text = v["text"].as_array().unwrap();
     assert!(text.contains(&json!("Nothing to show yet")));
     assert_eq!(text.iter().filter(|t| t.as_str().is_some_and(|t| t.starts_with("Nothing recorded"))).count(), 1);
-    check(&v["layout"], &["Nothing to show yet", "Refresh", "Nothing recorded", "Collect Statistics"]);
+    check(&v["layout"], &["Nothing to show yet", "Refresh", "Nothing recorded", "Collect Statistics", "Open Launcher"]);
     capture(&h, "unused");
+    probe(&h, "dashboard-suggestion", json!({"index":0}));
+    let shown = |h: &Bridge| h.rpc(&json!({"op":"status"}))["result"]["nativeUI"]["visible"] == true;
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while !shown(&h) {
+        assert!(Instant::now() < deadline, "the launcher did not open");
+        thread::sleep(Duration::from_millis(10));
+    }
+    click(&h, 1);
+    wait(&h, |v| v["surface"]["busy"] == false && v["text"].as_array().unwrap().contains(&json!("Statistics are off")));
+    probe(&h, "dashboard-suggestion", json!({"index":0}));
+    wait(&h, |v| v["surface"]["busy"] == false && v["surface"]["enabled"] == true);
 }
 /// Usage over some days, with a row for every kind of figure.
 fn history(days: i64) -> Value {

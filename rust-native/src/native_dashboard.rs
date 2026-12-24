@@ -34,6 +34,9 @@ fn round_scale(highest: i64) -> i64 {
     let unit = 10i64.pow((highest as f64).log10().floor() as u32);
     [2, 4, 6, 8, 10, 20].into_iter().map(|n| if unit == 1 { n } else { n * unit / 2 }).find(|top| *top >= highest).unwrap_or(10 * unit)
 }
+fn nothing(s: &Surface) -> bool {
+    s.uses == 0 && s.trend.iter().all(|day| day.uses.unwrap_or(0) == 0)
+}
 #[cfg(feature = "test-tools")]
 fn descendants(view: &NSView) -> Vec<Retained<NSView>> {
     view.subviews().iter().flat_map(|child| std::iter::once(child.clone()).chain(descendants(&child))).collect()
@@ -65,7 +68,7 @@ define_class!(
             if let Some((owner,token,operation))=bound {
                 if let Some(owner)=owner.load() {
                     if let Some(mut operation)=operation {
-                        if let Operation::Enabled{expected,value}=&mut operation {
+                        if let (Operation::Enabled{expected,value},Look::Switch)=(&mut operation,self.ivars().look) {
                             *value=self.state()==NSControlStateValueOn;
                             // The saved value stays in view until a new one arrives.
                             self.setState(if *expected{NSControlStateValueOn}else{NSControlStateValueOff});
@@ -258,10 +261,18 @@ impl Dashboard {
     /// The buttons of the suggestions. One that is still offered stays, and
     /// with it the keyboard focus.
     fn suggestions(&self, owner: &Controller, s: &Surface) -> Vec<Retained<DashboardButton>> {
+        if nothing(s) {
+            let (operation, title) = if s.enabled { (Operation::OpenLauncher, "Open Launcher") } else { (Operation::Enabled { expected: false, value: true }, "Turn On Statistics") };
+            return self.offer(owner, s, vec![(operation, title, title.into())]);
+        }
         let mut wanted: Vec<_> = s.insights.shortcut_suggestions.iter().map(|row| (Operation::Shortcut { id: row.id.clone() }, "Record Hotkey…", format!("Record Hotkey… for {}", row.name))).collect();
         if s.insights.unused_commands > 0 {
             wanted.push((Operation::ShowUnused, "Show Commands", "Show Commands that were never used".into()));
         }
+        self.offer(owner, s, wanted)
+    }
+    fn offer(&self, owner: &Controller, s: &Surface, wanted: Vec<(Operation, &str, String)>) -> Vec<Retained<DashboardButton>> {
+        let emphasis = if nothing(s) { ui::Emphasis::Primary } else { ui::Emphasis::Normal };
         let old = self.controls.borrow_mut().as_mut().map(|c| std::mem::take(&mut c.suggestions)).unwrap_or_default();
         let (kept, retired): (Vec<_>, Vec<_>) = old.into_iter().partition(|(operation, _)| wanted.iter().any(|(next, ..)| next == operation));
         for (_, button) in retired {
@@ -272,7 +283,7 @@ impl Dashboard {
             .into_iter()
             .map(|(operation, title, label)| {
                 let button = kept.iter().find(|(old, _)| *old == operation).map(|(_, button)| button.clone())
-                    .unwrap_or_else(|| self.button(owner, s.token, title, Some(operation.clone()), Look::Button(ui::Emphasis::Normal)));
+                    .unwrap_or_else(|| self.button(owner, s.token, title, Some(operation.clone()), Look::Button(emphasis)));
                 button.setAccessibilityLabel(Some(&NSString::from_str(&label)));
                 button.setEnabled(!s.busy && !s.confirming_reset);
                 (operation, button)
@@ -522,9 +533,14 @@ impl Dashboard {
     fn overview(&self, main: MainThreadMarker, s: &Surface, controls: &Controls, suggestions: &[Retained<DashboardButton>], page: &mut Groups<'_>) {
         let width = page.width;
         page.heading("Last 7 Days");
-        if s.uses == 0 && s.trend.iter().all(|day| day.uses.unwrap_or(0) == 0) {
+        if nothing(s) {
             let refresh = &controls.buttons[0];
-            let empty = ui::empty_state(main, "chart.bar", "Nothing to show yet", "Open something with Ruycast, and this page shows what you use most and the time it saves.", None, rect(0., 0., width, EMPTY));
+            let (title, hint) = if s.enabled {
+                ("Nothing to show yet", "Open something with Ruycast, and this page shows what you use most and the time it saves.")
+            } else {
+                ("Statistics are off", "Turn them on to see what you use most and the time it saves. They stay on this Mac.")
+            };
+            let empty = ui::empty_state(main, "chart.bar", title, hint, suggestions.first().map(|button| &****button), rect(0., 0., width, EMPTY));
             refresh.setFrameOrigin(NSPoint::new(width - space::L - refresh.frame().size.width, space::L));
             empty.addSubview(refresh);
             page.card(&[empty]);

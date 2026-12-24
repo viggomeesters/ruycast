@@ -310,7 +310,8 @@ impl Model {
             Self::Live { view, connection } => crate::native_surface::SurfaceData {
                 launcher_scope: view.launcher_scope,
                 system_scope: view.system_scope,
-                system_busy: view.system_busy,
+                system_busy: view.system_busy || view.pending,
+                denied: view.denied,
                 app_choices: view.app_choices.clone(),
                 app_choices_pending: view.app_choices_pending,
                 visible: view.visible,

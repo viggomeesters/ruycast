@@ -123,7 +123,7 @@ impl Item {
 pub const CREATE: [&str; 3] = ["new-snippet", "new-quicklink", "new-script"];
 /// Whether this action is about the app and not about the selected row.
 pub fn global(id: &str) -> bool {
-    CREATE.contains(&id) || ["settings", "clipboard.settings", "refresh-system", "safari-access", "undo"].contains(&id)
+    CREATE.contains(&id) || ["settings", "clipboard.settings", "clipboard.guide", "refresh-system", "safari-access", "undo"].contains(&id)
 }
 /// Splits what `Item::name` wrote.
 pub fn split(name: &str) -> (&str, Option<&str>) {

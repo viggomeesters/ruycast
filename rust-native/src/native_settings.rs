@@ -28,6 +28,8 @@ pub(crate) fn palette(view: &NSView, graphite: bool) -> ruycast_native::settings
         graphite,
     )
 }
+#[path = "native_welcome.rs"]
+mod welcome;
 struct Binding {
     owner: Weak<Controller>,
     revision: u64,
@@ -44,12 +46,14 @@ impl Binding {
 struct ButtonState {
     binding: RefCell<Option<Binding>>,
     toggle: bool,
+    emphasis: Cell<ui::Emphasis>,
+    keys: Cell<&'static str>,
 }
 define_class!(
     #[unsafe(super=ui::FocusButton)] #[thread_kind=MainThreadOnly] #[ivars=ButtonState]
     struct SettingButton;
     impl SettingButton {
-        #[unsafe(method(drawRect:))]fn draw(&self,_:NSRect){if self.ivars().toggle{ui::draw_switch(self)}else{ui::draw_button(self,ui::Emphasis::Normal,"")}}
+        #[unsafe(method(drawRect:))]fn draw(&self,_:NSRect){if self.ivars().toggle{ui::draw_switch(self)}else{ui::draw_button(self,self.ivars().emphasis.get(),self.ivars().keys.get())}}
         #[unsafe(method(invoke:))] fn invoke(&self,_:Option<&NSObject>){
             // The saved value stays in view until the page shows a new one.
             if self.ivars().toggle{self.setState(if self.state()==NSControlStateValueOn{NSControlStateValueOff}else{NSControlStateValueOn});}
@@ -157,6 +161,7 @@ pub struct Settings {
     restore_focus: RefCell<Option<String>>,
     width: Cell<f64>,
     palette: Cell<ruycast_native::settings_surface::Palette>,
+    welcome: welcome::Welcome,
 }
 impl Settings {
     pub fn new(main: MainThreadMarker, parent: &NSView, width: f64, height: f64) -> Self {
@@ -183,6 +188,7 @@ impl Settings {
             restore_focus: RefCell::default(),
             width: Cell::new(width),
             palette: Cell::new(palette(parent, false)),
+            welcome: Default::default(),
         }
     }
     fn clear(&self) {
@@ -207,6 +213,7 @@ impl Settings {
         for r in &self.records {
             r.removeFromSuperview();
         }
+        self.clear_welcome();
         for view in self.views.take() {
             view.removeFromSuperview();
         }
@@ -222,6 +229,8 @@ impl Settings {
         let b = SettingButton::alloc(owner.mtm()).set_ivars(ButtonState {
             binding: RefCell::new(Some(Binding::new(owner, s, key, value))),
             toggle: on.is_some(),
+            emphasis: Cell::new(ui::Emphasis::Normal),
+            keys: Cell::new(""),
         });
         let b: Retained<SettingButton> = unsafe { msg_send![super(b),initWithFrame:rect(0.,0.,size::SWITCH,size::CONTROL)] };
         b.setBordered(false);
@@ -417,14 +426,21 @@ impl Settings {
         let keep = self.choice(owner, s, "failure-days", "Keep Failures", days.iter().map(|days| serde_json::json!(days)).collect(), &titles, Some(chosen));
         page.card(&[page.row("Keep Failures", "How long the log on this Mac remembers what went wrong.", Some(&keep))]);
         page.heading("About");
+        let guide = self.action(owner, s, "guide-open", "Open Guide");
         let version = ui::text(owner.mtm(), &format!("Ruycast {}", rustcast_core::product_version::CURRENT), Type::Body, ui::Role::Muted);
-        page.card(&[page.row("Version", "", Some(&version))]);
+        page.card(&[page.row("Version", "", Some(&version)), page.row("Welcome Guide", "Hotkey, permissions and clipboard history, step by step.", Some(&guide))]);
     }
     pub fn apply(&self, owner: &Controller, s: Option<Arc<Surface>>) {
         let size = unsafe { self.scroll.superview() }
             .map(|v| v.bounds().size)
             .unwrap_or(NSSize::new(760., 490.));
-        self.scroll.setFrame(page_frame(size, s.as_ref().map_or("", |s| &s.message)));
+        let mut frame = page_frame(size, s.as_ref().map_or("", |s| &s.message));
+        if s.as_ref().is_some_and(|s| s.guide.is_some()) {
+            frame.origin.y += welcome::BAR;
+            frame.size.height = (frame.size.height - welcome::BAR).max(1.);
+        }
+        self.scroll.setFrame(frame);
+        self.place_bar();
         self.scroll.setHidden(s.is_none());
         let Some(s) = s else {
             if self.current.borrow().is_some() {
@@ -433,11 +449,16 @@ impl Settings {
             }
             return;
         };
+        self.watch(owner, &s);
         let colors = palette(&self.document, owner.management_graphite());
         let colors_changed = self.palette.replace(colors) != colors;
-        let permission = permissions(owner.settings_hidden());
-        let permissions_changed = self.observed_permissions.replace(permission) != permission;
+        let permission = self.allowed(owner.settings_hidden());
+        let permission_before = self.observed_permissions.replace(permission);
+        let permissions_changed = permission_before != permission;
         let old = self.current.borrow().clone();
+        if s.guide.is_some() && old.as_ref().is_some_and(|old| old.guide.is_some()) {
+            self.say_allowed(permission_before, permission);
+        }
         let unchanged = !permissions_changed && !colors_changed && self.width.get() == size.width;
         if unchanged && old.as_ref().is_some_and(|old| **old == *s) {
             return;
@@ -450,6 +471,7 @@ impl Settings {
                     && v.epoch == s.epoch
                     && v.dismissal == s.dismissal
                     && v.failure_days == s.failure_days
+                    && v.guide == s.guide
             });
         let focused = self.focused().or_else(|| self.restore_focus.borrow_mut().take());
         if same {
@@ -466,7 +488,8 @@ impl Settings {
             *self.current.borrow_mut() = Some(s);
             return;
         }
-        let same_tab = old.as_ref().is_some_and(|v| v.tab == s.tab);
+        let step = |s: &Surface| s.guide.as_ref().map(|guide| guide.step);
+        let same_tab = old.as_ref().is_some_and(|v| v.tab == s.tab && step(v) == step(&s));
         let position = self.scroll.contentView().bounds().origin;
         let focused = focused.filter(|_| same_tab);
         self.clear();
@@ -476,12 +499,18 @@ impl Settings {
         let mut page = Groups::new(owner.mtm(), &self.document, size.width);
         if s.tab == "general" {
             self.general(owner, &s, &mut page, permission);
+        } else if s.tab == "welcome" {
+            self.welcome(owner, &s, &mut page, permission);
         } else {
             self.advanced(owner, &s, &mut page);
         }
         let height = page.y.max(self.scroll.contentSize().height);
         self.views.replace(page.views);
         self.document.setFrame(rect(0., 0., size.width, height));
+        // The button of a permission goes when it is allowed.
+        let gone = focused.as_ref().is_some_and(|name| !self.controls().iter().any(|view| self.name(view) == *name));
+        let next = s.guide.is_some() && (gone || !same_tab);
+        let focused = if next { self.first_focus() } else { focused };
         *self.current.borrow_mut() = Some(s);
         self.focus(focused, self.current.borrow().as_ref().is_some_and(|s| s.busy));
         self.scroll
@@ -548,7 +577,7 @@ impl Settings {
                 .current
                 .borrow()
                 .as_ref()
-                .is_none_or(|s| s.tab != "general" || s.busy)
+                .is_none_or(|s| !["general", "welcome"].contains(&s.tab.as_str()) || s.busy)
             || index > 1
         {
             return;
@@ -593,15 +622,19 @@ impl Settings {
         }
         let target = match key {
             "open-config" => s.path.clone(),
-            "accessibility" => {
+            "keyboard-settings" => "x-apple.systempreferences:com.apple.Keyboard-Settings.extension?Shortcuts".into(),
+            "accessibility" | "ask-accessibility" => {
                 "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility"
                     .into()
             }
-            "input-monitoring" => {
+            "input-monitoring" | "ask-input-monitoring" => {
                 "x-apple.systempreferences:com.apple.preference.security?Privacy_ListenEvent".into()
             }
             _ => return String::new(),
         };
+        if self.ask(key, hidden) {
+            return String::new();
+        }
         self.opened.borrow_mut().push(target.clone());
         if hidden {
             return String::new();
@@ -614,6 +647,19 @@ impl Settings {
             objc2_foundation::NSURL::URLWithString(&NSString::from_str(&target))
         };
         if url.is_some_and(|url| NSWorkspace::sharedWorkspace().openURL(&url)) {
+            String::new()
+        } else {
+            "macOS could not open the selected settings item.".into()
+        }
+    }
+    /// The privacy pane of macOS, from a list that needs it.
+    pub fn open_accessibility(&self, hidden: bool) -> String {
+        self.open_url("x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility", hidden)
+    }
+    fn open_url(&self, target: &str, hidden: bool) -> String {
+        self.opened.borrow_mut().push(target.into());
+        let url = objc2_foundation::NSURL::URLWithString(&NSString::from_str(target));
+        if hidden || url.is_some_and(|url| NSWorkspace::sharedWorkspace().openURL(&url)) {
             String::new()
         } else {
             "macOS could not open the selected settings item.".into()
@@ -687,6 +733,7 @@ impl Settings {
     }
     pub fn text_values(&self) -> Vec<String> {
         let mut text = crate::native_rows::texts(&self.document);
+        text.extend(self.bar_text());
         text.extend(self.buttons.borrow().iter().map(|b| {
             NSAccessibility::accessibilityLabel(&***b)
                 .map(|s| s.to_string())
@@ -705,7 +752,7 @@ impl Settings {
     }
     #[cfg(feature = "test-tools")]
     pub fn probe(&self) -> serde_json::Value {
-        serde_json::json!({"surface":self.surface().as_deref(),"layout":page_layout(&self.document),"text":self.text_values(),"visible":self.visible(),"opened":*self.opened.borrow(),"focused":self.focused(),"dialogOpen":self.dialog_open(),"dialogSerial":self.dialog_token.get(),"fixtureDialog":self.fixture.get(),"recording":self.records.iter().map(|r|r.recording()).collect::<Vec<_>>(),"preparing":self.records.iter().map(|r|r.preparing()).collect::<Vec<_>>(),"buttons":self.buttons.borrow().iter().map(|b|serde_json::json!({"label":NSAccessibility::accessibilityLabel(&***b).map(|s|s.to_string()),"role":NSAccessibility::accessibilityRole(&***b).map(|s|s.to_string()),"enabled":b.isEnabled(),"value":b.state()})).collect::<Vec<_>>()})
+        serde_json::json!({"surface":self.surface().as_deref(),"layout":page_layout(&self.document),"barLayout":self.bar_layout(),"announced":ruycast_native::form_parts::ANNOUNCED.with(|last|last.borrow().clone()),"text":self.text_values(),"visible":self.visible(),"opened":*self.opened.borrow(),"focused":self.focused(),"dialogOpen":self.dialog_open(),"dialogSerial":self.dialog_token.get(),"fixtureDialog":self.fixture.get(),"recording":self.records.iter().map(|r|r.recording()).collect::<Vec<_>>(),"preparing":self.records.iter().map(|r|r.preparing()).collect::<Vec<_>>(),"buttons":self.buttons.borrow().iter().map(|b|serde_json::json!({"label":NSAccessibility::accessibilityLabel(&***b).map(|s|s.to_string()),"role":NSAccessibility::accessibilityRole(&***b).map(|s|s.to_string()),"enabled":b.isEnabled(),"value":b.state()})).collect::<Vec<_>>()})
     }
     #[cfg(feature = "test-tools")]
     pub fn retain(&self, index: usize) {

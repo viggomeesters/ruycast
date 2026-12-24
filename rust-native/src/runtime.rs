@@ -22,6 +22,8 @@ mod clipboard;
 mod outside;
 #[path = "runtime_menu.rs"]
 mod menu;
+#[path = "runtime_welcome.rs"]
+mod welcome;
 use std::{
     sync::{mpsc, Arc},
     time::{Duration, Instant},
@@ -124,6 +126,7 @@ struct SharedState {
     recovered_files: Vec<String>,
     outside: outside::State,
     permissions:crate::permissions::Source,
+    welcome: welcome::Welcome,
     clipboard: Option<crate::clipboard_history::Store>,
     reader: crate::clipboard_text::Reader,
     undo: crate::undo::Stack,
@@ -237,6 +240,11 @@ enum ConfigContext {
     Native(std::sync::Arc<ConfigOrigin>),
 }
 impl SharedState {
+    fn publish_capture(&self) {
+        let Some(services) = &self.services else { return };
+        services.clipboard_capture.hold(self.welcome.holds());
+        services.clipboard_capture.publish(&self.configuration.current().clipboard, self.clipboard.as_ref().is_none_or(|store| store.paused));
+    }
     fn healthy(&self,headless:bool,permissions:Option<&crate::permissions::Snapshot>)->bool {
         let hooks=self.keyboard.as_ref().map(|k|k.hook_health()).unwrap_or_default();
         let keyword=self.keyboard.as_ref().map(|k|k.keyword_status()).unwrap_or_else(||"Off".into());
@@ -355,7 +363,7 @@ type Stamp = (
         bool,
         (u64, bool, u64, Option<u64>),
     ),
-    (Option<crate::connected::PassiveNotice>, Option<Arc<crate::analytics_dashboard::Surface>>, Option<(u64,u64,u64)>, bool, Option<String>, Option<String>, Option<crate::settings_surface::ClipboardStatus>, u64, u64, bool),
+    (Option<crate::connected::PassiveNotice>, Option<Arc<crate::analytics_dashboard::Surface>>, Option<(u64,u64,u64)>, bool, Option<String>, Option<String>, Option<crate::settings_surface::ClipboardStatus>, u64, u64, bool, [bool; 3]),
 );
 struct FieldRequest {
     source: &'static str,
@@ -806,7 +814,7 @@ impl WindowRuntime {
                 }
                 if let Some(preview)=&mut self.clipboard_preview{if preview.poll(){self.stamp=None;}}
                 let preview=self.clipboard_preview.as_ref();
-                crate::clipboard_history::Surface{searching:self.clipboard_unpublished,revision:store.revision,selected_id:clip.map(|c|c.id.clone()),text:clip.map(|c|c.text.clone()).unwrap_or_default(),source:clip.map(|c|c.source.clone()).unwrap_or_default(),date:clip.map(|c|c.date.clone()).unwrap_or_default(),kind:clip.and_then(|c|c.content_type.clone()).unwrap_or_else(||"text".into()),files:clip.and_then(|c|c.file_urls.clone()).unwrap_or_default(),paused:store.paused,loading:preview.is_some_and(|p|p.loading),preview:preview.and_then(|p|p.image.clone()),error:preview.and_then(|p|p.error.clone()),
+                crate::clipboard_history::Surface{enabled:state.configuration.current().clipboard.enabled,held:state.welcome.holds(),searching:self.clipboard_unpublished,revision:store.revision,selected_id:clip.map(|c|c.id.clone()),text:clip.map(|c|c.text.clone()).unwrap_or_default(),source:clip.map(|c|c.source.clone()).unwrap_or_default(),date:clip.map(|c|c.date.clone()).unwrap_or_default(),kind:clip.and_then(|c|c.content_type.clone()).unwrap_or_else(||"text".into()),files:clip.and_then(|c|c.file_urls.clone()).unwrap_or_default(),paused:store.paused,loading:preview.is_some_and(|p|p.loading),preview:preview.and_then(|p|p.image.clone()),error:preview.and_then(|p|p.error.clone()),
                     pinned:clip.is_some_and(|c|c.pinned),filter:self.clipboard_view.filter,recognized:clip.and_then(|c|c.recognized_text.clone()),
                     chosen:self.clipboard_view.chosen.len(),place:clip.and_then(|c|self.clipboard_view.chosen.iter().position(|id|id==&c.id))}
             })
@@ -822,6 +830,12 @@ impl WindowRuntime {
             Some(self.dashboard.surface(&state.analytics.client(), ||known_commands(state), crate::activity::now(), state.diagnostics.busy(), [state.configuration.revision,state.applications_revision], (state.activity.log_revision,||state.activity.summary(7))))
         } else { None };
         let executing = state.execution.any(|c| matches!(&c.destination,ExecutionDestination::Native{ui:owner,..} if std::ptr::eq(owner.as_ptr(),ui.as_ref())));
+        let searches_system = self.session.visible && self.session.library.is_none() && !self.session.clipboard_mode
+            && self.session.launcher_scope.is_none() && self.utility.mode.is_none() && self.results.token().is_none()
+            && (self.system.scope != crate::system_search::Scope::MainTabs || !self.session.query.is_empty());
+        // An empty list is only empty when every source has answered for this
+        // text, and a changing configuration ends the search before that.
+        let pending = searches_system && !self.system.answered(system::search_stamp(state, self));
         let stamp = (
             self.session.results_revision(),
             self.session.selection,
@@ -846,7 +860,7 @@ impl WindowRuntime {
                 executing,
                 self.results.stamp(),
             ),
-            (self.passive_notice.clone(), dashboard.clone(), self.dashboard_request, state.config_busy(), state.analytics.client().storage_error(), state.keyboard.as_ref().and_then(|k|k.error()),clipboard_status.clone(),self.session.navigation_revision, state.system.monitor.revision, state.healthy(false,None)),
+            (self.passive_notice.clone(), dashboard.clone(), self.dashboard_request, state.config_busy(), state.analytics.client().storage_error(), state.keyboard.as_ref().and_then(|k|k.error()),clipboard_status.clone(),self.session.navigation_revision, state.system.monitor.revision, state.healthy(false,None), [pending, self.session.waits(), state.welcome.holds()]),
         );
         if self.stamp.as_ref() == Some(&stamp) {
             return;
@@ -861,7 +875,7 @@ impl WindowRuntime {
                 .or_else(|| state.problem())
                 .unwrap_or_else(|| {
                     if self.session.waits() {
-                        "Opened by a link. Type or choose a row to go on.".into()
+                        crate::session::LINK_NOTICE.into()
                     } else if executing {
                         "Running…".into()
                     } else {
@@ -912,13 +926,14 @@ impl WindowRuntime {
         let requires_input=crate::runtime_health::Requirements::from_config(config).input();
         view.menu_bar=Some(crate::menu_bar::State{requires_input,visible:state.configuration.current().menu_bar_visible.unwrap_or(true),healthy:state.healthy(false,None),stopped_services:crate::background::titles(&state.background_failures())});
         view.settings = if self.session.visible && self.editing.view().is_none() {
-            self.session.library.as_ref().filter(|n|["general","advanced","clipboard"].contains(&n.tab.as_str())).map(|n|Arc::new(crate::settings_surface::Surface {
+            self.session.library.as_ref().filter(|n|["general","advanced","clipboard","welcome"].contains(&n.tab.as_str())).map(|n|Arc::new(crate::settings_surface::Surface {
                 navigation_revision:self.session.navigation_revision,
                 tab:n.tab.clone(),revision:state.configuration.revision,epoch:self.epoch,dismissal:self.dismissal,
                 configuration:serde_json::from_slice(state.configuration.snapshot()).unwrap_or_default(),
                 directory:state.configuration.file.parent().map(|p|p.display().to_string()).unwrap_or_default(),
-                path:state.configuration.file.display().to_string(),busy:state.config_busy(),message:message.clone(),clipboard:clipboard_status.clone(),failure_days:state.activity.failure_days(),
+                path:state.configuration.file.display().to_string(),busy:state.config_busy(),message:welcome::explain(&message,state.configuration.current()).unwrap_or_else(||message.clone()),clipboard:clipboard_status.clone(),failure_days:state.activity.failure_days(),
                 fallbacks:if n.tab=="general"{crate::fallback::choices(state.configuration.current())}else{Default::default()},
+                guide:(n.tab=="welcome").then(||state.welcome.guide(state.configuration.current())),
             }))
         } else {None};
         view.clipboard=clipboard;
@@ -936,6 +951,9 @@ impl WindowRuntime {
         view.system_scope = Some(self.system.scope);
         view.process_sort=self.system.process_sort;
         view.system_busy = self.system.busy();
+        view.pending = pending;
+        view.waits = self.session.waits_since();
+        view.denied = searches_system.then(|| crate::system_search::Denied::of(&self.message)).flatten();
         view.system_metadata = self.system.snapshot.metadata.clone();
         view.system_subtitles = system::subtitles(&self.system.snapshot);
         if self.session.library.is_none() { view.system_subtitles.extend(crate::outside::subtitles(self.session.rows())); }
@@ -1078,7 +1096,7 @@ impl WindowRuntime {
     }
     fn status(&self, ui: &Connection) -> Value {
         let (revision, display_rows) = ui.view_summary();
-        json!({"utilityMode":self.utility.mode,"utilityBusy":self.utility.busy,"systemSearchBusy":self.system.busy(),"systemActionRunning":self.system.action_running(),"systemScope":format!("{:?}",self.system.scope),"creationPreparing":self.creation_request.is_some(),"templatePreparing":self.field_request.is_some(),"connected":true,"revision":revision,"appliedRevision":ui.applied_revision(),"visible":self.session.visible,"queryEpoch":self.epoch,"selectedId":self.session.selected().map(|c|&c.id),"rows":self.session.row_count(),"displayRows":display_rows,"editorOpen":self.editing.token().is_some(),"tab":self.session.library.as_ref().map(|n|&n.tab),"filter":self.session.library.as_ref().map(|n|&n.filter)})
+        json!({"utilityMode":self.utility.mode,"utilityBusy":self.utility.busy,"systemSearchBusy":self.system.busy()||self.last_view.as_ref().is_some_and(|view|view.pending),"systemActionRunning":self.system.action_running(),"systemScope":format!("{:?}",self.system.scope),"creationPreparing":self.creation_request.is_some(),"templatePreparing":self.field_request.is_some(),"connected":true,"revision":revision,"appliedRevision":ui.applied_revision(),"visible":self.session.visible,"queryEpoch":self.epoch,"selectedId":self.session.selected().map(|c|&c.id),"rows":self.session.row_count(),"displayRows":display_rows,"editorOpen":self.editing.token().is_some(),"tab":self.session.library.as_ref().map(|n|&n.tab),"filter":self.session.library.as_ref().map(|n|&n.filter)})
     }
 }
 
@@ -1133,6 +1151,7 @@ pub fn run_with_services(
             transport_limits.dispatch = Duration::from_millis(ms);
         }
     }
+    let welcome = welcome::Welcome::new(&paths, ui.is_some(), fixture);
     let mut server = ControlServer::start(&paths.root, tx.clone(), transport_limits)?;
     let recovered_files = crate::storage_recovery::set_damaged_aside(&paths.root);
     let HostState {
@@ -1161,6 +1180,7 @@ pub fn run_with_services(
         recovered_files,
         outside: Default::default(),
         permissions:crate::permissions::Source::new(fixture),
+        welcome,
         clipboard,
         reader: crate::clipboard_text::Reader::open(&paths.root),
         undo: Default::default(),
@@ -1190,7 +1210,7 @@ pub fn run_with_services(
         discovery_error: None,
     };
     if let Some(store)=&mut state.clipboard{store.undo=state.undo.clone();}
-    if let (Some(store),Some(services))=(&state.clipboard,&state.services){services.clipboard_capture.publish(&state.configuration.current().clipboard,store.paused);}
+    state.publish_capture();
     let analytics_events = tx.clone();
     state.analytics.client().attach_wake(Arc::new(move || {
         let _ = analytics_events.try_send(HostEvent::UiWake);
@@ -1250,7 +1270,10 @@ pub fn run_with_services(
         palette.publish(&state, ui);
     }
     if let Some(ui) = &management_ui {
+        welcome::begin(&mut state, &mut management, ui);
         management.publish(&state, ui);
+    } else {
+        state.welcome.finish();
     }
     while server.is_running() && !quit {
         shutdown_deliveries.retain(|ack| matches!(ack.try_recv(), Err(mpsc::TryRecvError::Empty)));
@@ -1489,7 +1512,7 @@ pub fn run_with_services(
             let revision = state.configuration.revision;
             state.arguments.follow(revision, state.configuration.current().commands.iter().map(|command| command.id.as_str()));
         }
-        if let Some(store)=&state.clipboard {if let Some(services)=&state.services {services.clipboard_capture.publish(&state.configuration.current().clipboard,store.paused);}}
+        state.publish_capture();
         let (event, admitted) = match event {
             HostEvent::Admitted(request) => (HostEvent::Request(request), true),
             event => (event, false),
@@ -1732,6 +1755,11 @@ pub fn run_with_services(
                         _=>json!({"ok":false,"error":"Owned permission values must be booleans."}),
                     };let _=request.respond(reply);continue;
                 }
+                #[cfg(feature="test-tools")]
+                if state.fixture&&request.value["op"]=="welcome.fixture" {
+                    let set=state.welcome.set_fixture(request.value["symbolicHotkeys"].clone(),request.value["inputSources"].as_u64().unwrap_or(1) as usize);management.stamp=None;
+                    let _=request.respond(json!({"ok":set}));continue;
+                }
                 if request.value["op"] == "search" && (request.value["mode"].as_str().or(request.value["scope"].as_str()).is_none_or(|s|crate::system_search::Scope::parse(s).is_some())) {
                     system::cli_search(&mut state,request);
                     continue;
@@ -1764,6 +1792,11 @@ pub fn run_with_services(
                             palette.session.visible=false;
                             json!({"ok":true,"result":{"state":"opened"}})
                         } else { json!({"ok":false,"error":"Settings window is unavailable."}) }
+                    } else if request.value["mode"] == "welcome" {
+                        match management_ui.as_ref().ok_or_else(||"Settings window is unavailable.".to_owned()).and_then(|ui|welcome::open_page(&mut state,&mut management,"welcome",request.context.received_at(),ui)) {
+                            Ok(()) => json!({"ok":true,"result":{"state":"opened"}}),
+                            Err(error) => json!({"ok":false,"error":error}),
+                        }
                     } else if request.value["mode"] == "settings" {
                         if let Some(ui) = &management_ui {
                             match management.show(
@@ -2002,7 +2035,7 @@ fn handle_hotkey(
         } else if let Err(error) = window.show(Some(""), event.received, ui) {
             window.message = error;
         } else if !ui.is_management {
-            let _ = system::consent(state, window, ui, system::ConsentOrigin::LauncherOpen);
+            system::consent_on_open(state, window, ui);
         }
         return;
     }
@@ -2208,12 +2241,7 @@ fn finish_configuration(
         }
         let accepted = !uncertain && completed.result.as_ref().is_ok_and(|p| p.error.is_none());
         if accepted {
-            if let Some(services) = &state.services {
-                services.clipboard_capture.publish(
-                    &state.configuration.current().clipboard,
-                    state.clipboard.as_ref().is_none_or(|s|s.paused),
-                );
-            }
+            state.publish_capture();
             if let Some(writer) = &state.writer { writer.retention_phase().store(false, std::sync::atomic::Ordering::SeqCst); }
         }
         if let Some(store) = &mut state.clipboard {
@@ -5152,7 +5180,7 @@ fn process_inputs(
             .is_some_and(|p| !window.editing.cancelled(ui) && window.editing.acknowledge_inline(p));
         if let Action::Setting {revision,navigation_revision,operation}=&input.action {
             let valid=ui.is_management && window.session.visible && window.editing.token().is_none()
-                && window.session.library.as_ref().is_some_and(|n|["general","advanced","clipboard"].contains(&n.tab.as_str()))
+                && window.session.library.as_ref().is_some_and(|n|["general","advanced","clipboard","welcome"].contains(&n.tab.as_str()))
                 && *revision==state.configuration.revision && *navigation_revision==window.session.navigation_revision && input.epoch==window.epoch
                 && input.dismissal==ui.latest_dismissal() && Instant::now()<input.deadline;
             if valid {
@@ -5172,6 +5200,7 @@ fn process_inputs(
                     Operation::Directory(directory)=>start_configuration_edit(state,window,ui,input.deadline,move |store,_,_,_|Ok((store.relocate(&directory)?.warning,ConfigAfter::None))),
                     Operation::FailureDays(days)=>state.activity.set_failure_days(days).map(|()|{window.message.clear();window.stamp=None;}),
                     Operation::Feedback(message)=>{window.message=message;Ok(())}
+                    Operation::Guide(step)=>welcome::step(state,window,step),
                 };
                 if let Err(error)=result{window.message=error;}
             }
@@ -5183,7 +5212,9 @@ fn process_inputs(
                 && *token == window.dashboard.token() && input.epoch==window.epoch
                 && input.dismissal==ui.latest_dismissal() && Instant::now()<input.deadline;
             use crate::analytics_dashboard::Operation;
-            if let (true, Operation::Shortcut { .. } | Operation::ShowUnused) = (valid, operation) {
+            if let (true, Operation::OpenLauncher, Some(peer)) = (valid, operation, ui.peer()) {
+                peer.action(Action::Open);
+            } else if let (true, Operation::Shortcut { .. } | Operation::ShowUnused) = (valid, operation) {
                 let shortcut = if let Operation::Shortcut { id } = operation { Some(id.as_str()) } else { None };
                 if let Err(error) = window.follow_suggestion(state, ui, shortcut) { window.dashboard.fail(error); }
             } else if valid {
@@ -5195,7 +5226,7 @@ fn process_inputs(
             }
             continue;
         }
-        if matches!(input.action, Action::Show | Action::OpenDashboard) {
+        if matches!(input.action, Action::Show | Action::Open | Action::Page(_) | Action::OpenDashboard) {
             if Instant::now() < input.deadline
                 && input.dismissal == ui.latest_dismissal()
                 && window
@@ -5203,7 +5234,13 @@ fn process_inputs(
                     .is_none_or(|last| input.received >= last)
             {
                 window.visibility_intent = Some(input.received);
-                if matches!(input.action, Action::Show) && !ui.is_management {
+                if let Action::Page(page) = &input.action {
+                    if ui.is_management {
+                        let _ = welcome::open_page(state, window, page, input.received, ui);
+                    }
+                } else if matches!(input.action, Action::Open) && window.session.visible {
+                    // It is there already.
+                } else if matches!(input.action, Action::Show | Action::Open) && !ui.is_management {
                     if window.session.visible && window.results.token().is_none()
                         && !window.session.clipboard_mode && window.session.launcher_scope.is_none()
                         && window.utility.mode.is_none() && window.session.library.is_none()
@@ -5219,7 +5256,7 @@ fn process_inputs(
                     } else if let Err(error) = window.show(Some(""), input.received, ui) {
                         window.message = error;
                     } else {
-                        let _ = system::consent(state, window, ui, system::ConsentOrigin::LauncherOpen);
+                        system::consent_on_open(state, window, ui);
                     }
                 } else {
                     if !ui.is_management { window.system.enter(crate::system_search::Scope::MainTabs); }
@@ -5256,6 +5293,7 @@ fn process_inputs(
             }
             if kind=="tab" && window.session.library.as_ref().is_some_and(|n|n.tab!=*value) {
                 window.dashboard.retire();
+                welcome::turning(state, window, value);
             }
             if previous.is_some() {
                 let previous = previous.clone();
@@ -5295,10 +5333,11 @@ fn process_inputs(
                 window.session.visible = false;
                 window.session.actions_open = false;
                 window.editing.cancel_all();
+                welcome::closed(state, window);
             }
             continue;
         }
-        if window.session.library.as_ref().is_some_and(|n|["dashboard","general","advanced"].contains(&n.tab.as_str())) {continue;}
+        if window.session.library.as_ref().is_some_and(|n|["dashboard","general","advanced","welcome"].contains(&n.tab.as_str())) {continue;}
         match &input.action {
             Action::CancelEditor { token } => {
                 let current =
@@ -5595,7 +5634,7 @@ fn process_inputs(
         if window.session.waits() {
             // A link opened this view. Only a choice of the user goes on.
             let choice = matches!(&input.action, Action::Key(key) if ["moveDown:", "moveUp:"].contains(&key.as_str()))
-                || matches!(&input.action, Action::Select { id: Some(_), .. } | Action::LauncherBack);
+                || matches!(&input.action, Action::Select { id: Some(_), .. } | Action::LauncherBack | Action::Join);
             if !choice { window.session.ignore(input.received); }
             if !choice || !window.session.join(input.received) { continue; }
             window.stamp = None;
@@ -5764,7 +5803,8 @@ fn process_inputs(
                     }
                 }
             }
-            Action::Show | Action::OpenDashboard | Action::Dashboard {..} | Action::Setting {..} | Action::Monitor {..} | Action::Library { .. } => {}
+            Action::Join => {}
+            Action::Show | Action::Open | Action::Page(_) | Action::OpenDashboard | Action::Dashboard {..} | Action::Setting {..} | Action::Monitor {..} | Action::Library { .. } => {}
             Action::ToggleActions => {
                 if window.editing.token().is_none() {
                     window.session.actions_open = !window.session.actions_open;
@@ -6524,10 +6564,13 @@ fn clipboard_input(state:&mut SharedState,window:&mut WindowRuntime,ui:&Arc<Conn
         window.session.actions_open=false;
         let result=(||->Result<(),String>{
             if operation=="back" {let query=window.clipboard_return_query.take().unwrap_or_default();window.show(Some(&query),input.received,ui)?;window.sync(state);window.stamp=None;return Ok(())}
-            if operation=="settings" {let peer=ui.peer().ok_or("Settings window is unavailable.")?;peer.action(Action::Show);window.session.visible=false;window.stamp=None;return Ok(())}
+            if operation=="settings" {system::builtins::show_settings(ui,Some("clipboard"))?;window.session.visible=false;window.stamp=None;return Ok(())}
+            if operation=="guide" {system::builtins::show_settings(ui,Some("welcome"))?;window.session.visible=false;window.stamp=None;return Ok(())}
             if operation=="pause" {let s=state.clipboard.as_mut().ok_or("Clipboard history unavailable.")?;s.pause(!s.paused,||!ui.stop_requested())?;window.stamp=None;return Ok(())}
             if operation=="undo" {return clipboard::undo(state,window,ui,None,input.deadline)}
             if !["copy","paste"].contains(&operation) {return clipboard::perform(state,window,ui,input.dismissal,operation)}
+            // Return in an empty list is no mistake; the list explains itself.
+            if window.session.row_count()==0 {return Ok(())}
             let mut command=window.session.selected().cloned().ok_or("Select a clipboard item.")?;
             let copy=operation=="copy";if copy{command.target="copy-only".into();}
             let values=clipboard::paste_values(state,window,copy);
@@ -6770,6 +6813,7 @@ mod inline_tests {
             recovered_files: vec![],
             outside: Default::default(),
             permissions:crate::permissions::Source::new(true),
+            welcome: welcome::Welcome::new(&configuration.paths, false, true),
             clipboard: None,
             reader: Default::default(),
             undo: Default::default(),

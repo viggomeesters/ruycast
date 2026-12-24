@@ -22,6 +22,23 @@ pub const NOT_RESPONDING: &str = "The app did not respond. Refresh to retry.";
 /// An Accessibility request that failed for good, for example on a closed window.
 pub const UNAVAILABLE: &str = "The app or window is no longer available. Refresh to retry.";
 pub const CANCELLED: &str = "Search cancelled or timed out. Refresh to retry.";
+pub const ACCESSIBILITY_PERMISSION: &str =
+    "Allow Ruycast in System Settings → Privacy & Security → Accessibility, then refresh.";
+/// The permission that a search ended without.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Denied {
+    Accessibility,
+    Safari,
+}
+impl Denied {
+    pub fn of(error: &str) -> Option<Self> {
+        match error {
+            ACCESSIBILITY_PERMISSION => Some(Self::Accessibility),
+            SAFARI_PERMISSION => Some(Self::Safari),
+            _ => None,
+        }
+    }
+}
 pub const SAFARI_PERMISSION: &str =
     "Allow Safari access in System Settings → Privacy & Security → Automation, then refresh.";
 

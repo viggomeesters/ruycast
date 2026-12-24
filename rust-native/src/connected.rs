@@ -93,6 +93,12 @@ pub struct View {
     pub process_sort:crate::processes::Sort,
     pub system_scope: Option<crate::system_search::Scope>,
     pub system_busy: bool,
+    /// A source has still to answer for this query.
+    pub pending: bool,
+    /// Since when a link that opened the launcher waits for the user.
+    pub waits: Option<Instant>,
+    /// The permission that keeps this search from working.
+    pub denied: Option<crate::system_search::Denied>,
     pub system_subtitles: std::collections::HashMap<String,String>,
     pub system_metadata: std::collections::HashMap<String,crate::system_search::Metadata>,
     pub utility_scope:Option<String>,
@@ -252,6 +258,9 @@ impl View {
             process_sort:Default::default(),
             system_scope: None,
             system_busy: false,
+            pending: false,
+            waits: None,
+            denied: None,
             system_subtitles: Default::default(),
             system_metadata: Default::default(),
             utility_scope:None,
@@ -355,6 +364,12 @@ pub enum Action {
         catalog_revision: u64,
         previous: Option<crate::actions::InlineSubmission>,
     },
+    /// Opens the launcher; one that is open stays.
+    Open,
+    /// Opens Settings on one of its pages, unless a form is open there.
+    Page(String),
+    /// The user takes part in what a link opened.
+    Join,
     ToggleActions,
     Named {
         name: String,

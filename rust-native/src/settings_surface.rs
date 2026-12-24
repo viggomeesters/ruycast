@@ -72,6 +72,8 @@ pub struct Surface {
     pub failure_days: i64,
     /// Chosen fallbacks in order, and what could be added; only in General.
     pub fallbacks: (Vec<crate::fallback::Choice>, Vec<crate::fallback::Choice>),
+    /// Only while the guide of a first start is open.
+    pub guide: Option<crate::first_run::Guide>,
 }
 #[derive(Clone, Debug)]
 pub enum Operation {
@@ -81,6 +83,8 @@ pub enum Operation {
     Reload,
     Directory(String),
     Feedback(String),
+    /// Another step of the guide, or only a new look at what it shows.
+    Guide(Option<usize>),
 }
 /// Only these fields are writable from General. Preserve unknown fields and
 /// commands from the latest accepted snapshot rather than serializing Config.

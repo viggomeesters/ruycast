@@ -15,6 +15,8 @@ pub enum Run {
     Search(Search),
     Settings,
     Dashboard,
+    /// Opens the guide with the first steps.
+    Welcome,
     Monitor,
     /// Does one thing in the background and opens nothing in Ruycast.
     Effect(Effect),
@@ -143,7 +145,7 @@ const fn layout(offer: Offer, id: &'static str, title: &'static str, target: &'s
 
 /// In the order in which each list shows them.
 pub static ALL: [Builtin; COUNT] = ROWS;
-const COUNT: usize = 50;
+const COUNT: usize = 51;
 const ROWS: [Builtin; COUNT] = [
     Builtin { target: "clipboard", id: "clipboard", title: "Clipboard History", aliases: &["clip"], symbol: "doc.on.clipboard", offer: Offer::Configuration, hotkey: Some("clipboardHotkey"), run: Run::Open(View::Clipboard), ..BASE },
     layout(Offer::Configuration, "window.left-half", "Left Half", "left-half", &["left-half"]),
@@ -164,6 +166,7 @@ const ROWS: [Builtin; COUNT] = [
 
     Builtin { target: "settings", id: "builtin.settings", title: "Ruycast Settings", aliases: &["settings", "preferences", "manage", "beheer", "instellingen"], symbol: "gearshape", outside: true, run: Run::Settings, ..BASE },
     Builtin { target: "analytics", id: "builtin.dashboard", title: "Ruycast Dashboard", aliases: &["analytics", "dashboard", "activity"], symbol: "chart.bar", outside: true, run: Run::Dashboard, ..BASE },
+    Builtin { target: "welcome", id: "builtin.welcome", title: "Welcome Guide", aliases: &["welcome", "guide"], symbol: "hand.wave", run: Run::Welcome, ..BASE },
     Builtin { target: "open-config", id: "builtin.open-config", title: "Open Configuration", aliases: &["open-config"], symbol: "doc.text", needs: &[Need::Interface], run: Run::Effect(Effect::OpenConfiguration), ..BASE },
     Builtin { target: "reload-config", id: "builtin.reload-config", title: "Reload Configuration", aliases: &["reload-config"], symbol: "arrow.clockwise", run: Run::Effect(Effect::ReloadConfiguration), ..BASE },
     Builtin { target: "restart", id: "builtin.restart", title: "Restart Ruycast", aliases: &["restart", "reload-ruycast", "herstart"], symbol: "power", run: Run::Effect(Effect::Restart), ..BASE },

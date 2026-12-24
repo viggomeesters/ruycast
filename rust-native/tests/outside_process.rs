@@ -333,6 +333,56 @@ fn a_link_cannot_make_the_next_return_run_something() {
     until("the chosen row did not run", || marker.exists());
 }
 
+/// The same for a view without rows, whose button has a key of its own.
+#[test]
+fn a_link_cannot_make_the_next_return_press_the_button_of_an_empty_list() {
+    let mut h = Bridge::new(Config::current(), false);
+    h.env.insert("RUYCAST_NATIVE_TEST_SYSTEM_SEARCH".into(), "owned".into());
+    let mut value = default_config();
+    value["commands"].as_array_mut().unwrap().retain(|command| command["kind"] != "snippet");
+    h.replace(&value, None);
+    h.start();
+    h.settled(|_| true);
+    assert_eq!(h.rpc(&json!({"op":"system.fixture","action":"window-variant","variant":"denied"}))["ok"], true);
+    let opened = |h: &Bridge| h.probe("settings-read", json!({}))["opened"].as_array().unwrap().len();
+    for (link, title, button) in [
+        ("open?scope=snippets", "No snippets yet", "New Snippet"),
+        ("open?scope=snippets&query=zzqx", "No snippets found", "Clear Search"),
+        ("search?query=zzqx", "No commands found", "Clear Search"),
+        ("open?scope=windows", "Could not show windows", "Open Accessibility Settings"),
+    ] {
+        let before = opened(&h);
+        outside(&h, json!({"link":format!("ruycast://{link}")}));
+        let shown = view(&h, |v| text_contains(v, title));
+        assert!(text_contains(&shown, button), "{link}: {shown}");
+        // The notice of the link is not what is wrong with the list.
+        assert_eq!(text_contains(&shown, "Could not show"), title.starts_with("Could not"), "{link}: {shown}");
+        let input = shown["input"].clone();
+        for wait in [0, 1100] {
+            std::thread::sleep(Duration::from_millis(wait));
+            for flags in [0, CMD] { key(&h, 36, flags, "\r", false); }
+            std::thread::sleep(Duration::from_millis(150));
+            h.settled(|_| true);
+            let after = probe(&h, "read");
+            assert!(text_contains(&after, title) && after["formVisible"] == false && after["input"] == input, "{link} after {wait}: {after}");
+            assert_eq!(opened(&h), before, "{link}: System Settings opened");
+        }
+        // ⌘Return did not count as taking part; a click does, and works.
+        h.probe("empty-press", json!({}));
+        match button {
+            "New Snippet" => { view(&h, |v| v["formVisible"] == true); probe(&h, "cancel-editor"); }
+            "Clear Search" => { view(&h, |v| v["input"] == ""); }
+            _ => until("System Settings did not open", || opened(&h) == before + 1),
+        }
+    }
+    // A click in the first moment may belong to the page with the link.
+    outside(&h, json!({"link":"ruycast://search?query=zzqx"}));
+    view(&h, |v| text_contains(v, "No commands found"));
+    h.probe("empty-press", json!({}));
+    std::thread::sleep(Duration::from_millis(150));
+    assert_eq!(probe(&h, "read")["input"], "zzqx");
+}
+
 #[test]
 fn a_link_leaves_an_open_draft_alone() {
     let h = host();

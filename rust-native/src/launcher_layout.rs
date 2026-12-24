@@ -5,8 +5,8 @@ use crate::theme::{size, space, Type};
 
 /// Above and below the rows.
 const LIST_INSET: f64 = space::XS;
-/// Room for a message about an empty list.
-pub const EMPTY: f64 = 132.;
+/// Room for an empty list: its symbol, title, two lines about it and a button.
+pub const EMPTY: f64 = Type::Figure.line() + space::M + Type::Heading.line() + space::XS + 2. * Type::Body.line() + space::L + size::CONTROL + 2. * space::L;
 /// The part between the search row and the action bar.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Middle {

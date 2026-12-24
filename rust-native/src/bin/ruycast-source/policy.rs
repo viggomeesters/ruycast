@@ -173,6 +173,9 @@ rust-native/src/native_form.rs
 rust-native/src/native_placeholder.rs
 rust-native/src/form_parts.rs
 rust-native/src/form_rules.rs
+rust-native/src/system_hotkeys.rs
+rust-native/src/empty_states.rs
+rust-native/src/first_run.rs
 rust-native/src/theme.rs
 rust-native/src/components.rs
 rust-native/src/native_keyboard.rs
@@ -373,6 +376,7 @@ rust-native/tests/outside_process.rs
 rust-native/tests/script_result_native_process.rs
 rust-native/tests/settings_keyboard_process.rs
 rust-native/tests/settings_preferences_process.rs
+rust-native/tests/welcome_process.rs
 rust-native/tests/snippet_board_process.rs
 rust-native/tests/fixtures/snippet_board_fixture.rs
 rust-native/tests/snippet_choice_process.rs
@@ -429,6 +433,7 @@ rust/src/calculator/units.rs
 rust/src/calculator/zones.rs
 rust/src/lib.rs
 rust/src/builtins.rs
+rust/src/first_run.rs
 rust/src/link.rs
 rust/src/placeholder.rs
 rust/src/placeholder_check.rs
@@ -449,6 +454,8 @@ rust-native/src/native_os_controls.rs
 rust-native/src/native_rows.rs
 rust-native/src/native_results.rs
 rust-native/src/native_launcher.rs
+rust-native/src/native_empty.rs
+rust-native/src/native_welcome.rs
 rust-native/src/native_actions.rs
 rust-native/src/action_menu.rs
 rust-native/src/argument_values.rs
@@ -458,6 +465,7 @@ rust-native/src/native_arguments.rs
 rust-native/src/launcher_layout.rs
 rust-native/src/open_with.rs
 rust-native/src/runtime_menu.rs
+rust-native/src/runtime_welcome.rs
 rust-native/src/local_icons.rs
 rust-native/src/clipboard_queries.rs
 rust-native/src/os_command.rs

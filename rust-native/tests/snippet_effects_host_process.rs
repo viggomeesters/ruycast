@@ -656,6 +656,9 @@ fn real_multiple_field_choices_and_marked_text_use_same_snippet_pipeline() {
     show(&host);
     run_native(&host);
     host.settled(|_| true);
+    // The values are asked in the search row; ⌘Return gives them a form.
+    host.probe("key-event", json!({"code":36,"flags":1u64 << 20,"chars":"\r"}));
+    host.settled(|_| true);
     let initial = host.probe("template-read", json!({}));
     assert_eq!(initial["values"], json!(["", ""]));
     host.probe("template-mark", json!({"index":0,"text":"日本語"}));

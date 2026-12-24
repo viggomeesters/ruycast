@@ -47,7 +47,7 @@ mod catalog_tests {
     fn defaults_keep_their_order_and_saved_overrides() {
         let defaults = system(&[]);
         assert_eq!(defaults.iter().map(|c|c.id.as_str()).collect::<Vec<_>>(), [
-            "builtin.settings", "builtin.dashboard", "builtin.open-config", "builtin.reload-config", "builtin.restart", "builtin.system-monitor",
+            "builtin.settings", "builtin.dashboard", "builtin.welcome", "builtin.open-config", "builtin.reload-config", "builtin.restart", "builtin.system-monitor",
             "builtin.open-webcam", "builtin.window-search", "builtin.menu-actions", "builtin.safari-tabs", "builtin.search-files", "builtin.apple-shortcuts",
             "window.top-half", "window.bottom-half", "window.top-left-quarter", "window.top-right-quarter",
             "window.bottom-left-quarter", "window.bottom-right-quarter", "window.center", "window.almost-maximize",
@@ -63,7 +63,7 @@ mod catalog_tests {
         assert!(!system(&saved).iter().any(|command|command.target=="system-monitor"));
         let catalog = catalog(&saved);
         assert_eq!(serde_json::to_value(&catalog[..saved.len()]).unwrap(), serde_json::to_value(&saved).unwrap());
-        assert_eq!(catalog.len(), 22);
+        assert_eq!(catalog.len(), 23);
         assert!(!catalog.iter().any(|c|matches!(c.id.as_str(),"builtin.dashboard"|"builtin.open-config"|"builtin.system-monitor")));
         for command in &catalog {
             assert_eq!(catalog.iter().filter(|c|c.id==command.id).count(),1);

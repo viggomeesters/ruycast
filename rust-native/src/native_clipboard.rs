@@ -198,7 +198,8 @@ impl Panel {
             self.cleanup();
             return;
         };
-        self.root.setHidden(false);
+        // An empty list explains itself, over the whole width.
+        self.root.setHidden(list.isHidden());
         let key = (epoch, dismissal, s.revision, s.selected_id.clone());
         if self.key.borrow().as_ref() != Some(&key) {
             self.cleanup();
@@ -318,21 +319,15 @@ impl Panel {
         text
     }
     pub fn text(&self) -> Vec<String> {
-        if self.root.isHidden() {
-            return vec![];
-        }
-        let mut text = self.screen_text();
+        let mut text = if self.root.isHidden() { vec![] } else { self.screen_text() };
         text.extend(self.buttons.borrow().iter().map(|b| b.title().to_string()));
         text
     }
     pub fn accessibility(&self) -> Vec<String> {
-        if self.root.isHidden() {
-            return vec![];
-        }
-        let mut text = self.screen_text();
+        let mut text = if self.root.isHidden() { vec![] } else { self.screen_text() };
         let buttons = self.buttons.borrow();
         let views = buttons.iter().map(|b| (&***b) as &NSView).chain([&*self.text as &NSView, &*self.image as &NSView]);
-        text.extend(views.filter(|view| !view.isHidden()).filter_map(|view| view.accessibilityLabel()).map(|label| label.to_string()));
+        text.extend(views.filter(|view| !view.isHiddenOrHasHiddenAncestor()).filter_map(|view| view.accessibilityLabel()).map(|label| label.to_string()));
         text
     }
 }

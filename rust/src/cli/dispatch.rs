@@ -54,6 +54,7 @@ fn run(parsed: &Parsed) -> std::result::Result<Value, Failure> {
         }
         "run" => Ok(rpc(run_request(parsed)?)?),
         "window" => Ok(rpc(json!({"op":"execute","id":format!("window.{}",parsed.argument(0))}))?),
+        "welcome" => Ok(rpc(json!({"op":"show","mode":"welcome"}))?),
         "show" => Ok(rpc(json!({"op":"show","mode":parsed.optional(0).unwrap_or("commands")}))?),
         "search" => search(parsed),
         "commands" => Ok(rpc(if parsed.has("--all") { json!({"op":"commands","all":true}) } else { json!({"op":"commands"}) })?),
@@ -103,8 +104,13 @@ fn create_config() -> Result<Value> {
     let path = config_file()?;
     private_dir(&root()?)?;
     if !path.exists() {
+        let new = rustcast_core::first_run::unused(&root()?, &path);
         if root()?.join("config-location.json").exists() && config_override()?.is_none_or(|v| v.is_empty()) {
             return Err("Selected configuration is unavailable. Restore the folder or fix config-location.json.".into());
+        }
+        if new {
+            // Before the configuration, which would make the profile look used.
+            private_storage::write(&root()?.join(rustcast_core::first_run::MARKER), rustcast_core::first_run::START.as_bytes(), true)?;
         }
         private_storage::write(&path, serde_json::to_string_pretty(&default_config()).unwrap().as_bytes(), false)?;
     }

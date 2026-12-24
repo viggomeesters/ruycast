@@ -73,6 +73,8 @@ pub struct Session {
     pub activated_id: Option<String>,
     guest: Option<Guest>,
 }
+/// Shown until somebody takes part.
+pub const LINK_NOTICE: &str = "Opened by a link. Type or choose a row to go on.";
 /// Text that a link put in the search field. Until the person at the keyboard
 /// takes part no row is chosen, because the next Return may be meant for the
 /// app that had the keyboard a moment ago.
@@ -83,7 +85,7 @@ struct Guest {
     /// Text of the link is still in the field.
     text: bool,
 }
-const GUEST_WAIT: std::time::Duration = std::time::Duration::from_secs(1);
+pub const GUEST_WAIT: std::time::Duration = std::time::Duration::from_secs(1);
 
 impl Session {
     /// Shows what a link asked for; `None` when the user opens the launcher.
@@ -113,6 +115,10 @@ impl Session {
     /// The field still waits for the user; nothing may start from it.
     pub fn waits(&self) -> bool {
         self.guest.as_ref().is_some_and(|guest| !guest.joined)
+    }
+    /// Since when it waits.
+    pub fn waits_since(&self) -> Option<std::time::Instant> {
+        self.guest.as_ref().filter(|guest| !guest.joined).map(|guest| guest.since)
     }
     /// The query holds text of a link, so it is never handed to a command.
     pub fn foreign_text(&self) -> bool {
@@ -199,7 +205,7 @@ impl Session {
         let nav = self.library.as_mut().ok_or("Library is unavailable")?;
         match kind {
             "tab" => {
-                if !["commands", "snippets", "quicklinks", "dashboard", "general", "advanced", "clipboard"].contains(&value) {
+                if !["commands", "snippets", "quicklinks", "dashboard", "general", "advanced", "clipboard", "welcome"].contains(&value) {
                     return Err("Settings tab is not yet available.".into());
                 }
                 if nav.tab != value {
@@ -246,7 +252,7 @@ impl Session {
             self.pinned = Some(pinned);
             return rows;
         }
-        if self.library.as_ref().is_some_and(|n| ["dashboard","general","advanced","clipboard"].contains(&n.tab.as_str())) { return vec![]; }
+        if self.library.as_ref().is_some_and(|n| ["dashboard","general","advanced","clipboard","welcome"].contains(&n.tab.as_str())) { return vec![]; }
         let mut rows = self
             .catalog
             .search(&self.query, if self.library.is_some() || self.launcher_scope.is_some() { 0 } else { 100 });

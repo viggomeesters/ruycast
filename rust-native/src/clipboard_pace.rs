@@ -55,7 +55,7 @@ fn display_asleep() -> bool {
     // SAFETY: plain queries on a display number.
     unsafe { CGDisplayIsAsleep(CGMainDisplayID()) != 0 }
 }
-fn locked() -> bool {
+pub fn locked() -> bool {
     autoreleasepool(|_| {
         // SAFETY: the function returns an owned dictionary, or null.
         unsafe { Retained::from_raw(CGSessionCopyCurrentDictionary()) }
