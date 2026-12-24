@@ -45,6 +45,34 @@ impl Reading {
     }
 }
 
+/// Reads the text that the arguments of a script ask for, on the worker.
+pub(super) fn script(state: &SharedState, command: &rustcast_core::Command, deadline: Option<Instant>) -> Option<crate::execution::ScriptPrepare> {
+    if !crate::script_arguments::reads(command) {
+        return None;
+    }
+    let marker = usize::from(crate::execution::invocation_arguments(command).is_some());
+    let reads = crate::script_arguments::Reads::new(command, marker, &state.configuration.current().commands);
+    let reading = reads.as_ref().ok().map(|reads| Reading::new(state, &reads.template()));
+    let services = state.services.clone();
+    let (bind, may_start) = (state.configuration.binder(), outside::gate(state));
+    Some(Box::new(move |prepared, live| {
+        let (reads, reading) = (reads?, reading.ok_or("Nothing to read.")?);
+        let clipboard = if reading.needs.clipboard {
+            let services = services.ok_or("The clipboard is unavailable here.")?;
+            // Held until the answer is here: letting go of it cancels the request.
+            let permit = crate::main_services::Permit::default();
+            services.clipboard(deadline, live.clone(), permit.live(), Default::default())?
+        } else {
+            None
+        };
+        let sources = reading.sources(clipboard, live.clone(), deadline)?;
+        reads.fill(prepared, &sources)?;
+        // What was read can name a file of the script folder like any argument.
+        prepared.bound_files = bind(prepared);
+        may_start(prepared)
+    }))
+}
+
 /// The typed query and the chosen command, when the main search chose it.
 pub(super) fn choice(window: &WindowRuntime, ui: &Connection) -> Option<(String, String)> {
     let session = &window.session;

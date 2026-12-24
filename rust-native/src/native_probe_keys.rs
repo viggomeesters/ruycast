@@ -536,6 +536,8 @@ pub(super) fn probe(controller: &Controller, connection: &std::sync::Arc<ruycast
                 row.origin.y >= viewport.origin.y
                     && row.origin.y + row.size.height <= viewport.origin.y + viewport.size.height
             };
+            let first = (state.table.numberOfRows() > 0 && !state.scroll.isHidden())
+                .then(|| state.table.convertRect_toView(state.table.rectOfRow(0), None));
             let in_window = |r: NSRect| [r.origin.x, r.origin.y, r.size.width, r.size.height];
             let mut layout = serde_json::json!({
                 "retainedOpeningFrame": state.last_opening_geometry.get().map(|(retained, _)| retained),
@@ -551,6 +553,7 @@ pub(super) fn probe(controller: &Controller, connection: &std::sync::Arc<ruycast
                 "frame": in_window(frame),
                 "search": in_window(input),
                 "results": in_window(results),
+                "firstRow": first.map(in_window),
                 "headingFrame": state.chrome.as_ref().map(|chrome| in_window(chrome.back.frame())),
                 "bar": state.chrome.as_ref().filter(|chrome| !chrome.bar.view.isHidden()).map(|chrome| in_window(chrome.bar.view.frame()))
             });

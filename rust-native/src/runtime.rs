@@ -208,6 +208,8 @@ struct WindowRuntime {
     open_with: crate::open_with::Lookup,
     /// The command that is being opened once with another app, and that app.
     open_in: Option<(String, String)>,
+    /// The query and the command that was chosen for it, until it has run.
+    choice: Option<(String, String)>,
 }
 pub fn run(paths: ProfilePaths) -> Result<Value, String> {
     let (tx, rx) = mpsc::sync_channel(32);

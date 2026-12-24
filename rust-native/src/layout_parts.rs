@@ -72,7 +72,8 @@ fn resolve(view: &NSView, color: &NSColor) -> Option<[f64; 4]> {
 /// `window` and `parts` of `root`: every visible text, field, button and
 /// scroll area, and what is fully in view inside those areas, list rows
 /// included. `ink` is the space the text really takes inside `frame`;
-/// `within` names the scroll areas around a part, `overlay` the open menu or
+/// `within` names the scroll areas around a part, `row` its place in a list,
+/// `baseline` the height on which its first line stands, and `overlay` the open menu or
 /// editor it belongs to. `ground` is what shows through the window itself.
 pub fn read(root: &NSView, ground: Option<[f64; 3]>) -> Value {
     let mut reader = Reader { root, canvas: Canvas::new(root, ground), parts: vec![], areas: 0 };
@@ -84,6 +85,8 @@ struct Place {
     overlay: Option<&'static str>,
     within: Vec<usize>,
     viewport: Option<Frame>,
+    /// The list and the row in it.
+    row: Option<[usize; 2]>,
 }
 struct Reader<'a> {
     root: &'a NSView,
@@ -134,18 +137,25 @@ impl Reader<'_> {
             } else if !text.is_empty() {
                 let (ink, fit) = ink(field);
                 let ink = self.frame(view, ink);
-                let ratio = field.textColor().and_then(|color| {
-                    let behind = self.canvas.behind(ink)?;
-                    let mut color = resolve(view, &color)?;
-                    color[3] *= self.opacity(view);
-                    let shown = over(color, behind);
-                    Some((crate::layout_rules::contrast(shown, behind), [shown, behind].map(|color| color.map(|channel| (channel * 255.).round()))))
-                });
-                self.add("text", text, frame, ink, &place, json!({"clipped":fit == Fit::Cut,"shortened":fit == Fit::Shortened,"contrast":ratio.map(|(ratio, _)| ratio),"colors":ratio.map(|(_, colors)| colors)}));
+                let stands = self.root.convertPoint_fromView(NSPoint::new(0., field.firstBaselineOffsetFromTop()), Some(view)).y;
+                let mut more = json!({"clipped":fit == Fit::Cut,"shortened":fit == Fit::Shortened,"baseline":stands});
+                self.contrast(&mut more, view, field.textColor(), ink);
+                self.add("text", text, frame, ink, &place, more);
             }
         } else {
             self.children(view, &place);
         }
+    }
+    fn contrast(&self, part: &mut Value, view: &NSView, color: Option<Retained<NSColor>>, ink: Frame) {
+        let measured = color.and_then(|color| {
+            let behind = self.canvas.behind(ink)?;
+            let mut color = resolve(view, &color)?;
+            color[3] *= self.opacity(view);
+            let shown = over(color, behind);
+            Some((crate::layout_rules::contrast(shown, behind), [shown, behind].map(|color| color.map(|channel| (channel * 255.).round()))))
+        });
+        part["contrast"] = json!(measured.map(|(ratio, _)| ratio));
+        part["colors"] = json!(measured.map(|(_, colors)| colors));
     }
     fn area(&mut self, scroll: &NSScrollView, frame: Frame, name: String, place: &Place) {
         let Some(document) = scroll.documentView() else { return };
@@ -164,9 +174,22 @@ impl Reader<'_> {
         inside.within.push(self.areas);
         inside.viewport = Some(self.frame(&clip, clip.bounds()));
         self.add("area", name, frame, frame, &inside, json!({"area":self.areas}));
+        if let (Some(text), Some(ink)) = (document.downcast_ref::<NSTextView>(), inside.viewport) {
+            // What does not fit scrolls, so it is never cut off.
+            let words = text.string().to_string();
+            if text.isEditable() {
+                self.add("input", text.accessibilityLabel().map(|label| label.to_string()).unwrap_or_default(), ink, ink, &inside, json!({}));
+            } else if !words.is_empty() {
+                let mut more = json!({});
+                self.contrast(&mut more, text, text.textColor(), ink);
+                self.add("text", words, ink, ink, &inside, more);
+            }
+            return;
+        }
         let Some(table) = table else { return self.view(&document, &inside) };
         let rows = table.rowsInRect(table.visibleRect());
         for row in rows.location..(rows.location + rows.length).min(table.numberOfRows() as usize) {
+            inside.row = Some([self.areas, row]);
             for column in 0..table.numberOfColumns() {
                 if let Some(cell) = table.viewAtColumn_row_makeIfNecessary(column, row as isize, true) {
                     self.view(&cell, &inside);
@@ -180,7 +203,7 @@ impl Reader<'_> {
             return;
         }
         let flat = |frame: Frame| [frame.x, frame.y, frame.width, frame.height];
-        let mut part = json!({"kind":kind,"name":name,"frame":flat(frame),"ink":flat(ink),"overlay":place.overlay,"within":place.within});
+        let mut part = json!({"kind":kind,"name":name,"frame":flat(frame),"ink":flat(ink),"overlay":place.overlay,"within":place.within,"row":place.row});
         part.as_object_mut().expect("A part is an object").extend(more.as_object().expect("Details are an object").clone());
         self.parts.push(part);
     }
@@ -200,7 +223,7 @@ fn ink(field: &NSTextField) -> (NSRect, Fit) {
     };
     let room = NSSize::new(if cell.wraps() { bounds.size.width } else { 100_000. }, 100_000.);
     let need = cell.cellSizeForBounds(NSRect::new(NSPoint::new(0., 0.), room));
-    let ends_in_ellipsis = matches!(
+    let ends_in_ellipsis = cell.truncatesLastVisibleLine() || matches!(
         cell.lineBreakMode(),
         NSLineBreakMode::ByTruncatingTail | NSLineBreakMode::ByTruncatingMiddle | NSLineBreakMode::ByTruncatingHead
     );

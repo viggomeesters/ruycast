@@ -3,6 +3,8 @@
 use super::{arguments::Parsed, Failure};
 use crate::{config_directory, home, parse, private_dir, private_storage, read, root, rpc, Result};
 use rustcast_core::{
+    closest, placeholder,
+    placeholder_check::{check_arguments, Check},
     script_folder::{self, Entry, Listing},
     trust::{self, Caller, Trust},
     Command,
@@ -67,18 +69,36 @@ pub fn run(parsed: &Parsed) -> std::result::Result<Value, Failure> {
 pub fn permit(parsed: &Parsed) -> Result<Value> {
     let caller = if parsed.spec.group() == "mcp" { Caller::Mcp } else { Caller::Link };
     let wanted = parsed.argument(0);
+    let read_tools = caller == Caller::Mcp && wanted == trust::READ_TOOLS;
     let (id, identity) = if parsed.spec.action() != Some("allow") {
+        // A permission can be older than its command, so look for that first.
+        if !read_tools && !Trust::load(&trust::file(&home()?, &root()?)).knows(caller, wanted) {
+            known(&commands()?, wanted)?;
+        }
         (wanted.to_owned(), None)
-    } else if caller == Caller::Mcp && wanted == trust::READ_TOOLS {
+    } else if read_tools {
         (wanted.to_owned(), Some(wanted.to_owned()))
     } else {
         let commands = commands()?;
-        let command = commands.iter().find(|command| command.id.to_lowercase() == wanted.to_lowercase())
-            .ok_or_else(|| format!("Unknown command: {wanted}. Give the ID that ruycast commands --all shows."))?;
+        let command = known(&commands, wanted)?;
+        if let Some(why) = trust::refused(&placeholder::nested(command, &commands)?, caller) {
+            return Err(format!("{} cannot be allowed. {why}", command.id));
+        }
+        if command.kind == "script" && command.folder_script.is_none() {
+            if let Check::Problem(problem) = check_arguments(command.arguments.iter().map(String::as_str)) {
+                return Err(format!("{} cannot be allowed until it can run. {problem}", command.id));
+            }
+        }
         (command.id.clone(), Some(trust::identity(command, &commands)?))
     };
     let warning = trust::permit(&trust_file()?, caller, &id, identity, |path, bytes| private_storage::write(path, bytes, true))?;
     Ok(json!({"ok":true,"id":id,"trustWarning":warning}))
+}
+fn known<'a>(commands: &'a [Command], wanted: &str) -> Result<&'a Command> {
+    commands.iter().find(|command| command.id.to_lowercase() == wanted.to_lowercase()).ok_or_else(|| {
+        let hint = closest(wanted, commands.iter().map(|command| command.id.as_str())).map_or_else(String::new, |id| format!(" Did you mean {id}?"));
+        format!("Unknown command: {wanted}.{hint} Give the ID that ruycast commands --all shows.")
+    })
 }
 /// Where this profile keeps its permissions, in a folder only you can open.
 fn trust_file() -> Result<PathBuf> {

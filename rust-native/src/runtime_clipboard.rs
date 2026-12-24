@@ -58,6 +58,7 @@ pub(super) fn menu_state(state: &SharedState, window: &WindowRuntime) -> crate::
         }),
         chosen: chosen.len(),
         next_filter: window.clipboard_view.filter.next().title(),
+        paused: state.clipboard.as_ref().filter(|_| state.configuration.current().clipboard.enabled).map(|store| store.paused),
         removable: state.clipboard.as_ref().is_some_and(|store| store.items.iter().any(|clip| !clip.pinned)),
     }
 }
@@ -619,7 +620,7 @@ mod tests {
         process_inputs(&mut state,&mut window,&ui);
         window.publish(&state,&ui);
         let view=ui.view();
-        assert_eq!(view.action_items.iter().map(|i|i.title.as_str()).collect::<Vec<_>>(),["Paste","Choose for Paste","Copy","Edit…","Save as Snippet…","Pin","Show Pinned","Settings","Delete","Delete Last Hour","Delete Last 24 Hours","Clear History, Keep Pinned"]);
+        assert_eq!(view.action_items.iter().map(|i|i.title.as_str()).collect::<Vec<_>>(),["Paste","Choose for Paste","Copy","Edit…","Save as Snippet…","Pin","Show Pinned","Pause Recording","Settings","Delete","Delete Last Hour","Delete Last 24 Hours","Clear History, Keep Pinned"]);
         assert!(view.actions_open);
         let stale=Action::Named{name:"clipboard.delete".into(),target:view.action_target.clone(),menu_token:Some(view.menu_token+1)};
         ui.action(stale);

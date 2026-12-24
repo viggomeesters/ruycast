@@ -162,6 +162,20 @@ pub fn overloaded_password(body: &str) -> bool {
     let set = |name: &str| attribute(name, body).is_some();
     traits(body).secret && (word("remember", body) || ["remember", "default", "options"].into_iter().any(set))
 }
+/// Whether this argument of a script is text that Ruycast reads when it
+/// starts. Only a whole argument counts; other braces belong to the script.
+pub fn is_read(argument: &str) -> bool {
+    let whole = spans(argument).next().filter(|span| *span == (0..argument.len()));
+    whole.is_some_and(|span| {
+        let (body, _) = modifiers(&argument[1..span.end - 1]);
+        body == "selection" || clipboard(body).is_some() || snippet(body).is_some_and(|name| !name.trim().is_empty())
+    })
+}
+/// `argument name="…"`: asks for a value with this name. In the arguments of a
+/// script nothing else in braces does.
+pub fn is_argument(body: &str) -> bool {
+    body.starts_with("argument ") && attribute("name", body).is_some_and(|(name, _)| !name.trim().is_empty())
+}
 /// `name` as a word of its own, outside quotes.
 fn word(name: &str, body: &str) -> bool {
     body.split('"').step_by(2).any(|part| part.split_whitespace().any(|found| found == name))
@@ -263,6 +277,28 @@ pub fn spans(source: &str) -> impl Iterator<Item = std::ops::Range<usize>> + '_ 
         }
         None
     })
+}
+
+/// Whether the text of a template takes in what was copied or selected.
+pub fn reads_private(source: &str) -> bool {
+    source.contains("{clipboard}") || spans(source).any(|span| {
+        let (body, _) = modifiers(&source[span.start + 1..span.end - 1]);
+        body == "selection" || clipboard(body).is_some()
+    })
+}
+/// Whether it asks for a password that may not stay empty. One value can be
+/// used in several places; what any of them says about it counts.
+pub fn needs_password(source: &str) -> bool {
+    let mut fields: HashMap<&str, Traits> = HashMap::new();
+    for span in spans(source) {
+        let (body, _) = modifiers(&source[span.start + 1..span.end - 1]);
+        let traits = traits(body);
+        let name = attribute("name", body).map_or(body, |(name, _)| name);
+        let field = fields.entry(name).or_default();
+        field.secret |= traits.secret;
+        field.optional |= traits.optional;
+    }
+    fields.values().any(|field| field.secret && !field.optional)
 }
 
 const MAX_DEPTH: usize = 8;
@@ -399,6 +435,20 @@ fn push_encoded(output: &mut String, text: &str) {
 mod tests {
     use super::*;
 
+    #[test]
+    fn one_password_in_several_places_is_one_question() {
+        for (source, asks) in [
+            (r#"{argument name="K" type="password"}"#, true),
+            (r#"{argument name="K" type="password" optional}"#, false),
+            (r#"{argument name="K" type="password"}{argument name="K" optional}"#, false),
+            (r#"{argument name="K"} {argument name="K" type="password"}"#, true),
+            (r#"{argument name="K" type="password"}{argument name="L" optional}"#, true),
+            (r#"{argument type="password"}{argument optional}"#, true),
+            ("{query}{date}", false),
+        ] {
+            assert_eq!(needs_password(source), asks, "{source}");
+        }
+    }
     #[test]
     fn an_argument_says_how_it_is_asked_for() {
         let secret = Traits { secret: true, ..Default::default() };

@@ -40,6 +40,25 @@ pub(super) fn ranking(state: &SharedState) -> Value {
     let queries = json!({"entries":state.ranking.queries.entries(),"limit":LIMIT,"retentionDays":RETENTION_DAYS});
     json!({"entries":state.ranking.entries().len(),"limit":512,"retentionDays":90,"queries":queries})
 }
+impl WindowRuntime {
+    /// Whether the chosen command still asks for something or is still busy.
+    pub(super) fn runs_choice(&self, state: &SharedState, ui: &Arc<Connection>) -> bool {
+        let Some((_, id)) = &self.choice else { return false };
+        let weak = Arc::downgrade(ui);
+        self.editing.view().is_some_and(|editor| editor.id == *id)
+            || self.field_request.as_ref().is_some_and(|request| request.command.id == *id)
+            || self.system.runs(id)
+            || state.outside.asks_about(id)
+            || state.execution.any(|c| c.command.id == *id && matches!(&c.destination, ExecutionDestination::Native { ui, .. } if ui.ptr_eq(&weak)))
+    }
+}
+/// A choice teaches the search once the command has run or opened. Whoever
+/// opens a view or finishes a run says so here.
+pub(super) fn learn(state: &mut SharedState, window: &mut WindowRuntime, id: &str, success: bool) {
+    if let Some((query, id)) = window.choice.take_if(|(_, chosen)| chosen == id).filter(|_| success) {
+        state.ranking.queries.record(&query, &id, crate::activity::now());
+    }
+}
 /// The fields with their last values.
 pub(super) fn recalled(state: &SharedState, command: &rustcast_core::Command, fields: crate::template_form::Fields) -> crate::template_form::Fields {
     if !fields.0.iter().any(|field| field.remember) {
@@ -86,6 +105,8 @@ pub(super) fn password_names(config: &rustcast_core::Config) -> std::collections
     let nested = rustcast_core::placeholder::Nested::new(&config.commands);
     let asks = |command: &&rustcast_core::Command| match &command.folder_script {
         Some(script) => script.inputs.iter().any(|input| input.secret),
+        // One that cannot run as it is may still mean a password.
+        None if command.kind == "script" => crate::script_arguments::fields(command).map_or(true, |fields| fields.is_some_and(|fields| fields.iter().any(|field| field.secret))),
         None => matches!(command.kind.as_str(), "url" | "snippet") && command.enabled != Some(false)
             && ["type=", "{snippet"].iter().any(|part| command.target.contains(part))
             && nested.expand(command).is_ok_and(|whole| crate::templates::Plan::parse(&whole, crate::templates::Limits::application()).is_ok_and(|plan| plan.has_secret())),

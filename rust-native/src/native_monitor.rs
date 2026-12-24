@@ -8,16 +8,21 @@ use objc2_foundation::{
     NSDateFormatter, NSDateFormatterStyle, NSISO8601DateFormatter, NSNotification, NSObject,
     NSObjectProtocol, NSPoint, NSRect, NSSize, NSString,
 };
-use ruycast_native::components as ui;
+use ruycast_native::components::{self as ui, rect};
+use ruycast_native::form_rules::INK;
 use ruycast_native::theme::{size, space, Type};
 use ruycast_native::monitor::{Operation, Surface, Tab};
 use std::{
     cell::{Cell, RefCell},
     sync::Arc,
 };
-fn rect(x: f64, y: f64, w: f64, h: f64) -> NSRect {
-    NSRect::new(NSPoint::new(x, y), NSSize::new(w, h))
-}
+/// The bars above and below the page, and where it starts beside its list.
+const TOP: f64 = size::SEARCH_BAR + space::M;
+const BOTTOM: f64 = size::CONTROL + 2. * space::L;
+const LIST_X: f64 = space::GUTTER - space::S;
+const PAGE_X: f64 = LIST_X + size::SIDE_LIST + space::L;
+/// The names in a page share this width, so the values line up.
+const NAMES: f64 = 150.;
 struct GraphData {
     points: Vec<(f64, f64)>,
     disk: Option<f64>,
@@ -25,8 +30,8 @@ struct GraphData {
     whole: Option<f64>,
 }
 define_class!(#[unsafe(super=NSView)]#[thread_kind=MainThreadOnly]#[ivars=RefCell<GraphData>]struct Graph;
-    impl Graph{#[unsafe(method(drawRect:))]fn draw(&self,_:NSRect){let data=self.ivars().borrow();let bounds=self.bounds();let path=NSBezierPath::bezierPath();ui::color(ui::Role::Ink).setStroke();path.setLineWidth(2.);
-        if let Some(value)=data.disk{let y=bounds.size.height/2.-3.;let bar=|width:f64,role|ui::paint(rect(0.,y,width,6.),ui::Paint{fill:Some(role),line:None,radius:3.});bar(bounds.size.width,ui::Role::Fill);bar(bounds.size.width*value.clamp(0.,1.),ui::Role::Ink);return;}
+    impl Graph{#[unsafe(method(drawRect:))]fn draw(&self,_:NSRect){let data=self.ivars().borrow();let bounds=self.bounds();let path=NSBezierPath::bezierPath();ui::color(ui::Role::Ink).setStroke();path.setLineWidth(size::FOCUS);
+        if let Some(value)=data.disk{let y=(bounds.size.height-size::METER)/2.;let bar=|width:f64,role|ui::paint(rect(0.,y,width,size::METER),ui::Paint{fill:Some(role),line:None,radius:size::METER/2.});bar(bounds.size.width,ui::Role::Fill);bar(bounds.size.width*value.clamp(0.,1.),ui::Role::Ink);return;}
         let Some(first)=data.points.first()else{return;};let min_x=first.0;let max_x=data.points.last().map(|p|p.0).unwrap_or(min_x);let max_y=data.points.iter().map(|p|p.1).fold(data.whole.unwrap_or(1.),f64::max);
         for (index,(time,value)) in data.points.iter().enumerate(){let x=if max_x>min_x{(time-min_x)/(max_x-min_x)*(bounds.size.width-4.)+2.}else{2.};let y=2.+value.max(0.)/max_y*(bounds.size.height-4.);if index==0{path.moveToPoint(NSPoint::new(x,y));}else{path.lineToPoint(NSPoint::new(x,y));}}path.stroke();}}
 );
@@ -121,13 +126,6 @@ pub struct Monitor {
     tab: Cell<Tab>,
     hidden: bool,
 }
-fn label(main: MainThreadMarker, text: &str, role: Type) -> Retained<NSTextField> {
-    let field = NSTextField::labelWithString(&NSString::from_str(text), main);
-    field.setFont(Some(&ui::font(role)));
-    field.setSelectable(true);
-    field.setAccessibilityLabel(Some(&NSString::from_str(text)));
-    field
-}
 fn background(main: MainThreadMarker, frame: NSRect) -> Retained<ui::Shape> {
     ui::Shape::new(main, frame, ui::Paint { fill: Some(ui::Role::Window), line: None, radius: 0. })
 }
@@ -150,15 +148,16 @@ impl Monitor {
             allowed: !hidden,
             blocked: Cell::new(0),
         });
+        let frame = rect(0., 0., 900., 640.);
         let window: Retained<Window> = unsafe {
-            msg_send![super(window),initWithContentRect:rect(0.,0.,900.,640.),styleMask:NSWindowStyleMask::Titled|NSWindowStyleMask::Closable|NSWindowStyleMask::Miniaturizable|NSWindowStyleMask::Resizable,backing:NSBackingStoreType::Buffered,defer:false]
+            msg_send![super(window),initWithContentRect:frame,styleMask:NSWindowStyleMask::Titled|NSWindowStyleMask::Closable|NSWindowStyleMask::Miniaturizable|NSWindowStyleMask::Resizable,backing:NSBackingStoreType::Buffered,defer:false]
         };
         window.setTitle(&NSString::from_str("System Monitor"));
         window.setMinSize(NSSize::new(740., 500.));
         unsafe {
             window.setReleasedWhenClosed(false);
         }
-        let root = background(main, rect(0., 0., 900., 640.));
+        let root = background(main, frame);
         window.setContentView(Some(&root));
         let delegate = Delegate::alloc(main).set_ivars(DelegateState {
             owner: Weak::new(owner),
@@ -166,18 +165,20 @@ impl Monitor {
         });
         let delegate: Retained<Delegate> = unsafe { msg_send![super(delegate), init] };
         window.setDelegate(Some(ProtocolObject::from_ref(&*delegate)));
-        let heading = label(main, "System Monitor", Type::Title);
-        root.addSubview(&heading);
-        let time = label(main, "", Type::Secondary);
-        root.addSubview(&time);
-        let footer = label(main, "Ruycast", Type::Secondary);
-        root.addSubview(&footer);
+        let heading = ui::text(main, "System Monitor", Type::Title, ui::Role::Ink);
+        let time = ui::text(main, "", Type::Secondary, ui::Role::Muted);
+        time.setAlignment(NSTextAlignment::Right);
+        let footer = ui::text(main, "Ruycast", Type::Secondary, ui::Role::Muted);
+        for line in [&heading, &time, &footer] {
+            line.setSelectable(true);
+            root.addSubview(line);
+        }
         let scroll = NSScrollView::new(main);
         scroll.setHasVerticalScroller(true);
         scroll.setAutohidesScrollers(true);
         scroll.setDrawsBackground(false);
         scroll.setBorderType(NSBorderType::NoBorder);
-        let document = background(main, rect(0., 0., 600., 700.));
+        let document = background(main, rect(0., 0., 1., 1.));
         scroll.setDocumentView(Some(&document));
         root.addSubview(&scroll);
         let mut buttons = vec![];
@@ -191,7 +192,7 @@ impl Monitor {
         {
             let button = Button::alloc(main).set_ivars(RefCell::new(None));
             let button: Retained<Button> =
-                unsafe { msg_send![super(button),initWithFrame:rect(0.,0.,200.,30.)] };
+                unsafe { msg_send![super(button),initWithFrame:rect(0.,0.,size::SIDE_LIST,size::ROW)] };
             button.setTitle(&NSString::from_str(title));
             button.setBordered(false);
             button.setFocusRingType(NSFocusRingType::None);
@@ -216,7 +217,7 @@ impl Monitor {
             whole: None,
         }));
         let graph: Retained<Graph> =
-            unsafe { msg_send![super(graph),initWithFrame:rect(0.,0.,500.,150.)] };
+            unsafe { msg_send![super(graph),initWithFrame:rect(0.,0.,1.,size::GRAPH)] };
         graph.setAccessibilityElement(true);
         document.addSubview(&graph);
         graph.setHidden(true);
@@ -280,11 +281,7 @@ impl Monitor {
         let (width, height) = (bounds.size.width, bounds.size.height);
         self.root.setNeedsDisplay(true);
         self.document.setNeedsDisplay(true);
-        self.heading.setFrame(rect(20., 17., 300., 28.));
-        self.heading.setTextColor(Some(&tone(false)));
-        self.time.setFrame(rect(width - space::GUTTER - 278., 23., 280., 18.));
-        self.time.setAlignment(NSTextAlignment::Right);
-        self.time.setTextColor(Some(&tone(true)));
+        ui::center(&self.heading, space::GUTTER - INK, size::SEARCH_BAR);
         let time = surface
             .snapshot
             .as_ref()
@@ -299,16 +296,19 @@ impl Monitor {
             })
             .unwrap_or_default();
         self.time.setStringValue(&NSString::from_str(&time));
-        self.footer.setFrame(rect(20., height - 35., 120., 18.));
-        self.footer.setTextColor(Some(&tone(true)));
+        self.time.setAccessibilityLabel(Some(&NSString::from_str(&time)));
+        self.time.sizeToFit();
+        self.time.setFrameOrigin(NSPoint::new(width - space::GUTTER + INK - self.time.frame().size.width, 0.));
+        ui::share_baseline(&self.time, &self.heading);
+        let below = height - BOTTOM;
+        let middle = |own: f64| below + ((BOTTOM - own) / 2.).round();
+        self.footer.setFrameOrigin(NSPoint::new(space::GUTTER - INK, middle(self.footer.frame().size.height)));
         for (index, button) in self.buttons.iter().enumerate() {
             button.setFrame(if index == 6 {
-                {
                 let own = ui::button_width(&button.title().to_string(), "");
-                rect(width - space::GUTTER - own, height - 44., own, size::CONTROL)
-            }
+                rect(width - space::GUTTER - own, middle(size::CONTROL), own, size::CONTROL)
             } else {
-                rect(14., 81. + index as f64 * 44., 212., 35.)
+                rect(LIST_X, TOP + index as f64 * size::ROW, size::SIDE_LIST, size::ROW)
             });
             if index < 6 {
                 button.setAlignment(NSTextAlignment::Left);
@@ -366,7 +366,7 @@ impl Monitor {
             }
         }
         self.scroll
-            .setFrame(rect(244., 70., width - 260., height - 132.));
+            .setFrame(rect(PAGE_X, TOP, width - PAGE_X - space::GUTTER + space::M, height - TOP - BOTTOM));
         let document_width = self.scroll.contentView().bounds().size.width;
         let keep_scroll = self.tab.replace(surface.tab) == surface.tab;
         let scroll_y = if keep_scroll {
@@ -391,14 +391,17 @@ impl Monitor {
         }
         let mut labels = self.labels.borrow_mut();
         while labels.len() < fields.len() + rows.len() * 2 {
-            let field = label(self.main, "", Type::Body);
+            let field = ui::text(self.main, "", Type::Body, ui::Role::Ink);
+            field.setSelectable(true);
             self.document.addSubview(&field);
             labels.push(field);
         }
         for field in labels.iter() {
             field.setHidden(true);
         }
-        let mut y = 14.;
+        // A label draws its text a little in from its edge.
+        let (inset, room) = (space::M - INK, document_width - 2. * (space::M - INK));
+        let mut y = space::S;
         let mut index = 0;
         for (text, role, muted) in fields {
             let field = &labels[index];
@@ -409,9 +412,9 @@ impl Monitor {
             field.setAlignment(NSTextAlignment::Left);
             field.setTextColor(Some(&tone(muted)));
             field.setFrame(rect(
-                10.,
+                inset,
                 y,
-                document_width - 20.,
+                room,
                 role.line(),
             ));
             y += role.line() + space::S;
@@ -446,30 +449,22 @@ impl Monitor {
                 disk,
                 whole,
             };
-            self.graph.setFrame(rect(
-                10.,
-                y,
-                document_width - 20.,
-                if surface.tab == Tab::Disk { 22. } else { 150. },
-            ));
+            let tall = if surface.tab == Tab::Disk { size::CAP } else { size::GRAPH };
+            self.graph.setFrame(rect(space::M, y, document_width - 2. * space::M, tall));
             self.graph
                 .setAccessibilityLabel(Some(&NSString::from_str(&format!(
                     "Recent {} usage",
                     surface.tab.title()
                 ))));
             self.graph.setNeedsDisplay(true);
-            y += if surface.tab == Tab::Disk { 42. } else { 172. };
+            y += tall + space::GUTTER;
         } else {
             y += space::M;
         }
         for (key, value) in rows {
-            let value_width = (document_width - 182.).max(100.);
-            let row_height = (value.chars().count() as f64 / (value_width / 7.).max(1.))
-                .ceil()
-                .max(1.)
-                * 19.
-                + 18.;
-            for (text, x, w, muted) in [(key, 10., 150., true), (value, 172., value_width, false)] {
+            let value_x = inset + NAMES + space::M;
+            let mut tall = Type::Body.line();
+            for (text, x, w, muted) in [(key, inset, NAMES, true), (value, value_x, (inset + room - value_x).max(1.), false)] {
                 let field = &labels[index];
                 field.setHidden(false);
                 field.setStringValue(&NSString::from_str(&text));
@@ -483,7 +478,9 @@ impl Monitor {
                     cell.setWraps(true);
                     cell.setScrollable(false);
                 }
-                field.setFrame(rect(x, y, w, row_height));
+                let own = field.sizeThatFits(NSSize::new(w, f64::MAX)).height.ceil();
+                field.setFrame(rect(x, y, w, own));
+                tall = tall.max(own);
                 field.setAlignment(if muted {
                     NSTextAlignment::Left
                 } else {
@@ -491,7 +488,7 @@ impl Monitor {
                 });
                 index += 1;
             }
-            y += row_height + 4.;
+            y += tall + space::XL;
         }
         self.document.setFrame(rect(
             0.,

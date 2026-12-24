@@ -82,6 +82,8 @@ pub struct Menu {
     pub page: u64,
     /// Why there are no items.
     pub note: &'static str,
+    /// The items of a submenu whatever is typed; none while they are loading.
+    pub whole: Option<Vec<crate::action_menu::Item>>,
 }
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct View {

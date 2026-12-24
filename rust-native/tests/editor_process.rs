@@ -432,6 +432,18 @@ fn placeholders_go_in_at_the_cursor_with_the_sample_to_type_over() {
     insert("{clipbord}");
     p(&h, "save-editor");
     saved(&h);
+    // An argument of a script takes them too, and keeps other braces.
+    fixture(&h, json!({"id":"script.fixture","title":"Script fixture","kind":"script","target":"/usr/bin/printf","arguments":["{print $1}"],"aliases":[]}));
+    edit(&h);
+    h.probe("editor-layout", json!({"advanced":"toggle"}));
+    let asked = insert(" {argument name=\"Name\"}");
+    assert!(asked["text"].as_str().unwrap().contains("{argument name=\"Name\"}"), "{asked}");
+    assert_eq!(asked["chosen"], "Name");
+    assert_eq!(asked["note"], "Asks for Name.");
+    p(&h, "save-editor");
+    saved(&h);
+    let kept = command(&h, "script.fixture")["arguments"].to_string();
+    assert!(kept.contains("{print $1}") && kept.contains("Name"), "{kept}");
 }
 #[test]
 fn an_old_refusal_does_not_return_and_a_new_one_does() {

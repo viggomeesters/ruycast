@@ -685,6 +685,25 @@ fn shortcuts_work_beside_an_inline_input_without_its_menu() {
 }
 
 #[test]
+fn a_script_that_fails_teaches_the_search_nothing() {
+    let mut h = Bridge::new(Config::current(), false);
+    let mut config = default_config();
+    for (id, target) in [("own.fails", "/usr/bin/false"), ("own.works", "/usr/bin/true")] {
+        config["commands"].as_array_mut().unwrap().push(json!({"id":id,"title":id,"kind":"script","target":target}));
+    }
+    h.replace(&config, None);
+    h.start();
+    h.settled(|_| true);
+    for (query, id, count) in [("own.fail", "own.fails", 0), ("own.work", "own.works", 1)] {
+        show(&h, query);
+        view(&h, |v| v["selectedId"] == id);
+        k(&h, 36, 0, "\r");
+        h.wait(|s| s["scriptsRunning"] == 0);
+        h.settled(|_| true);
+        assert_eq!(h.cli(&["search-ranking"])["result"]["queries"]["entries"], count, "{id}");
+    }
+}
+#[test]
 fn favorites_are_pinned_moved_and_opened_before_anything_is_typed() {
     let mut h = Bridge::new(Config::current(), false);
     let mut config = default_config();
@@ -755,4 +774,64 @@ fn favorites_are_pinned_moved_and_opened_before_anything_is_typed() {
     k(&h, 18, CMD, "1");
     h.settled(|_| true);
     assert_eq!(probe(&h, "read")["runInputInline"], false);
+}
+
+#[test]
+fn a_click_on_undo_in_the_notice_brings_the_command_back() {
+    let h = host();
+    let before = fs::read(&h.config).unwrap();
+    show(&h, "finder");
+    k(&h, 7, CTRL, "x");
+    view(&h, |v| v["formVisible"] == true);
+    probe(&h, "save-editor");
+    saved(&h);
+    assert_ne!(fs::read(&h.config).unwrap(), before);
+    let mut notice = p(&h, "notice-read", json!({}));
+    for _ in 0..100 {
+        if notice["undo"] == true { break; }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        notice = p(&h, "notice-read", json!({}));
+    }
+    assert!(notice["undo"] == true && notice["windowShown"] == false, "{notice}");
+    p(&h, "notice-undo", json!({}));
+    h.wait(|_| config(&h)["commands"].as_array().unwrap().iter().any(|command| command["id"] == "app.finder"));
+    assert_eq!(config(&h), serde_json::from_slice::<Value>(&before).unwrap(), "in its old place");
+}
+#[test]
+fn the_performance_check_reads_the_running_app() {
+    let h = host();
+    show(&h, "finder");
+    let output = h.cli_output(&["performance", "check"]);
+    let reply: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(reply["ok"], true, "{reply}");
+    // A debug build on a busy Mac may be slow; the exit code says so.
+    assert_eq!(output.status.code(), Some(if reply["withinBudget"] == true { 0 } else { 1 }));
+    let rows = reply["result"].as_array().unwrap();
+    assert_eq!(rows.iter().map(|row| row["name"].as_str().unwrap()).collect::<Vec<_>>(), ["opening", "typing", "start", "memory", "idleCpu"]);
+    for name in ["start", "memory"] {
+        let row = rows.iter().find(|row| row["name"] == name).unwrap();
+        assert!(row["samples"] == 1 && row["measured"].as_f64().unwrap() > 0. && row["result"] != "too few samples", "{row}");
+    }
+    let over = rows.iter().any(|row| row["result"] == "over budget");
+    assert_eq!(reply["withinBudget"], !over);
+    assert_eq!(probe(&h, "read")["windowShown"], false);
+}
+
+#[test]
+fn a_command_that_opens_a_view_teaches_the_search_at_once() {
+    let mut h = Bridge::new(Config::current(), false);
+    h.env.insert("RUYCAST_NATIVE_TEST_SYSTEM_SEARCH".into(), "owned".into());
+    let mut value = default_config();
+    value["commands"].as_array_mut().unwrap().push(json!({"id":"own.history","title":"Text History","kind":"builtin","target":"utility-text-history"}));
+    h.replace(&value, None);
+    h.start();
+    h.settled(|_| true);
+    for (count, query, id) in [(1, "text his", "own.history"), (2, "safari ta", "builtin.safari-tabs"), (3, "create quick", "builtin.create-quicklink"), (4, "search snip", "builtin.snippets"), (5, "dashb", "builtin.dashboard")] {
+        show(&h, query);
+        view(&h, |v| v["selectedId"] == id);
+        k(&h, 36, 0, "\r");
+        h.settled(|_| true);
+        h.wait(|_| h.cli(&["search-ranking"])["result"]["queries"]["entries"] == count);
+        if id == "builtin.create-quicklink" { cancel(&h); }
+    }
 }

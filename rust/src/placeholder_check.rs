@@ -7,9 +7,24 @@ pub struct Sample {
     pub title: &'static str,
     pub text: &'static str,
     pub snippet_only: bool,
+    /// Works as an argument of a script.
+    pub script: bool,
+}
+impl Sample {
+    pub fn suits(&self, kind: &str) -> bool {
+        match kind {
+            "script" => self.script,
+            "snippet" => true,
+            _ => !self.snippet_only,
+        }
+    }
 }
 const fn sample(title: &'static str, text: &'static str) -> Sample {
-    Sample { title, text, snippet_only: false }
+    Sample { title, text, snippet_only: false, script: true }
+}
+/// A bare word such as `{date}` is text for a script, as it always was.
+const fn text_only(title: &'static str, text: &'static str) -> Sample {
+    Sample { title, text, snippet_only: false, script: false }
 }
 pub const SAMPLES: [Sample; 16] = [
     sample("Ask for a Value", r#"{argument name="Name"}"#),
@@ -19,15 +34,15 @@ pub const SAMPLES: [Sample; 16] = [
     sample("Copied Text", "{clipboard}"),
     sample("Previously Copied Text", "{clipboard offset=1}"),
     sample("Selected Text", "{selection}"),
-    sample("Date", "{date}"),
+    text_only("Date", "{date}"),
     sample("Date in 3 Days", "{date +3d}"),
-    sample("Time", "{time}"),
-    sample("Date and Time", "{datetime}"),
-    sample("Weekday", "{day}"),
+    text_only("Time", "{time}"),
+    text_only("Date and Time", "{datetime}"),
+    text_only("Weekday", "{day}"),
     sample("Another Snippet", r#"{snippet name="Title"}"#),
     sample("Random Identifier", "{uuid}"),
-    Sample { title: "Cursor Position", text: "{cursor}", snippet_only: true },
-    sample("Opening Brace", "{literal-brace}"),
+    Sample { title: "Cursor Position", text: "{cursor}", snippet_only: true, script: false },
+    text_only("Opening Brace", "{literal-brace}"),
 ];
 /// The part of a sample to type over: its first quoted value.
 pub fn blank(text: &str) -> Option<std::ops::Range<usize>> {
@@ -67,6 +82,42 @@ pub fn check(source: &str, kind: &str) -> Check {
         Some(problem) => Check::Problem(problem),
         None => Check::Asks(asked),
     }
+}
+/// Checks the arguments of a script. Only what has a meaning there is looked
+/// at; other braces belong to the script.
+pub fn check_arguments<'a>(arguments: impl Iterator<Item = &'a str> + Clone) -> Check {
+    let mut asked: Vec<String> = vec![];
+    let hidden = |body: &str| placeholder::traits(body).secret;
+    let named = |body: &str| body.split_once("name=\"").and_then(|(_, rest)| rest.split('"').next()).map(str::to_owned);
+    let secret: Vec<_> = arguments.clone().flat_map(|text| spans(text).map(|span| &text[span.start + 1..span.end - 1])).filter(|body| hidden(body)).filter_map(named).collect();
+    for argument in arguments {
+        for span in spans(argument) {
+            let text = &argument[span.start + 1..span.end - 1];
+            let whole = span == (0..argument.len());
+            let (body, _) = placeholder::modifiers(text);
+            let word = body.split(' ').next().unwrap_or("");
+            let known = word == "argument" && body != word || whole && ["clipboard", "selection", "snippet"].contains(&word);
+            if !known {
+                continue;
+            }
+            match token(text, "snippet") {
+                Err(problem) => return Check::Problem(problem),
+                Ok(Some(name)) => {
+                    if !whole && named(body).is_some_and(|name| secret.contains(&name)) {
+                        return Check::Problem(format!("{name} is a password. Give it an argument of its own; the script reads it from its standard input."));
+                    }
+                    if !asked.contains(&name) {
+                        asked.push(name);
+                    }
+                }
+                Ok(None) => {}
+            }
+        }
+        if let Some(at) = argument.rfind("{argument name=").filter(|at| !argument[*at..].contains('}')) {
+            return Check::Problem(format!("Close {} with a }}.", shown(&argument[at + 1..], false)));
+        }
+    }
+    Check::Asks(asked)
 }
 /// `{date` without its closing brace. Any other single brace is plain text.
 fn unfinished(text: &str) -> Option<String> {
@@ -204,6 +255,24 @@ mod tests {
         }
         assert_eq!(blank(r#"{snippet name="Title"}"#).map(|range| &r#"{snippet name="Title"}"#[range]), Some("Title"));
         assert_eq!(blank("{date}"), None);
+    }
+    #[test]
+    fn a_script_only_hears_about_what_works_in_its_arguments() {
+        let check = |arguments: &[&str]| check_arguments(arguments.iter().copied());
+        assert_eq!(check(&["{print $1}", "{date}", "{Name}", "x {clipboard}", "{\"a\": 1}", "{date", "{input}"]), Check::Asks(vec![]));
+        assert_eq!(check(&["--to={argument name=\"Who\"}", "{argument name=\"Who\"}", "{clipboard | trim}", "{argument name=\"Key\" type=\"password\"}"]), Check::Asks(vec!["Who".into(), "Key".into()]));
+        for (arguments, wrong) in [
+            (&["--key={argument name=\"Key\" type=\"password\"}"][..], "of its own"),
+            (&["{argument name=\"Key\" type=\"password\"}", "-k{argument name=\"Key\"}"], "of its own"),
+            (&["{argument name=\"Who\" type=\"secret\"}"], "Unknown type"),
+            (&["{argument name=\"Who"], "Close"),
+            (&["{clipboard offset=x}"], "offset=1"),
+        ] {
+            assert!(matches!(check(arguments), Check::Problem(problem) if problem.contains(wrong)), "{arguments:?}");
+        }
+        for sample in SAMPLES.iter().filter(|sample| sample.suits("script")) {
+            assert!(matches!(check(&[sample.text]), Check::Asks(_)), "{}", sample.text);
+        }
     }
     #[test]
     fn working_text_says_what_it_asks_for() {

@@ -10,7 +10,7 @@ impl Controller {
     ) -> Retained<Self> {
         let session: Model = session.into();
         let management = session.management();
-        let height = if management { 650. } else { ruycast_native::theme::size::LAUNCHER_HEIGHT };
+        let height = if management { 650. } else { size::LAUNCHER_HEIGHT };
         let style = if management {
             NSWindowStyleMask::Titled
                 | NSWindowStyleMask::Closable
@@ -33,7 +33,7 @@ impl Controller {
                 last_hidden_repair: RefCell::new(None),
             });
             let panel: Retained<PalettePanel> = msg_send![super(panel),
-                initWithContentRect: NSRect::new(NSPoint::new(-20000., -20000.), NSSize::new(width, height)),
+                initWithContentRect: rect(-20000., -20000., width, height),
                 styleMask: style,
                 backing: NSBackingStoreType::Buffered, defer: false];
             panel.setReleasedWhenClosed(false);
@@ -68,10 +68,7 @@ impl Controller {
             .as_deref(),
         );
         let view: Retained<PaletteContent> = unsafe {
-            let view = PaletteContent::alloc(mtm).set_ivars(PaletteStyle {
-                graphite: Cell::new(false),
-                launcher: !management,
-            });
+            let view = PaletteContent::alloc(mtm).set_ivars(PaletteStyle { launcher: !management });
             msg_send![super(view), initWithFrame: rect(0., 0., width, height)]
         };
         panel.setContentView(Some(&view));
@@ -80,7 +77,7 @@ impl Controller {
         input.setFrame(if management {
             crate::native_library::search_frame(NSSize::new(width, height), true)
         } else {
-            rect(0., 0., width, 26.)
+            rect(0., 0., width, Type::Search.line())
         });
         if management {
             ui::dress_field(mtm, &input);
@@ -89,27 +86,27 @@ impl Controller {
             crate::native_results::dress_search(&input, LAUNCHER_PROMPT);
         }
         view.addSubview(&input);
-        let heading = label(
-            mtm,
-            "Results",
-            rect(24., height - 180., width - 48., 20.),
-            11.,
-        );
-        heading.setTextColor(Some(&NSColor::secondaryLabelColor()));
+        // Their words, frames and colors follow with the first snapshot.
+        let line = |words: &str, tone| {
+            let line = ui::text(mtm, words, Type::Secondary, tone);
+            line.setAccessibilityLabel(None);
+            line
+        };
+        let heading = line("Results", ui::Role::Muted);
         view.addSubview(&heading);
         let scroll = NSScrollView::new(mtm);
-        scroll.setFrame(rect(16., 50., width - 32., 430.));
+        let list = rect(0., 0., width, height - size::SEARCH_BAR - size::ACTION_BAR);
+        scroll.setFrame(list);
         scroll.setHasVerticalScroller(management);
         scroll.setAutohidesScrollers(true);
         scroll.setDrawsBackground(false);
         scroll.setBorderType(NSBorderType::NoBorder);
         let table: Retained<ResultTable> = unsafe {
             let table = ResultTable::alloc(mtm).set_ivars(Cell::new(false));
-            msg_send![super(table), initWithFrame: rect(0.,0.,width-32.,430.)]
+            msg_send![super(table), initWithFrame: list]
         };
-        table.setFrame(rect(0., 0., width - 32., 430.));
         table.setHeaderView(None);
-        table.setRowHeight(ruycast_native::theme::size::ROW);
+        table.setRowHeight(size::ROW);
         table.setIntercellSpacing(NSSize::new(0., 0.));
         if !management {
             table.setStyle(NSTableViewStyle::Plain);
@@ -155,22 +152,14 @@ impl Controller {
         }
         scroll.setDocumentView(Some(&table));
         view.addSubview(&scroll);
-        let empty = label(
-            mtm,
-            "No commands found",
-            rect(24., 330., width - 48., 24.),
-            13.,
-        );
-        empty.setTextColor(Some(&NSColor::secondaryLabelColor()));
-        view.addSubview(&empty);
-        let footer = label(mtm, "", rect(24., 14., width - 48., 22.), 11.);
-        footer.setTextColor(Some(&NSColor::secondaryLabelColor()));
-        view.addSubview(&footer);
-        let notice = label(mtm, "", rect(24., 42., width - 48., 24.), 11.);
-        notice.setTextColor(Some(&NSColor::systemRedColor()));
-        view.addSubview(&notice);
+        let empty = line("No commands found", ui::Role::Muted);
+        let footer = line("", ui::Role::Muted);
+        let notice = line("", ui::Role::Danger);
+        for line in [&empty, &footer, &notice] {
+            view.addSubview(line);
+        }
         let bar_button = chrome.as_ref().map(|chrome| chrome.bar.actions.clone().into_super().into_super());
-        let surface = crate::native_surface::Surface::new(mtm, &view, width, height - 490., bar_button);
+        let surface = crate::native_surface::Surface::new(mtm, &view, width, bar_button);
         let result_panel = crate::native_result::ResultPanel::new(mtm, &view, width, height);
         let toolbar =
             management.then(|| crate::native_library::Toolbar::new(mtm, &view, width, height));

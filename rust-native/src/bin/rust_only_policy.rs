@@ -94,6 +94,14 @@ impl Scan {
                     })?;
                     let mut check = InlineInterpreter::default();
                     syn::visit::Visit::visit_file(&mut check, &syntax);
+                    if runtime.is_some() && !name.ends_with("tests.rs") {
+                        let mut check = EmbeddedProgram::default();
+                        syn::visit::Visit::visit_file(&mut check, &syntax);
+                        if check.found {
+                            self.errors
+                                .push(format!("program in a Rust string: {name}"));
+                        }
+                    }
                     if check.found {
                         self.errors.push(format!(
                             "repository-owned inline interpreter program: {name}"
@@ -113,6 +121,79 @@ impl Scan {
         }
         Ok(())
     }
+}
+
+/// Strings of product code that hold a script or a shell function. It knows a
+/// program by its shape only: single command lines and code in pieces need a
+/// reader. Test modules may hold scripts, which stand for those of a user.
+#[derive(Default)]
+struct EmbeddedProgram {
+    found: bool,
+}
+
+impl EmbeddedProgram {
+    fn tokens(&mut self, mut cursor: syn::buffer::Cursor<'_>) {
+        while !cursor.eof() {
+            if let Some((inside, _, _, _)) = cursor.any_group() {
+                self.tokens(inside);
+            } else if let Some((literal, _)) = cursor.literal() {
+                if let Ok(text) = syn::parse_str::<syn::LitStr>(&literal.to_string()) {
+                    self.found |= program(&text.value());
+                }
+            }
+            let Some((_, next)) = cursor.token_tree() else {
+                return;
+            };
+            cursor = next;
+        }
+    }
+}
+
+impl<'ast> syn::visit::Visit<'ast> for EmbeddedProgram {
+    fn visit_item_mod(&mut self, node: &'ast syn::ItemMod) {
+        let test = node.attrs.iter().any(|attribute| {
+            attribute.path().is_ident("cfg")
+                && attribute
+                    .parse_args::<syn::Ident>()
+                    .is_ok_and(|name| name == "test")
+        });
+        if !test {
+            syn::visit::visit_item_mod(self, node);
+        }
+    }
+    fn visit_lit_str(&mut self, node: &'ast syn::LitStr) {
+        self.found |= program(&node.value());
+    }
+    fn visit_macro(&mut self, node: &'ast syn::Macro) {
+        let read = |input: syn::parse::ParseStream<'_>| {
+            input.step(|cursor| {
+                self.tokens(*cursor);
+                Ok(((), syn::buffer::Cursor::empty()))
+            })
+        };
+        let _ = syn::parse::Parser::parse2(read, node.tokens.clone());
+    }
+}
+
+/// A shebang with a line of code below it, or the head of a shell function.
+fn program(text: &str) -> bool {
+    let code = |line: &str| {
+        let line = line.trim();
+        !line.is_empty() && !["#", "//", "--"].iter().any(|mark| line.starts_with(mark))
+    };
+    let function = |line: &str| {
+        let line = line.trim();
+        let Some((name, rest)) = line.split_once("()") else {
+            return false;
+        };
+        let name = name.strip_prefix("function ").unwrap_or(name).trim();
+        rest.trim_start().starts_with('{')
+            && !name.is_empty()
+            && name
+                .chars()
+                .all(|letter| letter.is_ascii_alphanumeric() || "_-".contains(letter))
+    };
+    (text.starts_with("#!/") && text.lines().skip(1).any(code)) || text.lines().any(function)
 }
 
 #[derive(Default)]

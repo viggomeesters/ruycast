@@ -6,16 +6,16 @@ use objc2::{
 use objc2_app_kit::*;
 use objc2::Message;
 use objc2_foundation::{NSObject, NSPoint, NSRange, NSRect, NSSize, NSString};
-use ruycast_native::components as ui;
+use ruycast_native::components::{self as ui, rect};
 use ruycast_native::theme::{radius, size, space, Type};
 use serde_json::{json, Value};
 use std::{
     cell::{Cell, RefCell},
     rc::Rc,
 };
-fn rect(x: f64, y: f64, w: f64, h: f64) -> NSRect {
-    NSRect::new(NSPoint::new(x, y), NSSize::new(w, h))
-}
+/// Six lines of text in their box.
+const EXCLUDED: f64 = 6. * Type::Body.line() + 2. * space::S;
+const IMAGES: &str = "Find Text in Images";
 /// A new value, or what is wrong with what was typed.
 type Save = Rc<dyn Fn(u64, Result<Value, String>)>;
 define_class!(
@@ -83,6 +83,11 @@ struct Binding {
     numbers: Rc<[Number; 5]>,
     excluded: Retained<NSTextView>,
     enabled: Retained<Toggle>,
+    images: Retained<Toggle>,
+}
+/// Absent means on, so only a change is written.
+fn reads_images(value: &Value) -> bool {
+    value["recognizeText"] != false
 }
 define_class!(
  #[unsafe(super=ui::FocusButton)] #[thread_kind=MainThreadOnly] #[ivars=RefCell<Option<Binding>>]
@@ -91,7 +96,7 @@ define_class!(
   #[unsafe(method(drawRect:))]
   fn draw(&self,_:NSRect){ui::draw_button(self,ui::Emphasis::Primary,"");}
   #[unsafe(method(invoke:))]
-  fn invoke(&self,_:Option<&NSObject>){if let Some(b)=self.ivars().borrow().as_ref(){let mut value=b.value.clone();value["enabled"]=json!(b.enabled.state()==NSControlStateValueOn);for (number,text) in b.numbers.iter().zip(NUMBERS){if let Err(error)=number.save(text.1,&mut value){(b.save)(b.revision,Err(error));return;}}value["excludedApps"]=json!(b.excluded.string().to_string().lines().map(str::trim).filter(|s|!s.is_empty()).collect::<Vec<_>>());(b.save)(b.revision,Ok(value));}}
+  fn invoke(&self,_:Option<&NSObject>){if let Some(b)=self.ivars().borrow().as_ref(){let mut value=b.value.clone();value["enabled"]=json!(b.enabled.state()==NSControlStateValueOn);let images=b.images.state()==NSControlStateValueOn;if images!=reads_images(&value){value["recognizeText"]=json!(images);}for (number,text) in b.numbers.iter().zip(NUMBERS){if let Err(error)=number.save(text.1,&mut value){(b.save)(b.revision,Err(error));return;}}value["excludedApps"]=json!(b.excluded.string().to_string().lines().map(str::trim).filter(|s|!s.is_empty()).collect::<Vec<_>>());(b.save)(b.revision,Ok(value));}}
  }
 );
 define_class!(
@@ -113,6 +118,7 @@ pub struct Preferences {
     excluded_box: Retained<ui::Shape>,
     message: RefCell<String>,
     enabled: Retained<Toggle>,
+    images: Retained<Toggle>,
     numbers: Rc<[Number; 5]>,
     excluded: Retained<NSTextView>,
     save: RefCell<Retained<SaveButton>>,
@@ -154,11 +160,14 @@ fn dress(button: &NSButton, title: &str, label: &str) {
 impl Preferences {
     pub fn new(main: MainThreadMarker, parent: &NSView, width: f64, height: f64) -> Self {
         let (page, document) = crate::native_settings::page(main, parent, width, height);
-        let enabled = Toggle::alloc(main).set_ivars(());
-        let enabled: Retained<Toggle> =
-            unsafe { msg_send![super(enabled),initWithFrame:rect(0.,0.,size::SWITCH,size::CONTROL)] };
-        enabled.setButtonType(NSButtonType::Switch);
-        dress(&enabled, "Clipboard History", "Clipboard History");
+        let [enabled, images] = ["Clipboard History", IMAGES].map(|title| {
+            let toggle = Toggle::alloc(main).set_ivars(());
+            let toggle: Retained<Toggle> =
+                unsafe { msg_send![super(toggle),initWithFrame:rect(0.,0.,size::SWITCH,size::CONTROL)] };
+            toggle.setButtonType(NSButtonType::Switch);
+            dress(&toggle, title, title);
+            toggle
+        });
         let numbers = NUMBERS.map(|(key, label, _, default, unit)| {
             let field = NSTextField::new(main);
             field.setAccessibilityLabel(Some(&NSString::from_str(label)));
@@ -169,10 +178,10 @@ impl Preferences {
         });
         let excluded_box = ui::Shape::new(
             main,
-            rect(0., 0., 100., 120.),
+            rect(0., 0., 100., EXCLUDED),
             ui::Paint { fill: Some(ui::Role::Raised), line: Some(ui::Role::Line), radius: radius::MENU },
         );
-        let scroll = NSScrollView::initWithFrame(NSScrollView::alloc(main), rect(space::S, space::S, 100. - 2. * space::S, 120. - 2. * space::S));
+        let scroll = NSScrollView::initWithFrame(NSScrollView::alloc(main), rect(space::S, space::S, 100. - 2. * space::S, EXCLUDED - 2. * space::S));
         scroll.setHasVerticalScroller(true);
         scroll.setAutohidesScrollers(true);
         scroll.setDrawsBackground(false);
@@ -199,6 +208,7 @@ impl Preferences {
             excluded_box,
             message: RefCell::default(),
             enabled,
+            images,
             numbers: Rc::new(numbers),
             excluded,
             save: RefCell::new(save_button(main)),
@@ -242,8 +252,9 @@ impl Preferences {
             *self.revision.borrow_mut() = None;
             return;
         };
-        self.enabled
-            .setAccessibilityRole(Some(unsafe { NSAccessibilityCheckBoxRole }));
+        for toggle in [&self.enabled, &self.images] {
+            toggle.setAccessibilityRole(Some(unsafe { NSAccessibilityCheckBoxRole }));
+        }
         for number in self.numbers.iter() {
             number.field.setAccessibilityRole(Some(unsafe { NSAccessibilityTextFieldRole }));
         }
@@ -262,6 +273,7 @@ impl Preferences {
                 } else {
                     NSControlStateValueOff
                 });
+            self.images.setState(if reads_images(value) { NSControlStateValueOn } else { NSControlStateValueOff });
             for number in self.numbers.iter() {
                 number.show(value);
             }
@@ -279,6 +291,7 @@ impl Preferences {
             *self.revision.borrow_mut() = Some(revision);
         }
         self.enabled.setEnabled(!busy);
+        self.images.setEnabled(!busy);
         for number in self.numbers.iter() {
             number.field.setEnabled(!busy);
         }
@@ -291,6 +304,7 @@ impl Preferences {
             numbers: self.numbers.clone(),
             excluded: self.excluded.clone(),
             enabled: self.enabled.clone(),
+            images: self.images.clone(),
         });
     }
     pub fn recording(&self, count: usize, paused: bool, resume: Option<Rc<dyn Fn()>>) {
@@ -330,6 +344,7 @@ impl Preferences {
         if self.paused.get() {
             rows.push(page.row("Recording Is Paused", "New copies are not saved.", Some(&**self.resume.borrow())));
         }
+        rows.push(page.row(IMAGES, "Search and copy the words in a copied image. macOS reads them on this Mac.", Some(&self.images)));
         rows.push(page.row("In the History", "", Some(&self.saved)));
         page.card(&rows);
         page.heading("Limits");
@@ -342,7 +357,7 @@ impl Preferences {
         page.heading("Excluded Apps");
         let about = ui::paragraph(main, "Nothing is saved while one of these apps is in front. Write one bundle ID on each line.", Type::Secondary, ui::Role::Muted, page.width);
         page.add(&about, space::S);
-        self.excluded_box.setFrameSize(NSSize::new(page.width, 120.));
+        self.excluded_box.setFrameSize(NSSize::new(page.width, EXCLUDED));
         page.add(&self.excluded_box, space::L);
         page.add(&self.save.borrow(), space::XL);
         let height = page.y.max(self.root.contentSize().height);
@@ -383,6 +398,7 @@ impl Preferences {
         if self.paused.get() {
             order.push(self.resume.borrow().clone().into_super().into_super().into_super().into_super());
         }
+        order.push(self.images.clone().into_super().into_super().into_super().into_super());
         order.extend(self.numbers.iter().map(|number| number.field.clone().into_super().into_super()));
         order.push(self.excluded.clone().into_super().into_super());
         order.push(self.save.borrow().clone().into_super().into_super().into_super().into_super());
@@ -439,7 +455,7 @@ impl Preferences {
         };
         let save = self.save.borrow();
         let resume = self.resume.borrow();
-        let controls=[&*self.enabled as &NSView,&*self.numbers[0].field as &NSView,&*self.numbers[1].field as &NSView,&*self.excluded as &NSView,&**save as &NSView,&**resume as &NSView,&*self.numbers[2].field as &NSView,&*self.numbers[3].field as &NSView,&*self.numbers[4].field as &NSView].iter().map(|v|json!({"role":NSAccessibility::accessibilityRole(*v).map(|s|s.to_string()),"value":NSAccessibility::accessibilityValue(*v).map(|value|{let text:Retained<NSString>=unsafe{msg_send![&*value,description]};text.to_string()}),"label":v.accessibilityLabel().map(|s|s.to_string()),"hidden":v.isHidden(),"frame":frame(v)})).collect::<Vec<_>>();
+        let controls=[&*self.enabled as &NSView,&*self.numbers[0].field as &NSView,&*self.numbers[1].field as &NSView,&*self.excluded as &NSView,&**save as &NSView,&**resume as &NSView,&*self.numbers[2].field as &NSView,&*self.numbers[3].field as &NSView,&*self.numbers[4].field as &NSView,&*self.images as &NSView].iter().map(|v|json!({"role":NSAccessibility::accessibilityRole(*v).map(|s|s.to_string()),"value":NSAccessibility::accessibilityValue(*v).map(|value|{let text:Retained<NSString>=unsafe{msg_send![&*value,description]};text.to_string()}),"label":v.accessibilityLabel().map(|s|s.to_string()),"hidden":v.isHidden(),"frame":frame(v)})).collect::<Vec<_>>();
         let visible = save.visibleRect();
         Ok(
             json!({"excludedFrame":frame(&self.excluded),"excludedBox":frame(&self.excluded_box),"editing":self.editing().map(|(view,range)|json!([view.accessibilityLabel().map(|l|l.to_string()),range.location,range.length])),"layout":crate::native_settings::page_layout(&self.document),"text":self.text(),"accessibility":self.accessibility(),"authority":self.authority.get(),"scrollY":self.root.contentView().bounds().origin.y,"document":frame(&self.document),"viewport":frame(&self.root),"saveFrame":frame(&save),"saveVisibleRect":[visible.origin.x,visible.origin.y,visible.size.width,visible.size.height],"saveEnabled":save.isEnabled(),"controls":controls}),
@@ -480,6 +496,9 @@ impl Preferences {
                 NSControlStateValueOff
             })
         }
+        if let Some(images) = value["recognizeText"].as_bool() {
+            self.images.setState(if images { NSControlStateValueOn } else { NSControlStateValueOff });
+        }
         if let Some(excluded) = value["excludedApps"].as_array() {
             self.excluded.setString(&NSString::from_str(
                 &excluded
@@ -508,6 +527,7 @@ impl Preferences {
         let fields = self.numbers.iter().map(|number| &*number.field as &NSView);
         for view in fields.chain([
             &*self.enabled as &NSView,
+            &*self.images as &NSView,
             &*self.excluded as &NSView,
             &*self.save.borrow() as &NSView,
             &*self.resume.borrow() as &NSView,

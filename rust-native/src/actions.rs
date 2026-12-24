@@ -102,8 +102,12 @@ impl Draft {
     /// The command behind this input was edited and asks for something else.
     /// False when it does not ask for anything any more.
     fn ask_again(&mut self, commands: &[Command]) -> Result<bool, String> {
-        let whole = rustcast_core::placeholder::nested(&self.base, commands)?;
-        let mut fields = crate::templates::Plan::parse(&whole, crate::templates::Limits::application())?.fields().to_vec();
+        let mut fields = if self.base.kind == "script" {
+            crate::script_arguments::fields(&self.base)?.unwrap_or_default()
+        } else {
+            let whole = rustcast_core::placeholder::nested(&self.base, commands)?;
+            crate::templates::Plan::parse(&whole, crate::templates::Limits::application())?.fields().to_vec()
+        };
         let text = self.view.command["input"].as_str().unwrap_or("").to_owned();
         let single = self.view.command["inputKey"].as_str().map(|id| crate::templates::Field { id: id.into(), ..Default::default() });
         let before = self.view.template_fields.as_ref().map_or_else(|| single.into_iter().collect(), |fields| fields.0.to_vec());
@@ -941,7 +945,8 @@ impl Editing {
                             serde_json::from_value(value).map_err(|e| e.to_string())?;
                         crate::execution::budget(&rebased, None)?;
                         let asks = |command: &Command| (command.kind.clone(), command.target.clone(), command.input_prompt.clone());
-                        let anew = matches!(rebased.kind.as_str(), "url" | "snippet") && asks(&rebased) != asks(&input.base);
+                        let anew = matches!(rebased.kind.as_str(), "url" | "snippet") && asks(&rebased) != asks(&input.base)
+                            || crate::script_arguments::fields(&rebased) != crate::script_arguments::fields(&input.base);
                         input.base = rebased;
                         input.view.task_date = input.date_preview(input.view.command["input"].as_str().unwrap_or(""), input.input_reference_now)?;
                         input.view.title = input.base.title.clone();

@@ -133,6 +133,9 @@ pub(super) fn finish_executions(
         }
         let success = response["ok"] == true;
         remembered(state, &context, success);
+        if matches!(&context.destination, ExecutionDestination::Native { ui, .. } if ui.upgrade().is_some_and(|ui| !ui.is_management)) {
+            learn(state, palette, &context.command.id, success);
+        }
         if let Some(span) = context.analytics.take() {
             span.finish_with_exit(
                 success,

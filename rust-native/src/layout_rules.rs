@@ -96,6 +96,17 @@ pub fn contrast(a: [f64; 3], b: [f64; 3]) -> f64 {
     (a.max(b) + 0.05) / (a.min(b) + 0.05)
 }
 
+/// Less than one pixel on a Mac without Retina.
+const HALF: f64 = 0.5;
+/// Whether two texts in one row of a list are on one line and still stand on
+/// different baselines. What is centered beside two lines is on neither.
+fn uneven(a: &Value, b: &Value) -> bool {
+    let stands = |part: &Value| part["baseline"].as_f64();
+    let Some((one, other)) = stands(a).zip(stands(b)) else { return false };
+    !a["row"].is_null() && a["row"] == b["row"]
+        && Frame::of(&a["ink"]).shares_line(Frame::of(&b["ink"]))
+        && (one - other).abs() > HALF
+}
 /// Every broken rule in a probe's `window` and `parts`. `expected` names what
 /// the screen must show, so an empty or unread window never passes.
 pub fn violations(layout: &Value, expected: &[&str]) -> Vec<String> {
@@ -150,6 +161,9 @@ pub fn violations(layout: &Value, expected: &[&str]) -> Vec<String> {
             };
             if !covers && !holds(part, other) && !holds(other, part) && ink.overlaps(Frame::of(&other["ink"])) {
                 broken.push(format!("{part_name} overlaps {}", name(other)));
+            }
+            if uneven(part, other) {
+                broken.push(format!("{part_name} is not on the baseline of {}: {} and {}", name(other), part["baseline"], other["baseline"]));
             }
         }
     }
@@ -244,6 +258,23 @@ mod tests {
         assert!(broken(vec![area.clone(), row.clone()], &["Row"]).is_empty());
         let bar = part("button", "Bar", [20., 60., 100., 24.]);
         assert_eq!(broken(vec![area, row, bar], &[]).len(), 2, "the bar covers the area and the row");
+    }
+    #[test]
+    fn title_subtitle_and_accessories_of_a_row_share_a_baseline() {
+        let text = |name, x, y, row: [usize; 2], stands: f64| with(with(part("text", name, [x, y, 80., 16.]), "row", json!(row)), "baseline", json!(stands));
+        let title = text("Title", 10., 100., [1, 0], 104.);
+        for (other, wrong) in [
+            (text("Subtitle", 100., 100., [1, 0], 104.), 0),
+            (text("Rounded", 100., 100., [1, 0], 104.4), 0),
+            (text("Subtitle", 100., 102., [1, 0], 106.), 1),
+            (text("Tag", 300., 101., [1, 0], 105.), 1),
+            (text("Another list", 100., 102., [2, 0], 106.), 0),
+            (text("Second line", 10., 84., [1, 0], 88.), 0),
+            (text("Beside both lines", 300., 92., [1, 0], 96.), 0),
+        ] {
+            let broken = broken(vec![title.clone(), other], &[]);
+            assert!(broken.len() == wrong && broken.iter().all(|text| text.contains("baseline")), "{broken:?}");
+        }
     }
     #[test]
     fn relations_and_contrast_have_known_answers() {

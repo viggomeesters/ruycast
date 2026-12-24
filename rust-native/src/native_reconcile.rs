@@ -139,7 +139,6 @@ impl Controller {
             if search_layout.is_none() || previous != search_layout {
                 state.surface.layout(size.width, size.height, management);
                 if let Some(content) = parent.downcast_ref::<PaletteContent>() {
-                    content.ivars().graphite.set(graphite);
                     content.setNeedsDisplay(true);
                 }
                 state.surface.theme(graphite);
@@ -186,7 +185,7 @@ impl Controller {
         if management {
             let message = state.session.borrow().message().to_string();
             let progress = message == "Loading…" || (message == "Running…" && state.session.borrow().execution_running());
-            state.notice.setTextColor(Some(&*if progress { NSColor::secondaryLabelColor() } else { NSColor::systemRedColor() }));
+            state.notice.setTextColor(Some(&ui::color(if progress { ui::Role::Muted } else { ui::Role::Danger })));
             state.notice.setStringValue(&NSString::from_str(&message));
             state.notice.setHidden(message.is_empty());
             state.empty.setHidden(count != 0);
@@ -610,7 +609,7 @@ pub(super) fn notice_frame(state: &State, width: f64) -> NSRect {
     if state.panel.ivars().management && state.surface.form.isHidden() {
         crate::native_library::status_frame(NSSize::new(width, 0.), &state.notice.stringValue().to_string())
     } else {
-        rect(24., 42., width - 48., 24.)
+        rect(space::GUTTER, size::ACTION_BAR, width - 2. * space::GUTTER, Type::Secondary.line())
     }
 }
 pub(super) fn refresh_icon_rows(current: &Controller, changes: &crate::native_rows::Changes) {

@@ -215,6 +215,7 @@ rust-native/src/native_template.rs
 rust-native/src/native_text.rs
 rust-native/src/observe.rs
 rust-native/src/outside.rs
+rust-native/src/script_arguments.rs
 rust-native/src/paste.rs
 rust-native/src/presentation.rs
 rust-native/src/profile.rs

@@ -212,6 +212,10 @@ fn answers_fallbacks_and_learned_choices_work_from_the_search_field() {
 
     show(&h, "find i");
     key(&h, 36, 0, "\r", false);
+    view(&h, |v| v["runInputInline"] == true);
+    assert_eq!(ranking(), 0, "nothing has opened yet");
+    h.probe("run-inline-type", json!({"text":"own words"}));
+    key(&h, 36, 0, "\r", false);
     h.wait(|_| ranking() == 1);
     assert_eq!(h.rpc(&json!({"op":"search-ranking.reset","confirmed":true}))["ok"], true);
     assert_eq!(ranking(), 0);
@@ -488,6 +492,13 @@ fn open_with_opens_once_and_asks_for_placeholders_first() {
     key(&h, 31, CMD, "o", false);
     let menu = view(&h, |v| v["actionLabels"].as_array().unwrap().iter().any(|label| label.as_str().unwrap().starts_with("Fixture Selected Browser")));
     assert!(menu["actionsVisible"] == true && opens(&h).is_empty());
+    let height = || {
+        h.settled(|_| true);
+        h.probe("launcher-layout-read", json!({}))["window"][3].clone()
+    };
+    let whole = height();
+    h.probe("menu-type", json!({"text":"Fixture Selected Browser"}));
+    assert_eq!(height(), whole, "typing in a submenu moves nothing");
     key(&h, 36, 0, "\r", false);
     view(&h, |v| v["runInputInline"] == true);
     assert!(opens(&h).is_empty(), "the placeholder comes first");
@@ -688,6 +699,28 @@ fn an_optional_value_with_a_default_can_be_left_out_in_the_row_and_the_form() {
         done(&h);
         assert_eq!(opens(&h)[0]["url"], "https://example.invalid//");
     }
+}
+#[test]
+fn a_choice_only_teaches_the_search_after_it_has_opened() {
+    let h = host(command("url", "https://example.invalid/{a}/{b}"));
+    let learned = || h.cli(&["search-ranking"])["result"]["queries"]["entries"].clone();
+    let choose = || {
+        show(&h, "nativeop");
+        key(&h, 36, 0, "\r", false);
+        arguments(&h);
+    };
+    choose();
+    key(&h, 53, 0, "", false);
+    view(&h, |v| v["arguments"]["visible"] == false);
+    assert_eq!(learned(), 0, "left with Escape");
+    choose();
+    type_argument(&h, 0, "one");
+    type_argument(&h, 1, "two");
+    assert_eq!(learned(), 0, "still being filled in");
+    key(&h, 36, 0, "\r", false);
+    done(&h);
+    h.settled(|_| true);
+    assert_eq!(learned(), 1);
 }
 #[test]
 fn a_password_typed_as_a_search_goes_nowhere() {
@@ -1841,6 +1874,22 @@ fn url_clipboard_and_literal_path_share_native_admission() {
     activate(&h);
     assert_eq!(rows(&h.profile.join("native-hide.jsonl")).len(), 2);
     assert_eq!(h.cli(&["usage"])["result"]["fixture.open"], 2);
+}
+#[test]
+fn copied_text_that_names_a_file_of_the_folder_needs_approval() {
+    use std::os::unix::fs::PermissionsExt;
+    let mut script = command("script", "/bin/sh");
+    script["arguments"] = json!(["{clipboard}"]);
+    // The profile of the fixture is `p` in its home folder.
+    let h = host_with_apps(script, false, false, Some("~/p/scripts/new.sh"));
+    let folder = h.profile.join("scripts");
+    assert_eq!(folder, h.base.join("p/scripts"));
+    fs::create_dir(&folder).unwrap();
+    fs::set_permissions(&folder, fs::Permissions::from_mode(0o700)).unwrap();
+    let run = || String::from_utf8(h.cli_output(&["run", "nativeopen"]).stdout).unwrap();
+    assert!(!run().contains("scripts approve"), "there is no such file yet");
+    fs::write(folder.join("new.sh"), "echo ran\n").unwrap();
+    assert!(run().contains("scripts approve"), "{}", run());
 }
 #[test]
 fn new_quicklink_prefill_uses_real_named_main_service_without_execution() {

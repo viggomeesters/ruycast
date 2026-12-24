@@ -159,6 +159,7 @@ pub(super) fn show_command(
         }
     }
     let success = result.is_ok();
+    learn(state, w, &command.id, success);
     let response=match &result {Ok(())=>json!({"ok":true}),Err(error)=>json!({"ok":false,"error":error})};
     state.activity.record_response(
         &trace,

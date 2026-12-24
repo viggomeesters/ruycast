@@ -591,24 +591,25 @@ pub fn check_profile(
     })
 }
 pub(super) fn snapshot(controller: &Controller, output: Option<&std::path::Path>) -> Result<(), String> {
-    let state = controller.ivars();
-    if let Some(path) = output {
-        let view = state.panel.contentView().ok_or("missing content")?;
-        view.layoutSubtreeIfNeeded();
-        let bitmap = view
-            .bitmapImageRepForCachingDisplayInRect(view.bounds())
-            .ok_or("render allocation failed")?;
-        view.cacheDisplayInRect_toBitmapImageRep(view.bounds(), &bitmap);
-        let data = unsafe {
-            bitmap.representationUsingType_properties(
-                NSBitmapImageFileType::PNG,
-                &objc2_foundation::NSDictionary::new(),
-            )
-        }
-        .ok_or("PNG encode failed")?;
-        std::fs::write(path, unsafe { data.as_bytes_unchecked() }).map_err(|e| e.to_string())?;
+    match output {
+        Some(path) => snapshot_view(&*controller.ivars().panel.contentView().ok_or("missing content")?, path),
+        None => Ok(()),
     }
-    Ok(())
+}
+pub(super) fn snapshot_view(view: &NSView, path: &std::path::Path) -> Result<(), String> {
+    view.layoutSubtreeIfNeeded();
+    let bitmap = view
+        .bitmapImageRepForCachingDisplayInRect(view.bounds())
+        .ok_or("render allocation failed")?;
+    view.cacheDisplayInRect_toBitmapImageRep(view.bounds(), &bitmap);
+    let data = unsafe {
+        bitmap.representationUsingType_properties(
+            NSBitmapImageFileType::PNG,
+            &objc2_foundation::NSDictionary::new(),
+        )
+    }
+    .ok_or("PNG encode failed")?;
+    std::fs::write(path, unsafe { data.as_bytes_unchecked() }).map_err(|e| e.to_string())
 }
 pub(super) fn screen_text(controller: &Controller) -> Vec<String> {
     let state = controller.ivars();

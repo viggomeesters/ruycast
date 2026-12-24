@@ -1,7 +1,7 @@
 //! The parts of a form: fields and text boxes that come into view with the
 //! keyboard focus, choices, notes, rows of a choice list and the bar at the
 //! bottom. `form_rules` holds the distances, `components` the drawing.
-use crate::components::{
+use crate::components::{refill, 
     center, color, divider, draw_image, draw_selection, draw_switch, dress_field, focus_ring, focused, font, paint, redraw, styled, symbol, text, Emphasis,
     FocusButton, Paint, PushButton, Role, Shape,
 };
@@ -11,7 +11,7 @@ use crate::theme::{radius, size, space, Type};
 use objc2::rc::Retained;
 use objc2::{define_class, msg_send, DefinedClass, MainThreadMarker, MainThreadOnly};
 use objc2_app_kit::*;
-use objc2_foundation::{NSPoint, NSRect, NSSize, NSString};
+use objc2_foundation::{ns_string, NSPoint, NSRect, NSSize, NSString};
 use std::cell::Cell;
 #[cfg(feature = "test-tools")]
 thread_local! {
@@ -310,33 +310,39 @@ pub fn option_row(main: MainThreadMarker) -> Retained<OptionRow> {
     let row = OptionRow::alloc(main).set_ivars(());
     unsafe { msg_send![super(row), initWithFrame: rect(0., 0., size::MENU_WIDTH, size::MENU_ROW)] }
 }
-/// One choice: its icon when choices have icons, and its name.
-pub fn option_cell(main: MainThreadMarker, title: &str, icon: Option<&NSImage>, icons: bool, width: f64) -> Retained<Shape> {
-    let cell = Shape::group(main, rect(0., 0., width, size::MENU_ROW));
-    let mut x = space::S;
-    if icons {
-        if let Some(icon) = icon {
-            let view = NSImageView::imageViewWithImage(icon, main);
-            view.setImageScaling(NSImageScaling::ScaleProportionallyUpOrDown);
-            view.setContentTintColor(Some(&color(Role::Muted)));
-            view.setAccessibilityElement(false);
-            let side = if icon.isTemplate() { size::GLYPH } else { size::CAP };
-            view.setFrameSize(NSSize::new(side, side));
-            center(&view, x + (size::CAP - side) / 2., size::MENU_ROW);
-            cell.addSubview(&view);
-        }
-        x += size::CAP + space::S;
-    }
-    let name = text(main, title, Type::Body, Role::Ink);
-    let own = name.frame().size;
-    let room = (width - x - space::S).max(1.);
-    name.setFrameSize(NSSize::new(own.width.ceil().min(room), own.height));
-    if own.width > room {
-        name.setToolTip(Some(&NSString::from_str(title)));
-    }
-    center(&name, x, size::MENU_ROW);
-    cell.addSubview(&name);
+/// One choice: its icon when choices have icons, and its name. A cell that
+/// scrolled away is filled again.
+pub fn option_cell(table: &NSTableView, title: &str, icon: Option<&NSImage>, icons: bool, width: f64) -> Retained<Shape> {
+    let kind = ns_string!("optionCell");
+    let main = table.mtm();
+    let cell = unsafe { table.makeViewWithIdentifier_owner(kind, None) }.and_then(|view| view.downcast::<Shape>().ok()).unwrap_or_else(|| {
+        let cell = Shape::group(main, rect(0., 0., width, size::MENU_ROW));
+        cell.setIdentifier(Some(kind));
+        let view = NSImageView::new(main);
+        view.setImageScaling(NSImageScaling::ScaleProportionallyUpOrDown);
+        view.setContentTintColor(Some(&color(Role::Muted)));
+        view.setAccessibilityElement(false);
+        cell.addSubview(&view);
+        cell.addSubview(&text(main, "", Type::Body, Role::Ink));
+        cell
+    });
+    cell.setFrameSize(NSSize::new(width, size::MENU_ROW));
     cell.setAccessibilityLabel(Some(&NSString::from_str(title)));
+    let parts = cell.subviews();
+    let (view, name) = (parts.objectAtIndex(0), parts.objectAtIndex(1));
+    let shown = icon.filter(|_| icons);
+    view.setHidden(shown.is_none());
+    if let (Some(icon), Some(view)) = (shown, view.downcast_ref::<NSImageView>()) {
+        let side = if icon.isTemplate() { size::GLYPH } else { size::CAP };
+        view.setImage(Some(icon));
+        view.setFrameSize(NSSize::new(side, side));
+        center(view, space::S + (size::CAP - side) / 2., size::MENU_ROW);
+    }
+    let x = space::S + if icons { size::CAP + space::S } else { 0. };
+    if let Some(name) = name.downcast_ref::<NSTextField>() {
+        refill(name, title, Role::Ink, (width - x - space::S).max(1.));
+        center(name, x, size::MENU_ROW);
+    }
     cell
 }
 

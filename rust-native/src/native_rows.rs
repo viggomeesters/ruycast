@@ -1,11 +1,11 @@
 //! Native display-only rows; no command payload or activation authority.
 use crate::native_model::RowRef;
-use objc2::{rc::Retained, AnyThread, MainThreadMarker, MainThreadOnly};
+use objc2::{rc::Retained, AnyThread, MainThreadOnly};
 use objc2_app_kit::*;
 use objc2_foundation::{
-    NSBundle, NSDate, NSDateFormatter, NSDateFormatterStyle, NSPoint, NSRect, NSSize, NSString,
+    ns_string, NSBundle, NSDate, NSDateFormatter, NSDateFormatterStyle, NSPoint, NSRect, NSSize, NSString,
 };
-use ruycast_native::components as ui;
+use ruycast_native::components::{self as ui, rect};
 use ruycast_native::presentation::Icon;
 use ruycast_native::theme::{size, space, Type};
 use std::{
@@ -361,9 +361,6 @@ fn draw_window(layout: &str, scale: f64) {
         _ => {}
     }
 }
-fn rect(x: f64, y: f64, w: f64, h: f64) -> NSRect {
-    NSRect::new(NSPoint::new(x, y), NSSize::new(w.max(1.), h))
-}
 fn application(id: &str, hidden: bool) -> (Option<Retained<NSImage>>, String) {
     if hidden {
         #[cfg(feature = "test-tools")]
@@ -487,7 +484,7 @@ fn path_image_at(
     image
 }
 #[cfg(feature = "test-tools")]
-pub fn check_cache(main: MainThreadMarker) -> Result<(), String> {
+pub fn check_cache(main: objc2::MainThreadMarker) -> Result<(), String> {
     use std::{cell::Cell, fs, os::unix::fs::PermissionsExt, path::PathBuf};
     let parent = PathBuf::from(
         std::env::var_os("RUYCAST_NATIVE_TEST_FIXTURE_DIR")
@@ -884,26 +881,47 @@ pub fn library_height(row: &RowRef<'_>) -> f64 {
 }
 /// The heading of a group in the settings lists, close to its own rows.
 const LIBRARY_GROUP: f64 = size::SECTION + space::S;
-pub fn library_group(main: MainThreadMarker, title: &str, width: f64) -> Retained<NSView> {
-    let root = NSView::initWithFrame(NSView::alloc(main), rect(0., 0., width, LIBRARY_GROUP));
-    let label = ui::text(main, title, Type::Caption, ui::Role::Muted);
-    label.setFrame(rect(ui::TABLE_INSET - ui::TABLE_GAP / 2. - 2., space::S, width - space::S, Type::Caption.line()));
-    root.setAccessibilityElement(true);
-    root.setAccessibilityRole(Some(unsafe { NSAccessibilityStaticTextRole }));
-    root.setAccessibilityLabel(Some(&NSString::from_str(title)));
-    root.addSubview(&label);
+pub fn library_group(table: &NSTableView, title: &str, width: f64) -> Retained<NSView> {
+    let kind = ns_string!("groupCell");
+    let root = crate::native_library::reused::<NSView>(table, kind).unwrap_or_else(|| {
+        let main = table.mtm();
+        let root = NSView::initWithFrame(NSView::alloc(main), rect(0., 0., width, LIBRARY_GROUP));
+        root.setIdentifier(Some(kind));
+        root.setAccessibilityElement(true);
+        root.setAccessibilityRole(Some(unsafe { NSAccessibilityStaticTextRole }));
+        root.addSubview(&ui::text(main, "", Type::Caption, ui::Role::Muted));
+        root
+    });
+    let text = NSString::from_str(title);
+    root.setFrameSize(NSSize::new(width, LIBRARY_GROUP));
+    root.setAccessibilityLabel(Some(&text));
+    if let Some(label) = root.subviews().firstObject().and_then(|view| view.downcast::<NSTextField>().ok()) {
+        label.setStringValue(&text);
+        label.setTextColor(Some(&ui::color(ui::Role::Muted)));
+        label.setAccessibilityLabel(Some(&text));
+        label.setFrame(rect(ui::TABLE_INSET - ui::TABLE_GAP / 2. - 2., space::S, (width - space::S).max(1.), Type::Caption.line()));
+    }
     root
 }
 /// The first cell of a settings list: the shared row, its icon in the gutter.
-pub fn library_title(main: MainThreadMarker, row: &RowRef<'_>, width: f64, hidden: bool) -> Retained<NSView> {
-    // `list_row` starts its icon after its own inset.
+pub fn library_title(table: &NSTableView, row: &RowRef<'_>, width: f64, hidden: bool) -> Retained<NSView> {
+    // A row starts its icon after its own inset.
     let shift = space::M - (ui::TABLE_INSET - ui::TABLE_GAP / 2.);
-    let root = NSView::initWithFrame(NSView::alloc(main), rect(0., 0., width, size::ROW));
-    let image = icon(&row.icon, hidden);
-    let content = ui::list_row(main, &ui::Row { icon: image.as_deref(), title: row.title, subtitle: None, two_lines: false, enabled: row.enabled, accessories: vec![] }, width + shift);
-    content.setFrameOrigin(NSPoint::new(-shift, 0.));
-    root.addSubview(&content);
-    root.setAccessibilityRole(Some(unsafe { NSAccessibilityGroupRole }));
+    let kind = ns_string!("titleCell");
+    let root = crate::native_library::reused::<NSView>(table, kind).unwrap_or_else(|| {
+        let main = table.mtm();
+        let root = NSView::initWithFrame(NSView::alloc(main), rect(0., 0., width, size::ROW));
+        root.setIdentifier(Some(kind));
+        root.setAccessibilityRole(Some(unsafe { NSAccessibilityGroupRole }));
+        let content = ui::name_row(main);
+        content.setFrameOrigin(NSPoint::new(-shift, 0.));
+        root.addSubview(&content);
+        root
+    });
+    root.setFrameSize(NSSize::new(width, size::ROW));
+    if let Some(content) = root.subviews().firstObject().and_then(|view| view.downcast::<ui::Shape>().ok()) {
+        ui::fill_name_row(&content, icon(&row.icon, hidden).as_deref(), row.title, row.enabled, width + shift);
+    }
     root.setAccessibilityLabel(Some(&NSString::from_str(row.title)));
     root
 }

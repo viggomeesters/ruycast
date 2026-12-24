@@ -1,4 +1,4 @@
-//! The "Insert Placeholder" popup of the snippet and quicklink editors.
+//! The "Insert Placeholder" popup of the snippet, quicklink and script editors.
 use crate::native_snippet_editor::guard;
 use objc2::rc::{Retained, Weak};
 use objc2::{define_class, msg_send, sel, DefinedClass, MainThreadMarker, MainThreadOnly};
@@ -12,6 +12,8 @@ use rustcast_core::placeholder_check::{blank, Sample, SAMPLES};
 pub(crate) enum Into {
     Field(Weak<NSTextField>),
     Text(Weak<NSTextView>),
+    /// The argument of a script that was typed in last.
+    Argument(std::rc::Rc<dyn Fn() -> Option<Retained<NSTextView>>>),
 }
 pub(crate) struct State {
     into: Into,
@@ -41,7 +43,7 @@ define_class!(
 );
 impl Placeholders {
     pub fn new(main: MainThreadMarker, into: Into, kind: &str) -> Retained<Self> {
-        let samples: Vec<_> = SAMPLES.iter().filter(|sample| kind == "snippet" || !sample.snippet_only).collect();
+        let samples: Vec<_> = SAMPLES.iter().filter(|sample| sample.suits(kind)).collect();
         let titles: Vec<_> = samples.iter().map(|sample| format!("{}   {}", sample.title, sample.text)).collect();
         let titles: Vec<_> = std::iter::once(TITLE).chain(titles.iter().map(String::as_str)).collect();
         let popup = Popup::new(main, TITLE, &titles, true);
@@ -62,6 +64,11 @@ impl Placeholders {
         match &self.ivars().into {
             Into::Text(text) => {
                 let text = text.load()?;
+                text.window()?.makeFirstResponder(Some(&text));
+                Some(text)
+            }
+            Into::Argument(find) => {
+                let text = find()?;
                 text.window()?.makeFirstResponder(Some(&text));
                 Some(text)
             }

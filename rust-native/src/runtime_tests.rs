@@ -127,3 +127,18 @@ pub(super) fn settle(state: &mut SharedState, management: &mut WindowRuntime) {
 }
 
 include!("runtime_private_tests.rs");
+
+#[test]
+fn every_kind_of_command_with_a_password_keeps_typed_text_to_itself() {
+    let mut value = rustcast_core::default_config();
+    value["commands"] = json!([
+        {"id":"own.link","title":"L","kind":"url","target":"https://a.test/?k={argument name=\"Key\" type=\"password\"}","aliases":["link"]},
+        {"id":"own.script","title":"S","kind":"script","target":"/bin/x","arguments":["{argument name=\"Key\"}","{argument name=\"Key\" type=\"password\"}"],"aliases":["login"]},
+        {"id":"own.wrong","title":"W","kind":"script","target":"/bin/x","arguments":["--key={argument name=\"Key\" type=\"password\"}"]},
+        {"id":"own.plain","title":"P","kind":"script","target":"/bin/x","arguments":["{argument name=\"Who\"}"]},
+        {"id":"own.old","title":"O","kind":"script","target":"/bin/x","arguments":["{input}"],"inputPrompt":"Text"}
+    ]);
+    let mut names: Vec<_> = password_names(&rustcast_core::validate(&value).unwrap()).into_iter().collect();
+    names.sort();
+    assert_eq!(names, ["link", "login", "own.link", "own.script", "own.wrong"]);
+}

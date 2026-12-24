@@ -4,7 +4,7 @@
 
 | Check | Budget | Needs |
 |---|---|---|
-| Shortcut to launcher, p95 | 50 ms | 20 openings |
+| Hotkey to launcher, p95 | 50 ms | 20 openings |
 | Key to results, p95 | 16 ms, one frame at 60 Hz | 20 typed queries |
 | Start of the process to searchable apps | 1,000 ms | the last start |
 | Memory footprint | 120 MB, as Activity Monitor counts them | now |
@@ -26,7 +26,7 @@ On one Apple silicon Mac with macOS 26.6. The installed 0.9.0, before these chan
 
 | Check | Result |
 |---|---|
-| Shortcut to launcher | median 27.6 ms, p95 44.6 ms (16 openings) |
+| Hotkey to launcher | median 27.6 ms, p95 44.6 ms (16 openings) |
 | Key to results | median 7 ms, p95 12.7 ms, maximum 29.6 ms |
 | Memory footprint | 88 MB |
 | Processor while idle | 0.2–0.5% |

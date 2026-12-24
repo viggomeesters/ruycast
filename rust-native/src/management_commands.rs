@@ -141,7 +141,6 @@ standard|window.center|window|center|Center||window center|link,mcp,binds\n\
 standard|window.almost-maximize|window|almost-maximize|Almost Maximize||window almost-maximize|link,mcp,binds\n\
 standard|builtin.save-window-arrangement|builtin|save-window-arrangement|Save Window Arrangement||rectangle.3.group|asks Name,binds\n\
 standard|quicklink.web-search|url|https://duckduckgo.com/?q={query}|Search the Web||magnifyingglass|link,mcp,fallback,binds\n\
-optional|builtin.search-files|builtin|search-files|Search Files|files|doc.text.magnifyingglass|link,mcp,fallback,binds\n\
 optional|builtin.kill-process|builtin|kill-process|Quit Process|kill,processes|xmark.octagon|\n\
 optional|builtin.lock-screen|builtin|lock-screen|Lock Screen|lock|lock|link,mcp\n\
 optional|builtin.utility-set-text|builtin|utility-set-text|Set Text|set-text|square.and.pencil|asks Text\n\

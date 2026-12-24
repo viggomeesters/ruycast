@@ -121,7 +121,7 @@ pub(super) fn capture_inline_query(state: &SharedState, window: &mut WindowRunti
         }
         return;
     }
-    if command.enabled != Some(false) && command.input_prompt.is_none() {
+    if command.enabled != Some(false) && (command.input_prompt.is_none() || crate::script_arguments::asks(command)) {
         let Some(fields) = crate::outside::form(command) else { return };
         let (command, name, tail) = (command.clone(), query[..index].to_owned(), value.to_owned());
         let fields = recalled(state, &command, fields);

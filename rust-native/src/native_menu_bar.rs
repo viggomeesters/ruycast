@@ -493,7 +493,7 @@ fn icon(healthy: bool) -> Retained<NSImage> {
         let color = if healthy {
             NSColor::blackColor()
         } else {
-            NSColor::colorWithSRGBRed_green_blue_alpha(0.78, 0.37, 0.10, 1.)
+            ruycast_native::components::color(ruycast_native::components::Role::Danger)
         };
         color.setFill();
         let p = NSBezierPath::bezierPath();

@@ -12,7 +12,7 @@ use ruycast_native::components::{self as ui, rect, Role};
 use ruycast_native::form_parts as parts;
 use ruycast_native::form_rules::{self, LINE};
 use ruycast_native::theme::{size, space, Type};
-use rustcast_core::placeholder_check::{check, Check};
+use rustcast_core::placeholder_check::{check, check_arguments, Check};
 use serde_json::{json, Value};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -102,6 +102,8 @@ pub(crate) struct TextState {
     /// Tab goes to the next control; Option-Tab still types a tab.
     leaves: Cell<bool>,
     ruler: RefCell<Option<Weak<NSRulerView>>>,
+    /// For the argument of a script: its place, and where the last one is kept.
+    place: RefCell<Option<(usize, Rc<Cell<usize>>)>>,
 }
 define_class!(
     #[unsafe(super=NSTextView)]
@@ -120,7 +122,7 @@ define_class!(
             if let Err(payload)=outcome{std::mem::forget(payload);}
         }
         #[unsafe(method(becomeFirstResponder))]
-        fn become_first(&self)->bool{let accepted:bool=unsafe{msg_send![super(self),becomeFirstResponder]};if accepted{parts::text_focus_changed(self,true);}accepted}
+        fn become_first(&self)->bool{let accepted:bool=unsafe{msg_send![super(self),becomeFirstResponder]};if accepted{parts::text_focus_changed(self,true);if let Some((index,last))=self.ivars().place.borrow().as_ref(){last.set(*index);}}accepted}
         #[unsafe(method(resignFirstResponder))]
         fn resign_first(&self)->bool{let accepted:bool=unsafe{msg_send![super(self),resignFirstResponder]};if accepted{parts::text_focus_changed(self,false);}accepted}
         #[unsafe(method(keyDown:))]
@@ -184,7 +186,8 @@ pub struct CommandFields {
     pub enabled: Retained<NSButton>,
     pub auto_quit: Retained<NSButton>,
     pub auto_quit_risk: Retained<NSButton>,
-    pub arguments: RefCell<Vec<Retained<CommandText>>>,
+    pub arguments: Rc<RefCell<Vec<Retained<CommandText>>>>,
+    last_argument: Rc<Cell<usize>>,
     pub add_argument: Retained<NSButton>,
     pub remove_arguments: RefCell<Vec<Retained<NSButton>>>,
     base: RefCell<Value>,
@@ -217,7 +220,7 @@ pub(crate) fn field_help(kind: &str, key: &str) -> Option<&'static str> {
         (_, "applicationID") => "The application that opens this item. Leave it unset to use the macOS default.",
         (_, "autoQuitMinutes") => "With Auto Quit on, quit the application after it has been in the background this many minutes without detected activity.",
         (_, "inputPrompt") => "When set, Ruycast asks for text before running this command and uses this as the label. Scripts receive the text as {input}. Leave empty to run without asking.",
-        (_, "arguments") => "Each argument is passed to the script as one value, without shell expansion. {input} and {uuid} are replaced as whole values. Option-Tab types a tab.",
+        (_, "arguments") => "Each argument is passed to the script as one value, without shell expansion. {argument name=\"Name\"} asks for a value; {input}, {uuid}, {clipboard} and {selection} work as a whole argument. A password goes to the standard input of the script. Other braces are left as they are. Option-Tab types a tab.",
         (_, "timeout") => "Stop the script after this many seconds: 0.1 to 300, 30 when empty.",
         _ => return None,
     })
@@ -240,7 +243,7 @@ fn field_hint(kind: &str, key: &str) -> &'static str {
         (_, "aliases") => "Other words to find it with, separated by commas.",
         (_, "hotkey") => "Runs it from any app.",
         (_, "inputPrompt") => "Asks for text before running and passes it as {input}.",
-        (_, "arguments") => "One value per box, without shell expansion.",
+        (_, "arguments") => "One value per box, without shell expansion. {argument name=\"Name\"} asks for a value.",
         (_, "timeout") => "0.1 to 300; 30 when empty.",
         _ => "",
     }
@@ -279,6 +282,7 @@ fn text_area(
             capture: Cell::new(false),
             leaves: Cell::new(false),
             ruler: RefCell::new(None),
+            place: RefCell::new(None),
         });
         msg_send![super(text),initWithFrame:rect(0.,0.,width,height)]
     };
@@ -310,7 +314,9 @@ impl CommandFields {
             menu.insert(value["text"].as_str().ok_or("Missing placeholder")?);
             let editor = self.scroll.window().and_then(|window| window.firstResponder()).and_then(|first| first.downcast::<NSTextView>().ok());
             let chosen = editor.map(|text| text.string().substringWithRange(text.selectedRange()).to_string());
-            return Ok(json!({"chosen":chosen,"text":self.current("target"),"note":self.page.note("target")}));
+            let script = self.kind() == "script";
+            let text = if script { self.arguments.borrow().get(self.last_argument.get()).map(|text| text.string().to_string()).unwrap_or_default() } else { self.current("target") };
+            return Ok(json!({"chosen":chosen,"text":text,"note":self.page.note(if script { "arguments" } else { "target" })}));
         }
         if value["command"] == "stale" {
             for button in self.retained_snippet.borrow().iter() {
@@ -437,16 +443,21 @@ impl CommandFields {
         let kind = self.kind();
         let mut changed = false;
         let marked = self.refusals.borrow().marked().map(|problem| (problem.field, problem.text.clone()));
-        for key in ["title", "target", "keyword", "aliases", "hotkey", "timeout", "autoQuitMinutes"] {
+        let said = |check| match check {
+            Check::Problem(problem) => Some((problem, Role::Danger)),
+            Check::Asks(asked) if asked.is_empty() => None,
+            Check::Asks(asked) => Some((format!("Asks for {}.", asked.join(", ")), Role::Muted)),
+        };
+        for key in ["title", "target", "keyword", "aliases", "hotkey", "timeout", "autoQuitMinutes", "arguments"] {
             let status = match &marked {
                 Some((field, text)) if *field == key => Some((text.clone(), Role::Danger)),
-                _ if key == "target" && self.placeholders.borrow().is_some() => match self.current(key) {
+                _ if key == "arguments" && kind == "script" => {
+                    let arguments: Vec<_> = self.arguments.borrow().iter().map(|text| text.string().to_string()).collect();
+                    (arguments.iter().map(String::len).sum::<usize>() <= CHECKED).then(|| said(check_arguments(arguments.iter().map(String::as_str)))).flatten()
+                }
+                _ if key == "target" && kind != "script" && self.placeholders.borrow().is_some() => match self.current(key) {
                     text if text.len() > CHECKED => None,
-                    text => match check(&text, &kind) {
-                        Check::Problem(problem) => Some((problem, Role::Danger)),
-                        Check::Asks(asked) if asked.is_empty() => None,
-                        Check::Asks(asked) => Some((format!("Asks for {}.", asked.join(", ")), Role::Muted)),
-                    },
+                    text => said(check(&text, &kind)),
                 },
                 _ => None,
             };
@@ -689,7 +700,8 @@ impl CommandFields {
             enabled,
             auto_quit,
             auto_quit_risk,
-            arguments: RefCell::new(vec![]),
+            arguments: Default::default(),
+            last_argument: Default::default(),
             add_argument,
             remove_arguments: RefCell::new(vec![]),
             base: RefCell::new(Value::Null),
@@ -1109,6 +1121,7 @@ impl CommandFields {
             set_help(&text, field_help("script", "arguments"));
             *text.ivars().owner.borrow_mut() = self.owner.borrow().as_ref().cloned();
             text.ivars().leaves.set(true);
+            *text.ivars().place.borrow_mut() = Some((i, self.last_argument.clone()));
             self.arguments.borrow_mut().push(text);
             let remove = parts::symbol_button(main, "minus.circle", &format!("Remove argument {}", i + 1));
             remove.setTag(i as isize);
@@ -1121,7 +1134,20 @@ impl CommandFields {
             self.remove_arguments.borrow_mut().push(remove);
         }
         let title = if self.arguments.borrow().is_empty() { "Arguments" } else { "" };
-        self.page.add(self.line(main, "arguments", title, &self.add_argument, Place::Own));
+        let mut line = self.line(main, "arguments", title, &self.add_argument, Place::Own);
+        if !self.arguments.borrow().is_empty() {
+            let (boxes, last) = (Rc::downgrade(&self.arguments), self.last_argument.clone());
+            last.set(self.arguments.borrow().len() - 1);
+            let find = Rc::new(move || {
+                let boxes = boxes.upgrade()?;
+                let text = boxes.borrow().get(last.get())?.clone();
+                Some(text.into_super())
+            });
+            let menu = Placeholders::new(main, Into::Argument(find), "script");
+            line.beside.push(menu.ivars().popup.clone().into_super().into_super().into_super().into_super().into_super());
+            *self.placeholders.borrow_mut() = Some(menu);
+        }
+        self.page.add(line);
         let timeout = command["timeout"].as_f64().map(|n| n.to_string()).unwrap_or_default();
         self.field(main, "timeout", "Timeout in seconds", &timeout);
         button.expand(open);

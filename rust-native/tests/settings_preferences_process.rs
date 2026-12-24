@@ -506,6 +506,52 @@ fn advanced_reload_open_permissions_and_fake_folder_cancel_stale_guard() {
     assert!(h.config.exists());
 }
 #[test]
+fn the_script_folder_can_be_seen_opened_changed_and_reset() {
+    let h = host();
+    let before = read_config(&h);
+    let press = |label: &str| {
+        let value = nav(&h, "advanced");
+        probe(&h, "settings-control", json!({"index":button(&value, label)}));
+    };
+    let standard = h.config.with_file_name("scripts");
+    let value = nav(&h, "advanced");
+    assert!(value["text"].as_array().unwrap().contains(&json!(standard)) && !value["buttons"].to_string().contains("Use Default"));
+    press("Open Script Folder");
+    let value = wait(&h, |v| !v["opened"].as_array().unwrap().is_empty());
+    assert_eq!(value["opened"], json!([standard]));
+    press("Choose Script Folder…");
+    let folder = h.base.join("own scripts");
+    fs::create_dir(&folder).unwrap();
+    let serial = probe(&h, "settings-read", json!({}))["dialogSerial"].clone();
+    probe(&h, "settings-folder-complete", json!({"serial":serial,"accepted":true,"path":folder}));
+    wait(&h, |v| v["surface"]["busy"] == false && v["surface"]["configuration"]["scriptFolder"] == json!(folder));
+    assert_eq!(read_config(&h)["scriptFolder"], json!(folder));
+    let page = probe(&h, "settings-screenshot", json!({}));
+    layout_rules::check(&page["layout"], &["Script Folder", "Use Default"]);
+    capture(&h, "advanced-scripts");
+    press("Use Default");
+    wait(&h, |v| v["surface"]["busy"] == false && v["surface"]["configuration"]["scriptFolder"].is_null());
+    assert_eq!(read_config(&h), before);
+}
+#[test]
+fn finding_text_in_images_has_a_switch() {
+    let h = host();
+    nav(&h, "clipboard");
+    let before = read_config(&h);
+    let save = |on: bool| {
+        probe(&h, "clipboard-preferences-save", json!({"recognizeText":on}));
+        settled(&h, |_| true);
+    };
+    let page = probe(&h, "clipboard-preferences-probe", json!({}));
+    assert!(page["accessibility"].as_array().unwrap().contains(&json!("Find Text in Images")), "{page}");
+    save(true);
+    assert_eq!(read_config(&h), before, "on is what an absent setting means");
+    save(false);
+    assert_eq!(read_config(&h)["clipboard"]["recognizeText"], false);
+    save(true);
+    assert_eq!(read_config(&h)["clipboard"]["recognizeText"], true);
+}
+#[test]
 fn menu_health_discards_stale_work_and_respects_permission_revoke() {
     let h = host();
     let menu_wait = |predicate: &dyn Fn(&Value) -> bool| {

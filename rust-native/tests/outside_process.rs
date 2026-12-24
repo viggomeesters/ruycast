@@ -453,8 +453,17 @@ fn an_assistant_sees_and_runs_only_what_is_allowed() {
     }
     assert_eq!(h.rpc(&json!({"op":"mcp.search","query":"private"}))["ok"], false);
     // Allowed, but the script is not approved yet: not even its title is told.
-    for id in [ID, "snippet.sig", "link.clip", "builtin.kill"] {
+    for id in [ID, "snippet.sig"] {
         assert_eq!(h.cli(&["mcp", "allow", id])["ok"], true);
+    }
+    for (id, reason) in [("link.clip", "reads the clipboard"), ("builtin.kill", "built-in command")] {
+        let refused = h.cli_output(&["mcp", "allow", id]);
+        assert!(refused.status.code() == Some(1) && String::from_utf8_lossy(&refused.stdout).contains(reason), "{refused:?}");
+        // The app refuses as well when the permission is there after all.
+        use rustcast_core::trust;
+        let commands = rustcast_core::validate(&config(&h)).unwrap().commands;
+        let command = commands.iter().find(|command| command.id == id).unwrap();
+        trust::permit(&trust::file(&h.base, &h.profile), trust::Caller::Mcp, id, Some(trust::identity(command, &commands).unwrap()), |path, bytes| fs::write(path, bytes).map_err(|error| error.to_string())).unwrap();
     }
     assert!(!config(&h).to_string().contains("allowMcp"), "permissions stay out of the configuration");
     for id in ["link.clip", "builtin.kill"] {
@@ -517,6 +526,122 @@ fn an_assistant_sees_and_runs_only_what_is_allowed() {
 }
 
 #[test]
+fn a_script_in_the_configuration_asks_like_one_in_the_folder() {
+    let mut h = Bridge::new(Config::current(), false);
+    h.env.insert("RUYCAST_NATIVE_TEST_SYSTEM_SEARCH".into(), "owned".into());
+    let log = h.base.join("ran");
+    let run = format!("IFS= read -r token; printf '%s\\n' \"stdin $token\" \"$@\" >> {log:?}; printf done");
+    let mut config = default_config();
+    config["commands"].as_array_mut().unwrap().extend([
+        json!({"id":"own.ask","title":"Ask me","kind":"script","target":"/bin/sh","arguments":["-c", run, "sh",
+            "{argument name=\"Token\" type=\"password\"}", "to={argument name=\"Name\" remember | uppercase}",
+            "{argument name=\"Tone\" options=\"warm, short\" default=\"warm\"}", "{print $1}"]}),
+        json!({"id":"own.old","title":"As before","kind":"script","target":"/bin/sh","arguments":["-c", format!("printf '%s\\n' \"$@\" >> {log:?}"), "sh", "{input}", "{Name} {date}"],"inputPrompt":"Text"}),
+        json!({"id":"own.reads","title":"Read it","kind":"script","target":"/bin/sh","arguments":["-c", format!("printf '%s\\n' \"$@\" >> {log:?}"), "sh", "{selection}", "{snippet name=\"Sign off\"}", "{argument name=\"Name\"}"]}),
+        json!({"id":"own.sign","title":"Sign off","kind":"snippet","target":"Regards, Ada"}),
+    ]);
+    h.replace(&config, None);
+    h.start();
+    h.settled(|_| true);
+    show(&h, "Ask me");
+    key(&h, 36, 0, "\r", false);
+    let asked = view(&h, |v| v["arguments"]["visible"] == true && v["arguments"]["enabled"] == true);
+    assert_eq!(asked["arguments"]["names"], json!(["Token", "Name", "Tone"]));
+    h.probe("argument-type", json!({"index":0,"text":"own-secret-key"}));
+    h.probe("argument-type", json!({"index":1,"text":"{uuid} ada"}));
+    key(&h, 36, 0, "\r", false);
+    until("the script did not run", || ran(&h).len() == 4);
+    assert_eq!(ran(&h), ["stdin own-secret-key", "to={UUID} ADA", "warm", "{print $1}"]);
+    quiet(&h);
+    assert_eq!(h.cli(&["arguments", "list"])["result"], json!([{"id":"own.ask","arguments":["Name"]}]));
+    // The same checks on the command line, and the password from a pipe.
+    let error = h.rpc(&json!({"op":"execute","id":"own.ask","values":{"Name":"a","Token":"own-secret-key"}}))["error"].to_string();
+    assert!(error.contains("--secrets") && !error.contains("own-secret-key"), "{error}");
+    let mut child = h.command(&h.settings.cli).args(["run", "own.ask", "--input", r#"{"Name":"b","Tone":"short"}"#, "--secrets"]).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
+    child.stdin.take().unwrap().write_all(b"piped-secret\n").unwrap();
+    assert!(child.wait_with_output().unwrap().status.success());
+    assert_eq!(ran(&h)[4..], ["stdin piped-secret", "to=B", "short", "{print $1}"]);
+    // A link fills in what it may; the password is typed.
+    outside(&h, json!({"link":"ruycast://run/own.ask?Name=Eve&Token=from-a-link"}));
+    quiet(&h);
+    assert!(probe(&h, "read")["arguments"]["visible"] == false, "a link never carries a password");
+    outside(&h, json!({"link":"ruycast://run/own.ask?Name=Eve"}));
+    let shown = view(&h, |v| v["arguments"]["visible"] == true && v["arguments"]["enabled"] == true);
+    assert_eq!(shown["arguments"]["values"][1], "Eve");
+    key(&h, 53, 0, "", false);
+    quiet(&h);
+    // Older scripts keep their braces.
+    assert_eq!(h.cli(&["run", "own.old", "--input", r#"{"input":"typed"}"#])["ok"], true);
+    assert_eq!(ran(&h)[8..], ["typed", "{Name} {date}"]);
+    // Selected text and snippets are read here, never for a link.
+    assert_eq!(h.rpc(&json!({"op":"system.fixture","action":"select-text","text":"chosen {input}"}))["ok"], true);
+    show(&h, "Read it");
+    key(&h, 36, 0, "\r", false);
+    // One plain text has the whole search row.
+    view(&h, |v| v["runInputInline"] == true);
+    h.probe("run-inline-type", json!({"text":"{selection}"}));
+    key(&h, 36, 0, "\r", false);
+    until("the script did not read", || ran(&h).len() == 13);
+    assert_eq!(ran(&h)[10..], ["chosen {input}", "Regards, Ada", "{selection}"]);
+    quiet(&h);
+    outside(&h, json!({"link":"ruycast://run/own.reads?Name=Eve"}));
+    quiet(&h);
+    assert!(outside(&h, json!({})).is_null() && ran(&h).len() == 13);
+    // Assistants get the script without a password or text of this Mac.
+    save(&h, |config| config["commands"].as_array_mut().unwrap().push(json!({"id":"own.tool","title":"Tool","kind":"script","target":"/bin/echo","arguments":["{argument name=\"Name\"}"]})));
+    for (id, allowed) in [("own.ask", false), ("own.reads", false), ("own.tool", true)] {
+        assert_eq!(h.cli_output(&["mcp", "allow", id]).status.success(), allowed, "{id}");
+    }
+    let tools = h.rpc(&json!({"op":"mcp.tools"}))["result"]["tools"].clone();
+    assert_eq!(tools.as_array().unwrap().iter().map(|tool| &tool["id"]).collect::<Vec<_>>(), [&json!("own.tool")], "{tools}");
+}
+
+#[test]
+fn text_that_names_a_file_of_the_folder_needs_the_same_approval() {
+    let mut h = Bridge::new(Config::current(), false);
+    h.env.insert("RUYCAST_NATIVE_TEST_SYSTEM_SEARCH".into(), "owned".into());
+    let file = write(&h, "");
+    let mut config = default_config();
+    config["commands"].as_array_mut().unwrap().extend([
+        json!({"id":"own.selected","title":"Run selected","kind":"script","target":"/bin/sh","arguments":["{selection | trim}"]}),
+        json!({"id":"own.kept","title":"Run kept","kind":"script","target":"/bin/sh","arguments":["{snippet name=\"Kept\"}"]}),
+        json!({"id":"own.path","title":"Kept","kind":"snippet","target":file}),
+    ]);
+    h.replace(&config, None);
+    h.start();
+    h.settled(|_| true);
+    listed(&h);
+    assert_eq!(h.rpc(&json!({"op":"system.fixture","action":"select-text","text":format!(" {} ", file.display())}))["ok"], true);
+    let selected = |h: &Bridge| h.cli_output(&["run", "own.selected"]);
+    let refused = selected(&h);
+    assert!(refused.status.code() == Some(1) && String::from_utf8_lossy(&refused.stdout).contains("scripts approve"), "{refused:?}");
+    show(&h, "Run selected");
+    key(&h, 36, 0, "\r", false);
+    view(&h, |v| text_contains(v, "This script is new or was changed"));
+    quiet(&h);
+    assert!(ran(&h).is_empty());
+    // The text of a snippet is known before the run, so this one can ask.
+    show(&h, "Run kept");
+    key(&h, 36, 0, "\r", false);
+    let asked = question(&h);
+    assert!(asked["title"].as_str().unwrap().contains("Allow") && asked["detail"].as_str().unwrap().contains("mark.sh"), "{asked}");
+    answer(&h, false);
+    quiet(&h);
+    assert!(ran(&h).is_empty());
+    show(&h, "Run kept");
+    key(&h, 36, 0, "\r", false);
+    answer(&h, true);
+    until("the approved snippet did not run", || ran(&h).len() == 1);
+    quiet(&h);
+    // Approved bytes run however they are named, changed ones do not.
+    assert!(selected(&h).status.success());
+    assert_eq!(ran(&h).len(), 2);
+    write(&h, "# ruycast: subtitle = Changed\n");
+    assert_eq!(selected(&h).status.code(), Some(1));
+    assert_eq!(ran(&h).len(), 2);
+}
+
+#[test]
 fn a_password_argument_is_only_typed_in_ruycast_and_never_shown_in_the_question() {
     let mut h = Bridge::new(Config::current(), false);
     h.start();
@@ -554,7 +679,8 @@ fn a_password_argument_is_only_typed_in_ruycast_and_never_shown_in_the_question(
     assert!(run.wait_with_output().unwrap().status.success());
     assert_eq!(ran(&h)[2..], ["stdin piped-secret", "Ada"]);
     // An assistant is not offered what it cannot run.
-    assert_eq!(h.cli(&["mcp", "allow", ID])["ok"], true);
+    let refused = h.cli_output(&["mcp", "allow", ID]);
+    assert!(refused.status.code() == Some(1) && String::from_utf8_lossy(&refused.stdout).contains("password"), "{refused:?}");
     assert_eq!(h.rpc(&json!({"op":"mcp.tools"}))["result"]["tools"], json!([]));
     // Changed: the question names the argument, not its value.
     script("# ruycast: subtitle = Changed\n");

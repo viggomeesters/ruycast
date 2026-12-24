@@ -4,6 +4,26 @@ use super::*;
 pub(super) fn probe(controller: &Controller, connection: &std::sync::Arc<ruycast_native::connected::Connection>, request: &serde_json::Value) -> Result<serde_json::Value, String> {
     let state = controller.ivars();
     match request["action"].as_str() {
+        Some("notice-undo") => {
+            let click = state.toast.borrow().as_ref().ok_or("Notice busy")?.undo_under_mouse()?;
+            click.press()?;
+            return Ok(serde_json::json!({"ok":true,"result":{}}));
+        }
+        // The question as it would be asked, without a window on screen.
+        Some("question-screenshot") => {
+            use ruycast_native::outside::{alert, Question, Reason};
+            let word = |name: &str| request[name].as_str().map(str::to_owned).ok_or("Missing question");
+            let button = [Reason::Approve, Reason::Confirm].map(Reason::button).into_iter().find(|button| request["button"] == *button).ok_or("Unknown button")?;
+            let (alert, _) = alert(controller.mtm(), &Question { title: word("title")?, detail: word("detail")?, button });
+            let window = alert.window();
+            window.setAppearance(state.panel.appearance().as_deref());
+            let content = window.contentView().ok_or("The question is empty")?;
+            content.layoutSubtreeIfNeeded();
+            let output = state.probe_output.borrow().as_ref().ok_or("Own question output unavailable")?.with_file_name("native-question-probe.png");
+            snapshot_view(&content, &output)?;
+            let layout = ruycast_native::layout_parts::read(&content, None);
+            return Ok(serde_json::json!({"ok":true,"result":{"layout":layout,"windowShown":window.isVisible()}}));
+        }
         Some("notice-read") | Some("notice-screenshot") => {
             let output = if request["action"] == "notice-screenshot" {
                 Some(
@@ -309,12 +329,43 @@ pub(super) fn probe(controller: &Controller, connection: &std::sync::Arc<ruycast
                 );
             }
             if request["action"] == "retain-library-enabled" {
+                // As if the mouse went down on it and is still there.
+                button.press();
                 *state.stale_enabled.borrow_mut() = Some(button);
             } else {
                 unsafe {
                     button.performClick(None);
                 }
             }
+        }
+        // What the list costs, in microseconds for each step.
+        Some("library-cost") => {
+            let (table, steps) = (&state.table, request["steps"].as_u64().unwrap_or(200).clamp(1, 2000) as isize);
+            let show = || {
+                let rows = table.rowsInRect(table.visibleRect());
+                for row in rows.location..rows.location + rows.length {
+                    for column in 0..table.numberOfColumns() {
+                        table.viewAtColumn_row_makeIfNecessary(column, row as isize, true);
+                    }
+                }
+            };
+            let each = |work: &dyn Fn(isize)| {
+                let start = std::time::Instant::now();
+                for step in 0..steps {
+                    objc2::rc::autoreleasepool(|_| work(step));
+                }
+                start.elapsed().as_micros() as u64 / steps as u64
+            };
+            let last = (table.numberOfRows() - 1).max(1);
+            let scroll = each(&|step| {
+                table.scrollRowToVisible(step * 17 % last);
+                show();
+            });
+            let reload = each(&|_| {
+                table.reloadData();
+                show();
+            });
+            return Ok(serde_json::json!({"ok":true,"result":{"scroll":scroll,"reload":reload,"rows":table.numberOfRows()}}));
         }
         Some("library-read") => {
             let model = state.session.borrow();

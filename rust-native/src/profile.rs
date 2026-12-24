@@ -561,6 +561,11 @@ impl ConfigStore {
         }
         command
     }
+    /// The same on a worker, for a command whose arguments are only known there.
+    pub fn binder(&self) -> impl Fn(&rustcast_core::Command) -> Vec<script_folder::Bound> + Send + 'static {
+        let (scripts, home) = (self.scripts.clone(), real_home(&self.paths));
+        move |command| scripts.bind(command, &home)
+    }
     /// Whether the configuration file itself has this command.
     pub fn saves(&self, id: &str) -> bool {
         self.current.commands.iter().any(|c| c.id == id) && !self.unsaved_scripts.contains(id)

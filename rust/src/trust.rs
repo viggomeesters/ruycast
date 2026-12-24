@@ -2,7 +2,7 @@
 //! commands that links and assistants may start. It is kept outside the
 //! configuration and the profile, which people sync. The machine named in it
 //! only catches a plain copy: whoever can edit the file can change that too.
-use crate::{placeholder, script_folder::Bound, Command};
+use crate::{builtins, placeholder, script_folder::Bound, Command};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
@@ -134,6 +134,10 @@ impl Trust {
     pub fn outdated(&self, caller: Caller, command: &Command, commands: &[Command]) -> bool {
         self.permissions(caller).contains_key(&command.id.to_lowercase()) && !self.allows(caller, command, commands)
     }
+    /// There is a permission under this ID, also when its command is gone.
+    pub fn knows(&self, caller: Caller, id: &str) -> bool {
+        self.permissions(caller).contains_key(&id.to_lowercase())
+    }
     pub fn read_tools(&self) -> bool {
         self.mcp.get(READ_TOOLS).is_some_and(|value| value == READ_TOOLS)
     }
@@ -157,6 +161,39 @@ pub fn permit(path: &Path, caller: Caller, id: &str, identity: Option<String>, w
             None => known.remove(&id.to_lowercase()),
         };
     }, write)
+}
+/// Why this command never runs for this caller, whatever the user allowed.
+/// `command` has its nested snippets in place.
+pub fn refused(command: &Command, caller: Caller) -> Option<&'static str> {
+    let private = || placeholder::reads_private(&command.target);
+    match command.kind.as_str() {
+        _ if caller == Caller::Mcp && needs_password(command) => Some("This command asks for a password, and only you can type that in Ruycast."),
+        "script" if command.folder_script.is_none() && command.arguments.iter().any(|argument| placeholder::is_read(argument)) => Some("This script reads the clipboard, the selection or a snippet, so it only runs in Ruycast itself."),
+        "app" | "window" | "script" => None,
+        // Opening a script can run it, for example in Terminal.
+        "path" if !command.bound_files.is_empty() => Some("This command opens a file in the script folder, so it only runs in Ruycast itself."),
+        "path" if !command.target.starts_with("system.") => None,
+        "builtin" if builtins::of(command).is_some_and(|builtin| builtin.outside) => None,
+        "builtin" => Some("This built-in command can only be used in Ruycast itself."),
+        "url" if command.target.trim_start().to_lowercase().starts_with("ruycast:") => Some("A link cannot start another Ruycast link."),
+        "url" if private() => Some("This quicklink reads the clipboard or the selection, so it only runs in Ruycast itself."),
+        "url" => None,
+        "snippet" if caller == Caller::Link => Some("Links cannot type snippets."),
+        "snippet" if private() => Some("This snippet reads the clipboard or the selection, so it only runs in Ruycast itself."),
+        "snippet" => None,
+        _ => Some("This command can only be used in Ruycast itself."),
+    }
+}
+fn needs_password(command: &Command) -> bool {
+    match &command.folder_script {
+        Some(script) => script.inputs.iter().any(|input| input.secret && input.required()),
+        None if command.kind == "script" => {
+            let asked = command.arguments.iter().flat_map(|argument| placeholder::spans(argument).map(|span| &argument[span]));
+            let own = asked.filter(|token| placeholder::is_argument(placeholder::modifiers(&token[1..token.len() - 1]).0));
+            placeholder::needs_password(&own.collect::<Vec<_>>().join("\n"))
+        }
+        None => matches!(command.kind.as_str(), "url" | "snippet") && placeholder::needs_password(&command.target),
+    }
 }
 /// Everything that decides what a command does and how it presents itself,
 /// with nested snippets in place. How it is found or bound does not count.
@@ -184,6 +221,21 @@ mod tests {
     }
     fn command(value: serde_json::Value) -> Command {
         serde_json::from_value(value).unwrap()
+    }
+    #[test]
+    fn a_script_that_reads_private_text_or_needs_a_password_is_refused() {
+        let script = |arguments: serde_json::Value| command(json!({"id":"own","title":"Own","kind":"script","target":"/bin/echo","arguments":arguments}));
+        for private in ["{selection}", "{clipboard}", "{clipboard offset=1 | trim}", "{snippet name=\"Sign\"}"] {
+            for caller in [Caller::Link, Caller::Mcp] {
+                assert!(refused(&script(json!(["-v", private])), caller).unwrap().contains("only runs in Ruycast"), "{private}");
+            }
+        }
+        for own in ["{print $1}", "x{selection}", "{date}", "{argument name=\"Name\"}", "{argument name=\"Token\" type=\"password\" optional}"] {
+            assert_eq!(refused(&script(json!([own])), Caller::Mcp), None, "{own}");
+        }
+        let password = script(json!(["{argument name=\"Token\" type=\"password\"}"]));
+        assert!(refused(&password, Caller::Mcp).unwrap().contains("password"));
+        assert_eq!(refused(&password, Caller::Link), None, "a link opens the row for it");
     }
     #[test]
     fn permission_belongs_to_the_command_it_was_given_to() {

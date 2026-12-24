@@ -11,7 +11,7 @@ use ruycast_native::{
     presentation,
     recorder::{Recorded, Recorder},
 };
-use ruycast_native::components::{self as ui, Emphasis, Paint, PushButton, Role, Shape};
+use ruycast_native::components::{self as ui, rect, Emphasis, Paint, PushButton, Role, Shape};
 use ruycast_native::form_parts::{self as parts, FormBar};
 use ruycast_native::form_rules;
 use ruycast_native::theme::{radius, size, space, Type};
@@ -120,7 +120,7 @@ define_class!(
 impl RecordButton {
     pub fn settings(main:MainThreadMarker)->Retained<Self>{
         let b=Self::alloc(main).set_ivars(RecordState{owner:RefCell::new(None),lease:RefCell::new(None),beginning:Cell::new(false),token:Cell::new(0),recording:Cell::new(false),parse:RefCell::new(Recorder::default()),value:RefCell::new(None),separate:Cell::new(true),menu_generation:Cell::new(1)});
-        let b:Retained<Self>=unsafe{msg_send![super(b),initWithFrame:rect(0.,0.,190.,30.)]};
+        let b:Retained<Self>=unsafe{msg_send![super(b),initWithFrame:rect(0.,0.,RECORDER,size::CONTROL)]};
         b.setBordered(false);b
     }
     pub fn bind_settings(&self,owner:&Controller){self.bind_owner(owner);}
@@ -391,9 +391,6 @@ pub struct Surface {
     /// The same fields when there is room for them in the search row.
     pub arguments: crate::native_arguments::Strip,
 }
-fn rect(x: f64, y: f64, w: f64, h: f64) -> NSRect {
-    NSRect::new(NSPoint::new(x, y), NSSize::new(w, h))
-}
 /// What an editor does. The name itself is in its first field.
 fn edit_title(editor: &EditorView) -> String {
     match editor.command["_editScope"].as_str() {
@@ -437,10 +434,10 @@ impl Surface {
     }
     /// `bar_button` opens the actions menu in the launcher; Settings gets a
     /// button of its own.
-    pub fn new(main: MainThreadMarker, view: &NSView, width: f64, top_offset: f64, bar_button: Option<Retained<NSButton>>) -> Self {
+    pub fn new(main: MainThreadMarker, view: &NSView, width: f64, bar_button: Option<Retained<NSButton>>) -> Self {
         let form: Retained<SurfaceBackground> = unsafe {
             let v = SurfaceBackground::alloc(main).set_ivars(Cell::new(false));
-            msg_send![super(v),initWithFrame:rect(24.,84.,width-48.,382.+top_offset)]
+            msg_send![super(v),initWithFrame:rect(0.,0.,width,view.bounds().size.height)]
         };
         let launcher = bar_button.is_some();
         if launcher {
@@ -478,7 +475,7 @@ impl Surface {
         let bar = FormBar::new(main, width);
         form.addSubview(&bar.view);
         let (save, cancel) = (bar.primary.clone(), bar.cancel.clone());
-        let body = rect(0., size::ACTION_BAR, width, 300. + top_offset);
+        let body = rect(0., size::ACTION_BAR, width, view.bounds().size.height - size::SEARCH_BAR - size::ACTION_BAR);
         let template = crate::native_template::Form::new(main, &form, body);
         let arguments = crate::native_arguments::Strip::new(main);
         let command = crate::native_editor::CommandFields::new(main, &form, width);
@@ -790,10 +787,10 @@ impl Surface {
                 });
                 let row = table.rectOfRow(row as isize);
                 rect(
-                    column.origin.x + 2.,
-                    row.origin.y + 4.,
-                    column.size.width - 4.,
-                    30.,
+                    column.origin.x + space::XS / 2.,
+                    row.origin.y + (row.size.height - size::CONTROL) / 2.,
+                    column.size.width - space::XS,
+                    size::CONTROL,
                 )
             } else {
                 // Recover the same input in the ordinary form area without

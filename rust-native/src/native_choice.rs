@@ -172,7 +172,7 @@ define_class!(
                 if !self.valid(table){return None;}
                 let (text,icon,icons)={let open=self.ivars().open.borrow();let o=open.as_ref()?;let index=usize::try_from(index).ok()?;(o.options.label(index)?.to_string(),o.options.icon(index),matches!(o.options,Options::Apps{..}))};
                 #[cfg(feature="test-tools")] self.ivars().reads.set(self.ivars().reads.get()+1);
-                Some(parts::option_cell(self.mtm(),&text,icon.as_deref(),icons,table.tableColumns().objectAtIndex(0).width()).into_super())
+                Some(parts::option_cell(table,&text,icon.as_deref(),icons,table.tableColumns().objectAtIndex(0).width()).into_super())
             }).flatten()
         }
     }

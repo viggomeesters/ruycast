@@ -819,7 +819,7 @@ fn main() {
         );
         h.settled();
         let labels = h.probe(false, "read", json!({}))["actionLabels"].clone();
-        assert!(labels.as_array().unwrap().iter().all(|v| v == "Settings" || ["Show ", "Undo "].iter().any(|start| v.as_str().unwrap().starts_with(start))), "{labels}");
+        assert!(labels.as_array().unwrap().iter().all(|v| v == "Settings" || ["Show ", "Undo ", "Pause ", "Resume "].iter().any(|start| v.as_str().unwrap().starts_with(start))), "{labels}");
         let settings = labels.as_array().unwrap().iter().position(|v| v == "Settings").unwrap();
         h.capture(false, &format!("clipboard-empty-menu-{theme}"));
         h.probe(false, "retain-action-button", json!({"index":settings}));

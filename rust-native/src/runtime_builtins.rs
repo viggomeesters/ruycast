@@ -104,13 +104,16 @@ pub(crate) fn native(
         let result = navigate(state, w, ui, view);
         let mut response=match &result{Ok(())=>json!({"ok":true}),Err(error)=>json!({"ok":false,"error":error})};
         let accounting = record_finish(state, record, &mut response, true);
+        learn(state, w, &command.id, result.is_ok());
         return result.and_then(|_| accounting.map_err(|error| format!("Action completed, but usage could not be saved: {error}")));
     }
     if run == Run::Monitor {
         if let Some(token) = input_token {
             w.editing.cancel(token);
         }
-        return open_monitor(state, w, &command);
+        let result = open_monitor(state, w, &command);
+        learn(state, w, &command.id, result.is_ok());
+        return result;
     }
     if matches!(run, Run::Settings | Run::Welcome | Run::Search(_)) {
         let record = record_start(state, &command, w.native_source, values);
@@ -132,6 +135,7 @@ pub(crate) fn native(
         })();
         let mut response=match &result{Ok(())=>json!({"ok":true}),Err(error)=>json!({"ok":false,"error":error})};
         let _ = record_finish(state, record, &mut response, true);
+        learn(state, w, &command.id, result.is_ok());
         return result;
     }
     let background = match run {
