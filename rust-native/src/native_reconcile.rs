@@ -112,11 +112,17 @@ impl Controller {
         state.typing_full_reloads.set(0);
         let viewport_resized = self.fit_launcher();
         let removal = state.session.borrow().undo_id();
-        if state.undo_seen.replace(removal) != removal && removal.is_some() {
+        if removal > state.undo_seen.get() {
+            state.undo_seen.set(removal);
             // Text undo starts again here: what it holds later was typed after
-            // the removal, and then ⌘Z is about that text first.
-            if let Some(manager) = state.input.currentEditor().and_then(|_| state.panel.undoManager()) {
-                manager.removeAllActions();
+            // the removal, and then ⌘Z is about that text first. A field that
+            // is being edited has an undo manager of its own, not the window's.
+            let editor = state.input.currentEditor().or_else(|| state.surface.actions.search.currentEditor());
+            if let Some(text) = editor.and_then(|editor| editor.downcast::<NSTextView>().ok()) {
+                text.breakUndoCoalescing();
+                if let Some(manager) = text.undoManager() {
+                    manager.removeAllActions();
+                }
             }
         }
         let show_scroller = {

@@ -785,6 +785,36 @@ fn an_image_that_crashes_its_reader_leaves_the_app_running_and_is_not_read_again
     assert!(!asset.exists());
 }
 #[test]
+fn undo_brings_back_an_item_that_was_searched_for() {
+    let _serial = HOST_SCENARIOS.lock().unwrap();
+    let h = host(json!({}));
+    for text in ["own first", "own second", "other"] { fixture(&h, text); }
+    let before = until(&h, |items| items.as_array().unwrap().len() == 3);
+    let key = |code: u32, flags: u64, chars: &str| { h.probe("key-event", json!({"code":code,"flags":flags,"chars":chars})); };
+    let shown = |input: &str, rows: usize| {
+        let end = Instant::now() + Duration::from_secs(4);
+        loop {
+            let now = h.probe("read", json!({}));
+            if now["input"] == input && now["rows"] == rows { break; }
+            assert!(Instant::now() < end, "{input} {rows}: {now}");
+            thread::sleep(Duration::from_millis(20));
+        }
+        h.settled(|_| true);
+    };
+    for (word, left) in [("other", 0), ("own", 1)] {
+        assert_eq!(h.rpc(&json!({"op":"show", "mode":"clipboard"}))["ok"], true);
+        shown("", 3);
+        for letter in word.chars() { key(0, 0, &letter.to_string()); }
+        shown(word, left + 1);
+        key(7, 1 << 18, "x");
+        until(&h, |items| items.as_array().unwrap().len() == 2);
+        shown(word, left);
+        key(6, 1 << 20, "z");
+        assert_eq!(until(&h, |items| items.as_array().unwrap().len() == 3), before);
+        shown(word, left + 1);
+    }
+}
+#[test]
 fn pins_filters_edits_undo_and_text_in_images_in_the_real_view() {
     let _serial = HOST_SCENARIOS.lock().unwrap();
     for (width, theme) in [(600, "dark"), (760, "light"), (760, "graphite")] {

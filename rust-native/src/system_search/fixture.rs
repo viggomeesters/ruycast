@@ -144,7 +144,7 @@ impl Fixture {
     }
 }
 impl Platform for Fixture {
-    fn files(&self,query:&str,ticket:&Ticket)->Result<Vec<Command>,String>{self.read(ticket)?;let query=crate::file_search::query(query)?;if query.is_empty(){return Ok(vec![]);}let mut parser=crate::file_search::Parser::default();for path in self.file_paths.lock().unwrap().iter(){parser.feed(path.as_bytes());parser.feed(&[0]);}Ok(parser.commands(&query).into_iter().filter(|c|super::matches(&c.title,&query)).collect())}
+    fn files(&self,query:&str,ticket:&Ticket)->Result<Vec<Command>,String>{self.read(ticket)?;let query=crate::file_search::query(query)?;if query.is_empty(){return Ok(vec![]);}let mut parser=crate::file_search::Parser::default();let gone=|path:&str|std::path::Path::new(path).parent().zip(std::path::Path::new(path).file_name()).is_some_and(|(folder,name)|folder.join(crate::file_actions::FIXTURE_TRASH).join(name).exists());for path in self.file_paths.lock().unwrap().iter().filter(|path|!gone(path)){parser.feed(path.as_bytes());parser.feed(&[0]);}Ok(parser.commands(&query).into_iter().filter(|c|super::matches(&c.title,&query)).collect())}
     fn processes(&self,ticket:&Ticket)->Result<Vec<crate::processes::Resource>,String>{self.read(ticket)?;crate::processes::table(&self.process_fixture,ticket)}
     fn end_process(&self, identity: Identity, force: bool, ticket: &Ticket) -> Result<(), String> {
         self.read(ticket)?;

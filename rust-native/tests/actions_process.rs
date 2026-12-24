@@ -835,3 +835,125 @@ fn a_command_that_opens_a_view_teaches_the_search_at_once() {
         if id == "builtin.create-quicklink" { cancel(&h); }
     }
 }
+
+/// Letter by letter through the field itself, which then has something to
+/// undo. The `query` probe only sets the text.
+fn write(h: &Bridge, text: &str) {
+    let before = probe(h, "read")["input"].as_str().unwrap().to_owned();
+    for letter in text.chars() { k(h, 0, 0, &letter.to_string()); }
+    view(h, |v| v["input"] == format!("{before}{text}"));
+    h.settled(|_| true);
+}
+/// The files of this home that Search Files finds, opened as a person does.
+fn files(names: &[&str]) -> Bridge {
+    let mut h = Bridge::new(Config::current(), false);
+    h.env.insert("RUYCAST_NATIVE_TEST_SYSTEM_SEARCH".into(), "owned".into());
+    for name in names { fs::write(h.base.join(name), name).unwrap(); }
+    h.start();
+    h.settled(|_| true);
+    assert_eq!(h.rpc(&json!({"op":"system.fixture","action":"files","names":names}))["ok"], true);
+    show(&h, "");
+    write(&h, "search files");
+    view(&h, |v| v["selectedId"] == "builtin.search-files");
+    k(&h, 36, 0, "\r");
+    view(&h, |v| text_contains(v, "Files") && v["input"] == "");
+    h.settled(|_| true);
+    h
+}
+#[test]
+fn undo_brings_back_a_file_that_was_searched_for() {
+    for (names, left) in [(&["own-report-680.png"][..], 0), (&["own-report-680.png", "own-report-681.png"], 1)] {
+        let h = files(names);
+        let there = || names.iter().filter(|name| fs::read(h.base.join(name)).is_ok_and(|bytes| bytes == name.as_bytes())).count();
+        let rows = |count: usize| view(&h, |v| v["rows"] == count && (count == 0 || v["selectedId"].as_str().is_some_and(|id| id.starts_with("system.file."))));
+        let remove = || {
+            rows(left + 1);
+            k(&h, 7, CTRL, "x");
+            h.wait(|_| there() == left);
+            rows(left);
+            view(&h, |v| v["availableActions"].as_array().unwrap().iter().any(|title| title.as_str().unwrap().starts_with("Undo Move")));
+        };
+        let back = || { h.wait(|_| there() == left + 1); assert_eq!(rows(left + 1)["input"], "own-report"); };
+        write(&h, "own-report");
+        remove();
+        k(&h, 6, CMD, "z");
+        back();
+        // From the open menu, where nothing was typed.
+        remove();
+        k(&h, 40, CMD, "k");
+        view(&h, |v| v["actionsVisible"] == true);
+        k(&h, 6, CMD, "z");
+        back();
+        view(&h, |v| v["actionsVisible"] == false);
+        // What is typed later comes first, and can be typed again.
+        remove();
+        write(&h, "-x");
+        k(&h, 6, CMD, "z");
+        view(&h, |v| v["input"] == "own-report");
+        k(&h, 6, CMD | SHIFT, "z");
+        view(&h, |v| v["input"] == "own-report-x");
+        k(&h, 6, CMD, "z");
+        view(&h, |v| v["input"] == "own-report");
+        h.settled(|_| true);
+        assert_eq!(there(), left, "only the text so far");
+        k(&h, 6, CMD, "z");
+        back();
+    }
+}
+#[test]
+fn undo_goes_back_through_removals_and_leaves_text_that_came_after_them() {
+    let h = files(&["own-a.txt", "own-b.txt"]);
+    let there = |name: &str| h.base.join(name).exists();
+    write(&h, "own");
+    for left in [1, 0] {
+        view(&h, |v| v["rows"] == left + 1 && v["selectedId"].is_string());
+        k(&h, 7, CTRL, "x");
+        view(&h, |v| v["rows"] == left);
+        h.settled(|_| true);
+    }
+    assert!(!there("own-a.txt") && !there("own-b.txt"));
+    write(&h, "-");
+    // The notice brings the last one back; the typed text is newer than both.
+    p(&h, "notice-undo", json!({}));
+    h.wait(|_| there("own-a.txt") != there("own-b.txt"));
+    h.settled(|_| true);
+    k(&h, 6, CMD, "z");
+    view(&h, |v| v["input"] == "own");
+    h.settled(|_| true);
+    assert!(there("own-a.txt") != there("own-b.txt"));
+    k(&h, 6, CMD, "z");
+    h.wait(|_| there("own-a.txt") && there("own-b.txt"));
+}
+#[test]
+fn undo_brings_back_a_command_whose_name_was_typed() {
+    let h = host();
+    let before = config(&h);
+    show(&h, "");
+    write(&h, "finder");
+    view(&h, |v| v["selectedId"] == "app.finder");
+    k(&h, 7, CTRL, "x");
+    view(&h, |v| v["formVisible"] == true);
+    k(&h, 36, 0, "\r");
+    saved(&h);
+    h.wait(|_| config(&h) != before);
+    h.settled(|_| true);
+    k(&h, 6, CMD, "z");
+    h.wait(|_| config(&h) == before);
+}
+#[test]
+fn undo_does_not_take_part_in_what_a_link_opened() {
+    let h = files(&["own-report-680.png"]);
+    write(&h, "own-report");
+    view(&h, |v| v["rows"] == 1 && v["selectedId"].is_string());
+    k(&h, 7, CTRL, "x");
+    view(&h, |v| v["rows"] == 0);
+    assert_eq!(h.rpc(&json!({"op":"outside.fixture","link":"ruycast://search?query=finder"}))["ok"], true);
+    view(&h, |v| v["input"] == "finder" && text_contains(v, "Opened by a link"));
+    std::thread::sleep(std::time::Duration::from_millis(1100));
+    k(&h, 6, CMD, "z");
+    h.settled(|_| true);
+    k(&h, 36, 0, "\r");
+    h.settled(|_| true);
+    let shown = view(&h, |v| text_contains(v, "Opened by a link"));
+    assert!(shown["selectedId"].is_null() && shown["input"] == "finder", "{shown}");
+}
