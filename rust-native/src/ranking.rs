@@ -22,14 +22,20 @@ pub struct RankingStore {
     pub queries: crate::query_ranking::QueryRanking,
 }
 impl RankingStore {
+    fn load(file: &Path) -> Option<State> {
+        let state: State = serde_json::from_slice(&read_bytes(file)?).ok()?;
+        (state.schema == 1).then_some(state)
+    }
+    /// The next success would write over a file that cannot be read.
+    pub fn damaged(root: &Path) -> bool {
+        let file = root.join("search-ranking.json");
+        std::fs::symlink_metadata(&file).is_ok() && Self::load(&file).is_none()
+    }
     pub fn open(root: &Path, now: f64) -> Self {
         let file = root.join("search-ranking.json");
-        let load = || -> Option<HashMap<String, f64>> {
-            let bytes = read_bytes(&file)?;
-            let state: State = serde_json::from_slice(&bytes).ok()?;
-            (state.schema == 1).then(|| bounded_recency(state.entries, now))
-        };
-        let entries = load().unwrap_or_default();
+        let entries = Self::load(&file)
+            .map(|state| bounded_recency(state.entries, now))
+            .unwrap_or_default();
         Self {
             file,
             entries,

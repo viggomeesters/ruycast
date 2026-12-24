@@ -221,7 +221,7 @@ fn field_controls_buttons_and_hidden_renders() {
             true,
             Some(&format!("fields-{theme}")),
         );
-        ruycast_native::layout_rules::check(&v["layout"]);
+        ruycast_native::layout_rules::check(&v["layout"], &["name", "kind", "Cancel", "Insert"]);
         assert_eq!(
             v["controls"]
                 .as_array()
@@ -331,24 +331,32 @@ fn callback_drops_last_window_during_actual_native_lifecycle() {
 }
 #[test]
 fn scrollable_long_fields_and_two_line_title() {
-    let mut text=String::from("{field name=\"A longer label that needs more than one line at the available field width to remain legible\" default=\"Own\"} ");
-    text.push_str(
-        &(0..8)
-            .map(|i| format!("{{field name=\"item{i}\" default=\"own{i}\"}}"))
-            .collect::<Vec<_>>()
-            .join(" "),
-    );
-    for theme in ["light", "dark"] {
+    let form = |fields: usize, theme: &str| {
+        let mut text=String::from("{field name=\"A longer label that needs more than one line at the available field width to remain legible\" default=\"Own\"} ");
+        text.push_str(
+            &(1..fields)
+                .map(|i| format!("{{field name=\"item{i}\" default=\"own{i}\"}}"))
+                .collect::<Vec<_>>()
+                .join(" "),
+        );
         let v = invoke(
             &text,
             json!([{"op":"render"}]),
             json!({"theme":theme,"title":"A longer snippet title that uses two lines while preserving the form and its actions"}),
             true,
-            Some(&format!("long-{theme}")),
+            Some(&format!("long-{theme}-{fields}")),
         );
-        // Many fields scroll inside the form; the title and buttons stay visible.
-        ruycast_native::layout_rules::check(&v["layout"]);
-        assert_eq!(v["controls"].as_array().unwrap().len(), 9);
+        // The title and buttons stay visible however many fields there are.
+        ruycast_native::layout_rules::check(&v["layout"], &["A longer snippet title", "A longer label", "Cancel", "Insert"]);
+        assert_eq!(v["controls"].as_array().unwrap().len(), fields);
+        let visible = v["layout"]["parts"].as_array().unwrap().iter().filter(|part| part["kind"] == "input").count();
+        (v["height"].as_f64().unwrap(), visible)
+    };
+    for theme in ["light", "dark"] {
+        let [(short, _), (long, visible), (longer, _)] = [2, 9, 14].map(|fields| form(fields, theme));
+        assert!(short < long, "the form grows with its fields");
+        assert_eq!(long, longer, "and then stops growing");
+        assert!((1..9).contains(&visible), "the rest scrolls: {visible} of 9 fields in view");
     }
 }
 #[test]

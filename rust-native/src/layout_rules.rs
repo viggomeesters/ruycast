@@ -8,6 +8,10 @@ use serde_json::Value;
 const TOLERANCE: f64 = 1.;
 /// The smallest control a pointer can reliably hit, in points.
 pub const MIN_TARGET: f64 = 20.;
+/// Views that may cover the rest of a window, by their AppKit identifier.
+pub const OVERLAYS: [&str; 3] = ["actions-menu", "submenu", "inline-editor"];
+/// Shortened text must still show a few letters.
+const MIN_TEXT: f64 = 30.;
 /// WCAG minimum for large text and user-interface parts.
 pub const MIN_CONTRAST: f64 = 3.;
 
@@ -49,6 +53,10 @@ impl Frame {
             && self.right() <= outer.right() + TOLERANCE
             && self.top() <= outer.top() + TOLERANCE
     }
+    /// This frame with `margin` taken off every side.
+    pub fn inset(&self, margin: f64) -> Self {
+        Self { x: self.x + margin, y: self.y + margin, width: self.width - 2. * margin, height: self.height - 2. * margin }
+    }
     pub fn overlaps(&self, other: Frame) -> bool {
         self.right().min(other.right()) - self.x.max(other.x) > TOLERANCE
             && self.top().min(other.top()) - self.y.max(other.y) > TOLERANCE
@@ -81,11 +89,20 @@ pub fn contrast(a: [f64; 3], b: [f64; 3]) -> f64 {
     (a.max(b) + 0.05) / (a.min(b) + 0.05)
 }
 
-/// Every broken rule in a probe's `window` and `parts`.
-pub fn violations(layout: &Value) -> Vec<String> {
+/// Every broken rule in a probe's `window` and `parts`. `expected` names what
+/// the screen must show, so an empty or unread window never passes.
+pub fn violations(layout: &Value, expected: &[&str]) -> Vec<String> {
     let mut broken = vec![];
     let window = Frame::of(&layout["window"]);
     let parts = layout["parts"].as_array().expect("a layout probe lists its parts");
+    if parts.is_empty() {
+        broken.push("the window shows nothing".into());
+    }
+    for wanted in expected {
+        if !parts.iter().any(|part| part["name"].as_str().is_some_and(|name| name.contains(wanted))) {
+            broken.push(format!("{wanted:?} is not on the screen"));
+        }
+    }
     let name = |part: &Value| format!("{} {}", part["kind"].as_str().unwrap_or("?"), part["name"]);
     for (index, part) in parts.iter().enumerate() {
         let (part_name, ink) = (name(part), Frame::of(&part["ink"]));
@@ -95,18 +112,32 @@ pub fn violations(layout: &Value) -> Vec<String> {
         if part["clipped"] == true {
             broken.push(format!("{part_name} is clipped"));
         }
-        if matches!(part["kind"].as_str(), Some("button" | "input")) {
-            let target = Frame::of(&part["frame"]);
-            if target.width < MIN_TARGET || target.height < MIN_TARGET {
-                broken.push(format!("{part_name} is too small to hit: {target:?}"));
-            }
+        if part["shortened"] == true && ink.width < MIN_TEXT {
+            broken.push(format!("{part_name} has no room: {ink:?}"));
         }
-        if part["contrast"].as_f64().is_some_and(|ratio| ratio < MIN_CONTRAST) {
-            broken.push(format!("{part_name} is hard to read: contrast {}", part["contrast"]));
+        match part["kind"].as_str() {
+            Some("button" | "input") => {
+                let target = Frame::of(&part["frame"]);
+                if target.width < MIN_TARGET || target.height < MIN_TARGET {
+                    broken.push(format!("{part_name} is too small to hit: {target:?}"));
+                }
+            }
+            Some("text") => match part["contrast"].as_f64() {
+                None => broken.push(format!("{part_name} has no measured contrast")),
+                Some(ratio) if ratio < MIN_CONTRAST => {
+                    broken.push(format!("{part_name} is hard to read: contrast {ratio:.1}"));
+                }
+                Some(_) => {}
+            },
+            _ => {}
         }
         for other in &parts[index + 1..] {
-            // A container of its own, such as an open menu, may cover the rest.
-            if part["layer"] == other["layer"] && ink.overlaps(Frame::of(&other["ink"])) {
+            // An open menu covers what lies under it, a scroll area holds its rows.
+            let covers = part["overlay"] != other["overlay"];
+            let holds = |area: &Value, part: &Value| {
+                area["kind"] == "area" && part["within"].as_array().is_some_and(|within| within.contains(&area["area"]))
+            };
+            if !covers && !holds(part, other) && !holds(other, part) && ink.overlaps(Frame::of(&other["ink"])) {
                 broken.push(format!("{part_name} overlaps {}", name(other)));
             }
         }
@@ -114,8 +145,8 @@ pub fn violations(layout: &Value) -> Vec<String> {
     broken
 }
 #[track_caller]
-pub fn check(layout: &Value) {
-    let broken = violations(layout);
+pub fn check(layout: &Value, expected: &[&str]) {
+    let broken = violations(layout, expected);
     assert!(broken.is_empty(), "{}\n{layout}", broken.join("\n"));
 }
 
@@ -125,10 +156,14 @@ mod tests {
     use serde_json::json;
 
     fn part(kind: &str, name: &str, frame: [f64; 4]) -> Value {
-        json!({"kind":kind,"name":name,"frame":frame,"ink":frame,"clipped":false,"contrast":7.})
+        json!({"kind":kind,"name":name,"frame":frame,"ink":frame,"clipped":false,"contrast":7.,"overlay":null,"within":[]})
     }
-    fn layout(parts: Vec<Value>) -> Value {
-        json!({"window":[0.,0.,400.,200.],"parts":parts})
+    fn with(mut part: Value, key: &str, value: Value) -> Value {
+        part[key] = value;
+        part
+    }
+    fn broken(parts: Vec<Value>, expected: &[&str]) -> Vec<String> {
+        violations(&json!({"window":[0.,0.,400.,200.],"parts":parts}), expected)
     }
     #[test]
     fn a_usable_window_passes_at_any_size() {
@@ -136,38 +171,52 @@ mod tests {
             let search = part("input", "Search", [20., 150. * scale, 300., 30. * scale]);
             let action = part("button", "Open", [320., 10., 60., 24. * scale]);
             let layout = json!({"window":[0.,0.,400.,200. * scale],"parts":[search, action]});
-            assert_eq!(violations(&layout), Vec::<String>::new());
+            assert_eq!(violations(&layout, &["Search", "Open"]), Vec::<String>::new());
         }
     }
     #[test]
     fn every_broken_rule_is_named() {
-        let mut faint = part("text", "Faint", [10., 100., 80., 20.]);
-        faint["contrast"] = json!(1.5);
-        let mut cut = part("text", "Cut", [10., 60., 80., 20.]);
-        cut["clipped"] = json!(true);
+        let at = [10., 100., 80., 20.];
         for (parts, expected) in [
             (vec![part("text", "Out", [390., 10., 40., 20.])], "leaves the window"),
             (vec![part("text", "A", [10., 10., 40., 20.]), part("text", "B", [30., 15., 40., 20.])], "overlaps"),
             (vec![part("button", "Tiny", [10., 10., 12., 12.])], "too small"),
-            (vec![faint], "hard to read"),
-            (vec![cut], "clipped"),
+            (vec![with(part("text", "Faint", at), "contrast", json!(1.5))], "hard to read"),
+            (vec![with(part("text", "Unmeasured", at), "contrast", json!(null))], "no measured contrast"),
+            (vec![with(part("text", "Cut", at), "clipped", json!(true))], "clipped"),
+            (vec![with(part("text", "Dots", [10., 10., 12., 20.]), "shortened", json!(true))], "no room"),
         ] {
-            let broken = violations(&layout(parts));
+            let broken = broken(parts, &[]);
             assert!(broken.len() == 1 && broken[0].contains(expected), "{broken:?}");
+        }
+        assert!(broken(vec![with(part("text", "Long…", at), "shortened", json!(true))], &[]).is_empty());
+    }
+    #[test]
+    fn an_empty_window_or_a_missing_part_fails() {
+        assert_eq!(broken(vec![], &[]).len(), 1);
+        let search = part("input", "Search commands", [20., 150., 300., 30.]);
+        assert!(broken(vec![search.clone()], &["Search"]).is_empty());
+        assert!(broken(vec![search], &["Search", "Actions"])[0].contains("Actions"));
+    }
+    #[test]
+    fn only_a_named_overlay_may_cover_the_rest() {
+        let list = part("button", "List", [0., 0., 300., 150.]);
+        let open = part("button", "Open", [20., 20., 100., 24.]);
+        assert_eq!(broken(vec![list.clone(), open.clone()], &[]).len(), 1, "another container is no excuse");
+        for overlay in OVERLAYS {
+            let inside = |part| with(part, "overlay", json!(overlay));
+            assert!(broken(vec![list.clone(), inside(open.clone())], &[]).is_empty());
+            let clash = part("button", "Copy", [20., 30., 100., 24.]);
+            assert_eq!(broken(vec![inside(open.clone()), inside(clash)], &[]).len(), 1);
         }
     }
     #[test]
-    fn an_open_menu_may_cover_the_list_but_not_itself() {
-        let on = |layer: u32, name: &str, frame| {
-            let mut part = part("button", name, frame);
-            part["layer"] = json!(layer);
-            part
-        };
-        let list = on(0, "List", [0., 0., 300., 150.]);
-        let open = on(1, "Open", [20., 20., 100., 24.]);
-        assert!(violations(&layout(vec![list.clone(), open.clone()])).is_empty());
-        let clash = on(1, "Copy", [20., 30., 100., 24.]);
-        assert_eq!(violations(&layout(vec![list, open, clash])).len(), 1);
+    fn a_scroll_area_holds_its_own_rows_only() {
+        let area = with(with(part("area", "Results", [0., 40., 400., 100.]), "area", json!(1)), "within", json!([1]));
+        let row = with(part("text", "Row", [20., 60., 100., 20.]), "within", json!([1]));
+        assert!(broken(vec![area.clone(), row.clone()], &["Row"]).is_empty());
+        let bar = part("button", "Bar", [20., 60., 100., 24.]);
+        assert_eq!(broken(vec![area, row, bar], &[]).len(), 2, "the bar covers the area and the row");
     }
     #[test]
     fn relations_and_contrast_have_known_answers() {

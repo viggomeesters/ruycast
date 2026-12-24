@@ -98,6 +98,8 @@ struct RetentionStage {
     inner: Box<dyn crate::config_effects::Stage>,
     root: std::path::PathBuf,
     settings: rustcast_core::ClipboardSettings,
+    /// These limits already apply: nothing is owed to the user by trimming now.
+    unchanged: bool,
     live: Live,
     receipt: Arc<Mutex<Option<crate::profile::SaveReceipt>>>,
     pending: Arc<AtomicBool>,
@@ -119,6 +121,10 @@ impl crate::config_effects::Stage for RetentionStage {
         }
         let receipt = match crate::clipboard_history::Store::retain_metadata(&self.root, &self.settings, || (self.live)(), publication) {
             Ok(receipt) => receipt,
+            // Activating unchanged limits must not cost the shortcuts when the
+            // history is unreadable or the disk is full; the owner retries the
+            // cleanup and reports it. New limits that cannot apply are refused.
+            Err(_) if self.unchanged && (self.live)() => return Ok(()),
             Err(error) => { self.pending.store(was_pending, Ordering::SeqCst); return Err(error); }
         };
         // Never discard a returned post-rename warning because the transport or
@@ -208,6 +214,7 @@ impl<T: Send + 'static> Writer<T> {
         };
         let retention = Arc::new(Mutex::new(None));
         let root = base.paths.root.clone();
+        let limits = serde_json::to_value(&base.current().clipboard).ok();
         let retained = retention.clone();
         let stage_live = check.clone();
         let pending = self.retention_pending.clone();
@@ -215,7 +222,9 @@ impl<T: Send + 'static> Writer<T> {
         let factory: crate::config_effects::Factory = Arc::new(move |candidate| {
             Ok(Box::new(RetentionStage {
                 inner: platform_factory(candidate)?, root: root.clone(),
-                settings: candidate.clipboard.clone(), live: stage_live.clone(),
+                settings: candidate.clipboard.clone(),
+                unchanged: limits.is_some() && serde_json::to_value(&candidate.clipboard).ok() == limits,
+                live: stage_live.clone(),
                 receipt: retained.clone(),
                 pending: pending.clone(),
                 capture_busy: capture_busy.clone(),
@@ -250,6 +259,9 @@ impl<T: Send + 'static> Writer<T> {
                 } else {
                     outcome
                 };
+                if outcome.is_ok() {
+                    store.remember_good();
+                }
                 let (writes, uncertain) = store.publication_state();
                 *output.lock().unwrap_or_else(|e| e.into_inner()) = Some(Completion {
                     store: store.actor_copy(),
@@ -382,7 +394,7 @@ mod tests {
         let stage_root = root.clone();
         config.configure_writer_effects(Arc::new(move |candidate| Ok(Box::new(RetentionStage {
             inner: Box::new(ReadOnly { root: stage_root.clone(), calls: invoked.clone() }),
-            root: stage_root.clone(), settings: candidate.clipboard.clone(), live: Arc::new(||true), receipt: output.clone(), pending: Arc::new(AtomicBool::new(false)), capture_busy: None,
+            root: stage_root.clone(), settings: candidate.clipboard.clone(), unchanged: false, live: Arc::new(||true), receipt: output.clone(), pending: Arc::new(AtomicBool::new(false)), capture_busy: None,
         }))), false, Arc::new(||true));
         let mut candidate: serde_json::Value = serde_json::from_slice(&before).unwrap();
         candidate["clipboard"]["limit"] = serde_json::json!(1);
@@ -443,7 +455,7 @@ mod tests {
             let pending = Arc::new(AtomicBool::new(false));
             let mut settings = rustcast_core::validate(&rustcast_core::default_config()).unwrap().clipboard;
             settings.limit = 1;
-            let stage = RetentionStage { inner: Box::new(NoopStage(Arc::new(||true))), root: root.clone(), settings, live: Arc::new(||true), receipt: output, pending: pending.clone(), capture_busy: None };
+            let stage = RetentionStage { inner: Box::new(NoopStage(Arc::new(||true))), root: root.clone(), settings, unchanged: false, live: Arc::new(||true), receipt: output, pending: pending.clone(), capture_busy: None };
             let worker = std::thread::spawn(move || { let mut stage = stage; stage.before_adopt(Some(pin)).unwrap(); });
             let until = Instant::now() + Duration::from_secs(2);
             while !base.join("entered").exists() {

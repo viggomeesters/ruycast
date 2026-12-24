@@ -305,6 +305,18 @@ impl Service {
                 provider.execute(&token, previous, &t, &activate)
             })
     }
+    pub fn force_quit(
+        &self,
+        token: String,
+        ticket: Ticket,
+        wake: Arc<dyn Fn() + Send + Sync>,
+    ) -> Result<Pending<()>, String> {
+        let provider = self.dedicated.clone();
+        self.action_lane
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .spawn(ticket, wake, move |t| provider.force_quit(&token, &t))
+    }
     pub fn run_shortcut(
         &self,
         id: String,

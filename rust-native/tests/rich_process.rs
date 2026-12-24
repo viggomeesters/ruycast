@@ -724,6 +724,29 @@ fn config_change_after_admission_keeps_concrete_usage_warning() {
     assert_eq!(v["scriptResult"]["detail"], "Late report");
 }
 #[test]
+fn choice_title_stays_above_the_rows_at_every_width_and_theme() {
+    for width in ["760", "600", "480"] {
+        for theme in ["light", "dark"] {
+            let host = host_width("close", Some(width));
+            let mut config: Value = serde_json::from_slice(&fs::read(&host.config).unwrap()).unwrap();
+            config["theme"] = json!(theme);
+            host.replace(&config, None);
+            host.rpc(&json!({"op":"reload"}));
+            open(&host);
+            for query in ["", "Another"] {
+                host.probe("query", json!({"query":query}));
+                view(&host, |r| r["query"] == query);
+                let layout = host.probe("launcher-layout-read", json!({}));
+                assert_eq!(layout["heading"], "Project Koppelen");
+                assert!(
+                    layout["headingToResultsGap"].as_f64().unwrap() >= 0.,
+                    "title overlaps the rows at {width}px {theme} for {query:?}: {layout}"
+                );
+            }
+        }
+    }
+}
+#[test]
 fn light_dark_empty_and_long_labels_render() {
     for theme in ["light", "dark"] {
         let host = host_width("close", Some("600"));

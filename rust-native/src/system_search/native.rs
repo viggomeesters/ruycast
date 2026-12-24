@@ -126,6 +126,7 @@ struct Handles {
 #[derive(Default)]
 pub struct Native {
     handles: Mutex<Handles>,
+    main: Option<main_bridge::Client>,
 }
 impl Native {
     fn text(
@@ -163,8 +164,11 @@ impl Native {
         }
         Ok(Some(text))
     }
-    pub fn new() -> Self {
-        Self::default()
+    pub fn new(main: Option<main_bridge::Client>) -> Self {
+        Self {
+            main,
+            ..Self::default()
+        }
     }
     fn retain(&self, value: Ptr) -> Result<Element, String> {
         if value.is_null() || unsafe { CFGetTypeID(value) != AXUIElementGetTypeID() } {
@@ -370,6 +374,41 @@ impl Foreground {
         *self.0.lock().unwrap_or_else(|p| p.into_inner()) = value;
     }
 }
+/// The shared array changes on the main run loop, so reading or releasing it
+/// on another thread can crash. This is its only reader.
+pub fn running_applications(
+    _main: objc2::MainThreadMarker,
+    t: &Ticket,
+) -> Result<Vec<Application>, String> {
+    t.check()?;
+    autoreleasepool(|_| {
+        let mut result = vec![];
+        for app in NSWorkspace::sharedWorkspace()
+            .runningApplications()
+            .iter()
+            .take(200)
+        {
+            t.check()?;
+            if app.activationPolicy() != NSApplicationActivationPolicy::Regular
+                || app.isTerminated()
+            {
+                continue;
+            }
+            let Some(id) = identity(app.processIdentifier()) else {
+                continue;
+            };
+            result.push(Application {
+                identity: id,
+                name: app
+                    .localizedName()
+                    .map(|s| s.to_string())
+                    .unwrap_or_else(|| "App".into()),
+                bundle_identifier: app.bundleIdentifier().map(|s| s.to_string()),
+            });
+        }
+        Ok(result)
+    })
+}
 pub fn activate(id: Identity, t: &Ticket) -> Result<(), String> {
     t.check()?;
     if identity(id.pid) != Some(id) || id.uid != unsafe { libc::getuid() } {
@@ -388,7 +427,7 @@ pub fn activate(id: Identity, t: &Ticket) -> Result<(), String> {
 impl Platform for Native {
     fn files(&self,query:&str,ticket:&Ticket)->Result<Vec<Command>,String>{crate::file_search::search(query,ticket)}
     fn processes(&self,ticket:&Ticket)->Result<Vec<crate::processes::Resource>,String>{crate::processes::table(&crate::processes::Native,ticket)}
-    fn terminate(&self,identity:Identity,ticket:&Ticket)->Result<(),String>{crate::processes::terminate(&crate::processes::Native,identity,ticket)}
+    fn end_process(&self, identity: Identity, force: bool, ticket: &Ticket) -> Result<(), String> { crate::processes::end(&crate::processes::Native, identity, force, ticket) }
     fn frame(&self, node: Element, t: &Ticket) -> Result<rustcast_core::Frame, String> {
         let point = self.placement_value(node, "AXPosition", t)?;
         let size = self.placement_value(node, "AXSize", t)?;
@@ -453,34 +492,11 @@ impl Platform for Native {
         unsafe { AXIsProcessTrusted() != 0 }
     }
     fn applications(&self, t: &Ticket) -> Result<Vec<Application>, String> {
-        t.check()?;
-        autoreleasepool(|_| {
-            let mut result = vec![];
-            for app in NSWorkspace::sharedWorkspace()
-                .runningApplications()
-                .iter()
-                .take(200)
-            {
-                t.check()?;
-                if app.activationPolicy() != NSApplicationActivationPolicy::Regular
-                    || app.isTerminated()
-                {
-                    continue;
-                }
-                let Some(id) = identity(app.processIdentifier()) else {
-                    continue;
-                };
-                result.push(Application {
-                    identity: id,
-                    name: app
-                        .localizedName()
-                        .map(|s| s.to_string())
-                        .unwrap_or_else(|| "App".into()),
-                    bundle_identifier: app.bundleIdentifier().map(|s| s.to_string()),
-                });
-            }
-            Ok(result)
-        })
+        match (objc2::MainThreadMarker::new(), &self.main) {
+            (Some(main), _) => running_applications(main, t),
+            (None, Some(main)) => main.applications(t),
+            (None, None) => Err("Native system service unavailable.".into()),
+        }
     }
     fn application(&self, pid: i32, t: &Ticket) -> Result<Element, String> {
         t.check()?;

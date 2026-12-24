@@ -966,6 +966,14 @@ pub fn title(
     root.setAccessibilityLabel(Some(&NSString::from_str(&texts(&root).join(" "))));
     root
 }
+/// Room for the name of one key: a symbol, a sided symbol or up to F20.
+fn cap_width(key: &str) -> f64 {
+    match key.chars().count() {
+        0 | 1 => 19.,
+        2 => 27.,
+        count => 27. + (count - 2) as f64 * 7.,
+    }
+}
 pub fn shortcut(main: MainThreadMarker, value: &str, width: f64, imported: bool) -> Retained<NSView> {
     let (keys, label) = ruycast_native::presentation::shortcut(value);
     let label = if imported { format!("{label} (from previous profile, inactive here)") } else { label };
@@ -979,12 +987,12 @@ pub fn shortcut(main: MainThreadMarker, value: &str, width: f64, imported: bool)
     let keys = keys.split(' ').collect::<Vec<_>>();
     let total = keys
         .iter()
-        .map(|key| 19. + if key.chars().count() > 1 { 8. } else { 0. })
+        .map(|key| cap_width(key))
         .sum::<f64>()
         + (keys.len().saturating_sub(1) as f64) * 3.;
     let mut x = (width - total).max(0.);
     for key in keys {
-        let w = 19. + if key.chars().count() > 1 { 8. } else { 0. };
+        let w = cap_width(key);
         let cap = Keycap::alloc(main).set_ivars(false);
         let cap: Retained<Keycap> = unsafe { msg_send![super(cap),initWithFrame:rect(x,9.,w,21.)] };
         cap.setAccessibilityHidden(true);

@@ -1271,12 +1271,12 @@ fn second_instance_refused_and_crashed_socket_recovers() {
 fn invalid_initial_config_releases_instance_and_socket() {
     let mut host = host(false);
     fs::write(&host.config, b"invalid").unwrap();
-    let run = runtime_host::run(
-        host.command(&host.settings.host).arg("--headless-test"),
-        Duration::from_secs(3),
-    );
-    assert!(!run.status.success());
+    // The app runs without a usable file, so quitting is what releases both.
+    host.start();
+    host.wait(|s| s["configFallback"] == "defaults");
+    host.stop(true);
     assert!(!host.socket().exists());
+    assert_eq!(fs::read(&host.config).unwrap(), b"invalid");
     fs::write(&host.config, serde_json::to_vec(&default_config()).unwrap()).unwrap();
     host.start();
 }
@@ -1563,4 +1563,162 @@ fn existing_quick_note_provider_writes_only_into_its_owned_fixture_vault() {
     assert!(saved.starts_with(&vault), "{}", saved.display());
     assert!(fs::read_to_string(saved).unwrap().contains(text));
     assert_eq!(response["result"]["kind"], "note");
+}
+
+#[test]
+fn damaged_configuration_at_start_runs_on_last_good_settings_and_adopts_the_fix() {
+    let mut host = host(true);
+    let mut good = default_config();
+    good["theme"] = json!("dark");
+    good["commands"].as_array_mut().unwrap().push(json!({"id":"arrangement.desk","title":"Desk","kind":"window","target":"arrangement",
+        "windows":[{"app":"invalid.ruycast.owned","title":"Owned","frame":{"x":0,"y":0,"width":0.5,"height":1},"display":0}]}));
+    host.replace(&good, None);
+    host.wait(|s| s["theme"] == "dark" && s["configurationUpdating"] == false);
+    host.stop(true);
+    // One damaged saved arrangement makes the whole file unusable.
+    let mut bad = good.clone();
+    bad["commands"].as_array_mut().unwrap().last_mut().unwrap()["windows"] = json!([{"app":"","frame":{"x":9,"y":0,"width":0,"height":1}}]);
+    fs::write(&host.config, serde_json::to_vec(&bad).unwrap()).unwrap();
+    host.start();
+    assert_eq!(host.wait(|s| !s["configError"].is_null())["configFallback"], "last-good");
+    let desk = host.cli(&["run", "arrangement.desk", "--dry-run"]);
+    assert_eq!(desk["result"]["windows"][0]["app"], "invalid.ruycast.owned", "{desk}");
+    host.stop(true);
+    fs::write(&host.config, b"{ broken").unwrap();
+    host.start();
+    let status = host.wait(|s| !s["configError"].is_null());
+    assert_eq!(status["configFallback"], "last-good");
+    assert_eq!(status["theme"], "dark");
+    assert_eq!(status["health"], "needs-attention");
+    // Commands keep working, and nothing may write over the user's file.
+    assert_eq!(host.cli(&["run", "path.documents", "--dry-run"])["ok"], true);
+    assert_eq!(host.cli_output(&["reload"]).status.code(), Some(1));
+    assert_eq!(host.cli_output(&["config", "set", "theme", "\"light\""]).status.code(), Some(1));
+    assert_eq!(fs::read(&host.config).unwrap(), b"{ broken");
+    good["theme"] = json!("light");
+    host.replace(&good, None);
+    let fixed = host.wait(|s| s["configError"].is_null() && s["theme"] == "light");
+    assert!(fixed["configFallback"].is_null());
+}
+#[test]
+fn damaged_configuration_without_a_last_good_copy_records_and_trims_nothing() {
+    let mut host = host(false);
+    fs::write(&host.config, b"{ broken").unwrap();
+    let old = json!([{"id":"raycast-owned-old","text":"owned","date":"2001-01-01T00:00:00Z","source":"fixture"}]);
+    let history = host.profile.join("clipboard.json");
+    fs::write(&history, serde_json::to_vec(&old).unwrap()).unwrap();
+    host.start();
+    let status = host.wait(|s| !s["configError"].is_null());
+    assert_eq!(status["configFallback"], "defaults");
+    assert_eq!(status["clipboardEnabled"], false);
+    assert_eq!(status["clipboardCount"], 1);
+    host.stop(true);
+    assert_eq!(serde_json::from_slice::<Value>(&fs::read(&history).unwrap()).unwrap(), old);
+    assert_eq!(fs::read(&host.config).unwrap(), b"{ broken");
+}
+#[test]
+fn damaged_history_at_start_is_kept_with_its_images_and_starts_empty() {
+    let mut host = host(false);
+    let image = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee.png";
+    fs::write(host.profile.join("clipboard.json"), b"[ damaged").unwrap();
+    fs::create_dir(host.profile.join("clipboard-assets")).unwrap();
+    fs::write(host.profile.join("clipboard-assets").join(image), b"owned image").unwrap();
+    host.start();
+    let status = host.wait(|_| true);
+    assert_eq!(status["clipboardCount"], 0);
+    let note = status["clipboardRecovery"].as_str().unwrap();
+    let names: Vec<String> = fs::read_dir(&host.profile).unwrap()
+        .map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
+    let kept = names.iter().find(|n| n.starts_with("clipboard.damaged-")).unwrap();
+    let assets = names.iter().find(|n| n.starts_with("clipboard-assets.damaged-")).unwrap();
+    assert!(note.contains(kept.as_str()), "{note}");
+    assert_eq!(fs::read(host.profile.join(kept)).unwrap(), b"[ damaged");
+    assert_eq!(fs::metadata(host.profile.join(kept)).unwrap().permissions().mode() & 0o777, 0o600);
+    assert_eq!(fs::read(host.profile.join(assets).join(image)).unwrap(), b"owned image");
+    let clip = json!([{"id":"raycast-owned-new","text":"owned","date":current_rfc3339(),"source":"fixture"}]);
+    assert_eq!(host.rpc(&json!({"op":"clipboard.import","items":clip}))["ok"], true);
+    // The report outlives a restart, until the user answers it.
+    host.stop(true);
+    host.start();
+    assert!(host.wait(|_| true)["clipboardRecovery"].as_str().unwrap().contains(kept.as_str()));
+    let cleared = host.cli(&["clipboard", "clear"]);
+    assert!(cleared["result"]["damagedCopiesLeft"].to_string().contains(kept.as_str()));
+    assert!(host.profile.join(kept).exists());
+    let repaired = json!([{"id":"raycast-owned-back","text":"owned back","date":current_rfc3339(),"source":"fixture"}]);
+    fs::write(host.profile.join(kept), serde_json::to_vec(&repaired).unwrap()).unwrap();
+    assert_eq!(host.cli(&["clipboard", "restore"])["result"]["restored"], 1);
+    let status = host.wait(|_| true);
+    assert_eq!((&status["clipboardCount"], &status["clipboardRecovery"]), (&json!(1), &Value::Null));
+    let cleared = host.cli(&["clipboard", "clear", "--with-damaged-copies"]);
+    assert_eq!(cleared["result"]["deletedCopies"].as_array().unwrap().len(), 2);
+    assert!(!host.profile.join(kept).exists());
+}
+#[test]
+fn status_reports_a_crash_but_not_an_intended_stop() {
+    let mut host = host(true);
+    let restart = |host: &Host| host.wait(|_| true)["stability"]["lastUnexpectedRestart"].clone();
+    let signal = |host: &mut Host, signal: i32| {
+        assert_eq!(unsafe { libc::kill(host.process.as_ref().unwrap().id() as i32, signal) }, 0);
+        host.wait_exit(Duration::from_secs(6), false);
+        let _ = fs::remove_file(host.socket());
+        host.start();
+    };
+    assert!(restart(&host).is_null());
+    host.stop(true);
+    host.start();
+    assert!(restart(&host).is_null(), "a quit is not a crash");
+    signal(&mut host, libc::SIGTERM);
+    assert!(restart(&host).is_null(), "a logout or update is not a crash");
+    // Like a crash, this leaves no time to say goodbye, but writes no report.
+    signal(&mut host, libc::SIGKILL);
+    let status = host.wait(|_| true);
+    let crash = &status["stability"]["lastUnexpectedRestart"];
+    assert_eq!(crash["build"], status["version"]);
+    assert!(crash["at"].is_string() && crash["reason"].is_string());
+}
+
+#[test]
+fn no_single_damaged_profile_file_stops_the_launch_or_is_lost() {
+    // Let the app write what it can, then add the files it only writes later.
+    let mut host = host(true);
+    host.cli(&["run", "path.documents", "--dry-run"]);
+    host.stop(true);
+    let mut names: std::collections::BTreeSet<String> = fs::read_dir(&host.profile).unwrap()
+        .map(|entry| entry.unwrap())
+        .filter(|entry| entry.file_type().unwrap().is_file())
+        .map(|entry| entry.file_name().into_string().unwrap())
+        .collect();
+    names.extend(["config.json", "config-location.json", "clipboard.json", "paused.json", "usage.json", "utilities.json",
+        "search-ranking.json", "search-queries.json", "search-queries.key", "analytics.json", "command-log.json", "command-failures.json",
+        "config.last-good.json", "running.json", "crashes.jsonl"].map(String::from));
+    // Bytes that are neither JSON nor text.
+    let damage = b"\xff{ damaged";
+    for name in names {
+        let path = host.profile.join(&name);
+        let original = fs::read(&path).ok();
+        fs::write(&path, damage).unwrap();
+        host.start();
+        let status = host.wait(|_| true);
+        host.stop(true);
+        let own_state = name.ends_with(".lock") || ["config.last-good.json", "running.json", "crashes.jsonl"].contains(&name.as_str());
+        if !own_state {
+            let kept = fs::read_dir(&host.profile).unwrap()
+                .map(|entry| entry.unwrap().path())
+                .find(|path| fs::read(path).is_ok_and(|bytes| bytes == damage))
+                .unwrap_or_else(|| panic!("{name}: the damaged bytes are gone"));
+            assert_eq!(status["health"], if ["usage.json", "utilities.json", "search-ranking.json", "search-queries.json", "search-queries.key", "clipboard.json"].contains(&name.as_str()) {
+                assert_ne!(kept, path, "{name} was not set aside");
+                let kept = kept.file_name().unwrap().to_str().unwrap();
+                assert!(status.to_string().contains(kept), "status does not name {kept}: {status}");
+                "healthy"
+            } else {
+                "needs-attention"
+            }, "{name}: {status}");
+            fs::remove_file(kept).unwrap();
+        }
+        match original {
+            Some(bytes) => fs::write(&path, bytes).unwrap(),
+            None => { let _ = fs::remove_file(&path); }
+        }
+    }
 }

@@ -436,7 +436,7 @@ fn vanished_native_process_selection_cannot_kill_the_remaining_owned_row() {
     let read = host.wait_probe("read", |v| v["rows"] == 1);
     assert_eq!(read["selectedRow"], -1);
     let before = host.ok(json!({"op":"system.fixture","action":"read"}));
-    assert_eq!(before["result"]["effects"], json!(["terminate-owned"]));
+    assert_eq!(before["result"]["effects"], json!(["quit-owned"]));
     host.ok(json!({"op":"native.test","action":"key","key":"return"}));
     std::thread::sleep(Duration::from_millis(150));
     assert_eq!(
@@ -663,7 +663,8 @@ fn native_process_actions_remain_ephemeral_and_direct_kill_is_once_in_both_theme
             .unwrap()
             .as_str()
             .unwrap()
-            .starts_with("Kill"));
+            .starts_with("Quit"));
+        assert!(labels[1].as_str().unwrap().starts_with("Force Quit"));
         for label in labels {
             let label = label.as_str().unwrap();
             assert!(
@@ -681,7 +682,7 @@ fn native_process_actions_remain_ephemeral_and_direct_kill_is_once_in_both_theme
         let after = host.wait_probe("read", |v| v["rows"] == 1);
         assert_eq!(
             host.ok(json!({"op":"system.fixture","action":"read"}))["result"]["effects"],
-            json!(["terminate-owned"])
+            json!(["quit-owned"])
         );
         assert_eq!(after["formVisible"], false);
         assert_eq!(after["windowShown"], false);
@@ -1597,4 +1598,69 @@ fn scoped_cli_search_uses_configuration_catalog_in_clipboard_and_utility_modes()
         }
     }
     assert_eq!(host.probe("read")["result"]["windowShown"], false);
+}
+
+#[test]
+fn force_quit_asks_first_and_escape_leaves_the_process_alone() {
+    let host = Host::new(true, "dark");
+    let effects = |host: &Host| host.ok(json!({"op":"system.fixture","action":"read"}))["result"]["effects"].clone();
+    let key = |code: u32, flags: u64, chars: &str| {
+        host.ok(json!({"op":"native.test","action":"key-event","code":code,"flags":flags,"chars":chars}));
+    };
+    host.ok(json!({"op":"show","mode":"processes"}));
+    host.wait_probe("read", |v| v["rows"] == 2 && v["selectedRow"] == 0);
+    let rows = host.ok(json!({"op":"processes"}));
+    let id = rows["result"][1]["command"]["id"].as_str().unwrap();
+    assert_eq!(host.cli(&["run", id, "--force-quit"])["ok"], false, "the CLI needs --confirm");
+    let ask = || {
+        key(40, 1 << 20, "k");
+        host.wait_probe("read", |v| v["actionsVisible"] == true);
+        key(125, 0, "\u{f701}");
+        host.wait_probe("read", |v| v["actionSelection"] == 1);
+        key(36, 0, "\r");
+        host.wait_probe("read", |v| v["formVisible"] == true)
+    };
+    let form = ask();
+    let text = form["screenText"].to_string();
+    assert!(text.contains("Force Quit") && text.contains("Owned Process 2"), "{text}");
+    key(53, 0, "");
+    host.wait_probe("read", |v| v["formVisible"] == false);
+    assert_eq!(effects(&host), json!([]));
+    ask();
+    host.capture_palette("force-quit-dark");
+    key(36, 0, "\r");
+    host.wait_probe("read", |v| v["rows"] == 1 && v["formVisible"] == false);
+    assert_eq!(effects(&host), json!(["force-quit-owned"]));
+    let left = host.ok(json!({"op":"processes"}));
+    let left = left["result"][0]["command"]["id"].as_str().unwrap();
+    assert_eq!(host.cli(&["run", left, "--force-quit", "--confirm"])["ok"], true);
+    assert_eq!(effects(&host), json!(["force-quit-owned", "force-quit-owned"]));
+}
+#[test]
+fn a_failing_background_service_stops_alone_and_starts_again() {
+    let host = Host::new(true, "dark");
+    let stopped = |host: &Host| host.ok(json!({"op":"status"}))["result"]["stoppedServices"].clone();
+    let until = |wanted: usize| {
+        let deadline = Instant::now() + Duration::from_secs(6);
+        while stopped(&host).as_array().unwrap().len() != wanted {
+            assert!(Instant::now() < deadline, "{}", stopped(&host));
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    };
+    until(0);
+    host.ok(json!({"op":"services.fixture"}));
+    until(1);
+    assert_eq!(stopped(&host)[0]["service"], "clipboardCapture");
+    assert_eq!(host.ok(json!({"op":"status"}))["result"]["health"], "needs-attention");
+    host.wait_probe("menu-bar-read", |v| v["state"]["stopped_services"] == "Clipboard Capture");
+    host.ok(json!({"op":"show","mode":"processes"}));
+    host.wait_probe("read", |v| v["rows"] == 2);
+    // The row after Quit restarts what stopped, and leaves with it.
+    host.ok(json!({"op":"native.test","action":"menu-bar-click","index":3}));
+    until(0);
+    host.wait_probe("menu-bar-read", |v| v["state"]["stopped_services"].is_null());
+    host.ok(json!({"op":"services.fixture"}));
+    until(1);
+    assert_eq!(host.cli(&["services", "restart"])["result"]["restarting"], json!(["clipboardCapture"]));
+    until(0);
 }

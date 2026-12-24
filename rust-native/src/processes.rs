@@ -1,4 +1,4 @@
-//! Process table and force-quit authority. A PID alone never authorizes kill.
+//! Process table and quit authority. A PID alone never authorizes either end.
 use crate::system_search::{Identity, Ticket, EXPIRED};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -25,7 +25,9 @@ pub trait Transport: Send + Sync {
     fn listing(&self, ticket: &Ticket) -> Result<Vec<u8>, String>;
     fn identity(&self, pid: i32) -> Option<Identity>;
     fn path(&self, pid: i32) -> Option<String>;
-    fn terminate(&self, pid: i32) -> Result<(), String>;
+    /// Asks the process to end; it may save, ask the user or refuse.
+    fn quit(&self, pid: i32) -> Result<(), String>;
+    fn force_quit(&self, pid: i32) -> Result<(), String>;
 }
 pub struct Native;
 impl Transport for Native {
@@ -58,7 +60,22 @@ impl Transport for Native {
         let end = bytes.iter().position(|b| *b == 0).unwrap_or(bytes.len());
         Some(String::from_utf8_lossy(&bytes[..end]).into_owned())
     }
-    fn terminate(&self, pid: i32) -> Result<(), String> {
+    fn quit(&self, pid: i32) -> Result<(), String> {
+        use objc2_app_kit::{NSApplicationActivationPolicy, NSRunningApplication};
+        // An app gets its own Quit, with its "Save changes?" question. The
+        // lookup and the request are documented thread safe.
+        let asked = objc2::rc::autoreleasepool(|_| {
+            NSRunningApplication::runningApplicationWithProcessIdentifier(pid)
+                .filter(|app| app.activationPolicy() != NSApplicationActivationPolicy::Prohibited)
+                .map(|app| app.terminate())
+        });
+        if asked.unwrap_or_else(|| unsafe { libc::kill(pid, libc::SIGTERM) } == 0) {
+            Ok(())
+        } else {
+            Err("Could not ask the process to quit.".into())
+        }
+    }
+    fn force_quit(&self, pid: i32) -> Result<(), String> {
         if unsafe { libc::kill(pid, libc::SIGKILL) } == 0 {
             Ok(())
         } else {
@@ -151,9 +168,10 @@ pub fn compare(a: &Resource, b: &Resource, order: Sort) -> std::cmp::Ordering {
 pub fn sort(rows: &mut [Resource], order: Sort) {
     rows.sort_by(|a, b| compare(a, b, order));
 }
-pub fn terminate(
+pub fn end(
     transport: &dyn Transport,
     identity: Identity,
+    force: bool,
     ticket: &Ticket,
 ) -> Result<(), String> {
     ticket.check()?;
@@ -161,13 +179,17 @@ pub fn terminate(
         || identity.pid <= 1
         || identity.pid == unsafe { libc::getpid() }
     {
-        return Err("This process cannot be force quit.".into());
+        return Err("This process cannot be quit.".into());
     }
     if transport.identity(identity.pid) != Some(identity) {
         return Err(EXPIRED.into());
     }
     ticket.check()?;
-    transport.terminate(identity.pid)
+    if force {
+        transport.force_quit(identity.pid)
+    } else {
+        transport.quit(identity.pid)
+    }
 }
 #[derive(Default)]
 pub struct Cache {
@@ -213,6 +235,7 @@ pub mod fixture {
     };
     pub struct Fixture {
         pub rows: Mutex<Vec<Resource>>,
+        pub quits: Mutex<Vec<i32>>,
         pub kills: Mutex<Vec<i32>>,
         pub stale_after_path: AtomicBool,
     }
@@ -245,6 +268,7 @@ pub mod fixture {
                         memory_bytes: 8192,
                     },
                 ]),
+                quits: Default::default(),
                 kills: Default::default(),
                 stale_after_path: AtomicBool::new(false),
             }
@@ -285,7 +309,12 @@ pub mod fixture {
             }
             Some(path)
         }
-        fn terminate(&self, pid: i32) -> Result<(), String> {
+        fn quit(&self, pid: i32) -> Result<(), String> {
+            self.quits.lock().unwrap().push(pid);
+            self.rows.lock().unwrap().retain(|r| r.identity.pid != pid);
+            Ok(())
+        }
+        fn force_quit(&self, pid: i32) -> Result<(), String> {
             self.kills.lock().unwrap().push(pid);
             self.rows.lock().unwrap().retain(|r| r.identity.pid != pid);
             Ok(())
@@ -313,11 +342,17 @@ mod tests {
         assert_eq!(rows[0].name, "Owned Process 2");
         let old = rows[0].identity;
         f.rows.lock().unwrap()[0].identity.seconds += 1;
-        assert!(terminate(&f, old, &ticket()).is_err());
-        assert!(f.kills.lock().unwrap().is_empty());
+        for force in [false, true] {
+            assert!(end(&f, old, force, &ticket()).is_err());
+        }
+        assert!(f.kills.lock().unwrap().is_empty() && f.quits.lock().unwrap().is_empty());
         let current = f.rows.lock().unwrap()[0].identity;
-        terminate(&f, current, &ticket()).unwrap();
-        assert_eq!(*f.kills.lock().unwrap(), vec![730011]);
+        end(&f, current, false, &ticket()).unwrap();
+        assert_eq!(*f.quits.lock().unwrap(), vec![730011]);
+        assert!(f.kills.lock().unwrap().is_empty(), "an ordinary quit never forces");
+        let other = f.rows.lock().unwrap()[0].identity;
+        end(&f, other, true, &ticket()).unwrap();
+        assert_eq!(*f.kills.lock().unwrap(), vec![730012]);
     }
     #[test]
     fn matching_self_and_foreign_uid_identities_refuse_before_termination() {
@@ -329,8 +364,10 @@ mod tests {
             let fixture = fixture::Fixture::default();
             fixture.rows.lock().unwrap()[0].identity = identity;
             assert_eq!(fixture.identity(identity.pid), Some(identity), "identity mismatch must not mask the authority guard");
-            assert_eq!(terminate(&fixture, identity, &ticket()).unwrap_err(), "This process cannot be force quit.");
-            assert!(fixture.kills.lock().unwrap().is_empty());
+            for force in [false, true] {
+                assert_eq!(end(&fixture, identity, force, &ticket()).unwrap_err(), "This process cannot be quit.");
+            }
+            assert!(fixture.kills.lock().unwrap().is_empty() && fixture.quits.lock().unwrap().is_empty());
             assert_eq!(fixture.identity(identity.pid), Some(identity));
         }
     }

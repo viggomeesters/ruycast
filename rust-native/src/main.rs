@@ -22,6 +22,7 @@ mod native_result;
 mod native_services;
 mod native_thread_boundary;
 mod native_auto_quit;
+mod native_background;
 mod native_clipboard;
 mod native_clipboard_preferences;
 mod native_surface;
@@ -31,6 +32,8 @@ use ruycast_native::session;
 fn main() {
     ruycast_native::performance_trace::note_process_start();
     let args: Vec<_> = std::env::args().skip(1).collect();
+    let runs_app = matches!(args.first().map(String::as_str), None | Some("--native" | "--native-hidden" | "--headless" | "--headless-test"));
+    let _crash_record = runs_app.then(ruycast_native::crash_record::arm);
     let result = match args.first().map(String::as_str) {
         None => production_paths().and_then(|paths|native::run(paths,false)),
         Some("--version") if args.len() == 1 => Ok(serde_json::json!({"ok":true,"result":{"name":"Ruycast","version":rustcast_core::product_version::CURRENT,"implementation":"rust","component":"host","localPreview":cfg!(feature = "local-preview")}})),
@@ -56,6 +59,7 @@ fn main() {
         Some("--benchmark-model") if args.len() == 1 => Ok(benchmark()),
         _ => Err("Unknown arguments. Start Ruycast without arguments, or use --headless or --version.".into()),
     };
+    ruycast_native::crash_record::finish(result.is_ok());
     match result {
         Ok(value) => println!("{value}"),
         Err(message) => {

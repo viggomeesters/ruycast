@@ -1626,11 +1626,11 @@ impl Controller {
                     presentation::palette_size(false, false).1
                 }
                 None => 0.,
-            }.min((screen_height - 48.).max(1.));
+            }.min((screen_height - 2. * presentation::SCREEN_MARGIN).max(1.));
             // Keep the search anchored unless a low window would clip results or a full surface.
             if height < minimum {
                 height = minimum;
-                bottom = screen_y + 24.;
+                bottom = screen_y + presentation::SCREEN_MARGIN;
             }
         }
         let next = rect(x, bottom, width, height);
@@ -1744,7 +1744,8 @@ impl Controller {
             let model = state.session.borrow();
             let heading = model.results_heading();
             let launcher_list = !management && model.clipboard().is_none();
-            let hide_suggestions = launcher_list && heading == "Suggestions";
+            // A choice list shows its own title above the rows, also before typing.
+            let hide_suggestions = launcher_list && heading == "Suggestions" && model.script_result().is_none();
             let plain_results = launcher_list && heading == "Results"
                 && match &*model {
                     Model::Fixture(_) => true,
@@ -3374,8 +3375,14 @@ pub fn run(
         services.system.fixture(hidden);
         #[cfg(feature = "test-tools")]
         services.system.require_fixture(hidden);
-        let auto_quit_monitor = std::rc::Rc::new(RefCell::new(if hidden { None } else { Some(crate::native_auto_quit::Monitor::new(mtm, paths.clone())) }));
-        let clipboard_monitor=std::rc::Rc::new(RefCell::new(crate::native_services::ClipboardMonitor::new(mtm,clipboard.clone(),services_client.clipboard_capture.clone(),tx.clone())));
+        let background_events = tx.clone();
+        let background = std::rc::Rc::new(RefCell::new(crate::native_background::Owner::new(
+            mtm,
+            services_client.background.clone(),
+            Some(crate::native_services::ClipboardMonitor::new(mtm, clipboard.clone(), services_client.clipboard_capture.clone(), tx.clone())),
+            (!hidden).then(|| paths.clone()),
+            std::sync::Arc::new(move || { let _ = background_events.try_send(ruycast_native::control::HostEvent::UiWake); }),
+        )));
         let paste_client = services_client.paste();
         let mut paste = crate::native_paste::Service::new(
             mtm,
@@ -3487,8 +3494,7 @@ pub fn run(
         let keyboard = std::rc::Rc::new(RefCell::new(keyboard));
         let recovery_keyboard = keyboard.clone();
 
-        let source_clipboard_monitor=clipboard_monitor.clone();
-        let source_auto_quit = auto_quit_monitor.clone();
+        let source_background = background.clone();
         #[cfg(feature = "test-tools")]
         let _alias_probe_gap_cleanup = AliasProbeGapCleanup;
         let source = crate::main_loop::Source::new(
@@ -3532,8 +3538,7 @@ pub fn run(
                         .borrow_mut()
                         .as_mut()
                         .is_none_or(|keyboard| keyboard.stop());
-                    source_clipboard_monitor.borrow_mut().stop();
-                    if let Some(monitor)=source_auto_quit.borrow_mut().as_mut(){monitor.stop();}
+                    source_background.borrow_mut().stop();
                     paste.stop();
                     for ticket in services.take_pastes() {
                         let outcome = ticket.authority.dispatch.retire();
@@ -3566,8 +3571,7 @@ pub fn run(
                     }
                     return;
                 }
-                if let Err(error)=source_clipboard_monitor.borrow_mut().pump(){windows[0].1.request_stop();panic!("{error}");}
-                if let Some(monitor)=source_auto_quit.borrow_mut().as_mut(){if let Err(error)=monitor.pump(){windows[0].1.request_stop();panic!("{error}");}}
+                source_background.borrow_mut().pump();
                 if crate::native_auto_quit::take_countdown_changed(){windows[0].0.refresh_kind_column();}
                 let icons_changed=crate::native_rows::poll();
                 windows[0].0.ivars().menu_bar.pump(&windows[0].0);
@@ -3757,11 +3761,10 @@ pub fn run(
             keyboard.attach_wake(wake.clone());
         }
         services_client.attach_wake(wake.clone());
-        controller.ivars().menu_bar.start(&controller, wake.clone(), hidden);
+        controller.ivars().menu_bar.start(&controller, wake.clone(), hidden, services_client.background.clone());
         crate::native_rows::start(wake.clone(),hidden);
         let _icon_cleanup=crate::native_rows::Cleanup;
-        if let Some(monitor)=auto_quit_monitor.borrow_mut().as_mut(){monitor.start(wake.clone())?;}
-        clipboard_monitor.borrow_mut().start(wake)?;
+        background.borrow_mut().start(wake);
         let worker_connection = connection.clone();
         let worker = std::thread::Builder::new()
             .name("ruycast-runtime".into())
@@ -6837,6 +6840,7 @@ fn native_probe(
                     "height": frame.size.height,
                     "searchOrigin": [frame.origin.x + input.origin.x, frame.origin.y + input.origin.y],
                     "searchToResultsGap": input.origin.y - (results.origin.y + results.size.height),
+                    "headingToResultsGap": (!state.heading.isHidden()).then(|| state.heading.frame().origin.y - (results.origin.y + results.size.height)),
                     "heading": (!state.heading.isHidden()).then(|| state.heading.stringValue().to_string()),
                     "accessibilitySelectedRows": NSAccessibility::accessibilitySelectedRows(&**state.table).map_or(0, |rows| rows.len()),
                     "selectedRowVisible": row_visible,
@@ -7937,7 +7941,7 @@ impl Controller {
                 }
                 if (event.keyCode() == 36 || event.keyCode() == 76)
                     && (flags == NSEventModifierFlags::Command
-                        || (editor.mode == ruycast_native::actions::Mode::Remove
+                        || ([ruycast_native::actions::Mode::Remove, ruycast_native::actions::Mode::ForceQuit].contains(&editor.mode)
                             && flags.is_empty()))
                 {
                     if !event.isARepeat() {
@@ -8127,6 +8131,6 @@ impl Controller {
     pub(crate) fn menu_bar_action(&self,serial:u64,index:isize){self.guard_callback(||{
         if !self.ivars().menu_bar.live(serial){return;}
         let connection=match &*self.ivars().session.borrow(){Model::Live{connection,..} if !connection.stop_requested()&&!connection.stopped()=>connection.clone(),_=>return};
-        match index{0=>connection.action(ruycast_native::connected::Action::Show),1=>{if let Some(peer)=connection.peer(){peer.action(ruycast_native::connected::Action::Show);}},2=>connection.request_stop(),_=>{}}
+        match index{0=>connection.action(ruycast_native::connected::Action::Show),1=>{if let Some(peer)=connection.peer(){peer.action(ruycast_native::connected::Action::Show);}},2=>connection.request_stop(),3=>self.ivars().menu_bar.restart_services(),_=>{}}
     });}
 }

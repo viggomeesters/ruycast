@@ -74,12 +74,55 @@ pub fn reply(view: View, envelope: &Value, style: &Style) -> Text {
             rest.remove("ok");
             fields(&Value::Object(rest), 0, style)
         }
+        View::Status => status(result, style),
         View::Fields => fields(result, 0, style),
     };
     for warning in warnings(envelope) {
         text.err += &format!("Warning: {}\n", block(warning));
     }
     text
+}
+/// Trouble first, as sentences; the plain fields follow without repeating it.
+fn status(result: &Value, style: &Style) -> String {
+    let text = |value: &Value| value.as_str().map(block).unwrap_or_default();
+    let mut lines = vec![];
+    for key in ["configError", "clipboardRecovery", "clipboardCleanupError"] {
+        lines.extend(result[key].as_str().map(block));
+    }
+    for name in result["recoveredFiles"].as_array().into_iter().flatten() {
+        // A set-aside history is already named by its own sentence.
+        if !text(name).is_empty() && !result["clipboardRecovery"].as_str().is_some_and(|said| said.contains(&text(name))) {
+            lines.push(format!("Set aside because it was damaged: {}", text(name)));
+        }
+    }
+    for service in result["stoppedServices"].as_array().into_iter().flatten() {
+        let name = match service["service"].as_str() {
+            Some("autoQuit") => "Auto Quit".into(),
+            Some("clipboardCapture") => "Clipboard Capture".into(),
+            _ => text(&service["service"]),
+        };
+        lines.push(format!("{name} stopped at {}: {} Run ruycast services restart.", text(&service["at"]), text(&service["error"])));
+    }
+    let stability = &result["stability"];
+    let restart = &stability["lastUnexpectedRestart"];
+    if restart.is_object() {
+        lines.push(format!("Last unexpected restart: {} (version {}). {}", text(&restart["at"]), text(&restart["build"]), text(&restart["reason"])));
+    }
+    let error = &stability["lastInternalError"];
+    if error.is_object() {
+        lines.push(format!("Last internal error: {} at {}", text(&error["at"]), text(&error["location"])));
+    }
+    let mut rest = result.clone();
+    if let Some(map) = rest.as_object_mut() {
+        for key in ["configError", "clipboardRecovery", "clipboardCleanupError", "recoveredFiles", "stoppedServices", "stability"] {
+            map.remove(key);
+        }
+    }
+    let mut out: String = lines.iter().map(|line| format!("{line}\n")).collect();
+    if !out.is_empty() {
+        out.push('\n');
+    }
+    out + &fields(&rest, 0, style)
 }
 /// Problems beside the result, such as `storageError` or `usageWarning`.
 fn warnings(envelope: &Value) -> impl Iterator<Item = &str> {
@@ -326,6 +369,15 @@ mod tests {
         assert_eq!(text, "list  a, b\nnone  -\non    yes\ngroup\n  count  2\nrows\n  id  n\n  x   1.5\ntext\n  one\n  two\n");
         assert_eq!(out(View::Fields, json!({"ok":true,"result":"/a path"})), "/a path\n");
         assert_eq!(out(View::Fields, json!({"ok":true,"bindings":1})), "bindings  1\n");
+    }
+    #[test]
+    fn status_says_what_needs_attention_before_the_fields() {
+        let value = json!({"ok":true,"result":{"version":"1.0.0","configError":null,"clipboardRecovery":"Kept as clipboard.damaged-1.json.",
+            "recoveredFiles":["clipboard.damaged-1.json","usage.damaged-1.json"],
+            "stoppedServices":[{"service":"autoQuit","error":"Internal error.","at":"T1"}],
+            "stability":{"lastUnexpectedRestart":{"at":"T2","build":"0.9.0","reason":"Internal error at a.rs:7"},"lastInternalError":null}}});
+        assert_eq!(out(View::Status, value), "Kept as clipboard.damaged-1.json.\nSet aside because it was damaged: usage.damaged-1.json\nAuto Quit stopped at T1: Internal error. Run ruycast services restart.\nLast unexpected restart: T2 (version 0.9.0). Internal error at a.rs:7\n\nversion  1.0.0\n");
+        assert_eq!(out(View::Status, json!({"ok":true,"result":{"version":"1.0.0","stability":{"lastUnexpectedRestart":null}}})), "version  1.0.0\n");
     }
     #[test]
     fn errors_and_warnings_go_to_standard_error() {

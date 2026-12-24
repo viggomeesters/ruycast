@@ -188,7 +188,7 @@ pub(crate) fn native(
         hidden: Arc::new(AtomicBool::new(false)),
         superseded: false,
         captured,
-        process_title: None,
+        process_notice: None,
         allow_revision,
         keep_palette: allow_revision,
         input_token,

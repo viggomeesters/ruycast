@@ -114,6 +114,8 @@ impl ExecutionContext {
 }
 
 struct SharedState {
+    /// What this start set aside, for status.
+    recovered_files: Vec<String>,
     permissions:crate::permissions::Source,
     clipboard: Option<crate::clipboard_history::Store>,
     clipboard_queries: Option<crate::clipboard_queries::Worker>,
@@ -156,6 +158,10 @@ struct ConfigPayload {
 impl ConfigPayload {
     fn reload(store: &mut crate::profile::ConfigStore) -> Result<Self, String> {
         store.reload()?;
+        if let Some(recovery) = store.recovery() {
+            // Adopted, so the app keeps working, but not what was asked for.
+            return Ok(Self::response(json!({"ok":false,"error":recovery.message()})));
+        }
         Ok(Self::response(json!({"ok":true,"result":{
             "commands":store.current().commands.len(),
             "hotkeyWarnings":if store.needs_effects() { store.last_error.iter().collect::<Vec<_>>() } else { vec![] }
@@ -224,9 +230,16 @@ impl SharedState {
         let keyword=self.keyboard.as_ref().map(|k|k.keyword_status()).unwrap_or_else(||"Off".into());
         crate::runtime_health::healthy(crate::runtime_health::Requirements::from_config(self.configuration.current()),&crate::runtime_health::Known{
             permissions,
-            storage_error:self.configuration.last_error.is_some()||self.clipboard.as_ref().is_some_and(|s|s.pause_error.is_some()||s.cleanup_error.is_some()||s.warning.is_some())||self.analytics.client().storage_error().is_some()||self.activity.storage_error.is_some(),
+            storage_error:self.configuration.problem().is_some()||!self.background_failures().is_empty()||self.clipboard.as_ref().is_some_and(|s|s.pause_error.is_some()||s.cleanup_error.is_some()||s.warning.is_some())||self.analytics.client().storage_error().is_some()||self.activity.storage_error.is_some(),
             headless,keyboard_present:self.keyboard.is_some(),keyboard_error:self.keyboard.as_ref().is_some_and(|k|k.error().is_some()),keyboard_pending:self.configuration.needs_effects(),recording:self.keyboard.as_ref().is_some_and(|k|k.recording()),paused:self.keyboard.as_ref().is_some_and(|k|k.paused()),hooks:&hooks,keyword:&keyword,
         })
+    }
+    /// Shown in the launcher until it is solved.
+    fn problem(&self) -> Option<String> {
+        self.configuration.problem().or_else(|| crate::background::message(&self.background_failures()))
+    }
+    fn background_failures(&self) -> Vec<crate::background::Failure> {
+        self.services.as_ref().map(|s| s.background.failures()).unwrap_or_default()
     }
     fn config_busy(&self) -> bool {
         self.writer.as_ref().is_some_and(|w| w.busy())
@@ -723,7 +736,7 @@ impl WindowRuntime {
                 crate::clipboard_history::Surface{searching:self.clipboard_unpublished,revision:store.revision,selected_id:clip.map(|c|c.id.clone()),text:clip.map(|c|c.text.clone()).unwrap_or_default(),source:clip.map(|c|c.source.clone()).unwrap_or_default(),date:clip.map(|c|c.date.clone()).unwrap_or_default(),kind:clip.and_then(|c|c.content_type.clone()).unwrap_or_else(||"text".into()),files:clip.and_then(|c|c.file_urls.clone()).unwrap_or_default(),paused:store.paused,loading:preview.is_some_and(|p|p.loading),preview:preview.and_then(|p|p.image.clone()),error:preview.and_then(|p|p.error.clone())}
             })
         }else{if let Some(mut preview)=self.clipboard_preview.take(){preview.load(&state.configuration.paths.root,None);}self.clipboard_preview_key=None;None};
-        let clipboard_status=state.clipboard.as_ref().map(|s|crate::settings_surface::ClipboardStatus{count:s.items.len(),paused:s.paused,pause_error:s.pause_error.clone(),cleanup_error:s.cleanup_error.clone(),warning:s.warning.clone()});
+        let clipboard_status=state.clipboard.as_ref().map(|s|crate::settings_surface::ClipboardStatus{count:s.items.len(),paused:s.paused,pause_error:s.pause_error.clone(),cleanup_error:s.cleanup_error.clone(),warning:s.warning.clone(),recovery:s.recovery.clone()});
         system::tick(self,state,ui);
         let dashboard_active = self.session.visible && self.session.library.as_ref().is_some_and(|n|n.tab=="dashboard");
         self.dashboard.activate(dashboard_active);
@@ -741,7 +754,7 @@ impl WindowRuntime {
             state.configuration.revision,
             self.epoch,
             self.message.clone(),
-            state.configuration.last_error.clone(),
+            state.problem(),
             state.configuration.current().theme.clone(),
             self.dismissal,
             (
@@ -769,6 +782,7 @@ impl WindowRuntime {
                 .last_error
                 .as_ref()
                 .map(|error| format!("Config: {error}"))
+                .or_else(|| state.problem())
                 .unwrap_or_else(|| {
                     if executing {
                         "Running…".into()
@@ -819,7 +833,7 @@ impl WindowRuntime {
         }
         let config=state.configuration.current();
         let requires_input=crate::runtime_health::Requirements::from_config(config).input();
-        view.menu_bar=Some(crate::menu_bar::State{requires_input,visible:state.configuration.current().menu_bar_visible.unwrap_or(true),healthy:state.healthy(false,None)});
+        view.menu_bar=Some(crate::menu_bar::State{requires_input,visible:state.configuration.current().menu_bar_visible.unwrap_or(true),healthy:state.healthy(false,None),stopped_services:crate::background::titles(&state.background_failures())});
         view.settings = if self.session.visible && self.editing.view().is_none() {
             self.session.library.as_ref().filter(|n|["general","advanced","clipboard"].contains(&n.tab.as_str())).map(|n|Arc::new(crate::settings_surface::Surface {
                 navigation_revision:self.session.navigation_revision,
@@ -1055,12 +1069,14 @@ pub fn run_with_services(
         }
     }
     let mut server = ControlServer::start(&paths.root, tx.clone(), transport_limits)?;
+    let recovered_files = crate::storage_recovery::set_damaged_aside(&paths.root);
     let HostState {
         configuration,
         ranking,
         session,
         editing,
-    } = HostState::open(paths.clone())?;
+    } = HostState::open_or_recover(paths.clone())?;
+    crate::crash_record::begin(&paths.root, server.profile_lease());
     let keyboard = services.as_ref().and_then(|s| s.keyboard());
     let initial_keyboard = keyboard.is_some();
     let mut config_writer = crate::configuration_jobs::Writer::new(
@@ -1070,13 +1086,14 @@ pub fn run_with_services(
     );
     if let Some(services) = &services { config_writer.bind_capture(&services.clipboard_capture); }
     let clipboard=Some(crate::clipboard_history::Store::open_with_retention(&paths.root,&configuration.current().clipboard,config_writer.retention_phase())?);
-    let mut system = system::Shared::new(fixture);
+    let mut system = system::Shared::new(fixture, services.as_ref().map(|s| s.system.clone()));
     system.main_tabs_enabled = ui.is_some();
     #[cfg(feature = "test-tools")]
     if fixture && std::env::var("RUYCAST_NATIVE_TEST_MAIN_TABS").as_deref() == Ok("1") {
         system.main_tabs_enabled = true;
     }
     let mut state = SharedState {
+        recovered_files,
         permissions:crate::permissions::Source::new(fixture),
         clipboard,
         clipboard_queries: None,
@@ -1139,6 +1156,20 @@ pub fn run_with_services(
         &state,
     );
     let mut observer = ConfigurationObserver::start(paths, tx)?;
+    #[cfg(feature = "test-tools")]
+    if fixture && std::env::var_os("RUYCAST_NATIVE_TEST_FAIL_START").is_some() {
+        return Err("Owned start failure.".into());
+    }
+    let recovered: Vec<_> = [
+        state.configuration.recovery().map(|r| r.message()),
+        state.clipboard.as_ref().filter(|c| c.set_aside_now).and_then(|c| c.cleanup_error.clone().or_else(|| c.recovery.clone())),
+    ].into_iter().flatten().chain(state.recovered_files.iter().cloned()).collect();
+    match recovered.as_slice() {
+        [] => {}
+        [one] => palette.notify(one.clone(), false),
+        _ => palette.notify("Several files could not be read. The originals are kept; ruycast status names them.".into(), false),
+    }
+    let mut stopped_services = vec![];
     if initial_keyboard {
         state.queue_reload(ConfigContext::Watch, Arc::new(|| true), true)?;
     }
@@ -1225,6 +1256,12 @@ pub fn run_with_services(
             rx.recv().map_err(|e| e.to_string())?
         };
         utilities::poll(&mut state,&mut palette,ui.as_ref());
+        if let Some(services) = &state.services { services.background.retry_due(Instant::now()); }
+        let failures = state.background_failures();
+        for failure in failures.iter().filter(|f| f.retry.is_none() && !stopped_services.contains(*f)) {
+            palette.notify(format!("{} stopped after an error. Restart it from the menu bar icon, or with ruycast services restart.", failure.service.title()), false);
+        }
+        stopped_services = failures;
         finish_configuration(&mut state, &mut palette, &mut management);
         if snippet_revision != state.configuration.revision {
             snippet_revision = state.configuration.revision;
@@ -4937,7 +4974,7 @@ fn process_inputs(
                         }else{Err("Clipboard settings are unavailable.".into())}
                     },
                     Operation::Set{key,value}=>start_configuration_edit(state,window,ui,input.deadline,move |store,_,_,_|Ok((crate::settings_surface::update(store,&key,value)?,ConfigAfter::None))),
-                    Operation::Reload=>start_configuration_edit(state,window,ui,input.deadline,move |store,_,_,_|{store.reload()?;Ok((store.last_error.clone(),ConfigAfter::None))}),
+                    Operation::Reload=>start_configuration_edit(state,window,ui,input.deadline,move |store,_,_,_|{store.reload()?;Ok((store.problem(),ConfigAfter::None))}),
                     Operation::Directory(directory)=>start_configuration_edit(state,window,ui,input.deadline,move |store,_,_,_|Ok((store.relocate(&directory)?.warning,ConfigAfter::None))),
                     Operation::Feedback(message)=>{window.message=message;Ok(())}
                 };
@@ -5656,6 +5693,13 @@ fn process_inputs(
                 if window.editing.cancelled(ui) {
                     continue;
                 }
+                if let Some(command) = window.editing.force_quit(token).cloned() {
+                    window.editing.cancel(token);
+                    if let Err(error) = system::force_quit(state, window, ui, &command) {
+                        window.message = error;
+                    }
+                    continue;
+                }
                 if let Err(error) = start_configuration_edit(
                     state,
                     window,
@@ -5829,7 +5873,7 @@ fn dispatch(
                 let mut response = json!({"ok":true,"result":{"name":"Ruycast","version":rustcast_core::product_version::CURRENT,"implementation":"rust","productionReady":false,
                     "pid":std::process::id(),"profile":state.configuration.paths.root,"configPath":state.configuration.file,
                     "configDirectory":state.configuration.file.parent(),"headless":headless,"commands":config.commands.len(),"discoveredApps":state.applications.len(),"appDiscoveryPending":state.discovery_pending,"appDiscoveryError":state.discovery_error,
-                    "configError":state.configuration.last_error,"health":if state.healthy(headless,Some(&permissions)) {"healthy"}else{"needs-attention"},"accessibility":permissions.accessibility,"inputMonitoring":permissions.input_monitoring,
+                    "configError":state.configuration.problem(),"health":if state.healthy(headless,Some(&permissions)) {"healthy"}else{"needs-attention"},"accessibility":permissions.accessibility,"inputMonitoring":permissions.input_monitoring,
                     "scriptsRunning":state.execution.script_count(),"openRequestsRunning":state.execution.count()-state.execution.script_count()-state.execution.snippet_count(),"snippetRequestsRunning":state.execution.snippet_count(),"snippetTransactionsPending":crate::paste::pending_tickets(),"liveExecutionWorkers":state.execution.live_workers(),"scriptCapacity":crate::execution::LIMIT,"cliScriptCapacity":crate::execution::CLI_LIMIT,"commandLogError":state.activity.storage_error,"configurationObserver":observer.is_running(),"configurationRevision":state.configuration.revision,"configurationUpdating":state.config_busy() || state.config_dirty,
                     "hotkeyWarnings":if state.configuration.needs_effects() {state.configuration.last_error.iter().collect::<Vec<_>>()}else{vec![]},"keyboardActivationPending":state.configuration.needs_effects(),"keyboard":if state.keyboard.is_some(){"Carbon"}else{"Off"},"hyper":hooks.hyper,"modifierTaps":hooks.modifier_taps,"snippetExpansion":state.keyboard.as_ref().map(|k|k.keyword_status()).unwrap_or_else(||"Off".into()),"snippetExpansionComplete":false,
                     "theme":config.theme.as_deref().unwrap_or("system"),"menuBarVisible":config.menu_bar_visible.unwrap_or(true),
@@ -5841,6 +5885,11 @@ fn dispatch(
                 response["result"]["clipboardPaused"]=json!(state.clipboard.as_ref().is_some_and(|s|s.paused));
                 response["result"]["clipboardCount"]=json!(state.clipboard.as_ref().map_or(0,|s|s.items.len()));
                 response["result"]["clipboardCleanupError"]=json!(state.clipboard.as_ref().and_then(|s|s.cleanup_error.clone()));
+                response["result"]["clipboardRecovery"]=json!(state.clipboard.as_ref().and_then(|s|s.recovery.clone()));
+                response["result"]["recoveredFiles"]=json!(crate::storage_recovery::reported(&state.configuration.paths.root).into_iter().chain(state.recovered_files.iter().filter(|m| m.contains("untouched")).cloned()).collect::<Vec<_>>());
+                response["result"]["configFallback"]=json!(state.configuration.recovery().map(|r|if r.last_good {"last-good"} else {"defaults"}));
+                response["result"]["stoppedServices"]=json!(state.background_failures());
+                response["result"]["stability"]=crate::crash_record::status(&state.configuration.paths.root);
                 response["result"]["clipboardPauseError"]=json!(state.clipboard.as_ref().and_then(|s|s.pause_error.clone()));
                 response["result"]["sidedShortcuts"] = json!(hooks.sided);
                 response["result"]["hidStatus"] = json!(hooks.status);
@@ -5861,6 +5910,20 @@ fn dispatch(
                 response["result"]["recordingShortcut"] =
                     json!(state.keyboard.as_ref().is_some_and(|k| k.recording()));
                 Ok(response)
+            }
+            Some("recovery.dismiss") => {
+                let root = state.configuration.paths.root.clone();
+                let names = crate::storage_recovery::reported(&root);
+                crate::storage_recovery::dismiss(&root, &names)?;
+                if let Some(store) = &mut state.clipboard { store.refresh_recovery(); }
+                window.stamp = None;
+                Ok(json!({"ok":true,"result":{"dismissed":names,"filesKept":true}}))
+            }
+            Some("services.restart") => Ok(json!({"ok":true,"result":{"restarting":state.services.as_ref().map(|s| s.background.restart()).unwrap_or_default()}})),
+            #[cfg(feature = "test-tools")]
+            Some("services.fixture") if state.fixture => {
+                state.services.as_ref().ok_or("Owned services unavailable.")?.background.fail_next(crate::background::Service::ClipboardCapture);
+                Ok(json!({"ok":true}))
             }
             Some("usage") => Ok(json!({"ok":true,"result":state.activity.counts})),
             Some("analytics") => Ok(
@@ -6054,7 +6117,7 @@ fn perform_named(
             }
             Ok(None)
         }
-        "set-alias" | "set-hotkey" | "remove" | "edit" | "rename" | "auto-quit" => {
+        "set-alias" | "set-hotkey" | "remove" | "force-quit" | "edit" | "rename" | "auto-quit" => {
             if let Some(command) = command {
                 window.editing.open(
                     &state.configuration,
@@ -6063,6 +6126,7 @@ fn perform_named(
                         "set-alias" => crate::actions::Mode::Alias,
                         "set-hotkey" => crate::actions::Mode::Hotkey,
                         "edit" | "rename" | "auto-quit" => crate::actions::Mode::Edit,
+                        "force-quit" => crate::actions::Mode::ForceQuit,
                         _ => crate::actions::Mode::Remove,
                     },
                 );
@@ -6201,7 +6265,15 @@ fn clipboard_request(state:&mut SharedState,window:&mut WindowRuntime,ui:Option<
         let live=||request.context.is_live();
         match op {
             "clipboard.import"=>store.import(&request.value["items"],settings,live),
-            "clipboard.clear"|"clipboard.delete"=>{let id=if op=="clipboard.delete"{Some(request.value["id"].as_str().ok_or("Missing clipboard id.")?)}else{None};let receipt=store.delete(id,settings,live)?;Ok(json!({"ok":true,"result":{"count":store.items.len()},"durabilityWarning":receipt.warning,"cleanupError":store.cleanup_error}))},
+            "clipboard.restore"=>store.restore(settings,live),
+            "clipboard.clear"|"clipboard.delete"=>{let id=if op=="clipboard.delete"{Some(request.value["id"].as_str().ok_or("Missing clipboard id.")?)}else{None};let receipt=store.delete(id,settings,live)?;Ok(json!({"ok":true,"result":{"count":store.items.len()},"durabilityWarning":receipt.warning,"cleanupError":store.cleanup_error})).and_then(|mut response|{
+                if op=="clipboard.clear" {
+                    let copies=store.damaged_copies();
+                    if request.value["withDamagedCopies"]==true {response["result"]["deletedCopies"]=json!(store.delete_damaged_copies()?);}
+                    else if !copies.is_empty() {response["result"]["damagedCopiesLeft"]=json!(copies);response["damagedCopiesWarning"]=json!("Older unreadable histories are still on disk. Run ruycast clipboard clear --with-damaged-copies to delete them too.");}
+                }
+                Ok(response)
+            })},
             "clipboard.pause"=>{let receipt=store.pause(request.value["paused"].as_bool().unwrap_or(true),live)?;Ok(json!({"ok":true,"result":{"paused":store.paused},"durabilityWarning":receipt.warning}))},
             _=>Err("Unknown clipboard operation.".into())
         }
@@ -6481,10 +6553,11 @@ mod inline_tests {
         let (execution_tx, _execution_rx) = mpsc::sync_channel(32);
         let activity = crate::activity::Activity::open(&configuration.paths.root).unwrap();
         let mut shared = SharedState {
+            recovered_files: vec![],
             permissions:crate::permissions::Source::new(true),
             clipboard: None,
             clipboard_queries: None,
-            system: system::Shared::new(true),
+            system: system::Shared::new(true, None),
             utility:utilities::State::new(&configuration.paths,true,None,execution_tx.clone()).unwrap(),
             keyboard: None,
             deferred_hotkey: None,

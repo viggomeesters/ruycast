@@ -29,3 +29,12 @@ A screen arranges components. It does not choose a font size, a corner or a colo
 ```sh
 cargo run --manifest-path rust-native/Cargo.toml --features test-tools --example component-gallery --locked -- /tmp/gallery
 ```
+
+## Checking a screen
+
+`component-gallery` checks the parts; a hidden window checks the whole screen. `layout_parts::read(content, ground)` lists everything visible in it, through any nesting of containers and including the list rows in view, and `layout_rules::check(layout, &["Search", "Actions"])` fails when a named part is missing, or when anything leaves the window, overlaps, is cut off, is too small to hit or lacks contrast with what is drawn behind it.
+
+- Add `layout_parts::read` to the window's test probe and name in the test what the screen must show in each state.
+- Only a view that is meant to cover others may overlap them: give the action menu, a submenu or an inline editor the identifier from `layout_rules::OVERLAYS`. The parts inside it are still checked against each other.
+- Text may end in an ellipsis. Text that is cut off without one fails.
+- Check positions as relations: the same left edge, the same line, taller than the empty state, inside `SCREEN_MARGIN`. Do not write down a number from the theme.

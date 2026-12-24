@@ -33,7 +33,10 @@ define_class!(
         #[unsafe(method(invoke:))]fn invoke(&self,sender:&NSMenuItem){if let Some(owner)=self.ivars().owner.load(){owner.menu_bar_action(self.ivars().serial,sender.tag());}}
     }
 );
+/// Tag of the row that only exists while a background service is stopped.
+const RESTART: isize = 3;
 pub struct Service {
+    background: RefCell<ruycast_native::background::Board>,
     item: RefCell<Option<Retained<NSStatusItem>>>,
     menu: RefCell<Option<Retained<NSMenu>>>,
     target: RefCell<Option<Retained<Target>>>,
@@ -62,6 +65,7 @@ pub struct Service {
 impl Default for Service {
     fn default() -> Self {
         Self {
+            background: Default::default(),
             item: RefCell::new(None),
             menu: RefCell::new(None),
             target: RefCell::new(None),
@@ -90,7 +94,8 @@ impl Default for Service {
     }
 }
 impl Service {
-    pub fn start(&self, owner: &Controller, wake: Arc<dyn Fn() + Send + Sync>, hidden_fixture: bool) {
+    pub fn start(&self, owner: &Controller, wake: Arc<dyn Fn() + Send + Sync>, hidden_fixture: bool, background: ruycast_native::background::Board) {
+        *self.background.borrow_mut() = background;
         if self.stopped.get() { return; }
         if hidden_fixture {
             #[cfg(feature = "test-tools")]
@@ -212,7 +217,7 @@ impl Service {
         if self.stopped.get() { return; }
         #[cfg(feature = "test-tools")]
         let state = if hidden && self.fixture.borrow().is_some() {
-            Some(ruycast_native::menu_bar::State { visible: self.fixture.borrow().as_ref().unwrap().visible.load(Ordering::Acquire), healthy: true, requires_input: true })
+            Some(ruycast_native::menu_bar::State { visible: self.fixture.borrow().as_ref().unwrap().visible.load(Ordering::Acquire), healthy: true, requires_input: true, ..Default::default() })
         } else { state };
         if self.hidden.get() == hidden && *self.requested.borrow() == state {
             return;
@@ -309,6 +314,7 @@ impl Service {
                 self.registrations.set(self.registrations.get() + 1);
             }
         }
+        self.show_restart(state.as_ref().map_or("", |s| s.stopped_services.as_str()));
         let presentation =
             Presentation::of(state.as_ref().is_some_and(|s| s.healthy), checking);
         // Recorded for fixtures too, which never register a status item, so the
@@ -324,6 +330,28 @@ impl Service {
             }
         }
         *self.state.borrow_mut() = state;
+    }
+    fn show_restart(&self, stopped: &str) {
+        let (menu, target) = (self.menu.borrow(), self.target.borrow());
+        let (Some(menu), Some(target)) = (&*menu, &*target) else { return };
+        if let Some(row) = menu.itemWithTag(RESTART) {
+            menu.removeItem(&row);
+        }
+        if stopped.is_empty() { return; }
+        let row = unsafe {
+            NSMenuItem::initWithTitle_action_keyEquivalent(
+                NSMenuItem::alloc(target.mtm()),
+                &NSString::from_str(&format!("Restart {stopped}")),
+                Some(sel!(invoke:)),
+                &NSString::from_str(""),
+            )
+        };
+        row.setTag(RESTART);
+        unsafe { row.setTarget(Some(&**target)); }
+        menu.addItem(&row);
+    }
+    pub fn restart_services(&self) {
+        self.background.borrow().restart();
     }
     pub fn refresh(&self, owner: &Controller, reason: MenuHealthTrigger) {
         if self.stopped.get() { return; }
@@ -398,7 +426,7 @@ impl Service {
         *self.fixture.borrow_mut() = Some(fixture);
         *self.worker.borrow_mut() = Some(worker);
         self.last_eligible.set(false);
-        self.update(owner, Some(ruycast_native::menu_bar::State { visible: true, healthy: true, requires_input: true }), true, MenuHealthTrigger::State);
+        self.update(owner, Some(ruycast_native::menu_bar::State { visible: true, healthy: true, requires_input: true, ..Default::default() }), true, MenuHealthTrigger::State);
         true
     }
     #[cfg(feature = "test-tools")]
@@ -416,7 +444,7 @@ impl Service {
             fixture.gate.notify_one();
         }
         if self.stopped.get() { return true; }
-        self.update(owner, Some(ruycast_native::menu_bar::State { visible: fixture.visible.load(Ordering::Acquire), healthy: true, requires_input: true }), true, MenuHealthTrigger::State);
+        self.update(owner, Some(ruycast_native::menu_bar::State { visible: fixture.visible.load(Ordering::Acquire), healthy: true, requires_input: true, ..Default::default() }), true, MenuHealthTrigger::State);
         self.pump(owner);
         true
     }

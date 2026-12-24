@@ -27,7 +27,7 @@ fn run() -> Result<serde_json::Value, String> {
         deadline: Instant::now() + Duration::from_secs(8),
         live: Arc::new(|| true),
     };
-    let platform = Arc::new(os::native::Native::new());
+    let platform = Arc::new(os::native::Native::new(None));
     let provider = os::providers::Provider::new(platform.clone(), false);
     let foreground = os::native::Foreground::default();
     foreground.remember(false);

@@ -1611,6 +1611,9 @@ fn native_hid_source_callback_failure_keeps_cleanup_and_profile_until_recovered(
     let output = h.wait_exit(Duration::from_secs(5), false);
     assert!(!output.status.success());
     assert!(String::from_utf8_lossy(&output.stderr).contains("owned source callback failure"));
+    let record = fs::read_to_string(h.profile.join("crashes.jsonl")).unwrap();
+    assert!(record.contains("\"kind\":\"panic\"") && record.contains("src/native.rs:"), "{record}");
+    assert!(!record.contains("owned source callback failure"), "a panic message can hold user data");
     let proof: Value =
         serde_json::from_slice(&fs::read(h.base.join("keyboard-retired.json")).unwrap()).unwrap();
     assert_eq!(proof["pid"], pid);
@@ -1771,5 +1774,34 @@ fn native_hid_forwarded_event_revoked_during_recovery_carbon_preserved() {
         wait_file(&carbon_marker);
         h.wait(|s| s["scriptsRunning"] == 0);
         assert!(!hid_marker.exists());
+    }
+}
+
+#[test]
+fn unwritable_clipboard_history_never_costs_the_shortcuts() {
+    struct Locked(std::ffi::CString);
+    impl Drop for Locked {
+        fn drop(&mut self) {
+            unsafe { libc::chflags(self.0.as_ptr(), 0) };
+        }
+    }
+    let expired = r#"[{"id":"old","text":"x","date":"2001-01-01T00:00:00Z","source":"fixture"}]"#;
+    for (history, count) in [(expired, 1), ("[ damaged", 0)] {
+        let mut h = host(&[], false, true, true, None);
+        let file = h.profile.join("clipboard.json");
+        fs::write(&file, history).unwrap();
+        // Neither replaced nor renamed: like a disk that refuses every write.
+        let path = std::ffi::CString::new(file.to_str().unwrap()).unwrap();
+        assert_eq!(unsafe { libc::chflags(path.as_ptr(), libc::UF_IMMUTABLE as _) }, 0);
+        let locked = Locked(path);
+        h.start();
+        let status = h.settled(|s| s["keyboardGeneration"].as_u64().unwrap_or(0) > 0);
+        assert_eq!(status["keyboardActivationPending"], false);
+        assert_eq!(status["clipboardCount"], count);
+        assert!(status["clipboardCleanupError"].is_string(), "{status}");
+        press(&h);
+        h.settled(|s| s["nativeUI"]["visible"] == true);
+        assert_eq!(fs::read_to_string(&file).unwrap(), history);
+        drop(locked);
     }
 }

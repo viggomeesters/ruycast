@@ -972,7 +972,7 @@ fn real_palette_run_has_complete_copy_hide_activate_paste_and_cursor_sequence() 
     let notice = notice(&host, "snippet-done");
     assert_eq!(notice["success"], true);
     assert_eq!(notice["text"], "Done");
-    ruycast_native::layout_rules::check(&notice["layout"]);
+    ruycast_native::layout_rules::check(&notice["layout"], &["Done"]);
     save(
         "palette-success",
         &json!({"usage":usage,"state":state,"notice":notice,"activationDelayNs":activation_delay,"cursorDelayNs":cursor_delay}),

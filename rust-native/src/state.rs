@@ -14,7 +14,13 @@ pub struct HostState {
 }
 impl HostState {
     pub fn open(paths: ProfilePaths) -> Result<Self, String> {
-        let configuration = ConfigStore::open(paths)?;
+        Self::with(ConfigStore::open(paths)?)
+    }
+    /// The running app also starts on a damaged configuration; checks do not.
+    pub fn open_or_recover(paths: ProfilePaths) -> Result<Self, String> {
+        Self::with(ConfigStore::open_or_recover(paths)?)
+    }
+    fn with(configuration: ConfigStore) -> Result<Self, String> {
         let mut session = Session::new(configuration.current().commands.clone());
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)

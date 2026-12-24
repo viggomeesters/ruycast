@@ -24,6 +24,18 @@
 
 - Older versions reject a configuration that uses the new keys `calculator`, `fallbacks` or `windows`. Remove those keys before you go back to an earlier version.
 
+- Fix a crash in the menu bar health check and in Search Windows: the list of running apps is no longer read outside the main thread.
+
+- Start with damaged files. An unreadable `config.json` stays in place and Ruycast runs on your last working settings, or on defaults with clipboard history off, until you fix the file; it then loads by itself. An unreadable `clipboard.json` is kept unchanged, with its images, under a dated name beside the original and history starts empty; the same goes for damaged usage counts, utilities history and search ranking. A notice, the clipboard view and `ruycast status` say what happened; `ruycast clipboard restore` merges a repaired copy back with its images.
+
+- An error in clipboard capture or Auto Quit stops only that service. The launcher keeps working and says so, Ruycast tries again twice, and after that the menu bar menu or `ruycast services restart` starts it.
+
+- `ruycast status` tells when and why Ruycast last restarted unexpectedly. Only time, build and code location are kept, on this Mac.
+
+- Quit and Force Quit replace Kill in the process list. Return asks the process to quit, so an app can still ask to save; Force Quit… (⌃X, or `ruycast run ID --force-quit --confirm`) asks for confirmation first.
+
+- The title of a script choice list no longer disappears behind the first row.
+
 - Type an older text from Set Text's history. Paste Text's ⌘K menu has Type from History… (⌘Y). In Text History, Type Text (⌘Return) types the selected entry character by character without touching the clipboard, and Return still makes it the text Paste Text types. Long entries show their length.
 
 - See what went wrong over the past weeks. Failures are now kept for 30 days (configurable up to 90 with `ruycast logs retention`) in their own file next to the command log, so busy hotkeys no longer push them out and `ruycast logs --errors` reaches back that far. `ruycast logs summary --since 7d` gives per command the runs, failures, failure rate, first and last failure and the last error, and the analytics dashboard shows the same in a new "Errors this week" block.

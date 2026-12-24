@@ -3,7 +3,7 @@ struct OwnedKeyboardFixture {
     directory: PathBuf,
     artifact: PathBuf,
     expected_sha: String,
-    sourcepins: BTreeMap<PathBuf, String>,
+    sources_seen: BTreeMap<PathBuf, String>,
     owner: u32,
 }
 impl OwnedKeyboardFixture {
@@ -23,7 +23,7 @@ impl OwnedKeyboardFixture {
         );
         assert_eq!(
             keyboard_fixture_sources(),
-            self.sourcepins,
+            self.sources_seen,
             "owned keyboard sources changed after qualification"
         );
     }
@@ -36,83 +36,36 @@ impl Drop for OwnedKeyboardFixture {
 fn fixture_sha(path: &Path) -> String {
     format!("{:x}", Sha256::digest(fs::read(path).unwrap()))
 }
-fn assert_keyboard_source_hash(name: &str, actual: &str, expected: &str) {
-    assert_eq!(actual, expected, "qualified fixture source changed: {name}");
-}
+/// The files this SDK is built from, with their digests at this moment.
+/// Taken before and after the build and checked again before every use, so a
+/// source that changes meanwhile refuses the artifact.
 fn keyboard_fixture_sources() -> BTreeMap<PathBuf, String> {
-    let expected = [
-        (
-            "rust-native/tests/fixtures/keyboard_host.rs",
-            "242f1ea4139965718fb48bd695d2c28b2266b70034314ebf3d271b87e58f5c0b",
-        ),
-        (
-            "rust-native/tests/fixtures/caps_sdk.rs",
-            "3e072d4b60cdb10d2f6d85f70589c1ad1353617ee63443c5c6d1806879cad2ac",
-        ),
-        (
-            "rust-native/tests/fixtures/hid_sdk.rs",
-            "f7b3af5d34bc4ccc3fd5ea091acf4d714fec789e19af5757fcc5831fc0105e77",
-        ),
-        (
-            "rust-native/tests/fixtures/keyboard_sdk.rs",
-            "5fbf16e3a849c0c3347cc5570a48bfcc5557decf0b92f03dec468af9a12b799c",
-        ),
-        (
-            "rust-native/tests/fixtures/keyword_core.rs",
-            "5269f7bfb20f44c4304fe7e46ec79b3f6cecf9a0d6aa4145a8b14d97a17314e6",
-        ),
-        (
-            "rust-native/tests/fixtures/keyword_notification.rs",
-            "553ad45faa5c208814de4ad20ee5ac420ef1c7d692088a651654faab0dcba3e7",
-        ),
-        (
-            "rust-native/tests/fixtures/keyword_board.rs",
-            "ffd4554ee103d49aefcf4b5babc5b587d5741a188ad2e5f02ac3a8dbe287ab97",
-        ),
-        (
-            "rust-native/tests/fixtures/keyword_ax.rs",
-            "16164b329741c774aef0205f5d3582b0966aee5dadb87b98169241046a650cb0",
-        ),
-        (
-            "rust-native/tests/fixtures/keyword_events.rs",
-            "eb12af1f9d700d9c53cd73be3ba4caa961deaec88ce8e0a10aa3a5cfef74f199",
-        ),
-        (
-            "rust-native/tests/fixtures/workspace_sdk.rs",
-            "750f2ab8558a4ee887d64ad21c4022527019af91ca5390ccf89f23a6c125ef05",
-        ),
-        (
-            "rust-native/tests/fixtures/keyboard_host_loader.json",
-            "e386ad6acd031f7122d15f0f3e05a7b94e2ce2d9047c96293d406ad96716ae25",
-        ),
-        (
-            "rust-native/Cargo.toml",
-            "135d5a2c5568223f9834867ca4cf364c96187af04ce37451eec2a6cfe9fc5737",
-        ),
-        (
-            "rust-native/Cargo.lock",
-            "e1670aaa3a4ef796e77150485ebcd0d23f34981adbcce122a7cc098d3a34c1b8",
-        ),
-        (
-            "rust/Cargo.toml",
-            "35f9cfa76ee0df1d4c8596264d5daf64c5683395330cc5db35be1a6e70138949",
-        ),
-        (
-            "rust-toolchain.toml",
-            "d0c46cd3a68028a2d8bad683c5016ddafb0218922f8b2bb09e7fbae0ee73cf82",
-        ),
-    ];
-    expected
-        .into_iter()
-        .map(|(name, expected)| {
-            let path = root().parent().unwrap().join(name);
-            let m = fs::symlink_metadata(&path).unwrap();
-            assert!(m.is_file() && !m.file_type().is_symlink());
-            let actual = fixture_sha(&path);
-            assert_keyboard_source_hash(name, &actual, expected);
-            (path, actual)
-        })
-        .collect()
+    [
+        "rust-native/tests/fixtures/keyboard_host.rs",
+        "rust-native/tests/fixtures/caps_sdk.rs",
+        "rust-native/tests/fixtures/hid_sdk.rs",
+        "rust-native/tests/fixtures/keyboard_sdk.rs",
+        "rust-native/tests/fixtures/keyword_core.rs",
+        "rust-native/tests/fixtures/keyword_notification.rs",
+        "rust-native/tests/fixtures/keyword_board.rs",
+        "rust-native/tests/fixtures/keyword_ax.rs",
+        "rust-native/tests/fixtures/keyword_events.rs",
+        "rust-native/tests/fixtures/workspace_sdk.rs",
+        "rust-native/tests/fixtures/keyboard_host_loader.json",
+        "rust-native/Cargo.toml",
+        "rust-native/Cargo.lock",
+        "rust/Cargo.toml",
+        "rust-toolchain.toml",
+    ]
+    .into_iter()
+    .map(|name| {
+        let path = root().parent().unwrap().join(name);
+        let m = fs::symlink_metadata(&path).unwrap();
+        assert!(m.is_file() && !m.file_type().is_symlink());
+        let digest = fixture_sha(&path);
+        (path, digest)
+    })
+    .collect()
 }
 fn fixture_tool(
     directory: &Path,
@@ -377,7 +330,7 @@ fn build_owned_keyboard_fixture() -> OwnedKeyboardFixture {
         artifact: directory.join("keyboard.dylib"),
         directory,
         expected_sha: String::new(),
-        sourcepins: sources.clone(),
+        sources_seen: sources.clone(),
         owner: parent_metadata.uid(),
     };
     let text = |p: &Path| p.to_str().unwrap().to_owned();

@@ -122,6 +122,7 @@ rust-native/src/caps_lock.rs
 rust-native/src/carbon_hotkeys.rs
 rust-native/src/catalog.rs
 rust-native/src/clipboard_history.rs
+rust-native/src/clipboard_restore.rs
 rust-native/src/clipboard_import.rs
 rust-native/src/clipboard_image.rs
 rust-native/src/clipboard_ownership.rs
@@ -209,6 +210,10 @@ rust-native/src/snippet_clipboard.rs
 rust-native/src/snippet_days.rs
 rust-native/src/snippet_output.rs
 rust-native/src/state.rs
+rust-native/src/background.rs
+rust-native/src/native_background.rs
+rust-native/src/crash_record.rs
+rust-native/src/storage_recovery.rs
 rust-native/src/supervision.rs
 rust-native/src/system_search/apple_shortcuts.rs
 rust-native/src/system_search/fixture.rs

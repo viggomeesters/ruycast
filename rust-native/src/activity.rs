@@ -232,7 +232,10 @@ impl Activity {
         })
     }
     pub fn open(root: &Path) -> Result<Self, String> {
-        let counts = Self::read_counts(root)?;
+        let (counts, usage_error) = match Self::read_counts(root) {
+            Ok(counts) => (counts, None),
+            Err(error) => (HashMap::new(), Some(error)),
+        };
         let load = || -> Result<Vec<Value>, String> {
             check_log_directory(root)?;
             let Some(data) = bytes(&root.join("command-log.json"), 2_000_000, true)? else {
@@ -284,11 +287,14 @@ impl Activity {
             failure_days,
             log_revision: 0,
             writable,
-            storage_error,
+            storage_error: usage_error.or(storage_error),
             usage_revision: 0,
         };
         activity.prune();
         Ok(activity)
+    }
+    pub fn usage_damaged(root: &Path) -> bool {
+        Self::read_counts(root).is_err()
     }
     fn read_counts(root: &Path) -> Result<HashMap<String, i64>, String> {
         match bytes(&root.join("usage.json"), 1_000_000, false)? {

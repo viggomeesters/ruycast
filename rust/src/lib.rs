@@ -12,6 +12,8 @@ use std::{
     os::raw::c_char,
 };
 
+/// In the profile while the app runs; every intended end removes it.
+pub const RUN_MARKER: &str = "running.json";
 pub const LAYOUTS: &[&str] = &[
     "left-half",
     "right-half",

@@ -35,6 +35,17 @@ const FULL_ONLY_PREFIXES: &[&str] = &[
 /// The one example whose steps are selected by name; every other example is
 /// an SDK or probe loaded by other steps, so it needs the full gate.
 const UI_EXAMPLE: &str = "rust-native/examples/ui_completion.rs";
+/// What every hidden window is drawn and checked with. A change here reaches
+/// all steps that open one: the UI example and the tests that probe a window.
+const SCREEN_SOURCES: &[&str] = &[
+    "rust-native/src/components.rs",
+    "rust-native/src/layout_parts.rs",
+    "rust-native/src/layout_rules.rs",
+    "rust-native/src/theme.rs",
+];
+/// Modules of the running host. No test imports all of them by name, so they
+/// select the process test of the real host and the tests of its binary.
+const HOST_MODULES: &[&str] = &["runtime", "session", "native", "control", "profile", "configuration_jobs"];
 /// Run by every quick check: policy, lints and the builds that later steps load.
 const ALWAYS: &[&str] = &[
     "rust-only-policy",
@@ -232,6 +243,12 @@ fn targets(step: &Step) -> (Vec<&str>, Vec<&str>) {
     (tests, examples)
 }
 
+/// Whether the host's `main.rs` declares `module`, so only its binary tests it.
+fn host_module(root: &Path, module: &str) -> Result<bool> {
+    let main = fs::read_to_string(root.join("rust-native/src/main.rs")).map_err(error)?;
+    Ok(main.lines().any(|line| line.trim() == format!("mod {module};")))
+}
+
 /// The steps that cover `changed`, from the repository's own mapping: the
 /// settings gates' bound sources, the tests whose compiled files or spawned
 /// binaries changed, the UI example's steps, and the producers they read.
@@ -252,7 +269,20 @@ fn select(root: &Path, changed: &BTreeSet<String>, steps: &[Step]) -> Result<BTr
             }
         } else if let Some(rest) = path.strip_prefix("rust-native/src/") {
             wanted.insert("lib-test-tools".into());
+            if SCREEN_SOURCES.contains(&path.as_str()) {
+                ui = true;
+                tests.extend(
+                    closures
+                        .iter()
+                        .filter(|(_, (_, text))| text.contains("\"native.test\"") || text.contains("layout_rules"))
+                        .map(|(stem, _)| stem.as_str()),
+                );
+            }
             let module = rest.split('/').next().unwrap_or(rest).trim_end_matches(".rs");
+            let host = HOST_MODULES.iter().any(|name| module == *name || module.starts_with(&format!("{name}_")));
+            if host || host_module(root, module)? {
+                wanted.extend(["runtime-process", "bins-test-tools"].map(str::to_owned));
+            }
             // Process tests drive the host binary instead of importing the
             // module; many list the sources they exercise by path.
             let named = format!("ruycast_native::{module}");
@@ -386,6 +416,20 @@ mod tests {
         assert!(test.contains("utility-process") && !test.contains("editor-process"));
         let module = pick(&["rust-native/src/utilities.rs"]);
         assert!(module.contains("lib-test-tools") && module.contains("utility-process"), "utility_process lists src/utilities.rs");
+        for host in ["runtime.rs", "runtime_system.rs", "session.rs", "native.rs", "native_settings.rs"] {
+            let picked = pick(&[&format!("rust-native/src/{host}")]);
+            for step in ["runtime-process", "bins-test-tools", "lib-test-tools"] {
+                assert!(picked.contains(step), "{host} misses {step}");
+            }
+        }
+        assert!(pick(&["rust-native/src/main_loop.rs"]).contains("bins-test-tools"), "a module of main.rs");
+        assert!(!module.contains("runtime-process"), "a library module keeps its own tests");
+        for screen in SCREEN_SOURCES {
+            let picked = pick(&[screen]);
+            for step in ["render-updates-process", "snippet-hotkey-process", "native-open-basic-process", "native-snippet-choice-process-rust", "snippet-effects-host-process", "input-process-rust"] {
+                assert!(picked.contains(step), "{screen} misses {step}");
+            }
+        }
         let support = pick(&["rust-native/tests/support/child_output.rs"]);
         assert!(support.len() > test.len(), "support files reach tests through #[path] chains");
         let probe = pick(&["rust-native/src/bin/keyword_probe.rs"]);
