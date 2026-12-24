@@ -255,7 +255,7 @@ fn clipboard_numbers_are_checked_and_typing_survives_a_new_size() {
     settled(&h, |_| true);
     let page = read();
     assert_eq!(page["editing"], json!(["Saved Items", 3, 0]));
-    assert!(page["text"].as_array().unwrap().contains(&json!("Resume recording")));
+    assert!(page["text"].as_array().unwrap().contains(&json!("Resume Recording")));
     probe(&h, "clipboard-preferences-probe", json!({"operation":"save"}));
     settled(&h, |_| true);
     let page = read();

@@ -12,8 +12,15 @@ pub const MIN_TARGET: f64 = 20.;
 pub const OVERLAYS: [&str; 3] = ["actions-menu", "submenu", "inline-editor"];
 /// Shortened text must still show a few letters.
 const MIN_TEXT: f64 = 30.;
-/// WCAG minimum for large text and user-interface parts.
-pub const MIN_CONTRAST: f64 = 3.;
+/// What docs/DESIGN.md promises for every text: the WCAG minimum, or the
+/// enhanced one with Increase Contrast. It is measured for labels. Buttons draw
+/// their own title in the colors that `theme.rs` tests against every surface,
+/// disabled ones included. Decoration, such as an icon beside its title or a
+/// divider, is no text and is not measured. What lies around an open menu is
+/// in its shadow and cannot be used until it closes, so it is measured then.
+pub const fn min_contrast(more: bool) -> f64 {
+    if more { 7. } else { 4.5 }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Frame {
@@ -94,7 +101,10 @@ pub fn contrast(a: [f64; 3], b: [f64; 3]) -> f64 {
 pub fn violations(layout: &Value, expected: &[&str]) -> Vec<String> {
     let mut broken = vec![];
     let window = Frame::of(&layout["window"]);
+    let need = min_contrast(layout["moreContrast"] == true);
     let parts = layout["parts"].as_array().expect("a layout probe lists its parts");
+    let menu = |part: &Value| ["actions-menu", "submenu"].iter().any(|menu| part["overlay"] == *menu);
+    let open = parts.iter().any(menu);
     if parts.is_empty() {
         broken.push("the window shows nothing".into());
     }
@@ -124,8 +134,9 @@ pub fn violations(layout: &Value, expected: &[&str]) -> Vec<String> {
             }
             Some("text") => match part["contrast"].as_f64() {
                 None => broken.push(format!("{part_name} has no measured contrast")),
-                Some(ratio) if ratio < MIN_CONTRAST => {
-                    broken.push(format!("{part_name} is hard to read: contrast {ratio:.1}"));
+                // The picture has whole color steps, so a hair below is rounding.
+                Some(ratio) if ratio < need - 0.05 && (!open || menu(part)) => {
+                    broken.push(format!("{part_name} is hard to read: contrast {ratio:.2}, not {need}, for {}", part["colors"]));
                 }
                 Some(_) => {}
             },
@@ -181,7 +192,7 @@ mod tests {
             (vec![part("text", "Out", [390., 10., 40., 20.])], "leaves the window"),
             (vec![part("text", "A", [10., 10., 40., 20.]), part("text", "B", [30., 15., 40., 20.])], "overlaps"),
             (vec![part("button", "Tiny", [10., 10., 12., 12.])], "too small"),
-            (vec![with(part("text", "Faint", at), "contrast", json!(1.5))], "hard to read"),
+            (vec![with(part("text", "Faint", at), "contrast", json!(4.2))], "hard to read"),
             (vec![with(part("text", "Unmeasured", at), "contrast", json!(null))], "no measured contrast"),
             (vec![with(part("text", "Cut", at), "clipped", json!(true))], "clipped"),
             (vec![with(part("text", "Dots", [10., 10., 12., 20.]), "shortened", json!(true))], "no room"),
@@ -190,6 +201,22 @@ mod tests {
             assert!(broken.len() == 1 && broken[0].contains(expected), "{broken:?}");
         }
         assert!(broken(vec![with(part("text", "Long…", at), "shortened", json!(true))], &[]).is_empty());
+    }
+    #[test]
+    fn only_what_an_open_menu_shades_may_be_faint() {
+        let faint = |overlay| with(with(part("text", "Hint", [10., 100., 80., 20.]), "contrast", json!(4.)), "overlay", overlay);
+        let menu = with(part("text", "Open", [200., 100., 80., 20.]), "overlay", json!("actions-menu"));
+        assert!(broken(vec![faint(Value::Null), menu.clone()], &[]).is_empty());
+        assert_eq!(broken(vec![faint(json!("actions-menu")), menu], &[]).len(), 1);
+        assert_eq!(broken(vec![faint(Value::Null)], &[]).len(), 1);
+    }
+    #[test]
+    fn increase_contrast_asks_for_more() {
+        let text = with(part("text", "Hint", [10., 100., 80., 20.]), "contrast", json!(5.));
+        for (more, wrong) in [(false, 0), (true, 1)] {
+            let layout = json!({"window":[0.,0.,400.,200.],"moreContrast":more,"parts":[text]});
+            assert_eq!(violations(&layout, &[]).len(), wrong);
+        }
     }
     #[test]
     fn an_empty_window_or_a_missing_part_fails() {

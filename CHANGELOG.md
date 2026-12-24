@@ -12,7 +12,7 @@
 
 - Favorites and suggestions before you type. Pin a command with ⇧⌘F, move it with ⌥⌘↑ and ⌥⌘↓, and open the first nine rows with ⌘1 to ⌘9; below them are the commands you opened last. Turn it off in Settings → General to open the launcher as a search field only. `ruycast favorites` does the same from the command line.
 
-- Fill in arguments in the search row. Quicklinks, snippets and scripts from the script folder show up to three fields after their name: text, a choice, a password or an optional value. Tab goes to the next field, Return runs the command or goes to the value that is missing. `remember` starts with the last value, kept on this Mac only; a password is never remembered, logged or shown. While you fill in, other results are out of the way.
+- Fill in arguments in the search row. Quicklinks, snippets and scripts from the script folder show up to three fields after their name: text, a choice, a password or an optional value. Tab goes to the next field, Return runs the command or goes to the value that is missing. `remember` starts with the last value, kept on this Mac only; a password is never remembered, logged or shown. A script reads it from standard input, not from its arguments, and `ruycast run --secrets` asks for it. While you fill in, other results are out of the way.
 
 - Open a quicklink, file or folder with another app. Open With… (⌘O) lists the apps that can open it and opens it once; Always Open With… saves the app on the quicklink. `ruycast run ID --app com.apple.Safari` does the same from the command line.
 
@@ -25,6 +25,8 @@
 - Forms are clearer about what is wrong. A refused save is explained every time and the mark goes as soon as you repair the field, VoiceOver reads the reason with the field, and only inputs that a script needs are marked. A question about removing or force quitting shows the whole name, and the process number. Return presses the button that has the focus.
 
 - One word for keys that work in any app: hotkey.
+
+- Text is easier to read, most of all in the dark and graphite themes: on the selected row, in key caps and above a bright desktop. Increase Contrast in macOS now gives every text the stronger contrast. The CPU and memory graphs of System Monitor go from nothing to all of it, so 40% is no longer drawn at the top.
 
 - A short guide at the first start: choose your hotkey (it says when macOS or another command already uses it), see what each permission is for and whether it is on, decide about clipboard history, and try it. Skip a step or all of it. macOS only asks for a permission after you click, except for Safari: that question comes the first time the launcher opens while Safari runs, after the guide. Nothing you copy is kept until you pass the clipboard step or close the guide. Users who already have Ruycast do not get it; open it with **Settings → Advanced → Open Guide**, the command Welcome Guide or `ruycast welcome`.
 

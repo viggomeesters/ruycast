@@ -194,7 +194,7 @@ impl Scope {
             Self::MainTabs => "Search apps, tabs or commands…",
             Self::Tabs => "Search Safari tabs…",
             Self::Windows => "Search windows…",
-            Self::Menus => "Search app menu…",
+            Self::Menus => "Search menu actions…",
             Self::Shortcuts => "Search Apple Shortcuts…",
             Self::Files=>"Search files…",
             Self::Processes=>"Search processes…",

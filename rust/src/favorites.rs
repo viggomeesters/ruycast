@@ -7,11 +7,12 @@ use serde_json::Value;
 pub const LIMIT: usize = 20;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Change {
+pub enum Change<'a> {
     Add,
     Remove,
-    /// Steps down the list; negative goes up.
-    Shift(isize),
+    /// To the other side of this one. Between them can be IDs that are not
+    /// shown, so a step of one place would not always be seen.
+    Past(&'a str),
     /// To this place, counted from 1.
     Place(usize),
 }
@@ -20,7 +21,7 @@ pub fn can_pin(command: &Command) -> bool {
     !(command.id.starts_with("system.") || command.id.starts_with("utility.") || command.id.starts_with("apple-shortcut."))
 }
 /// Changes the list in a configuration and leaves the rest of it alone.
-pub fn change(config: &mut Value, id: &str, change: Change) -> Result<(), String> {
+pub fn change(config: &mut Value, id: &str, change: Change<'_>) -> Result<(), String> {
     let mut list: Vec<String> = match &config["favorites"] {
         Value::Null => vec![],
         list => serde_json::from_value(list.clone()).map_err(|_| "favorites must be a list of command IDs.")?,
@@ -32,8 +33,8 @@ pub fn change(config: &mut Value, id: &str, change: Change) -> Result<(), String
         (Change::Add, None) => list.push(id.into()),
         (_, None) => return Err(format!("{id} is not a favorite.")),
         (Change::Remove, Some(at)) => drop(list.remove(at)),
-        (Change::Shift(by), Some(at)) => {
-            let to = at.saturating_add_signed(by).min(list.len() - 1);
+        (Change::Past(other), Some(at)) => {
+            let to = list.iter().position(|known| known.eq_ignore_ascii_case(other)).ok_or_else(|| format!("{other} is not a favorite."))?;
             let own = list.remove(at);
             list.insert(to, own);
         }
@@ -65,9 +66,9 @@ mod tests {
         }
         assert_eq!(config, json!({"theme":"dark","favorites":["a","b","c"]}));
         for (id, step, after) in [
-            ("c", Change::Shift(-1), ["a", "c", "b"]),
-            ("a", Change::Shift(-1), ["a", "c", "b"]),
-            ("a", Change::Shift(9), ["c", "b", "a"]),
+            ("c", Change::Past("b"), ["a", "c", "b"]),
+            ("a", Change::Past("a"), ["a", "c", "b"]),
+            ("a", Change::Past("b"), ["c", "b", "a"]),
             ("a", Change::Place(1), ["a", "c", "b"]),
             ("a", Change::Place(99), ["c", "b", "a"]),
         ] {
@@ -76,7 +77,7 @@ mod tests {
         }
         change(&mut config, "b", Change::Remove).unwrap();
         assert_eq!(config["favorites"], json!(["c", "a"]));
-        assert!(change(&mut config, "b", Change::Shift(1)).unwrap_err().contains("not a favorite"));
+        assert!(change(&mut config, "b", Change::Past("a")).unwrap_err().contains("not a favorite"));
         assert!(change(&mut json!({"favorites":"a"}), "b", Change::Add).is_err());
         let mut full = json!({"favorites":(0..LIMIT).map(|n| n.to_string()).collect::<Vec<_>>()});
         assert!(change(&mut full, "one more", Change::Add).is_err());

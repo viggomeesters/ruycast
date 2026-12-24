@@ -14,10 +14,15 @@ use std::{
 struct State {
     schema: u32,
     entries: HashMap<String, f64>,
+    /// The same without edits of snippets, for the suggestions. Absent in an
+    /// older file, whose entries then all count as used.
+    #[serde(default)]
+    opened: Option<HashMap<String, f64>>,
 }
 pub struct RankingStore {
     file: PathBuf,
     entries: HashMap<String, f64>,
+    opened: HashMap<String, f64>,
     pub revision: u64,
     pub queries: crate::query_ranking::QueryRanking,
 }
@@ -33,12 +38,14 @@ impl RankingStore {
     }
     pub fn open(root: &Path, now: f64) -> Self {
         let file = root.join("search-ranking.json");
-        let entries = Self::load(&file)
-            .map(|state| bounded_recency(state.entries, now))
-            .unwrap_or_default();
+        let (entries, opened) = Self::load(&file).map(|state| {
+            let opened = state.opened.unwrap_or_else(|| state.entries.clone());
+            (bounded_recency(state.entries, now), bounded_recency(opened, now))
+        }).unwrap_or_default();
         Self {
             file,
             entries,
+            opened,
             revision: 0,
             queries: crate::query_ranking::QueryRanking::open(root, now),
         }
@@ -46,15 +53,20 @@ impl RankingStore {
     pub fn entries(&self) -> &HashMap<String, f64> {
         &self.entries
     }
+    pub fn opened(&self) -> &HashMap<String, f64> {
+        &self.opened
+    }
     pub fn record_success(&mut self, id: &str, now: f64) -> Result<SaveReceipt, String> {
         if id.is_empty() || id.len() > 512 || !now.is_finite() || now < 0. {
             return Err("Invalid successful choice".into());
         }
         let mut entries = self.entries.clone();
         entries.insert(id.into(), now);
-        self.publish(bounded_recency(entries, now))
+        let mut opened = self.opened.clone();
+        opened.insert(id.into(), now);
+        self.publish(bounded_recency(entries, now), bounded_recency(opened, now))
     }
-    /// Records several successes in one publication (snippet edits).
+    /// Snippets that were edited rank as recent, but were not used.
     pub fn record_many(&mut self, ids: &[String], now: f64) -> Result<SaveReceipt, String> {
         if !now.is_finite() || now < 0. {
             return Err("Invalid successful choice".into());
@@ -62,14 +74,15 @@ impl RankingStore {
         let valid = ids.iter().filter(|id| !id.is_empty() && id.len() <= 512);
         let mut entries = self.entries.clone();
         entries.extend(valid.map(|id| (id.clone(), now)));
-        self.publish(bounded_recency(entries, now))
+        let opened = bounded_recency(self.opened.clone(), now);
+        self.publish(bounded_recency(entries, now), opened)
     }
     pub fn reset(&mut self) -> Result<SaveReceipt, String> {
         self.queries.reset()?;
-        self.publish(HashMap::new())
+        self.publish(HashMap::new(), HashMap::new())
     }
-    fn publish(&mut self, entries: HashMap<String, f64>) -> Result<SaveReceipt, String> {
-        let state = State { schema: 1, entries };
+    fn publish(&mut self, entries: HashMap<String, f64>, opened: HashMap<String, f64>) -> Result<SaveReceipt, String> {
+        let state = State { schema: 1, entries, opened: Some(opened) };
         let bytes = serde_json::to_vec_pretty(&state).map_err(|e| e.to_string())?;
         let receipt =
             SaveReceipt::from_outcome(private_storage::write_outcome(&self.file, &bytes, true)?);
@@ -77,6 +90,7 @@ impl RankingStore {
             return Err("Ranking changed after publication".into());
         }
         self.entries = state.entries;
+        self.opened = state.opened.unwrap_or_default();
         self.revision = self.revision.wrapping_add(1);
         Ok(receipt)
     }
@@ -223,6 +237,9 @@ mod tests {
         assert!(!ranking.entries().contains_key(""));
         assert_eq!(ranking.entries().get("c"), Some(&now));
         assert!(ranking.record_many(&["d".into()], f64::NAN).is_err());
+        assert!(!ranking.opened().contains_key("c"), "an edit is not a use");
+        ranking.record_success("c", now).unwrap();
+        assert_eq!(ranking.opened().get("c"), Some(&now));
         ranking.reset().unwrap();
 
         let mut replacement_commands = crate::session::fixture(1);
@@ -513,7 +530,7 @@ mod tests {
         assert!(RankingStore::open(&root, 20_000_000.).entries().is_empty());
         let value: serde_json::Value =
             serde_json::from_slice(&fs::read(root.join("search-ranking.json")).unwrap()).unwrap();
-        assert_eq!(value.as_object().unwrap().len(), 2);
+        assert_eq!(value.as_object().unwrap().keys().collect::<Vec<_>>(), ["entries", "opened", "schema"]);
         assert!(value.get("query").is_none());
         ranking.reset().unwrap();
         assert!(RankingStore::open(&root, 10_000_001.).entries().is_empty());

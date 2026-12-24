@@ -15,18 +15,18 @@ fn same_command(a: &Command, b: &Command) -> bool {
     // Exhaustive typed projection: metadata used by execution is part of the
     // snapshot too. Adding a Command field must update this comparison.
     let Command { id, title, kind, target, aliases, arguments, hotkey, timeout,
-        input_prompt, keyword, application_id, enabled, snippet_output, imported_hotkey, windows, confirm, bound_files, folder_script } = a;
+        input_prompt, keyword, application_id, enabled, snippet_output, imported_hotkey, windows, confirm, bound_files, folder_script, secrets } = a;
     let Command { id: bid, title: btitle, kind: bkind, target: btarget,
         aliases: baliases, arguments: barguments, hotkey: bhotkey, timeout: btimeout,
         input_prompt: binput_prompt, keyword: bkeyword, application_id: bapplication_id,
         enabled: benabled, snippet_output: bsnippet_output, imported_hotkey: bimported_hotkey, windows: bwindows,
-        confirm: bconfirm, bound_files: bbound_files, folder_script: bfolder_script } = b;
+        confirm: bconfirm, bound_files: bbound_files, folder_script: bfolder_script, secrets: bsecrets } = b;
     id == bid && title == btitle && kind == bkind && target == btarget
         && aliases == baliases && arguments == barguments && hotkey == bhotkey
         && timeout == btimeout && input_prompt == binput_prompt && keyword == bkeyword
         && application_id == bapplication_id && enabled == benabled
         && snippet_output == bsnippet_output && imported_hotkey == bimported_hotkey && windows == bwindows
-        && confirm == bconfirm && bound_files == bbound_files && folder_script == bfolder_script
+        && confirm == bconfirm && bound_files == bbound_files && folder_script == bfolder_script && secrets == bsecrets
 }
 
 pub struct Catalog {
@@ -35,6 +35,8 @@ pub struct Catalog {
     index: SearchIndex,
     weights: Vec<f64>,
     recency: HashMap<String, f64>,
+    /// When a command was last used, without edits of its text.
+    opened: HashMap<String, f64>,
     learned: Option<crate::query_ranking::Reader>,
     positions: std::sync::OnceLock<HashMap<String, usize>>,
     usage: HashMap<String, i64>,
@@ -58,6 +60,7 @@ impl Catalog {
             index,
             weights: vec![],
             recency: HashMap::new(),
+            opened: HashMap::new(),
             learned: None,
             positions: Default::default(),
             usage: HashMap::new(),
@@ -142,12 +145,20 @@ impl Catalog {
         }
         let usage = std::mem::take(&mut self.usage);
         let recency = std::mem::take(&mut self.recency);
+        let opened = std::mem::take(&mut self.opened);
         let learned = self.learned.take();
         *self = Self::with_disabled(commands, self.include_disabled);
         self.usage = usage;
         self.learned = learned;
         self.prepare_recency(&recency);
+        self.opened = opened;
         true
+    }
+    pub fn prepare_opened(&mut self, opened: &HashMap<String, f64>) {
+        self.opened.clone_from(opened);
+    }
+    pub fn opened_at(&self, id: &str) -> Option<f64> {
+        self.opened.get(id).copied().filter(|time| time.is_finite() && *time > 0.)
     }
     /// Last successful use or change (Unix seconds), when one is recorded.
     pub fn recent_at(&self, id: &str) -> Option<f64> {

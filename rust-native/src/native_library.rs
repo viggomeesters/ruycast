@@ -229,7 +229,11 @@ define_class!(
     pub(crate) struct EnabledButton;
     impl EnabledButton {
         #[unsafe(method(drawRect:))]
-        fn draw(&self,_:NSRect){ui::draw_switch(self);}
+        fn draw(&self,_:NSRect){
+            // Ends where the name of its column does.
+            let mut bounds=self.bounds();bounds.size.width-=ruycast_native::theme::space::XS/2.;
+            ui::draw_switch_in(self,bounds);
+        }
         #[unsafe(method(changeEnabled:))]
         fn changed(&self, _: Option<&objc2_foundation::NSObject>) {
             let state=self.ivars();
@@ -313,7 +317,7 @@ impl BindingButton {
         let button: Retained<Self> =
             unsafe { objc2::msg_send![super(button),initWithFrame:rect(0.,0.,width,size::ROW)] };
         button.setBordered(false);
-        button.setTitle(&NSString::from_str(value.unwrap_or(if mode == ruycast_native::actions::Mode::Alias { "Add alias" } else { "Record Hotkey" })));
+        button.setTitle(&NSString::from_str(value.unwrap_or(if mode == ruycast_native::actions::Mode::Alias { "Add Alias" } else { "Record Hotkey" })));
         button.setAccessibilityLabel(Some(&NSString::from_str(&format!(
             "{} for {}",
             if mode == ruycast_native::actions::Mode::Alias {

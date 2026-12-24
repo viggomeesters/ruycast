@@ -82,7 +82,7 @@ fn native_modes_return_and_hidden_renders() {
                     "https://example.invalid/owned",
                 ),
                 ("windows", "Search windows…", "Owned Editor"),
-                ("menus", "Search app menu…", "Owned Editor › File"),
+                ("menus", "Search menu actions…", "Owned Editor › File"),
                 ("shortcuts", "Search Apple Shortcuts…", "eeeeeeee"),
             ] {
                 let v = show_mode(&h, scope);

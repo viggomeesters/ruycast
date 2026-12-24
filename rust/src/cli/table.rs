@@ -163,13 +163,14 @@ pub const COMMANDS: &[Spec] = &[
         arguments: &[required("ID", "Command ID or alias")],
         options: &[
             value("--input", "JSON_OR_TEXT", "Text for the input field, or a JSON object with named fields"),
+            switch("--secrets", "Ask for the password arguments, or read them from standard input, one line each"),
             value("--app", "BUNDLE_ID", "Open a link, file or folder once with this app"),
             DRY_RUN,
             switch("--force-quit", "End a listed process at once, without saving; needs --confirm"),
             switch("--confirm", "Confirm --force-quit, or answer yes for a script that asks before it runs"),
             value("--foreground", "JSON", "Original app identity from a menu search"),
         ],
-        examples: &["ruycast run window.left-half", "ruycast run my.script --input 'coffee & tea'", "ruycast run my.link --app com.apple.Safari", "ruycast run system.kill:ID --force-quit --confirm"],
+        examples: &["ruycast run window.left-half", "ruycast run my.script --input 'coffee & tea'", "ruycast run my.link --app com.apple.Safari", "ruycast run scripts/publish.sh --secrets < token.txt", "ruycast run system.kill:ID --force-quit --confirm"],
         ..spec("run", "Run a command", View::Run)
     },
     Spec {

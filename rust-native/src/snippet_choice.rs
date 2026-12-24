@@ -1,7 +1,6 @@
 //! Snippet choice form semantics. No activation, AX, input posting or clipboard
 //! API: the request owner supplies live context and separately owns effects.
 use crate::templates::{self, Context, Field, Limits, Plan};
-use objc2_foundation::{NSCharacterSet, NSString};
 use rustcast_core::Command;
 use std::sync::Arc;
 
@@ -36,7 +35,7 @@ impl Prepared {
                     }
                 })
                 .collect();
-            let initial_nonempty = initial.iter().map(|v| nonempty(v)).collect();
+            let initial_nonempty = plan.fields().iter().zip(&initial).map(|(field, value)| field.optional || nonempty(value)).collect();
             Ok(Self {
                 identity: Arc::new(crate::command_identity::Identity::new(&command)),
                 command,
@@ -89,10 +88,7 @@ pub struct Model {
     nonempty: Vec<bool>,
 }
 fn nonempty(value: &str) -> bool {
-    NSString::from_str(value)
-        .stringByTrimmingCharactersInSet(&NSCharacterSet::whitespaceAndNewlineCharacterSet())
-        .length()
-        != 0
+    !crate::templates::blank(value)
 }
 impl Model {
     pub fn new(prepared: Arc<Prepared>) -> Self {
@@ -132,7 +128,7 @@ impl Model {
         if field >= self.values.len() {
             return false;
         }
-        let valid = nonempty(&value);
+        let valid = nonempty(&value) || self.prepared.fields()[field].optional;
         self.values[field] = value;
         self.nonempty[field] = valid;
         true

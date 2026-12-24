@@ -562,7 +562,7 @@ impl Model {
             }
         }
     }
-    pub fn input_menu(&self, name: Option<String>, key: Option<String>) {
+    pub fn input_menu(&self, name: Option<String>, key: Option<String>, values: Vec<(String, String)>) {
         if let Self::Live { view, connection } = self {
             if let Some(e) = view.editor.as_ref().filter(|e| e.run_inline) {
                 connection.action(Action::InputMenu {
@@ -571,6 +571,7 @@ impl Model {
                     page: view.menu.page,
                     name,
                     key,
+                    values,
                 });
             }
         }
@@ -842,6 +843,7 @@ impl Model {
                             page: view.menu.page,
                             key: Some(key.into()),
                             name: None,
+                            values: vec![],
                         });
                     }
                     return true;

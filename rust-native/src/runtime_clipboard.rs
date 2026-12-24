@@ -1,4 +1,4 @@
-//! Clipboard history beyond copy and paste, actions on files, and undo.
+//! Clipboard history: search, copy, paste and the rest, actions on files, and undo.
 use super::*;
 use crate::clipboard_history::Which;
 use crate::clipboard_items::{self as items, count, Filter};
@@ -365,5 +365,269 @@ pub(super) fn finish(state: &mut SharedState) {
         if let Err(error) = store.reconcile_settings(settings, false, || true) {
             store.cleanup_error = Some(error);
         }
+    }
+}
+pub(super) struct ClipboardScan {
+    pub(super) matcher: crate::clipboard_history::Matcher,
+    pub(super) cursor: usize,
+    pub(super) rows: Vec<usize>,
+    pub(super) epoch: u64,
+    pub(super) dismissal: u64,
+    pub(super) revision: u64,
+    pub(super) preserve: Option<Option<String>>,
+}
+impl WindowRuntime {
+    #[cfg(test)]
+    pub(super) fn filtered_clips<'a>(&self,state:&'a SharedState)->Vec<&'a rustcast_core::Clip> {
+        let Some(store)=&state.clipboard else {return Vec::new()};
+        let current=store.items.iter().map(|clip|(clip.id.as_str(),clip)).collect::<std::collections::HashMap<_,_>>();
+        self.filtered_clip_ids.iter().filter_map(|id|current.get(id.as_str()).copied()).collect()
+    }
+    pub(super) fn begin_clipboard_scan(&mut self, query: &str, preserve: Option<Option<String>>) {
+        self.clipboard_scan = None;
+        self.clipboard_deferred.clear();
+        self.clipboard_unpublished = !query.is_empty();
+        if query.is_empty() {
+            self.session.set_query(query);
+        } else {
+            self.session.begin_clipboard_query(query);
+            self.clipboard_scan = Some(ClipboardScan { matcher: crate::clipboard_history::Matcher::new(query), cursor: 0, rows: Vec::new(), epoch: self.epoch, dismissal: self.dismissal, revision: self.clipboard_revision, preserve });
+        }
+        self.stamp = None;
+    }
+    pub(super) fn advance_clipboard_scan(&mut self, ui: &Connection) {
+        let Some(scan) = self.clipboard_scan.as_mut() else { return; };
+        let _timing = crate::performance_trace::shared().scope(crate::performance_trace::Stage::ClipboardSearchSlice);
+        if !self.session.visible || !self.session.clipboard_mode || scan.epoch != ui.latest_epoch() || scan.dismissal != ui.latest_dismissal() || scan.revision != self.clipboard_revision {
+            self.clipboard_scan = None;
+            return;
+        }
+        let deadline = Instant::now() + Duration::from_millis(1);
+        while scan.cursor < self.session.catalog.len() {
+            let i = scan.cursor;
+            if scan.matcher.matches(&self.session.catalog.command(i).target) { scan.rows.push(i); }
+            scan.cursor += 1;
+            if scan.epoch != ui.latest_epoch() || scan.dismissal != ui.latest_dismissal() {
+                self.clipboard_scan = None;
+                return;
+            }
+            if Instant::now() >= deadline { break; }
+        }
+        if scan.cursor == self.session.catalog.len() {
+            let scan = self.clipboard_scan.take().expect("active clipboard scan");
+            let preserving = scan.preserve.is_some();
+            self.session.finish_clipboard_query(scan.rows, scan.preserve);
+            self.clipboard_unpublished = false;
+            self.capture_clipboard_results();
+            self.clipboard_selection = self.session.selection.map_or(if preserving {-1} else {0}, |index| index as isize);
+            if self.message == "Searching…" { self.message.clear(); }
+            let mut deferred = std::mem::take(&mut self.clipboard_deferred);
+            for input in &mut deferred {
+                input.action = Action::ClipboardDeferred { action: Box::new(input.action.clone()), show_serial: self.show_serial, store_revision: scan.revision, results_revision: self.session.results_revision() };
+            }
+            ui.requeue_clipboard_actions(deferred);
+            self.stamp = None;
+        }
+    }
+    pub(super) fn capture_clipboard_results(&mut self) {
+        if !self.session.clipboard_mode {return;}
+        if self.clipboard_unpublished {return;}
+        let revision=self.session.results_revision();
+        if self.clipboard_results_revision!=Some(revision)||self.clipboard_data_revision!=self.clipboard_revision {
+            self.filtered_clip_ids=self.session.rows().filter_map(|row|row.id.strip_prefix("clipboard:").map(str::to_owned)).collect();
+            self.clipboard_results_revision=Some(revision);
+            self.clipboard_data_revision=self.clipboard_revision;
+        }
+        if self.clipboard_query!=self.session.query {
+            self.clipboard_query.clone_from(&self.session.query);
+            self.clipboard_selection=0;
+        }
+        if let Some(index)=self.session.selection {self.clipboard_selection=index as isize;}
+        // An action never touches an item that a search or filter hides.
+        self.clipboard_view.chosen.retain(|id|self.filtered_clip_ids.contains(id));
+    }
+    pub(super) fn prune_hidden_clipboard_results(&mut self,state:&SharedState) {
+        let Some(store)=&state.clipboard else {self.filtered_clip_ids.clear();return;};
+        if self.clipboard_data_revision==store.revision {return;}
+        let current=store.items.iter().map(|clip|clip.id.as_str()).collect::<std::collections::HashSet<_>>();
+        // Match the original hidden publication: keep its order and resolve
+        // current payloads by identity; do not search or add new matches here.
+        self.filtered_clip_ids.retain(|id|current.contains(id.as_str()));
+        self.clipboard_data_revision=store.revision;
+    }
+}
+pub(super) fn clipboard_lookup(items: &[rustcast_core::Clip], row_count: usize) -> Option<std::collections::HashMap<&str, &rustcast_core::Clip>> {
+    (row_count.saturating_mul(items.len()) >= 32_768).then(|| {
+        let mut index = std::collections::HashMap::with_capacity(items.len());
+        for clip in items { index.entry(clip.id.as_str()).or_insert(clip); }
+        index
+    })
+}
+pub(super) fn lookup_clip<'a>(items: &'a [rustcast_core::Clip], index: Option<&std::collections::HashMap<&str, &'a rustcast_core::Clip>>, id: &str) -> Option<&'a rustcast_core::Clip> {
+    match index { Some(index) => index.get(id).copied(), None => items.iter().find(|clip| clip.id == id) }
+}
+pub(super) fn clipboard_command(c:&rustcast_core::Clip)->rustcast_core::Command {
+    let title=if c.content_type.as_deref()==Some("image"){c.recognized_text.as_deref().filter(|text|!text.is_empty()).map_or_else(||String::from("Image"),crate::clipboard_items::name)}
+    else if let Some(files)=c.file_urls.as_ref().filter(|_|c.content_type.as_deref()==Some("files")){
+        let name=files.first().and_then(|raw|objc2_foundation::NSURL::URLWithString(&objc2_foundation::NSString::from_str(raw))).and_then(|url|url.lastPathComponent()).map(|s|s.to_string()).unwrap_or_else(||c.text.clone());
+        format!("{name}{}",if files.len()>1{format!(" +{}",files.len()-1)}else{String::new()})
+    }else{c.text.chars().take(240).map(|ch| if ch == '\n' || ch == '\r' { ' ' } else { ch }).collect::<String>()};
+    rustcast_core::Command { id: format!("clipboard:{}",c.id), title, kind: "snippet".into(), target: crate::clipboard_items::searchable(c).into_owned(), aliases: vec![], arguments: vec![], hotkey: None, imported_hotkey: None, timeout: None, input_prompt: None, keyword: None, application_id: None, enabled: None, snippet_output: None, windows: vec![], ..Default::default() }
+}
+pub(super) fn show_clipboard(state:&SharedState,window:&mut WindowRuntime,ui:&Connection,received:Instant)->Result<(),String>{
+    let return_query=if window.session.clipboard_mode{window.clipboard_return_query.clone()}else{Some(window.session.query.clone())};
+    window.show(Some(""),received,ui)?;window.clipboard_return_query=return_query;window.session.clipboard_mode=true;window.clipboard_view=Default::default();window.clipboard_selection=0;window.clipboard_query.clear();window.clipboard_results_revision=None;window.clipboard_revision=u64::MAX;window.sync(state);window.session.set_query("");window.capture_clipboard_results();window.message.clear();window.stamp=None;Ok(())
+}
+pub(super) fn clipboard_request(state:&mut SharedState,window:&mut WindowRuntime,ui:Option<&Arc<Connection>>,request:crate::control::Envelope){
+    let op=request.value["op"].as_str().unwrap_or("");
+    if matches!(op, "clipboard.list" | "clipboard.export") {
+        let Some(items) = state.clipboard.as_ref().map(|store| store.items.clone()) else {
+            let _ = request.respond(json!({"ok":false,"error":"Clipboard history unavailable."})); return;
+        };
+        let query = request.value["query"].as_str().unwrap_or("").to_owned();
+        if state.clipboard_queries.is_none() {
+            let fixture_root = state.fixture.then(|| state.configuration.paths.root.clone());
+            match crate::clipboard_queries::Worker::new(fixture_root) {
+                Ok(worker) => state.clipboard_queries = Some(worker),
+                Err(_) => { let _ = request.respond(json!({"ok":false,"error":"Clipboard search is unavailable."})); return; }
+            }
+        }
+        state.clipboard_queries.as_ref().unwrap().submit(request, items, query);
+        return;
+    }
+    if matches!(op,"clipboard.copy"|"clipboard.paste") {
+        let result=(||->Result<_,String>{let store=state.clipboard.as_ref().ok_or("Clipboard history unavailable.")?;let id=request.value["id"].as_str().ok_or("Missing clipboard id.")?;let clip=store.items.iter().find(|c|c.id==id).ok_or("Clipboard item not found.")?;let mut command=clipboard_command(clip);if op=="clipboard.copy"{command.target="copy-only".into();}Ok((command,store.revision))})();
+        match result {Ok((command,revision))=>{let ctx=request.context.clone();let deadline=Some(ctx.deadline());let hide=if op=="clipboard.paste"{ui.map(|ui|SnippetHideOrigin::capture(ui,None))}else{None};let check=hide.clone();let live=Arc::new(move||ctx.is_live()&&check.as_ref().is_none_or(SnippetHideOrigin::live));let copy=op=="clipboard.copy";let _=start_snippet(state,command,json!({"_copyOnly":copy}),ExecutionDestination::Cli(request),ExecutionOrigin::Clipboard(revision),None,live,deadline,hide);},Err(error)=>{let _=request.respond(json!({"ok":false,"error":error}));}}return;
+    }
+    if let Some(store)=&mut state.clipboard{store.bind_publication(Some(request.context.clipboard_publication()));}
+    let response=(||->Result<Value,String>{
+        let settings=&state.configuration.current().clipboard;let store=state.clipboard.as_mut().ok_or("Clipboard history unavailable.")?;
+        let live=||request.context.is_live();
+        match op {
+            "clipboard.import"=>store.import(&request.value["items"],settings,live),
+            "clipboard.restore"=>store.restore(settings,live),
+            "clipboard.clear"|"clipboard.delete"=>{let ids:Vec<_>=if op=="clipboard.delete"{vec![request.value["id"].as_str().ok_or("Missing clipboard id.")?.to_owned()]}else{vec![]};
+                let deleted=store.remove(if op=="clipboard.delete"{crate::clipboard_history::Which::Ids(&ids)}else{crate::clipboard_history::Which::All{pinned:request.value["pinned"]==true}},settings,live)?;
+                let mut response=json!({"ok":true,"result":{"count":store.items.len(),"deleted":deleted.items,"pinnedKept":deleted.pins_kept},"durabilityWarning":deleted.warning,"cleanupError":store.cleanup_error});
+                if op=="clipboard.clear" {
+                    let copies=store.damaged_copies();
+                    if request.value["withDamagedCopies"]==true {response["result"]["deletedCopies"]=json!(store.delete_damaged_copies()?);}
+                    else if !copies.is_empty() {response["result"]["damagedCopiesLeft"]=json!(copies);response["damagedCopiesWarning"]=json!("Older unreadable histories are still on disk. Run ruycast clipboard clear --with-damaged-copies to delete them too.");}
+                }
+                Ok(response)
+            },
+            "clipboard.pause"=>{let receipt=store.pause(request.value["paused"].as_bool().unwrap_or(true),live)?;Ok(json!({"ok":true,"result":{"paused":store.paused},"durabilityWarning":receipt.warning}))},
+            _=>Err("Unknown clipboard operation.".into())
+        }
+    })().unwrap_or_else(|error|json!({"ok":false,"error":error}));
+    if let Some(store)=&mut state.clipboard{store.bind_publication(None);}
+    window.stamp=None;let _=request.respond(response);
+}
+pub(super) fn clipboard_input(state:&mut SharedState,window:&mut WindowRuntime,ui:&Arc<Connection>,input:&crate::connected::Input)->bool{
+    if window.editing.token().is_some() {return false}
+    let mut operation=None;
+    let chosen;
+    match &input.action {
+        // Clipboard rows project private payloads as transient commands. They
+        // must never enter the saved-command editor or configuration writer.
+        Action::Named{name,..} if matches!(name.as_str(),"set-alias"|"set-hotkey"|"edit"|"rename"|"auto-quit"|"set-text"|"text-history"|"type-text"|"remove"|"enable"|"disable")=>return true,
+        Action::Clipboard{operation:op,id,revision,epoch,dismissal}=>{
+            let current=state.clipboard.as_ref().map(|s|s.revision);
+            if current!=Some(*revision)||*epoch!=window.epoch||*dismissal!=window.dismissal||*dismissal!=ui.latest_dismissal()||window.session.selected().and_then(|c|c.id.strip_prefix("clipboard:")).map(str::to_owned)!=*id{return true}
+            operation=Some(op.as_str());
+        },
+        Action::Key(key) if key=="insertNewline:"=>operation=Some("paste"),
+        Action::Key(key) if key=="deleteBackward:" && window.session.query.is_empty()=>operation=Some("delete"),
+        Action::Activate{id,catalog_revision,epoch}=>{if *catalog_revision==window.session.results_revision()&&*epoch==window.epoch{let index=window.session.rows().position(|c|&c.id==id);window.session.select_row(index);operation=Some("paste");}},
+        Action::Named{name,target,menu_token} if name.starts_with("clipboard.")||name.starts_with("file.")=>{
+            if menu_token.is_some_and(|t|t!=window.editing.menu_token||!window.session.actions_open||ui.menu_cancelled(t)){return true}
+            if target.as_ref().is_some_and(|t|t.epoch!=window.epoch||t.catalog_revision!=window.session.results_revision()||window.session.selected().is_none_or(|c|c.id!=t.id)){return true}
+            operation=Some(name.trim_start_matches("clipboard."));
+        },
+        Action::MenuKey{key,target,menu_token,page}=>{
+            if *menu_token!=window.editing.menu_token||!window.session.actions_open||ui.menu_cancelled(*menu_token)||target.as_ref().is_some_and(|t|t.epoch!=window.epoch||t.catalog_revision!=window.session.results_revision()||window.session.selected().is_none_or(|c|c.id!=t.id)){return true}
+            chosen=menu::key(state,window,*page,key);
+            operation=chosen.as_ref().map(|item|item.id.trim_start_matches("clipboard."));
+        },
+        Action::ToggleActions=>{window.session.actions_open = !window.session.actions_open;if window.session.actions_open{window.editing.begin_menu();}return true},
+        _=>return false
+    }
+    if let Some(operation)=operation {
+        window.session.actions_open=false;
+        let result=(||->Result<(),String>{
+            if operation=="back" {let query=window.clipboard_return_query.take().unwrap_or_default();window.show(Some(&query),input.received,ui)?;window.sync(state);window.stamp=None;return Ok(())}
+            if operation=="settings" {system::builtins::show_settings(ui,Some("clipboard"))?;window.session.visible=false;window.stamp=None;return Ok(())}
+            if operation=="guide" {system::builtins::show_settings(ui,Some("welcome"))?;window.session.visible=false;window.stamp=None;return Ok(())}
+            if operation=="pause" {let s=state.clipboard.as_mut().ok_or("Clipboard history unavailable.")?;s.pause(!s.paused,||!ui.stop_requested())?;window.stamp=None;return Ok(())}
+            if operation=="undo" {return clipboard::undo(state,window,ui,None,input.deadline)}
+            if !["copy","paste"].contains(&operation) {return clipboard::perform(state,window,ui,input.dismissal,operation)}
+            // Return in an empty list is no mistake; the list explains itself.
+            if window.session.row_count()==0 {return Ok(())}
+            let mut command=window.session.selected().cloned().ok_or("Select a clipboard item.")?;
+            let copy=operation=="copy";if copy{command.target="copy-only".into();}
+            let values=clipboard::paste_values(state,window,copy);
+            start_native_snippet(state,window,ui,input.dismissal,command,values,None)?;
+            window.clipboard_view.chosen.clear();window.last_view=None;Ok(())
+        })();if let Err(error)=result{window.message=error;window.stamp=None;}
+    }true
+}
+#[cfg(test)]
+mod tests {
+    use super::inline_tests::*;
+    use super::*;
+    #[test]
+    fn clipboard_rows_cannot_open_saved_command_editors_or_mutate_configuration() {
+        let (_temp, mut state, _, _, _) = setup();
+        let settings = state.configuration.current().clipboard.clone();
+        let mut store = crate::clipboard_history::Store::open(&state.configuration.paths.root, &settings).unwrap();
+        store.capture(crate::clipboard_history::Payload::Text("Synthetic private clipboard text".into()), "fixture".into(), crate::clipboard_history::now(), &settings, || true).unwrap();
+        state.clipboard = Some(store);
+        let (tx, _rx) = mpsc::sync_channel(32);
+        let ui = Connection::new(tx, true);
+        let mut window = WindowRuntime::new(crate::session::Session::new(vec![]), Default::default(), &state);
+        show_clipboard(&state, &mut window, &ui, Instant::now()).unwrap();
+        window.publish(&state, &ui);
+        let selected = window.session.selected().unwrap().id.clone();
+        assert!(selected.starts_with("clipboard:"));
+        let config_file = state.configuration.paths.config_file().unwrap();
+        let before = std::fs::read(&config_file).unwrap();
+        let revision = state.configuration.revision;
+        let clip_revision = state.clipboard.as_ref().unwrap().revision;
+        for name in ["set-alias", "set-hotkey", "edit", "rename", "auto-quit", "set-text", "remove", "enable", "disable"] {
+            ui.action(Action::Named { name: name.into(), target: None, menu_token: None });
+            process_inputs(&mut state, &mut window, &ui);
+            assert!(window.editing.token().is_none(), "clipboard action opened editor: {name}");
+            assert_eq!(window.session.selected().unwrap().id, selected);
+            assert_eq!(state.configuration.revision, revision);
+            assert_eq!(state.clipboard.as_ref().unwrap().revision, clip_revision);
+            assert_eq!(std::fs::read(&config_file).unwrap(), before);
+        }
+    }
+    #[test]
+    fn clipboard_menu_delete_is_selection_bound_and_rejects_stale_menu() {
+        let (_temp, mut state, _, _, _) = setup();
+        let settings=state.configuration.current().clipboard.clone();
+        let mut store=crate::clipboard_history::Store::open(&state.configuration.paths.root,&settings).unwrap();
+        store.capture(crate::clipboard_history::Payload::Text("Synthetic menu item".into()),"fixture".into(),crate::clipboard_history::now(),&settings,||true).unwrap();
+        state.clipboard=Some(store);
+        let (tx,_rx)=mpsc::sync_channel(32);
+        let ui=Connection::new(tx,true);
+        let mut window=WindowRuntime::new(crate::session::Session::new(vec![]),Default::default(),&state);
+        show_clipboard(&state,&mut window,&ui,Instant::now()).unwrap();
+        window.publish(&state,&ui);
+        ui.action(Action::ToggleActions);
+        process_inputs(&mut state,&mut window,&ui);
+        window.publish(&state,&ui);
+        let view=ui.view();
+        assert_eq!(view.action_items.iter().map(|i|i.title.as_str()).collect::<Vec<_>>(),["Paste","Choose for Paste","Copy","Edit…","Save as Snippet…","Pin","Show Pinned","Settings","Delete","Delete Last Hour","Delete Last 24 Hours","Clear History, Keep Pinned"]);
+        assert!(view.actions_open);
+        let stale=Action::Named{name:"clipboard.delete".into(),target:view.action_target.clone(),menu_token:Some(view.menu_token+1)};
+        ui.action(stale);
+        process_inputs(&mut state,&mut window,&ui);
+        assert_eq!(state.clipboard.as_ref().unwrap().items.len(),1);
+        ui.action(Action::Named{name:"clipboard.delete".into(),target:view.action_target.clone(),menu_token:Some(view.menu_token)});
+        process_inputs(&mut state,&mut window,&ui);
+        assert!(state.clipboard.as_ref().unwrap().items.is_empty());
+        assert!(!window.session.actions_open);
     }
 }

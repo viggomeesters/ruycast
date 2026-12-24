@@ -28,6 +28,7 @@ impl HostState {
             .as_secs_f64();
         let ranking = RankingStore::open(&configuration.paths.root, now);
         session.catalog.prepare_recency(ranking.entries());
+        session.catalog.prepare_opened(ranking.opened());
         session.catalog.learn_from(ranking.queries.reader());
         Ok(Self {
             editing: crate::actions::Editing::default(),
@@ -43,6 +44,7 @@ impl HostState {
     ) -> Result<crate::profile::SaveReceipt, String> {
         let receipt = self.ranking.record_success(id, now)?;
         self.session.catalog.prepare_recency(self.ranking.entries());
+        self.session.catalog.prepare_opened(self.ranking.opened());
         self.session.refresh_preserving_selection();
         Ok(receipt)
     }

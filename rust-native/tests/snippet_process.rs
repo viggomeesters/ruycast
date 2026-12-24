@@ -16,7 +16,7 @@ use std::{
     time::Duration,
 };
 const GOLDEN: &str = "rust-native/tests/snippet_reference.json";
-const SHA: &str = "22a6a260e43d2d238d5ea8f8ea4cdab8c434d92a1a353004ad5e4aeb4ca88b8b";
+const SHA: &str = "e15320b44f9c75e68b495df088c2b020697dab4bcd9fb0a239aa3af7d8de967e";
 const BATCHES: &[(&str, &[usize])] = &[
     ("generated_unicode_and_markup_corpus", &[120]),
     (

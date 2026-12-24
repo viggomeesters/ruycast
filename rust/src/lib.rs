@@ -93,6 +93,24 @@ pub struct Command {
     /// Present on commands from the script folder; never in config.json.
     #[serde(default, skip_serializing_if = "Option::is_none", rename = "folderScript")]
     pub folder_script: Option<Box<script_folder::FolderScript>>,
+    /// Password arguments of one run, for the standard input of the script;
+    /// never in config.json.
+    #[serde(default, skip_serializing_if = "Secrets::is_empty", rename = "secretInput")]
+    pub secrets: Secrets,
+}
+/// Lines that must not end up in a message, a log or a process list.
+#[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct Secrets(pub Vec<String>);
+impl Secrets {
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+}
+impl std::fmt::Debug for Secrets {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Secrets({} hidden)", self.0.len())
+    }
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -347,7 +365,7 @@ pub fn validate(value: &Value) -> Result<Config, String> {
         if let Some(k) = &cmd.imported_hotkey {
             shortcut(k)?;
         }
-        if cmd.folder_script.is_some() || !cmd.bound_files.is_empty() {
+        if cmd.folder_script.is_some() || !cmd.bound_files.is_empty() || !cmd.secrets.is_empty() {
             return Err("folderScript and boundFiles belong to the script folder and cannot be configured.".into());
         }
         if cmd.confirm.is_some() && (cmd.kind != "script" || cmd.id.starts_with("apple-shortcut.")) {

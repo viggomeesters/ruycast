@@ -32,7 +32,7 @@ const MODULE_DEPTH: usize = 8;
 const HEADER_BYTES: usize = 16 * 1024;
 const HEADER_LINES: usize = 64;
 const ARGUMENTS: usize = 10;
-const VALUE_BYTES: usize = 65_536;
+pub const VALUE_BYTES: usize = 65_536;
 
 /// Languages that load code from beside the script without being told where.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -208,11 +208,17 @@ impl Input {
     pub fn required(&self) -> bool {
         !self.optional && self.default.is_none()
     }
+    /// The default is for a value that was not given. One that was given empty
+    /// stays empty.
     fn value(&self, given: Option<&str>) -> Result<String> {
-        let value = given.filter(|text| !text.trim().is_empty()).or(self.default.as_deref());
-        let Some(value) = value else {
+        let value = given.or(self.default.as_deref()).unwrap_or_default();
+        if blank(value) {
             return if self.optional { Ok(String::new()) } else { Err(format!("Enter {}.", self.name)) };
-        };
+        }
+        // The script reads one line for each password.
+        if self.secret && value.contains(['\n', '\r']) {
+            return Err(format!("{} may not hold a line break.", self.name));
+        }
         if value.contains('\0') || value.len() > VALUE_BYTES {
             return Err(format!("{} is too long or holds a NUL character.", self.name));
         }
@@ -221,6 +227,17 @@ impl Input {
         }
         Ok(value.to_owned())
     }
+}
+/// Only spaces are the same as nothing, also the one without a width.
+pub fn blank(value: &str) -> bool {
+    value.chars().all(|c| c.is_whitespace() || c == '\u{200b}')
+}
+/// What a script gets: its arguments, and its passwords one by one. A password
+/// is no argument, because every process on the Mac can read those.
+pub fn split(inputs: &[Input], values: Vec<String>) -> (Vec<String>, crate::Secrets) {
+    let (secret, plain): (Vec<_>, Vec<_>) = inputs.iter().zip(values).partition(|(input, _)| input.secret);
+    let list = |part: Vec<(&Input, String)>| part.into_iter().map(|(_, value)| value).collect();
+    (list(plain), crate::Secrets(list(secret)))
 }
 /// One value per input, in order. Unknown names are refused; `input` names the
 /// only argument of a script that has one.
@@ -940,7 +957,7 @@ pub fn template(title: &str, interpreter: &str) -> Result<String> {
         _ => "\n",
     };
     Ok(format!(
-        "#!{shebang}\n{mark} ruycast: title = {title}\n{mark} ruycast: argument = Name; default=World\n{mark} ruycast: output = notice\n{body}"
+        "#!{shebang}\n{mark} ruycast: title = {title}\n{mark} ruycast: argument = Name; default=World\n{mark} ruycast: output = notice\n{mark} A password, `argument = Token; type=password`, comes as a line on standard input.\n{body}"
     ))
 }
 
@@ -981,6 +998,19 @@ mod tests {
     }
     const HELLO: &str = "#!/bin/sh\n# ruycast: title = Say hello\necho hi\n";
 
+    #[test]
+    fn a_value_that_was_given_empty_stays_empty_and_a_password_is_no_argument() {
+        let input = |text: &str| argument(text).and_then(Argument::input).unwrap();
+        let inputs = [input("Tone; type=choice; options=warm, short; default=warm; optional"), input("Token; type=password"), input("Who; default=World"), input("Pin; type=password; optional")];
+        let filled = |values: Value| fill(&inputs, &values);
+        assert_eq!(filled(json!({"Token":"x"})).unwrap(), ["warm", "x", "World", ""]);
+        assert_eq!(filled(json!({"Tone":"","Token":"x"})).unwrap()[0], "");
+        assert_eq!(filled(json!({"Who":" ","Token":"x"})).unwrap_err(), "Enter Who.");
+        assert!(filled(json!({"Token":"two\nlines"})).unwrap_err().contains("line break"));
+        let (arguments, secrets) = split(&inputs, filled(json!({"Token":"own key"})).unwrap());
+        assert_eq!((arguments, secrets.0.clone()), (vec!["warm".into(), "World".into()], vec!["own key".into(), String::new()]));
+        assert!(!format!("{secrets:?}").contains("own key"));
+    }
     #[test]
     fn a_password_takes_no_default_options_or_memory() {
         let input = argument("Token; type=password; optional").and_then(Argument::input).unwrap();

@@ -136,8 +136,8 @@ fn save_button(main: MainThreadMarker) -> Retained<SaveButton> {
 }
 fn resume_button(main: MainThreadMarker) -> Retained<ResumeButton> {
     let b = ResumeButton::alloc(main).set_ivars(RefCell::new(None));
-    let b: Retained<ResumeButton> = unsafe { msg_send![super(b),initWithFrame:rect(0.,0.,ui::button_width("Resume recording", ""),size::CONTROL)] };
-    dress(&b, "Resume recording", "Resume recording");
+    let b: Retained<ResumeButton> = unsafe { msg_send![super(b),initWithFrame:rect(0.,0.,ui::button_width("Resume Recording", ""),size::CONTROL)] };
+    dress(&b, "Resume Recording", "Resume Recording");
     b.setHidden(true);
     unsafe {
         b.setTarget(Some(&*b));

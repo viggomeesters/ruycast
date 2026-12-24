@@ -61,7 +61,9 @@ fn named(tools: &[Value]) -> Vec<(String, &Value)> {
         .collect()
 }
 fn inputs(tool: &Value) -> Vec<(String, Input)> {
-    let inputs: Vec<Input> = serde_json::from_value(tool["inputs"].clone()).unwrap_or_default();
+    let mut inputs: Vec<Input> = serde_json::from_value(tool["inputs"].clone()).unwrap_or_default();
+    // A password is typed by the user; an assistant does not even hear of it.
+    inputs.retain(|input| !input.secret);
     let mut keys: Vec<(String, Input)> = Vec::new();
     for (index, input) in inputs.into_iter().enumerate() {
         let key = name(&input.name);

@@ -44,11 +44,12 @@ pub fn inputs(command: &Command) -> Result<Vec<Input>, String> {
     if let Some(script) = &command.folder_script {
         return Ok(script.inputs.clone());
     }
-    if command.input_prompt.is_some() {
+    let template = matches!(command.kind.as_str(), "url" | "snippet");
+    if command.input_prompt.is_some() && !template {
         // `input` is the name these commands know their text by.
         return Ok(vec![Input { name: "input".into(), ..Default::default() }]);
     }
-    if !matches!(command.kind.as_str(), "url" | "snippet") {
+    if !template {
         return Ok(vec![]);
     }
     Ok(Plan::parse(command, Limits::application())?
@@ -56,7 +57,7 @@ pub fn inputs(command: &Command) -> Result<Vec<Input>, String> {
         .iter()
         .map(|field| Input {
             name: field.id.clone(),
-            options: field.options.clone(),
+            options: field.options.iter().filter(|option| !option.is_empty()).cloned().collect(),
             optional: field.optional,
             secret: field.secret,
             remember: field.remember,
@@ -65,11 +66,17 @@ pub fn inputs(command: &Command) -> Result<Vec<Input>, String> {
         })
         .collect())
 }
+/// A password for which something was given.
+pub fn given_secret<'a>(inputs: &'a [Input], given: &Value) -> Option<&'a str> {
+    let single = inputs.len() == 1;
+    let has = |name: &str| given.get(name).is_some_and(|value| value.as_str().is_none_or(|text| !crate::templates::blank(text)));
+    inputs.iter().find(|input| input.secret && (has(&input.name) || single && has("input"))).map(|input| input.name.as_str())
+}
 /// Every argument with its value, defaults included. Text for a script must
 /// not turn into an option of it.
 pub fn values(command: &Command, inputs: &[Input], given: &Value) -> Result<Value, String> {
-    if let Some(input) = inputs.iter().find(|input| input.secret && given.get(&input.name).is_some_and(|value| value != "")) {
-        return Err(format!("{} is a password. Run the command in Ruycast and type it there.", input.name));
+    if let Some(name) = given_secret(inputs, given) {
+        return Err(format!("{name} is a password. You type it in Ruycast."));
     }
     let filled = script_folder::fill(inputs, given)?;
     if command.kind == "script" {
@@ -84,8 +91,13 @@ pub fn snippet_text(command: &Command, values: &Value) -> Result<String, String>
     let values: Vec<_> = values.as_object().into_iter().flatten().map(|(name, value)| (name.clone(), value.as_str().unwrap_or_default().to_owned())).collect();
     Ok(Plan::parse(command, Limits::application())?.render(&values, &Context::current(None))?.0)
 }
+/// Whether nobody but the user can give all that the command needs.
+pub fn needs_password(inputs: &[Input]) -> bool {
+    inputs.iter().any(|input| input.secret && input.required())
+}
 /// One allowed command, as `ruycast mcp` offers it. Never its target.
 pub fn tool(command: &Command, inputs: &[Input]) -> Value {
+    let inputs: Vec<_> = inputs.iter().filter(|input| !input.secret).collect();
     json!({
         "id":command.id,"title":rustcast_core::clean_title(&command.title),"kind":command.kind,"inputs":inputs,"asks":asks(command),
         "subtitle":command.folder_script.as_ref().map_or("", |script| script.subtitle.as_str()),
@@ -110,19 +122,16 @@ pub fn form(command: &Command) -> Option<crate::template_form::Fields> {
             .inputs
             .iter()
             .map(|input| {
-                let mut options = input.options.clone();
-                if input.optional && !options.is_empty() && input.default.is_none() {
-                    options.insert(0, String::new());
-                }
                 crate::templates::Field {
                     id: input.name.clone(),
                     label: input.name.clone(),
-                    default_value: input.default.clone().or_else(|| options.first().cloned()).unwrap_or_default(),
-                    options,
+                    default_value: input.default.clone().unwrap_or_default(),
+                    options: input.options.clone(),
                     secret: input.secret,
-                    optional: !input.required(),
+                    optional: input.optional,
                     remember: input.remember,
                 }
+                .with_none()
             })
             .collect(),
     ))
@@ -319,6 +328,12 @@ mod tests {
         assert!(error.contains("Token is a password") && !error.contains("private"), "{error}");
         let asked = question(&command, &json!({"Name":"x","Token":"private"}), Reason::Confirm).unwrap();
         assert!(asked.detail.contains("Token: (hidden)") && !asked.detail.contains("private"), "{}", asked.detail);
+        // An assistant does not hear of it, and is not offered what needs it.
+        assert!(needs_password(&inputs) && !tool(&command, &inputs).to_string().contains("Token"));
+        let written: Command = serde_json::from_value(json!({"id":"own","title":"Own","kind":"url","inputPrompt":"Text","target":r#"https://a.test/{input}?key={argument name="Token" type="password" default="written" optional}"#,"aliases":[]})).unwrap();
+        let known = super::inputs(&written).unwrap();
+        assert_eq!(known.len(), 2, "the prompt and the password");
+        assert!(!needs_password(&known) && known.iter().all(|input| input.default.is_none()));
     }
     #[test]
     fn configuration_clipboard_and_force_quit_never_start_from_outside() {
@@ -405,5 +420,14 @@ With: "-r" "{input}""#));
         let fields = form(&script).unwrap();
         assert_eq!((fields.0[0].id.as_str(), fields.0[1].options.as_slice()), ("A", &["".to_owned(), "x".into(), "y".into()][..]));
         assert!(form(&command(json!({"kind":"script","target":"/x"}))).is_none());
+        let required = command(json!({"kind":"script","target":"/x","folderScript":{"inputs":[{"name":"B","options":["x","y"]}]}}));
+        let fields = form(&required).unwrap();
+        assert_eq!((fields.0[0].default_value.as_str(), fields.missing([""].into_iter())), ("", Some(0)), "nothing is chosen for you");
+        let filled = command(json!({"kind":"script","target":"/x","folderScript":{"inputs":[{"name":"B","options":["x","y"],"optional":true,"default":"y"}]}}));
+        let field = form(&filled).unwrap().0[0].clone();
+        assert!(field.optional && field.default_value == "y" && field.options[0].is_empty());
+        let known = inputs(&filled).unwrap();
+        assert_eq!(values(&filled, &known, &json!({"B":""})).unwrap(), json!({"B":""}), "left out on purpose");
+        assert_eq!(values(&filled, &known, &json!({})).unwrap(), json!({"B":"y"}));
     }
 }

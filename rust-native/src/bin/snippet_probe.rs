@@ -181,7 +181,7 @@ fn private_board(){
     autoreleasepool(|_|{
         let prepared=ruycast_native::paste::Prepared::utility("Owned synthetic private payload".into(),true,true);
         assert!(prepared.concealed&&prepared.copy_only&&prepared.clipboard.is_none());
-        let item=snippet_clipboard::PreparedItem::concealed(main,&prepared.payload.text).unwrap();
+        let item=snippet_clipboard::PreparedItem::concealed(main,&prepared.payload).unwrap();
         let board=NSPasteboard::pasteboardWithUniqueName();
         let expected=item.clone();
         assert!(matches!(item.publish(&board,||true),snippet_clipboard::Publish::Attempted(true)));

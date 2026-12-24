@@ -26,6 +26,8 @@ pub fn announce(view: &NSView, message: &str) {
         crate::components::announce(&window, message, true);
     }
 }
+/// The choice of no value.
+pub const NONE: &str = "None";
 /// What stands in a field that has to get a value first.
 pub const MISSING: &str = "Enter a value";
 /// Marks an empty field in words and color, for the eye and for VoiceOver.

@@ -298,6 +298,20 @@ pub fn wait_pipe_readiness(
     Ok(())
 }
 
+/// Writes what fits now. Nothing is left when all of it is written, or when
+/// the script does not read it.
+fn feed(pipe: &mut impl io::Write, bytes: &[u8], mut at: usize) -> Option<usize> {
+    while at < bytes.len() {
+        match pipe.write(&bytes[at..]) {
+            Ok(0) => return None,
+            Ok(count) => at += count,
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
+            Err(error) if error.kind() == io::ErrorKind::WouldBlock => return Some(at),
+            Err(_) => return None,
+        }
+    }
+    None
+}
 fn drain(
     reader: &mut impl Read,
     output: &mut Vec<u8>,
@@ -429,7 +443,7 @@ pub fn run_with_admission(
     }
     let child = launcher
         .args(&command.arguments)
-        .stdin(Stdio::null())
+        .stdin(if command.secrets.is_empty() { Stdio::null() } else { Stdio::piped() })
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .process_group(0)
@@ -439,6 +453,10 @@ pub fn run_with_admission(
     drop(admission);
     let child = child.map_err(|e| e.to_string())?;
     let mut process = OwnedProcess { child, armed: true };
+    let mut input = process.child.stdin.take().map(|pipe| (pipe, command.secrets.0.iter().flat_map(|line| [line.as_bytes(), b"\n"]).flatten().copied().collect::<Vec<u8>>(), 0));
+    if let Some((pipe, ..)) = &input {
+        nonblocking(pipe.as_raw_fd()).map_err(|e| e.to_string())?;
+    }
     let mut out = process
         .child
         .stdout
@@ -463,6 +481,8 @@ pub fn run_with_admission(
     let mut out_eof = false;
     let mut err_eof = false;
     loop {
+        // Closed once everything is written, so that the script sees the end.
+        input = input.and_then(|(mut pipe, bytes, at)| feed(&mut pipe, &bytes, at).map(|at| (pipe, bytes, at)));
         drain(&mut out, &mut stdout, &mut out_truncated, &mut out_eof)
             .map_err(|e| e.to_string())?;
         drain(&mut err, &mut stderr, &mut err_truncated, &mut err_eof)
@@ -606,6 +626,20 @@ mod tests {
             ))
             .is_err());
         }
+    }
+    #[test]
+    fn passwords_come_on_standard_input_and_are_in_no_process_list() {
+        let run_with = |secrets: Vec<String>, script: &str| {
+            let command = Command { kind: "script".into(), target: "/bin/sh".into(), arguments: vec!["-c".into(), script.into()], secrets: crate::Secrets(secrets), ..Default::default() };
+            run(&command, Path::new("/tmp"), None, || false).unwrap()
+        };
+        let read = "IFS= read -r one; IFS= read -r two; printf '%s|%s|' \"$one\" \"$two\"; cat; ps -o command= -p $$; env";
+        let done = run_with(vec!["own key".into(), String::new()], read);
+        assert!(done.stdout.starts_with("own key||"), "{}", done.stdout);
+        assert_eq!(done.stdout.matches("own key").count(), 1, "not in its arguments or environment: {}", done.stdout);
+        // A script that never reads them ends as usual, also with a lot of text.
+        assert!(matches!(run_with(vec!["x".repeat(300_000)], "exit 0").end, End::Exited(status) if status.success()));
+        assert_eq!(run_with(vec![], "cat").stdout, "", "without passwords there is no input");
     }
     #[test]
     fn verified_writer_identity_refuses_a_different_executable_before_spawn() {

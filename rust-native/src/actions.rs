@@ -74,8 +74,54 @@ struct Draft {
     /// What stood in the search row when its actions menu was opened. Kept
     /// out of the view, because it can hold a password.
     values: Vec<(String, String)>,
+    /// A link filled in some of it, so running it asks first.
+    linked: bool,
+    /// Its fields are not the ones that are on screen.
+    asks_anew: bool,
 }
 impl Draft {
+    /// Shows these fields: in the search row when they fit, or in the form.
+    fn ask(&mut self, fields: crate::template_form::Fields) {
+        let view = &mut self.view;
+        if let [field] = fields.0.as_slice() {
+            // One plain text is the search field itself.
+            if field.options.is_empty() && !field.secret {
+                view.command = json!({"input":field.default_value,"inputPrompt":field.title(),"inputKey":field.id});
+                view.run_inline = true;
+            }
+        }
+        if !view.run_inline {
+            view.run_inline = fields.inline();
+            view.template_fields = Some(fields);
+        }
+        match self.date_preview(self.view.command["input"].as_str().unwrap_or(""), self.input_reference_now) {
+            Ok(preview) => self.view.task_date = preview,
+            Err(error) => { self.view.task_date = None; self.view.error = error; }
+        }
+    }
+    /// The command behind this input was edited and asks for something else.
+    /// False when it does not ask for anything any more.
+    fn ask_again(&mut self, commands: &[Command]) -> Result<bool, String> {
+        let whole = rustcast_core::placeholder::nested(&self.base, commands)?;
+        let mut fields = crate::templates::Plan::parse(&whole, crate::templates::Limits::application())?.fields().to_vec();
+        let text = self.view.command["input"].as_str().unwrap_or("").to_owned();
+        let single = self.view.command["inputKey"].as_str().map(|id| crate::templates::Field { id: id.into(), ..Default::default() });
+        let before = self.view.template_fields.as_ref().map_or_else(|| single.into_iter().collect(), |fields| fields.0.to_vec());
+        for field in fields.iter_mut().filter(|field| !field.secret && before.iter().any(|old| old.same_question(field))) {
+            let kept = self.values.iter().find(|(name, _)| *name == field.id || self.view.template_fields.is_none() && name == "input");
+            if let Some(value) = kept.map(|(_, value)| value).or_else(|| Some(&text).filter(|_| self.view.template_fields.is_none())) {
+                field.default_value.clone_from(value);
+            }
+        }
+        self.view.template_fields = None;
+        self.view.run_inline = false;
+        self.view.command = json!({"input":"","inputPrompt":"Input"});
+        self.values.clear();
+        self.asks_anew = true;
+        let any = !fields.is_empty();
+        self.ask(crate::template_form::Fields::new(fields));
+        Ok(any)
+    }
     fn date_preview(&self, value: &str, now: f64) -> Result<Option<crate::task_date::TaskDate>, String> {
         if self.view.mode != Mode::Input || !crate::task_date::supports(&self.base) {
             return Ok(None);
@@ -105,6 +151,8 @@ impl Clone for Draft {
             input_reference_now: self.input_reference_now,
             open_in: self.open_in.clone(),
             values: self.values.clone(),
+            linked: self.linked,
+            asks_anew: self.asks_anew,
         }
     }
 }
@@ -230,6 +278,8 @@ impl Editing {
             input_reference_now: now,
             open_in: None,
             values: vec![],
+            linked: false,
+            asks_anew: false,
         });
         Ok(())
     }
@@ -240,23 +290,16 @@ impl Editing {
         fields: crate::template_form::Fields,
     ) {
         self.open(store, command, Mode::Input);
-        let view = &mut self.editor.as_mut().expect("opened template").view;
-        if let [field] = fields.0.as_slice() {
-            // One plain text is the search field itself.
-            if field.options.is_empty() && !field.secret {
-                view.command = json!({"input":field.default_value,"inputPrompt":field.title(),"inputKey":field.id});
-                view.run_inline = true;
-            }
+        self.editor.as_mut().expect("opened template").ask(fields);
+    }
+    /// Marks an editor that a link opened with values of its own.
+    pub fn from_link(&mut self) {
+        if let Some(draft) = self.editor.as_mut() {
+            draft.linked = true;
         }
-        if !view.run_inline {
-            view.run_inline = fields.inline();
-            view.template_fields = Some(fields);
-        }
-        let draft = self.editor.as_mut().expect("opened template");
-        match draft.date_preview(draft.view.command["input"].as_str().unwrap_or(""), draft.input_reference_now) {
-            Ok(preview) => draft.view.task_date = preview,
-            Err(error) => { draft.view.task_date = None; draft.view.error = error; }
-        }
+    }
+    pub fn is_from_link(&self, token: u64) -> bool {
+        self.editor.as_ref().is_some_and(|draft| draft.view.token == token && draft.linked)
     }
     /// Exactly one ephemeral run draft can underlie a configuration editor.
     /// Limits an open editor to one part of the command: "name" or "autoQuit".
@@ -327,7 +370,9 @@ impl Editing {
             let old = draft.view.token;
             let serial = self.next_token();
             draft.view.token = serial;
-            draft.view.resumed_input_from = Some(old);
+            // One field is shown by the search field, which keeps its own text.
+            let rebuilt = std::mem::take(&mut draft.asks_anew) && draft.view.template_fields.is_none();
+            draft.view.resumed_input_from = Some(old).filter(|_| !rebuilt);
             draft.view.origin_inline = None;
             draft.view.origin_menu = None;
             draft.view.input_menu_attempt = None;
@@ -895,6 +940,8 @@ impl Editing {
                         let rebased: Command =
                             serde_json::from_value(value).map_err(|e| e.to_string())?;
                         crate::execution::budget(&rebased, None)?;
+                        let asks = |command: &Command| (command.kind.clone(), command.target.clone(), command.input_prompt.clone());
+                        let anew = matches!(rebased.kind.as_str(), "url" | "snippet") && asks(&rebased) != asks(&input.base);
                         input.base = rebased;
                         input.view.task_date = input.date_preview(input.view.command["input"].as_str().unwrap_or(""), input.input_reference_now)?;
                         input.view.title = input.base.title.clone();
@@ -905,11 +952,12 @@ impl Editing {
                             .as_deref()
                             .filter(|p| !p.trim().is_empty())
                             .unwrap_or("Input"));
-                        Ok::<_, String>(())
+                        if anew { input.ask_again(&store.current().commands) } else { Ok::<_, String>(true) }
                     })();
-                    if let Err(error) = rebased {
-                        input.view.error =
-                            format!("Command saved. Reopen it before running. {error}");
+                    match rebased {
+                        Ok(true) => {}
+                        Ok(false) => self.suspended_input = None,
+                        Err(error) => input.view.error = format!("Command saved. Reopen it before running. {error}"),
                     }
                 }
                 self.editor = None;

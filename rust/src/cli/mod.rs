@@ -12,6 +12,7 @@ pub mod mcp;
 pub mod render;
 pub mod script_runner;
 pub mod scripts;
+mod secrets;
 pub mod table;
 
 /// Exit codes are part of the CLI contract, see docs/CONFIG.md.

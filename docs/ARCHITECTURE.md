@@ -25,6 +25,28 @@ There are three kinds of threads, and one rule: only plain data crosses between 
 
 `connected.rs` is the connection between the first two. The runtime publishes a complete, immutable view with a number (the epoch). An action from the screen carries that number and the ID of its row, so that a click on an old list cannot run a new row.
 
+`runtime.rs` has the state and the loop. What the loop calls is in a file of its own:
+
+| `runtime_…` | Concern |
+|---|---|
+| `window`, `inputs`, `management` | What a window shows; keys and choices in the launcher; the Settings window |
+| `fields`, `creation`, `named` | Values a command asks for; a new quicklink; actions by name |
+| `commands`, `jobs`, `opens`, `snippets`, `hotkeys` | Finding a command and starting it |
+| `completion`, `records` | How a run ended; ranking, usage, logs and remembered values |
+| `requests`, `outside` | The command line; links, assistants and every question that comes first |
+| `configuration` | Changing the configuration and taking over the result |
+| `system`, `clipboard`, `utilities`, `builtins`, `menu`, `answers`, `private`, `welcome` | One area each |
+
+`native.rs` has the owner of a window, a `Controller`, and the loop of the app. Its parts:
+
+| `native_…` | Concern |
+|---|---|
+| `panel`, `outside`, `build` | The window itself and when it may show; clicks outside it; making it |
+| `view`, `reconcile` | Taking over a published view; bringing the screen in line with it |
+| `keys`, `editing`, `recording`, `pages` | Who gets a key; forms and the input of a command; hotkeys; what the pages send |
+| `launcher`, `rows`, `results`, `arguments`, `actions`, `surface`, `settings`, … | One surface each |
+| `probe` | What the tests of a hidden window can ask and do; not in the app |
+
 ### From key to result
 
 1. The search field changes. The main thread sends the text with its number.
@@ -66,7 +88,7 @@ To add a built-in:
 
 Leave `outside` off for anything that changes the configuration, reads private data or can quit an app. Tests check that names are unique, that the symbol exists and that no other source file names a target: elsewhere, ask `builtins::of(command)` what a command is, or `builtins::runs(command, …)`. The catalogue that people already have is recorded in `management_commands.rs`; new commands may be added between those lines, but the lines themselves stay.
 
-`rust-native/src/action_menu.rs` is the same for the actions on a selected row: ID, title, symbol, shortcut and group, also of the file actions. An `Item` can only be made there. `runtime.rs` runs them by ID.
+`rust-native/src/action_menu.rs` is the same for the actions on a selected row: ID, title, symbol, shortcut and group, also of the file actions. An `Item` can only be made there. `runtime_named.rs` runs them by ID.
 
 ## Services
 

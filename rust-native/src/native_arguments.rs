@@ -10,6 +10,7 @@ use objc2_foundation::{ns_string, NSNotification, NSObject, NSObjectProtocol, NS
 use ruycast_native::components::{rect, FocusButton, Shape};
 use ruycast_native::form_parts as parts;
 use ruycast_native::template_form::Fields;
+use ruycast_native::templates::Field;
 use ruycast_native::theme::{size, space};
 use std::cell::{Cell, RefCell};
 
@@ -39,7 +40,7 @@ define_class!(
             let back = event.modifierFlags().contains(NSEventModifierFlags::Shift);
             match event.keyCode() {
                 48 => keys.step(state.index, back),
-                36 | 76 => keys.run(),
+                36 | 76 => if !event.isARepeat() { keys.run() },
                 53 => keys.cancel(),
                 49 => self.open(),
                 125 => self.turn(1),
@@ -63,10 +64,7 @@ impl Choice {
         // The same text can be written in more than one way.
         let default = NSString::from_str(&field.default_value).precomposedStringWithCanonicalMapping().to_string();
         let value = fields.option_index(index, &default).and_then(|at| field.options.get(at)).cloned().unwrap_or_default();
-        let mut options = field.options.clone();
-        if field.optional && !options.iter().any(String::is_empty) {
-            options.insert(0, String::new());
-        }
+        let options = field.options.clone();
         let state = ChoiceState { index, title: field.title(), options, value: RefCell::new(String::new()), keys: Weak::from(keys) };
         let button = Self::alloc(main).set_ivars(state);
         let button: Retained<Self> = unsafe { msg_send![super(button), initWithFrame: rect(0., 0., 80., size::CONTROL)] };
@@ -130,7 +128,7 @@ impl Choice {
         let menu = NSMenu::new(main);
         menu.setAutoenablesItems(false);
         for (index, option) in self.ivars().options.iter().enumerate() {
-            let title = if option.is_empty() { "None" } else { option };
+            let title = if option.is_empty() { parts::NONE } else { option };
             let item = NSMenuItem::new(main);
             item.setTitle(&NSString::from_str(title));
             item.setTag(index as isize);
@@ -195,8 +193,10 @@ define_class!(
             if let Some(field) = &field {
                 self.ivars().focus.set(field.tag() as usize);
             }
+            let secret = field.as_ref().is_some_and(|field| field.downcast_ref::<NSSecureTextField>().is_some());
             if let Some(text) = field.and_then(|field| field.currentEditor()).and_then(|editor| editor.downcast::<NSTextView>().ok()) {
-                text.setAllowsUndo(true);
+                // A password does not stay behind in the undo list.
+                text.setAllowsUndo(!secret);
             }
         }
         #[unsafe(method(controlTextDidChange:))]
@@ -213,7 +213,9 @@ impl Keys {
             return false;
         }
         if selector == sel!(insertNewline:) {
-            self.run();
+            if !self.owner().is_some_and(|owner| owner.repeats()) {
+                self.run();
+            }
         } else if selector == sel!(insertTab:) || selector == sel!(insertBacktab:) {
             self.step(control.tag() as usize, selector == sel!(insertBacktab:));
         } else if selector == sel!(cancelOperation:) {
@@ -298,7 +300,11 @@ impl Strip {
         let fresh = known != Some(token);
         if fresh {
             if known.is_none() || known != resumed {
-                self.build(fields);
+                self.build(fields, |_| None);
+            } else if let Some((_, before)) = self.shown.take().filter(|(_, before)| before != fields) {
+                // The command was changed: only what still fits stays filled in.
+                let values = self.values();
+                self.build(fields, |field| before.0.iter().zip(&values).find(|(old, _)| old.same_question(field)).map(|(_, value)| value.clone()));
             }
             *self.shown.borrow_mut() = Some((token, fields.clone()));
         }
@@ -325,22 +331,31 @@ impl Strip {
         }
         self.keys.ivars().focus.set(0);
     }
-    fn build(&self, fields: &Fields) {
+    /// `filled` can give a field another value than its default.
+    fn build(&self, fields: &Fields, filled: impl Fn(&Field) -> Option<String>) {
         self.retire();
         let main = self.view.mtm();
         for (index, field) in fields.0.iter().enumerate() {
+            let value = filled(field);
             let slot = if field.options.is_empty() || field.secret {
                 let title = field.title();
                 let text = if field.secret { parts::secret_field(main, &title) } else { parts::field(main, &title, &field.default_value, Some(&title)) };
                 if field.secret {
                     text.setStringValue(&NSString::from_str(&field.default_value));
                 }
+                if let Some(value) = &value {
+                    text.setStringValue(&NSString::from_str(value));
+                }
                 text.setTag(index as isize);
                 text.setToolTip(Some(&NSString::from_str(&field.title())));
                 unsafe { text.setDelegate(Some(ProtocolObject::from_ref(&*self.keys))) };
                 Slot::Text(text)
             } else {
-                Slot::Choice(Choice::new(main, fields, index, &self.keys))
+                let choice = Choice::new(main, fields, index, &self.keys);
+                if let Some(value) = value.filter(|value| field.options.contains(value)) {
+                    choice.show(value);
+                }
+                Slot::Choice(choice)
             };
             self.view.addSubview(slot.view());
             self.keys.ivars().slots.borrow_mut().push(slot);
@@ -418,6 +433,12 @@ impl Strip {
         }).collect()
     }
     #[cfg(feature = "test-tools")]
+    fn undo(&self) -> Option<bool> {
+        let slots = self.keys.ivars().slots.borrow();
+        let Slot::Text(field) = slots.get(self.keys.ivars().focus.get())? else { return None };
+        Some(field.currentEditor()?.downcast::<NSTextView>().ok()?.allowsUndo())
+    }
+    #[cfg(feature = "test-tools")]
     pub fn inspect(&self) -> serde_json::Value {
         let shown = self.shown.borrow();
         let secure = self.keys.ivars().slots.borrow().iter().map(|slot| match slot {
@@ -426,7 +447,7 @@ impl Strip {
         }).collect::<Vec<_>>();
         serde_json::json!({
             "visible":self.visible(),"token":shown.as_ref().map(|(token,_)|*token),"names":shown.as_ref().map(|(_,fields)|fields.0.iter().map(|field|field.title()).collect::<Vec<_>>()),
-            "values":self.values(),"secure":secure,"focus":self.keys.ivars().focus.get(),"enabled":self.keys.ivars().slots.borrow().iter().all(|slot|slot.control().isEnabled()),
+            "values":self.values(),"secure":secure,"focus":self.keys.ivars().focus.get(),"undo":self.undo(),"enabled":self.keys.ivars().slots.borrow().iter().all(|slot|slot.control().isEnabled()),
         })
     }
     #[cfg(feature = "test-tools")]

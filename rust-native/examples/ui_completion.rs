@@ -1138,7 +1138,7 @@ fn launcher(root: &Path) {
         shot("36-empty-actions", &["New Snippet…"]);
         h.rpc(json!({"op":"clipboard.import","items":[{"id":"raycast-own-1","text":"First copied text","source":"dev.fixture.notes","date":ruycast_native::clipboard_history::now()},{"id":"raycast-own-2","text":"Second copied text that is longer than the list is wide","source":"dev.fixture.browser","date":ruycast_native::clipboard_history::now()}]}));
         show("clipboard", "");
-        shot("40-clipboard", &["Search clipboard", "Paste"]);
+        shot("40-clipboard", &["Search clipboard…", "Paste"]);
         key(40, 1 << 20, "k");
         shot("41-clipboard-actions", &["Delete"]);
         show("commands", "Project note");
@@ -3692,14 +3692,14 @@ fn keyboard_copy_original(root:&Path,theme:&str) {
     let mut h=Host::with_inputs(root,theme,None,false,true);
     h.wait(|s|s["keyboardGeneration"].as_u64().is_some_and(|g|g>0));
     assert_eq!(h.probe(false,"keyboard-press",json!({"code":9,"modifiers":6144}))["statuses"],json!([0]));
-    h.wait(|s|s["nativeUI"]["visible"]==true&&h.probe(false,"read",json!({}))["accessibilityText"].as_array().unwrap().iter().any(|v|v=="Search clipboard"));
+    h.wait(|s|s["nativeUI"]["visible"]==true&&h.probe(false,"read",json!({}))["accessibilityText"].as_array().unwrap().iter().any(|v|v=="Search clipboard…"));
     h.settled();
     let clipboard=h.probe(false,"read",json!({}));
     // These labels are set only by the actual Model::clipboard branch.
     for text in ["Clipboard","Clipboard is empty","Actions ⌘K"] {
         assert!(clipboard["screenText"].as_array().unwrap().iter().any(|v|v==text),"Missing clipboard-mode text {text}: {clipboard}");
     }
-    assert!(clipboard["accessibilityText"].as_array().unwrap().iter().any(|v|v=="Search clipboard"));
+    assert!(clipboard["accessibilityText"].as_array().unwrap().iter().any(|v|v=="Search clipboard…"));
     h.capture(false,&format!("clipboard-hotkey-{theme}"));
     assert_eq!(h.probe(false,"keyboard-press",json!({"code":0,"modifiers":256}))["statuses"],json!([0]));
     let deadline=Instant::now()+Duration::from_secs(3);

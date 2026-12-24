@@ -836,7 +836,7 @@ fn menu_original_native_return_and_twenty_four_hidden_states_preserve_captured_a
                 .as_array()
                 .unwrap()
                 .iter()
-                .any(|text| text == "Search app menu…"));
+                .any(|text| text == "Search menu actions…"));
             assert_eq!(view["responderSearch"], true);
             host.select_row(2);
             let disabled_id = host.hidden()["selectedId"].clone();

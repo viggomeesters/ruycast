@@ -43,12 +43,27 @@ The settings are comments at the top of the file, one per line, in the comment s
 | `icon` | Name of an SF Symbol |
 | `aliases` | Other names, separated by commas |
 | `keyword` | One word to type before the text of a single argument |
-| `argument` | `Name`, then optionally `type=text`, `type=choice` or `type=password`, `options=a, b`, `default=a`, `optional`, `remember`, `dash`, separated by `;`. [What they mean](CONFIG.md#arguments). Up to ten; the script gets them in this order, and an empty text for one left out |
+| `argument` | `Name`, then optionally `type=text`, `type=choice` or `type=password`, `options=a, b`, `default=a`, `optional`, `remember`, `dash`, separated by `;`. [What they mean](CONFIG.md#arguments). Up to ten; the script gets them in this order, and an empty text for one left out. Passwords come [another way](#passwords) |
 | `output` | `none` ignores the output, `notice` shows its first line, `detail` shows all of it, `choices` expects [a list to choose from](CONFIG.md#interactive-script-choices) and runs the script again with the chosen value as its only argument |
 | `confirm` | `true` asks before every run |
 | `timeout` | 0.1–300 seconds; 30 when omitted |
 
-A link or an assistant cannot fill in a password argument: you type it in Ruycast.
+### Passwords
+
+Other processes can read the arguments and the environment of a script, so it gets a password argument on standard input instead: one line for each, in the order of the header, also for an optional one that was left empty. They are not among `$1`, `$2` and so on.
+
+```sh
+#!/bin/sh
+# ruycast: title = Sign in
+# ruycast: argument = Name
+# ruycast: argument = Password; type=password
+IFS= read -r password
+printf '%s' "$password" | example-login --user "$1" --password-stdin
+```
+
+Do not pass it on as an argument of another program, for the same reason. On the command line `ruycast run ID --input '{"Name":"Ada"}' --secrets` asks for the passwords without showing them, or reads one line for each from a pipe.
+
+A link cannot fill in a password: it opens the command in the launcher with its other values, and you type the password there. Running it then asks as for any other link. An assistant does not see a password argument, and a command that needs one is not offered to it.
 
 Text from a link or an assistant may not start with `-`, because a program could read it as an option. If your script handles that, for example with `grep -- "$1"`, add `dash` to the argument. Write `--` before `"$1"` in any case: what you type yourself is not refused.
 

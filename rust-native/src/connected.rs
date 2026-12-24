@@ -341,6 +341,8 @@ pub enum Action {
         page: u64,
         key: Option<String>,
         name: Option<String>,
+        /// What stands in the row now, when the menu did not take it along.
+        values: Vec<(String, String)>,
     },
     Show,
     BeginInline {

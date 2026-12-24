@@ -179,7 +179,8 @@ define_class!(
                         .currentEditor()
                         .and_then(|e| e.downcast::<NSTextView>().ok())
                     {
-                        editor.setAllowsUndo(true);
+                        // A password does not stay behind in the undo list.
+                        editor.setAllowsUndo(object.downcast_ref::<NSSecureTextField>().is_none());
                     }
                 }
             });
@@ -550,7 +551,7 @@ impl Form {
                 let fields = draft.fields.clone();
                 let required = |index: usize| fields.as_ref().and_then(|fields| fields.0.get(index)).is_some_and(|field| !field.fits(""));
                 let empty: HashSet<_> = if error.starts_with("Enter ") {
-                    draft.values.iter().enumerate().filter(|(index, value)| value.trim().is_empty() && required(*index)).map(|(index, _)| index).collect()
+                    draft.values.iter().enumerate().filter(|(index, value)| ruycast_native::templates::blank(value) && required(*index)).map(|(index, _)| index).collect()
                 } else {
                     HashSet::new()
                 };
@@ -783,7 +784,7 @@ impl Form {
         self.keep(index, value);
         let filled = {
             let mut draft = self.ivars().draft.borrow_mut();
-            draft.values.get(index).is_some_and(|value| !value.trim().is_empty()) && draft.empty.remove(&index)
+            draft.values.get(index).is_some_and(|value| !ruycast_native::templates::blank(value)) && draft.empty.remove(&index)
         };
         if filled {
             self.mark();

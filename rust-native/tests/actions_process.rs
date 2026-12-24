@@ -723,9 +723,28 @@ fn favorites_are_pinned_moved_and_opened_before_anything_is_typed() {
     assert_eq!(h.cli(&["favorites", "move", "clip", "1"])["ok"], true);
     let listed = h.cli(&["favorites", "list"])["result"].clone();
     assert_eq!(listed[0], json!({"place":1,"id":"clipboard","title":"Clipboard History"}));
+    // Removed elsewhere: Return must not run the row that took its place.
+    show(&h, "");
+    k(&h, 125, 0, "\u{f701}");
+    view(&h, |v| v["selectedId"] == "path.documents");
     assert_eq!(h.cli(&["favorites", "remove", "path.documents"])["ok"], true);
+    view(&h, |v| v["selectedId"].is_null());
     assert_eq!(favorites(), json!(["clipboard", "own.note"]));
     assert!(!h.cli_output(&["favorites", "add", "no.such.command"]).status.success());
+    // What was opened last is still known after a restart.
+    show(&h, "ownnote");
+    k(&h, 36, 0, "\r");
+    view(&h, |v| v["runInputInline"] == true);
+    h.probe("run-inline-type", json!({"text":"x"}));
+    k(&h, 36, 0, "\r");
+    h.wait(|s| s["nativeUI"]["visible"] == false && s["scriptsRunning"] == 0);
+    assert_eq!(h.cli(&["favorites", "remove", "own.note"])["ok"], true);
+    h.stop(true);
+    h.start();
+    h.settled(|_| true);
+    show(&h, "");
+    let after = view(&h, |v| text_contains(v, "Suggestions"));
+    assert!(text_contains(&after, "Own note"), "{}", after["screenText"]);
     // The compact launcher shows nothing until something is typed.
     let mut compact = self::config(&h);
     compact["showSuggestions"] = json!(false);

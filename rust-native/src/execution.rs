@@ -656,8 +656,8 @@ pub fn eligible(command: &Command) -> Result<(), String> {
 pub fn prepare(command: &Command, values: &serde_json::Value) -> Result<Command, String> {
     if let Some(script) = &command.folder_script {
         eligible(command)?;
-        let arguments = rustcast_core::script_folder::fill(&script.inputs, values)?;
-        return Ok(Command { arguments, ..command.clone() });
+        let (arguments, secrets) = rustcast_core::script_folder::split(&script.inputs, rustcast_core::script_folder::fill(&script.inputs, values)?);
+        return Ok(Command { arguments, secrets, ..command.clone() });
     }
     expand(command, values["input"].as_str().unwrap_or(""), true)
 }

@@ -125,6 +125,17 @@ fn run_request(parsed: &Parsed) -> std::result::Result<Value, Failure> {
         parse(input.as_bytes()).ok().filter(Value::is_object).unwrap_or_else(|| json!({"input":input}))
     });
     let mut request = json!({"op":"execute","id":parsed.argument(0),"confirmed":parsed.has("--confirm"),"dryRun":parsed.has("--dry-run"),"values":values});
+    if parsed.has("--secrets") {
+        let known = rpc(json!({"op":"arguments.asked","id":parsed.argument(0)}))?;
+        if known["ok"] != true {
+            return Err(known["error"].as_str().unwrap_or("Ruycast did not answer.").to_owned().into());
+        }
+        let names: Vec<_> = known["result"].as_array().into_iter().flatten().filter(|input| input["secret"] == true).filter_map(|input| input["name"].as_str()).collect();
+        if names.is_empty() {
+            return Err(wrong(parsed.spec, "This command has no password argument."));
+        }
+        request["secrets"] = super::secrets::read(&names)?;
+    }
     if parsed.has("--force-quit") {
         if !parsed.has("--confirm") {
             return Err(wrong(parsed.spec, "--force-quit needs --confirm: unsaved changes are lost."));

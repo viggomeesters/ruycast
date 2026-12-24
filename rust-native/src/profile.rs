@@ -542,6 +542,13 @@ impl ConfigStore {
         let file = self.paths.config_file()?;
         Ok(file == self.file && self.paths.read(&file, limit)? == self.bytes && self.scripts_are_current())
     }
+    /// Whether nothing can be said about this script now: its folder has a
+    /// problem, or its file is there but cannot be used.
+    pub fn script_in_doubt(&self, id: &str) -> bool {
+        let Some(file) = id.strip_prefix(script_folder::ID_PREFIX) else { return false };
+        let folder = script_folder::location(self.current.script_folder.as_deref(), &self.file, &self.paths.home);
+        self.scripts.problem.is_some() || fs::symlink_metadata(folder.join(file)).is_ok()
+    }
     fn scripts_are_current(&self) -> bool {
         self.scripts.is_current(&script_folder::location(self.current.script_folder.as_deref(), &self.file, &self.paths.home))
     }
