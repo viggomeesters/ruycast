@@ -341,12 +341,11 @@ impl Settings {
         page.heading("Appearance");
         page.card(&[page.row("Theme", "", Some(&theme)), page.row("Menu Bar Icon", "", Some(&menu))]);
         page.heading("More Commands");
-        let rows: Vec<_> = ruycast_native::optional_commands::ALL
-            .iter()
+        let rows: Vec<_> = rustcast_core::builtins::switches()
             .map(|item| {
-                let on = item.enabled(&s.configuration);
+                let on = ruycast_native::optional_commands::enabled(item, &s.configuration);
                 let value = serde_json::json!({"target":item.target,"enabled":!on});
-                page.row(item.title, item.help, Some(&self.control(owner, s, "optionalCommand", item.title, value, Some(on))))
+                page.row(item.title, item.help.unwrap_or_default(), Some(&self.control(owner, s, "optionalCommand", item.title, value, Some(on))))
             })
             .collect();
         page.card(&rows);

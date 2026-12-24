@@ -11,7 +11,7 @@ mod status_rpc;
 use std::{
     fs,
     io::{BufRead, BufReader, Write},
-    os::unix::{fs::DirBuilderExt, net::UnixStream},
+    os::unix::fs::DirBuilderExt,
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
     time::{Duration, Instant},
@@ -89,7 +89,7 @@ impl Host {
         host
     }
     fn rpc(&self, value: Value) -> Value {
-        let mut socket = UnixStream::connect(self.base.join("p/control.sock")).unwrap();
+        let mut socket = child_output::connect(&self.base.join("p/control.sock"));
         socket
             .set_read_timeout(Some(Duration::from_secs(5)))
             .unwrap();

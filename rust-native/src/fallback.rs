@@ -25,7 +25,7 @@ pub enum Input {
 }
 pub fn input(command: &Command, commands: &[Command]) -> Option<Input> {
     match command.kind.as_str() {
-        "builtin" if command.target == "search-files" => Some(Input::Files),
+        "builtin" if rustcast_core::builtins::of(command).is_some_and(|builtin| builtin.fallback) => Some(Input::Files),
         "url" => {
             let command = rustcast_core::placeholder::nested(command, commands).ok()?;
             let plan = crate::templates::Plan::parse(&command, Default::default()).ok()?;

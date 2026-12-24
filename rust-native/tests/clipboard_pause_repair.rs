@@ -9,15 +9,17 @@ use std::{
     io::{BufRead, BufReader, Write},
     os::unix::{
         fs::{symlink, DirBuilderExt, MetadataExt, PermissionsExt},
-        net::UnixStream,
     },
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
     time::{Duration, Instant},
 };
 
+#[allow(dead_code)]
+#[path = "support/child_output.rs"]
+mod child_output;
 fn rpc(socket: &Path, request: Value) -> Value {
-    let mut stream = UnixStream::connect(socket).unwrap();
+    let mut stream = child_output::connect(socket);
     stream
         .set_read_timeout(Some(Duration::from_secs(4)))
         .unwrap();

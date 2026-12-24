@@ -1,5 +1,17 @@
 //! Bounded output capture for already-spawned direct CLI children in owned tests.
 use std::{process::{Child, Output}, time::{Duration, Instant}};
+/// Connects to a host that may still be starting: its socket file exists a
+/// moment before it listens.
+#[allow(dead_code)]
+pub fn connect(socket: &std::path::Path) -> std::os::unix::net::UnixStream {
+    let until = Instant::now() + Duration::from_secs(2);
+    loop {
+        match std::os::unix::net::UnixStream::connect(socket) {
+            Err(error) if error.kind() == std::io::ErrorKind::ConnectionRefused && Instant::now() < until => std::thread::sleep(Duration::from_millis(5)),
+            result => return result.unwrap(),
+        }
+    }
+}
 pub fn wait(child: Child, timeout: Duration) -> Output {
     wait_with_limit(child, timeout, 1024 * 1024)
 }

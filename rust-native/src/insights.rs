@@ -111,7 +111,7 @@ impl Report {
                 *launches >= OFTEN && command.enabled != Some(false) && command.hotkey.is_none()
                     && command.imported_hotkey.is_none() && command.keyword.is_none()
                     // Clipboard History has a shortcut of its own in Settings.
-                    && !(command.kind == "builtin" && command.target == "clipboard")
+                    && rustcast_core::builtins::of(command).is_none_or(|builtin| builtin.hotkey.is_none())
             })
             .collect();
         shortcuts.sort_by(|(a, x), (b, y)| b.cmp(a).then_with(|| x.title.cmp(&y.title)).then_with(|| x.id.cmp(&y.id)));

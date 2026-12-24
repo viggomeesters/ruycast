@@ -154,7 +154,6 @@ rust-native/src/keyword_io.rs
 rust-native/src/keyword_matcher.rs
 rust-native/src/keyword_target.rs
 rust-native/src/lib.rs
-rust-native/src/command_icons.rs
 rust-native/src/insights.rs
 rust-native/src/library.rs
 rust-native/src/main.rs
@@ -429,6 +428,7 @@ rust/src/calculator/tests.rs
 rust/src/calculator/units.rs
 rust/src/calculator/zones.rs
 rust/src/lib.rs
+rust/src/builtins.rs
 rust/src/link.rs
 rust/src/placeholder.rs
 rust/src/placeholder_check.rs
@@ -443,7 +443,6 @@ rust-native/src/bin/private_results_fixture.rs
 rust-native/src/builtin_effects.rs
 rust-native/src/file_search.rs
 rust-native/src/failure_context.rs
-rust-native/src/management_rest.rs
 rust-native/src/monitor.rs
 rust-native/src/native_monitor.rs
 rust-native/src/native_os_controls.rs

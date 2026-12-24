@@ -138,6 +138,17 @@ pub enum Scope {
     Processes,
 }
 impl Scope {
+    pub fn of(search: rustcast_core::builtins::Search) -> Self {
+        use rustcast_core::builtins::Search;
+        match search {
+            Search::Windows => Self::Windows,
+            Search::Menus => Self::Menus,
+            Search::Tabs => Self::Tabs,
+            Search::Files => Self::Files,
+            Search::Shortcuts => Self::Shortcuts,
+            Search::Processes => Self::Processes,
+        }
+    }
     pub fn parse(s: &str) -> Option<Self> {
         Some(match s {
             "commands" => Self::MainTabs,
@@ -283,15 +294,4 @@ fn fold_search_text(value: &str) -> String {
 
 pub fn matches_words(text: &str, query: &str) -> bool {
     query.split_whitespace().all(|word| matches(text, word))
-}
-
-/// Source CommandEditor.swift entry points; saved IDs/targets override these.
-pub fn commands(saved: &[Command]) -> Vec<Command> {
-    [
-        ("builtin.window-search","Search Windows","switch-windows",vec!["windows","switch-windows"]),
-        ("builtin.menu-actions","Search Menu Actions","search-menu-items",vec!["menu-actions","menu-items"]),
-        ("builtin.safari-tabs","Search Safari Tabs","search-safari-tabs",vec!["tabs","safari-tabs","tabbladen"]),
-        ("builtin.search-files","Search Files","search-files",vec!["files","search-files"]),
-        ("builtin.apple-shortcuts","Search Apple Shortcuts","apple-shortcuts",vec!["apple-shortcuts","opdrachten"]),
-    ].into_iter().filter(|(id,_,target,_)|!saved.iter().any(|s|s.id==*id || (s.kind=="builtin" && s.target==*target))).map(|(id,title,target,aliases)|serde_json::from_value(serde_json::json!({"id":id,"title":title,"kind":"builtin","target":target,"aliases":aliases})).expect("fixed builtin")).collect()
 }

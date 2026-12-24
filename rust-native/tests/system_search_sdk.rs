@@ -459,7 +459,7 @@ fn browser_original_native_return_and_forty_eight_hidden_variants_are_owned() {
                     "normal"|"duplicate"|"typed"=>{assert!(text.contains("https://example.test/notes")&&text.contains("https://example.test/other"),"two captured tab rows missing: {view}");}
                     "long"=>assert!(text.contains("A Very Long Safari Tab Title")&&text.contains("https://example.test/projects/a-long-address"),"long tab metadata missing: {view}"),
                     "no-tabs"=>{assert!(!text.contains("example.test"));assert!(text.contains("Local Command"));}
-                    "empty"=>{assert_eq!(view["rows"],0);assert!(text.contains(if mode=="commands"{"No commands found"}else{"No Safari tabs yet"}));}
+                    "empty"=>{assert_eq!(view["rows"],0);assert!(text.contains(if mode=="commands"{"No commands found"}else{"No Safari tabs found"}));}
                     "error"=>{assert_eq!(view["rows"],0);assert!(text.contains("Automation"),"permission error missing: {view}");}
                     "loading"=>{assert_eq!(view["rows"],0);assert!(text.contains("Loading…"),"loading state missing: {view}");}
                     _=>unreachable!(),

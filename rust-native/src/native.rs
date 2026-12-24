@@ -1807,7 +1807,7 @@ impl Controller {
             }
         }
         if let Some(mode)=state.session.borrow().utility_scope(){
-            if data.editor.is_none(){let prompt=NSString::from_str(match mode.as_str(){"utility-password-history"=>"Search password history…","utility-username-history"=>"Search username history…",_=>"Search text history…"});crate::native_results::set_prompt(&state.input, &prompt.to_string());}
+            if data.editor.is_none(){let prompt=NSString::from_str(match rustcast_core::builtins::history(&mode){Some(rustcast_core::builtins::History::Password)=>"Search password history…",Some(rustcast_core::builtins::History::Username)=>"Search username history…",_=>"Search text history…"});crate::native_results::set_prompt(&state.input, &prompt.to_string());}
         }
         let dashboard=state.session.borrow().dashboard();
         state.process_controls.apply(self,state.session.borrow().process_state());

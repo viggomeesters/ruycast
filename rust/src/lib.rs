@@ -1,4 +1,5 @@
 //! Shared Rustcast domain logic. The Mac host is a native platform adapter.
+pub mod builtins;
 pub mod calculator;
 pub mod placeholder;
 pub mod placeholder_check;
@@ -18,27 +19,7 @@ use std::{
 
 /// In the profile while the app runs; every intended end removes it.
 pub const RUN_MARKER: &str = "running.json";
-pub const LAYOUTS: &[&str] = &[
-    "left-half",
-    "right-half",
-    "first-third",
-    "center-third",
-    "last-third",
-    "first-two-thirds",
-    "last-two-thirds",
-    "maximize",
-    "restore",
-    "next-screen",
-    "previous-screen",
-    "top-half",
-    "bottom-half",
-    "top-left-quarter",
-    "top-right-quarter",
-    "bottom-left-quarter",
-    "bottom-right-quarter",
-    "center",
-    "almost-maximize",
-];
+pub const LAYOUTS: &[&str] = &builtins::LAYOUTS;
 /// Target of a window command that restores its saved `windows`.
 pub const ARRANGEMENT: &str = "arrangement";
 /// One window of a saved arrangement.
@@ -426,41 +407,7 @@ pub fn validate(value: &Value) -> Result<Config, String> {
                 }
             }
             "builtin" => {
-                if ![
-                    "clipboard",
-                    "snippets",
-                    "quicklinks",
-                    "create-snippet",
-                    "create-quicklink",
-                    "settings",
-                    "open-config",
-                    "reload-config",
-                    "restart",
-                    "analytics",
-                    "search-files",
-                    "search-menu-items",
-                    "switch-windows",
-                    "search-safari-tabs",
-                    "apple-shortcuts",
-                    "kill-process",
-                    "system-monitor",
-                    "lock-screen",
-                    "open-webcam",
-                    "save-window-arrangement",
-                    "utility-set-text",
-                    "utility-paste-text",
-                    "utility-text-history",
-                    "utility-password",
-                    "utility-username",
-                    "utility-password-history",
-                    "utility-username-history",
-                    "utility-generate-credentials",
-                    "utility-generate-username",
-                    "utility-generate-password",
-                    "utility-generate-password-characters",
-                ]
-                .contains(&cmd.target.as_str())
-                {
+                if builtins::get(&cmd.target).is_none() {
                     return Err(format!("Unknown built-in: {}", cmd.target));
                 }
             }

@@ -17,9 +17,6 @@ use std::{
 
 /// A question longer than this cannot be read, so it is not asked.
 const READABLE: usize = 2000;
-/// Built-ins that only open a view. Every other one changes the configuration,
-/// reads the clipboard or passwords, or can quit an app.
-const VIEWS: &[&str] = &["settings", "snippets", "quicklinks", "search-files", "switch-windows", "search-menu-items", "system-monitor", "analytics", "lock-screen"];
 
 /// Why this command never runs for this caller, whatever the user allowed.
 pub fn refused(command: &Command, caller: Caller) -> Option<&'static str> {
@@ -30,7 +27,7 @@ pub fn refused(command: &Command, caller: Caller) -> Option<&'static str> {
         // Opening a script can run it, for example in Terminal.
         "path" if !command.bound_files.is_empty() => Some("This command opens a file in the script folder, so it only runs in Ruycast itself."),
         "path" if !command.target.starts_with("system.") => None,
-        "builtin" if VIEWS.contains(&command.target.as_str()) => None,
+        "builtin" if rustcast_core::builtins::of(command).is_some_and(|builtin| builtin.outside) => None,
         "builtin" => Some("This built-in command can only be used in Ruycast itself."),
         "url" if command.target.trim_start().to_lowercase().starts_with("ruycast:") => Some("A link cannot start another Ruycast link."),
         "url" if private(reads()) => Some("This quicklink reads the clipboard or the selection, so it only runs in Ruycast itself."),

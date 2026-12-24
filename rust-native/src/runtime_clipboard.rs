@@ -188,7 +188,7 @@ pub(super) fn save_text(state: &mut SharedState, window: &mut WindowRuntime, ui:
     }))
 }
 
-/// Shows, copies or removes one file. `name` is one of `file_actions::items`.
+/// Shows, copies or removes one file. `name` is one of the `file.` actions.
 pub(super) fn file_action(state: &mut SharedState, window: &mut WindowRuntime, ui: &Arc<Connection>, dismissal: u64, name: &str, path: PathBuf) -> Result<(), String> {
     use crate::system_actions::Effect;
     if name == "file.copy" {

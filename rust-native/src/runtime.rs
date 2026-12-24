@@ -1999,7 +1999,7 @@ fn handle_hotkey(
         window.input_intent = ui.global_action();
         window.dismissal = ui.latest_dismissal();
         // Under the command that opens the same history, so it is not "never used".
-        let command = state.configuration.current().commands.iter().find(|c| c.kind == "builtin" && c.target == "clipboard").map(|c| c.id.clone());
+        let command = state.configuration.current().commands.iter().find(|c| rustcast_core::builtins::runs(c, rustcast_core::builtins::Run::Open(rustcast_core::builtins::View::Clipboard))).map(|c| c.id.clone());
         let span = command.and_then(|id| crate::analytics::Span::new(state.analytics.client(), &id, "hotkey"));
         let shown = show_clipboard(state, window, ui, event.received);
         if let Some(span) = span { span.finish(shown.is_ok(), "unavailable"); }
@@ -3874,15 +3874,10 @@ fn admit_selected(
 ) -> Result<(), String> {
     let selected = window.session.selected().ok_or("No command selected.")?;
     if utilities::recognizes(selected){let command=selected.clone();return admit_native_command(state,window,ui,dismissal,command);}
-    if selected.kind=="builtin"&&selected.input_prompt.is_none()&&system::builtins::known(&selected.target){let command=selected.clone();return system::builtins::native(state,window,ui,&command,&json!({}),None);}
+    if selected.input_prompt.is_none()&&system::builtins::known(selected){let command=selected.clone();return system::builtins::native(state,window,ui,&command,&json!({}),None);}
     if service_file(selected) && state.system.command(&selected.id).is_some_and(|c|execution_identity(selected,&c)){let command=selected.clone();return start_native_open(state,window,ui,dismissal,command,json!({}),None);}
     if (selected.kind=="window" && selected.input_prompt.is_none()) || system::ephemeral(selected) || crate::system_search::apple_shortcuts::recognizes(selected) {
         let command=selected.clone();return system::start_native(state,window,ui,&command);
-    }
-    if selected.kind=="builtin" && selected.input_prompt.is_none() {
-        if let Some(scope)=system::builtin_scope(&selected.target) {
-            window.system.enter(scope);window.session.set_query("");ui.adopt_query("",window.epoch);window.message.clear();if scope==crate::system_search::Scope::Tabs {system::consent(state,window,ui,system::ConsentOrigin::Explicit)?;}return Ok(());
-        }
     }
     let command = crate::management_commands::catalog(&state.configuration.current().commands).into_iter().chain(state.applications.iter().cloned()).find(|c|execution_identity(selected,c)).ok_or("Selection changed. Try again.")?;
     admit_native_command(state, window, ui, dismissal, command)
@@ -3913,10 +3908,9 @@ fn admit_native_command(
         run.finish(state,&command,window.native_source,&result);
         return result;
     }
-    if command.kind=="builtin"&&command.input_prompt.is_none()&&system::builtins::known(&command.target){return system::builtins::native(state,window,ui,&command,&json!({}),None);}
+    if command.input_prompt.is_none()&&system::builtins::known(&command){return system::builtins::native(state,window,ui,&command,&json!({}),None);}
     if crate::system_search::apple_shortcuts::recognizes(&command) || system::ephemeral(&command) { return system::start_native(state,window,ui,&command); }
-    if command.kind=="builtin" && command.input_prompt.is_none() { if let Some(scope)=system::builtin_scope(&command.target) { window.show(Some(""),Instant::now(),ui)?;window.system.enter(scope);if scope==crate::system_search::Scope::Tabs {system::consent(state,window,ui,system::ConsentOrigin::Explicit)?;}return Ok(()); } }
-    let workspace = matches!(command.kind.as_str(), "app" | "url" | "path" | "snippet" | "window") || (command.kind=="builtin"&&system::builtins::known(&command.target));
+    let workspace = matches!(command.kind.as_str(), "app" | "url" | "path" | "snippet" | "window") || system::builtins::known(&command);
     if !workspace && !crate::management_commands::dashboard(&command) && !utilities::recognizes(&command) {
         crate::execution::eligible(&command)?;
     }
@@ -3996,7 +3990,7 @@ fn begin_native_job(
         return system::start_native_values(state,window,ui,&command,values,input_token);
     }
     if utilities::recognizes(&command){return utilities::start_native(state,window,ui,dismissal,command,values.clone(),input_token);}
-    if command.kind=="builtin"&&system::builtins::known(&command.target){return system::builtins::native(state,window,ui,&command,values,input_token);}
+    if system::builtins::known(&command){return system::builtins::native(state,window,ui,&command,values,input_token);}
     if command.kind=="window" {crate::builtin_effects::validate(&command,values)?;return system::start_native_values(state,window,ui,&command,values,input_token);}
     if command.kind == "snippet" {
         return start_native_snippet(
@@ -4099,7 +4093,7 @@ fn submit_native_input(
         .and_then(|e| e.command["inputKey"].as_str().map(str::to_string))
         .unwrap_or_else(|| "input".into());
     let values = json!({key:input});
-    let prepared = if crate::management_commands::dashboard(current) || matches!(current.kind.as_str(), "app" | "url" | "path" | "snippet" | "window") || (current.kind=="builtin" && system::builtins::known(&current.target)) || crate::system_search::apple_shortcuts::recognizes(current) || utilities::recognizes(current) {
+    let prepared = if crate::management_commands::dashboard(current) || matches!(current.kind.as_str(), "app" | "url" | "path" | "snippet" | "window") || system::builtins::known(current) || crate::system_search::apple_shortcuts::recognizes(current) || utilities::recognizes(current) {
         current.clone()
     } else {
         crate::execution::prepare(current, &values)?
@@ -5573,7 +5567,7 @@ fn process_inputs(
             Action::ProcessSort(sort)=>{if window.system.scope==crate::system_search::Scope::Processes && window.editing.token().is_none(){system::process_sort(window,sort);}},
             Action::InlineGlobal { name, previous } => {
                 if !ui.is_management
-                    || !["new-snippet", "new-quicklink", "new-script"].contains(&name.as_str())
+                    || !crate::action_menu::CREATE.contains(&name.as_str())
                     || window.editing.cancelled(ui)
                     || input.dismissal != ui.latest_dismissal()
                 {
@@ -5735,7 +5729,7 @@ fn process_inputs(
                 target,
                 menu_token,
             } => {
-                if target.is_none() && !crate::actions::global(&name) && !name.starts_with("result.") {
+                if target.is_none() && !crate::action_menu::global(&name) && !name.starts_with("result.") {
                     continue;
                 }
                 if menu_token.is_some_and(|token| {
@@ -6215,7 +6209,7 @@ fn perform_named(
     }
     // Settings and creation are left out of a selected row's menu, but the
     // Library's own add button and inline drafts still ask for them by name.
-    let app_wide = matches!(name, "settings" | "new-snippet" | "new-quicklink" | "new-script");
+    let app_wide = name == "settings" || crate::action_menu::CREATE.contains(&name);
     let chosen = matches!(name, "open-with-app" | "always-open-with-app") && value.is_some();
     if !app_wide && !chosen && !menu::available(state, window).iter().any(|item| item.id == name) {
         return Err("Action is unavailable.".into());

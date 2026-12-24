@@ -1,5 +1,5 @@
-//! What can be done with a file or folder besides opening it.
-use crate::action_menu::{Group, Item};
+//! How files and folders are shown, copied and thrown away. Which of these a
+//! row offers is in `action_menu`.
 use rustcast_core::Command;
 use std::path::{Path, PathBuf};
 
@@ -16,22 +16,8 @@ pub fn path(command: &Command, home: &Path) -> Option<PathBuf> {
 }
 /// Only a found file goes to the Trash from here. For a saved command the
 /// same key removes the command, never the folder behind it.
-fn found(command: &Command) -> bool {
+pub fn found(command: &Command) -> bool {
     command.id.starts_with("system.file.")
-}
-pub fn items(command: &Command) -> Vec<Item> {
-    if command.kind != "path" || command.enabled == Some(false) {
-        return vec![];
-    }
-    let mut items = vec![
-        ("file.reveal", "Show in Finder", "cmd+return", Group::Open),
-        ("file.quick-look", "Quick Look", "cmd+y", Group::Open),
-        ("file.copy", "Copy File", "cmd+alt+c", Group::Copy),
-    ];
-    if found(command) {
-        items.push(("file.trash", "Move to Trash", "ctrl+x", Group::Destructive));
-    }
-    items.into_iter().map(|(id, title, shortcut, group)| Item::new(id, title, Some(shortcut), group)).collect()
 }
 pub fn url(path: &Path) -> Result<String, String> {
     use objc2_foundation::{NSString, NSURL};
@@ -68,13 +54,6 @@ mod tests {
     use super::*;
     fn command(id: &str, kind: &str, target: &str) -> Command {
         serde_json::from_value(serde_json::json!({"id":id,"title":id,"kind":kind,"target":target,"aliases":[]})).unwrap()
-    }
-    #[test]
-    fn only_found_files_can_go_to_the_trash() {
-        let ids = |command: &Command| items(command).iter().map(|item| item.id).collect::<Vec<_>>();
-        assert_eq!(ids(&command("system.file.1", "path", "/own/a")), ["file.reveal", "file.quick-look", "file.copy", "file.trash"]);
-        assert_eq!(ids(&command("path.documents", "path", "~/Documents")), ["file.reveal", "file.quick-look", "file.copy"]);
-        assert!(ids(&command("a", "url", "https://example.org")).is_empty());
     }
     #[test]
     fn a_path_is_absolute_and_home_is_filled_in() {

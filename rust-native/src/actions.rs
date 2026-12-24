@@ -573,7 +573,7 @@ impl Editing {
         }
     }
     pub fn capture_input(&mut self, token:u64){
-        if let Some(draft)=self.editor.as_mut().filter(|draft|draft.view.token==token&&draft.view.mode==Mode::Input&&(draft.base.target=="utility-set-text"||matches!(draft.base.id.as_str(),"capture.quick-note"|"capture.quick-task"))){
+        if let Some(draft)=self.editor.as_mut().filter(|draft|draft.view.token==token&&draft.view.mode==Mode::Input&&(rustcast_core::builtins::runs(&draft.base,SET_TEXT)||matches!(draft.base.id.as_str(),"capture.quick-note"|"capture.quick-task"))){
             draft.view.command["captureInput"]=json!(true);
         }
     }
@@ -1036,9 +1036,6 @@ pub fn matches(target: &Target, session: &Session, epoch: u64) -> bool {
         && target.catalog_revision == session.results_revision()
         && session.selected().is_some_and(|c| c.id == target.id)
 }
-pub fn global(name: &str) -> bool {
-    ["settings", "clipboard.settings", "new-snippet", "new-quicklink", "new-script", "refresh-system", "safari-access", "undo"].contains(&name)
-}
 pub fn disable(store: &mut ConfigStore, command: &Command) -> Result<SaveReceipt, String> {
     set_enabled(store, command, false)
 }
@@ -1064,15 +1061,15 @@ pub fn set_enabled(
 ) -> Result<SaveReceipt, String> {
     set_enabled_inner(store, command, enabled, None)
 }
+const SET_TEXT: rustcast_core::builtins::Run = rustcast_core::builtins::Run::Utility(rustcast_core::builtins::Utility::SetText);
 /// The Set Text built-in that Paste Text reads from. A configuration that has
 /// only Paste Text (as an imported one may) gets it added once.
-pub const SET_TEXT_ID: &str = "builtin.utility-set-text";
 pub fn set_text_command(store: &ConfigStore) -> Option<&Command> {
     store
         .current()
         .commands
         .iter()
-        .find(|c| c.kind == "builtin" && c.target == "utility-set-text" && c.input_prompt.is_some())
+        .find(|c| rustcast_core::builtins::runs(c, SET_TEXT) && c.input_prompt.is_some())
 }
 pub fn add_set_text(store: &mut ConfigStore) -> Result<Option<String>, String> {
     store.reload_limited(Some(32_000_000))?;
@@ -1083,10 +1080,11 @@ pub fn add_set_text(store: &mut ConfigStore) -> Result<Option<String>, String> {
     let rows = value["commands"]
         .as_array_mut()
         .ok_or("Invalid command configuration.")?;
-    if rows.iter().any(|c| c["id"] == SET_TEXT_ID) {
+    let set = rustcast_core::builtins::find(SET_TEXT);
+    if rows.iter().any(|c| c["id"] == set.id) {
         return Err("Set Text is configured without a prompt. Edit it in Settings.".into());
     }
-    rows.push(json!({"id":SET_TEXT_ID,"title":"Set Text","kind":"builtin","target":"utility-set-text","inputPrompt":"Text"}));
+    rows.push(json!({"id":set.id,"title":set.title,"kind":set.kind,"target":set.target,"inputPrompt":set.prompt}));
     Ok(store.save(&value)?.warning)
 }
 /// Saves the app that opens a quicklink; no app means the macOS default.
@@ -1205,6 +1203,47 @@ mod tests {
         fn drop(&mut self) {
             fs::remove_dir_all(&self.0).unwrap();
         }
+    }
+    /// Every standard command and the web search, each still unsaved.
+    #[test]
+    fn a_standard_command_can_be_bound_before_it_is_saved() {
+        let temp = Temp::new();
+        let mut store = temp.store();
+        let original: Value = serde_json::from_slice(store.snapshot()).unwrap();
+        let before = crate::management_commands::catalog(&store.current().commands);
+        let mut refused = vec![];
+        for command in crate::management_commands::system(&store.current().commands) {
+            for change in ["alias", "hotkey", "disable"] {
+                let result = if change == "disable" {
+                    set_enabled(&mut store, &command, false)
+                } else {
+                    let mut editing = Editing::default();
+                    let mode = if change == "alias" { Mode::Alias } else { Mode::Hotkey };
+                    editing.open(&store, &command, mode);
+                    let token = editing.token().unwrap();
+                    editing.save(&mut store, token, (change == "alias").then(|| "own-name".into()), (change == "hotkey").then(|| Some("cmd+alt+w".into())))
+                };
+                if let Err(error) = result {
+                    refused.push(format!("{} {change}: {error}", command.id));
+                    continue;
+                }
+                let mut expected = command.clone();
+                match change {
+                    "alias" => expected.aliases = vec!["own-name".into()],
+                    "hotkey" => expected.hotkey = Some("cmd+alt+w".into()),
+                    _ => expected.enabled = Some(false),
+                }
+                let after = crate::management_commands::catalog(&store.current().commands);
+                assert_eq!(after.len(), before.len(), "{} is there once", command.id);
+                let saved = store.current().commands.iter().find(|c| c.id == command.id).unwrap();
+                assert_eq!(json!(saved), json!(expected));
+                // The web search is still what is offered when nothing matches.
+                let offered = crate::fallback::commands(store.current()).iter().any(|c| c.id == crate::fallback::WEB_SEARCH);
+                assert_eq!(offered, !(change == "disable" && command.id == crate::fallback::WEB_SEARCH));
+                store.save(&original).unwrap();
+            }
+        }
+        assert!(refused.is_empty(), "{refused:#?}");
     }
     #[test]
     fn paste_text_menu_offers_set_text_which_is_added_once() {
@@ -2158,9 +2197,8 @@ mod command_edit_tests {
 
 /// Unsaved service bindings have a fixed source execution tuple. Capture this
 /// origin before reload so deleting an already-saved row never resurrects it.
-fn service_binding(c:&Command)->bool {
-    crate::system_search::apple_shortcuts::recognizes(c) || crate::fallback::is_shipped(c) || crate::management_commands::is_window_default(c) || (c.kind=="builtin" && c.arguments.is_empty() && [
-        ("builtin.settings","settings"),("builtin.dashboard","analytics"),("builtin.open-config","open-config"),("builtin.reload-config","reload-config"),("builtin.restart","restart"),("builtin.system-monitor","system-monitor"),("builtin.open-webcam","open-webcam"),("builtin.save-window-arrangement","save-window-arrangement"),
-        ("builtin.window-search","switch-windows"),("builtin.menu-actions","search-menu-items"),("builtin.safari-tabs","search-safari-tabs"),("builtin.apple-shortcuts","apple-shortcuts"),
-    ].iter().any(|&(id,target)|c.id==id && c.target==target))
+pub(crate) fn service_binding(c:&Command)->bool {
+    use rustcast_core::builtins::{of, Offer};
+    crate::system_search::apple_shortcuts::recognizes(c) || crate::fallback::is_shipped(c)
+        || of(c).is_some_and(|b| b.offer == Offer::Standard && b.id == c.id && c.arguments.is_empty())
 }
