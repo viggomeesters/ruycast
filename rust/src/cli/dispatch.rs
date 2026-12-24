@@ -121,6 +121,9 @@ fn run_request(parsed: &Parsed) -> std::result::Result<Value, Failure> {
         }
         request["forceQuit"] = json!(true);
     }
+    if let Some(app) = parsed.option("--app") {
+        request["applicationID"] = json!(app);
+    }
     if let Some(foreground) = parsed.option("--foreground") {
         let foreground = parse(foreground.as_bytes())?;
         let valid = foreground.as_object().is_some_and(|fields| fields.len() == 4 && fields.keys().all(|k| ["pid", "uid", "seconds", "micros"].contains(&k.as_str())))

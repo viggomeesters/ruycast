@@ -1,13 +1,21 @@
 //! Native selected-command form. Executable/snippet payload is copied only for
 //! the explicitly opened editor; the search rows remain metadata-only.
 use crate::native::Controller;
+use crate::native_form::{Line, Page, Place};
+use crate::native_placeholder::{Into, Placeholders};
 use objc2::rc::{Retained, Weak};
 use objc2::runtime::{ProtocolObject, Sel};
 use objc2::{define_class, msg_send, DefinedClass, MainThreadMarker, MainThreadOnly, Message};
 use objc2_app_kit::*;
 use objc2_foundation::{ns_string, NSPoint, NSRect, NSSize, NSString};
+use ruycast_native::components::{self as ui, rect, Role};
+use ruycast_native::form_parts as parts;
+use ruycast_native::form_rules::{self, LINE};
+use ruycast_native::theme::{size, space, Type};
+use rustcast_core::placeholder_check::{check, Check};
 use serde_json::{json, Value};
 use std::cell::{Cell, RefCell};
+use std::rc::Rc;
 #[derive(Clone, Copy)]
 enum Focus {
     Application,
@@ -20,44 +28,36 @@ enum Focus {
 pub(crate) struct AppButtonState {
     pub owner: RefCell<Option<Weak<Controller>>>,
     pub token: Cell<u64>,
+    icon: RefCell<Option<Retained<NSImage>>>,
 }
 define_class!(
-    #[unsafe(super=NSButton)] #[thread_kind=MainThreadOnly] #[ivars=AppButtonState]
+    #[unsafe(super=ui::FocusButton)] #[thread_kind=MainThreadOnly] #[ivars=AppButtonState]
     pub(crate) struct AppButton;
     impl AppButton {
         #[unsafe(method(acceptsFirstResponder))]
         fn accepts(&self)->bool{self.isEnabled()}
+        #[unsafe(method(drawRect:))]
+        fn draw(&self,_:NSRect){let icon=self.ivars().icon.borrow().clone();parts::draw_choice(self,icon.as_deref());}
         #[unsafe(method(keyDown:))]
         fn key(&self,event:&NSEvent){let _lease=self.retain();let owner=self.ivars().owner.borrow().as_ref().and_then(Weak::load);if let Some(owner)=owner{owner.app_button_key(self,event);}}
     }
 );
 
-define_class!(
-    #[unsafe(super=NSView)]
-    #[thread_kind=MainThreadOnly]
-    struct Document;
-    impl Document {
-        #[unsafe(method(isFlipped))]
-        fn flipped(&self)->bool{true}
-    }
-);
 struct AdvancedState {
     active: Cell<bool>,
     expanded: Cell<bool>,
-    controls: RefCell<Vec<Weak<NSView>>>,
-    document: Weak<Document>,
-    scroll: Weak<NSScrollView>,
-    closed_height: f64,
-    open_height: Cell<f64>,
+    page: std::rc::Weak<Page>,
 }
 define_class!(
-    #[unsafe(super=NSButton)]
+    #[unsafe(super=ui::FocusButton)]
     #[thread_kind=MainThreadOnly]
     #[ivars=AdvancedState]
     struct AdvancedButton;
     impl AdvancedButton {
         #[unsafe(method(acceptsFirstResponder))]
         fn accepts(&self) -> bool { self.isEnabled() }
+        #[unsafe(method(drawRect:))]
+        fn draw(&self, _: NSRect) { parts::draw_fold(self); }
         #[unsafe(method(toggleAdvanced:))]
         fn toggle(&self, _: Option<&objc2_foundation::NSObject>) {
             let _retained = self.retain();
@@ -84,25 +84,8 @@ impl AdvancedButton {
         } else {
             NSControlStateValueOff
         });
-        for view in state.controls.borrow().iter().filter_map(Weak::load) {
-            view.setHidden(!expanded);
-        }
-        if let (Some(document), Some(scroll)) = (state.document.load(), state.scroll.load()) {
-            document.setFrameSize(NSSize::new(
-                document.frame().size.width,
-                if expanded {
-                    state.open_height.get()
-                } else {
-                    state.closed_height
-                },
-            ));
-            let clip = scroll.contentView();
-            let max_y = (document.frame().size.height - clip.bounds().size.height).max(0.);
-            clip.scrollToPoint(NSPoint::new(
-                clip.bounds().origin.x,
-                clip.bounds().origin.y.min(max_y),
-            ));
-            scroll.reflectScrolledClipView(&clip);
+        if let Some(page) = state.page.upgrade() {
+            page.unfold(expanded);
         }
     }
     fn retire(&self) {
@@ -116,6 +99,8 @@ impl AdvancedButton {
 pub(crate) struct TextState {
     owner: RefCell<Option<Weak<Controller>>>,
     capture: Cell<bool>,
+    /// Tab goes to the next control; Option-Tab still types a tab.
+    leaves: Cell<bool>,
     ruler: RefCell<Option<Weak<NSRulerView>>>,
 }
 define_class!(
@@ -134,6 +119,10 @@ define_class!(
             }));
             if let Err(payload)=outcome{std::mem::forget(payload);}
         }
+        #[unsafe(method(becomeFirstResponder))]
+        fn become_first(&self)->bool{let accepted:bool=unsafe{msg_send![super(self),becomeFirstResponder]};if accepted{parts::text_focus_changed(self,true);}accepted}
+        #[unsafe(method(resignFirstResponder))]
+        fn resign_first(&self)->bool{let accepted:bool=unsafe{msg_send![super(self),resignFirstResponder]};if accepted{parts::text_focus_changed(self,false);}accepted}
         #[unsafe(method(keyDown:))]
         fn key(&self,event:&NSEvent){
             if self.ivars().capture.get()&&[36,76].contains(&event.keyCode()) {
@@ -153,6 +142,12 @@ define_class!(
                 let owner=self.ivars().owner.borrow().as_ref().and_then(Weak::load);
                 if let Some(owner)=owner{owner.cancel_editor();return;}
             }
+            if self.ivars().leaves.get() && !marked {
+                if let Some(window)=self.window(){
+                    if selector==objc2::sel!(insertTab:){window.selectKeyViewFollowingView(self);return;}
+                    if selector==objc2::sel!(insertBacktab:){window.selectKeyViewPrecedingView(self);return;}
+                }
+            }
             unsafe{let _:()=msg_send![super(self),doCommandBySelector:selector];}
         }
     }
@@ -162,6 +157,9 @@ pub struct Field {
     pub input: Retained<NSTextField>,
 }
 pub struct CommandFields {
+    page: Rc<Page>,
+    placeholders: RefCell<Option<Retained<Placeholders>>>,
+    refusals: RefCell<form_rules::Refusals>,
     advanced: RefCell<Option<Retained<AdvancedButton>>>,
     #[cfg(feature = "test-tools")]
     retained_advanced: RefCell<Option<Retained<AdvancedButton>>>,
@@ -178,7 +176,7 @@ pub struct CommandFields {
     app_pending: Cell<bool>,
     edit_enabled: Cell<bool>,
     pub scroll: Retained<NSScrollView>,
-    document: Retained<Document>,
+    document: Retained<ui::Shape>,
     pub fields: RefCell<Vec<Field>>,
     pub text: Retained<CommandText>,
     text_scroll: Retained<NSScrollView>,
@@ -190,26 +188,24 @@ pub struct CommandFields {
     pub add_argument: Retained<NSButton>,
     pub remove_arguments: RefCell<Vec<Retained<NSButton>>>,
     base: RefCell<Value>,
-    date_preview: RefCell<Option<Retained<NSTextField>>>,
-    width: Cell<f64>,
+    size: Cell<NSSize>,
+    record: RefCell<Option<Weak<crate::native_surface::RecordButton>>>,
+    /// A fixture reads no icons of installed apps.
+    hidden: Cell<bool>,
     owner: RefCell<Option<Weak<Controller>>>,
     focus: Cell<Option<Focus>>,
 }
-fn rect(x: f64, y: f64, w: f64, h: f64) -> NSRect {
-    NSRect::new(NSPoint::new(x, y), NSSize::new(w, h))
-}
-fn label(main: MainThreadMarker, text: &str, y: f64, width: f64) -> Retained<NSTextField> {
-    let label = NSTextField::labelWithString(&NSString::from_str(text), main);
-    label.setFrame(rect(0., y, width, 20.));
-    label.setFont(Some(&NSFont::systemFontOfSize(12.)));
-    label
-}
+/// The width of the button that records a shortcut.
+const RECORDER: f64 = 200.;
+/// The height of a box for several lines of text.
+const ARGUMENT: f64 = LINE + space::L;
+const TEXT_BOX: f64 = 10. * Type::Mono.line() + 2. * space::S;
 /// Short explanation of an editor field: shown as a tool tip on hover and
 /// exposed as accessibility help, so VoiceOver reads it with the field.
 pub(crate) fn field_help(kind: &str, key: &str) -> Option<&'static str> {
     Some(match (kind, key) {
         (_, "title") => "The name shown in search results.",
-        ("snippet", "target") => "The text Ruycast pastes. Placeholders such as {clipboard}, {cursor}, {date} and {argument name=\"Name\"} are filled in when the snippet runs.",
+        ("snippet", "target") => "The text Ruycast pastes. Placeholders such as {clipboard}, {cursor}, {date} and {argument name=\"Name\"} are filled in when the snippet runs. Tab types a tab; press Control-Tab to go to the next field.",
         ("url", "target") => "The web address to open. {query} or {argument name=\"Name\"} asks for a value first.",
         ("path", "target") => "The folder or file to open: a full path or one starting with ~/.",
         ("app", "target") => "The bundle identifier of the application to open, for example com.apple.Safari.",
@@ -221,7 +217,7 @@ pub(crate) fn field_help(kind: &str, key: &str) -> Option<&'static str> {
         (_, "applicationID") => "The application that opens this item. Leave it unset to use the macOS default.",
         (_, "autoQuitMinutes") => "With Auto Quit on, quit the application after it has been in the background this many minutes without detected activity.",
         (_, "inputPrompt") => "When set, Ruycast asks for text before running this command and uses this as the label. Scripts receive the text as {input}. Leave empty to run without asking.",
-        (_, "arguments") => "Each argument is passed to the script as one value, without shell expansion. {input} and {uuid} are replaced as whole values.",
+        (_, "arguments") => "Each argument is passed to the script as one value, without shell expansion. {input} and {uuid} are replaced as whole values. Option-Tab types a tab.",
         (_, "timeout") => "Stop the script after this many seconds: 0.1 to 300, 30 when empty.",
         _ => return None,
     })
@@ -232,6 +228,21 @@ pub(crate) fn field_example(kind: &str, key: &str) -> Option<&'static str> {
         ("snippet", "keyword") => Some(";sig"),
         ("snippet", "aliases") => Some("sig, signature"),
         _ => None,
+    }
+}
+/// The one thing to know while filling in a field, shown below it.
+fn field_hint(kind: &str, key: &str) -> &'static str {
+    match (kind, key) {
+        ("snippet", "target") => "Placeholders such as {clipboard} are filled in when the snippet runs.",
+        ("url", "target") => "{query} asks for a value first.",
+        ("path" | "script", "target") => "A full path, or one that starts with ~/.",
+        (_, "keyword") => "Type it in most apps to insert the text.",
+        (_, "aliases") => "Other words to find it with, separated by commas.",
+        (_, "hotkey") => "Runs it from any app.",
+        (_, "inputPrompt") => "Asks for text before running and passes it as {input}.",
+        (_, "arguments") => "One value per box, without shell expansion.",
+        (_, "timeout") => "0.1 to 300; 30 when empty.",
+        _ => "",
     }
 }
 /// Whether the form shows this field for this kind. Snippets and quicklinks
@@ -261,21 +272,19 @@ fn text_area(
     width: f64,
     height: f64,
 ) -> (Retained<NSScrollView>, Retained<CommandText>) {
-    let scroll = NSScrollView::new(main);
-    scroll.setFrame(rect(0., 0., width, height));
-    scroll.setHasVerticalScroller(true);
-    scroll.setBorderType(NSBorderType::BezelBorder);
+    let scroll = parts::area(main, rect(0., 0., width, height));
     let text: Retained<CommandText> = unsafe {
         let text = CommandText::alloc(main).set_ivars(TextState {
             owner: RefCell::new(None),
             capture: Cell::new(false),
+            leaves: Cell::new(false),
             ruler: RefCell::new(None),
         });
-        msg_send![super(text),initWithFrame:rect(0.,0.,width-4.,height-4.)]
+        msg_send![super(text),initWithFrame:rect(0.,0.,width,height)]
     };
     text.setRichText(false);
     text.setAllowsUndo(true);
-    text.setFont(Some(&NSFont::systemFontOfSize(14.)));
+    parts::dress_text(&text, Type::Body);
     text.setHorizontallyResizable(false);
     text.setVerticallyResizable(true);
     if let Some(container) = unsafe { text.textContainer() } {
@@ -296,6 +305,13 @@ impl CommandFields {
     }
     #[cfg(feature = "test-tools")]
     pub fn snippet_probe(&self, value: &Value) -> Result<Value, String> {
+        if value["command"] == "placeholder" {
+            let menu = self.placeholders.borrow().clone().ok_or("Placeholders unavailable")?;
+            menu.insert(value["text"].as_str().ok_or("Missing placeholder")?);
+            let editor = self.scroll.window().and_then(|window| window.firstResponder()).and_then(|first| first.downcast::<NSTextView>().ok());
+            let chosen = editor.map(|text| text.string().substringWithRange(text.selectedRange()).to_string());
+            return Ok(json!({"chosen":chosen,"text":self.current("target"),"note":self.page.note("target")}));
+        }
         if value["command"] == "stale" {
             for button in self.retained_snippet.borrow().iter() {
                 unsafe {
@@ -348,44 +364,101 @@ impl CommandFields {
             json!([f.origin.x, f.origin.y, f.size.width, f.size.height])
         };
         let arguments=self.arguments.borrow().iter().map(|t|json!({"identity":format!("{:p}",&**t),"undo":t.undoManager().is_some_and(|u|u.canUndo()),"selection":[t.selectedRange().location,t.selectedRange().length]})).collect::<Vec<_>>();
-        json!({"arguments":arguments,"advanced":self.advanced.borrow().as_ref().map(|b| b.ivars().expanded.get()),"staleAdvancedRetired":self.retained_advanced.borrow().as_ref().is_some_and(|b|b.target().is_none()),"scroll":frame(&self.scroll),"document":frame(&self.document),"fields":self.document.subviews().iter().map(|v|json!({"frame":frame(&v),"hidden":v.isHidden(),"identity":format!("{:p}",&*v),"label":v.accessibilityLabel().map(|s|s.to_string()),"toolTip":v.toolTip().map(|s|s.to_string()),"help":v.accessibilityHelp().map(|s|s.to_string()),"placeholder":v.downcast_ref::<NSTextField>().and_then(|t|t.placeholderString()).map(|s|s.to_string()),"text":v.downcast_ref::<NSTextField>().map(|t|t.stringValue().to_string())})).collect::<Vec<_>>(),"textIdentity":format!("{:p}",&*self.text),"textHelp":self.text.accessibilityHelp().map(|s|s.to_string()),"outputHelp":self.output.accessibilityHelp().map(|s|s.to_string()),"marked":self.has_marked_text(),"undo":self.text.undoManager().is_some_and(|u|u.canUndo())})
+        json!({"announced":parts::ANNOUNCED.with(|last|last.borrow().clone()),"arguments":arguments,"advanced":self.advanced.borrow().as_ref().map(|b| b.ivars().expanded.get()),"staleAdvancedRetired":self.retained_advanced.borrow().as_ref().is_some_and(|b|b.target().is_none()),"scroll":frame(&self.scroll),"document":frame(&self.document),"fields":self.document.subviews().iter().map(|v|json!({"frame":frame(&v),"hidden":v.isHidden(),"identity":format!("{:p}",&*v),"label":v.accessibilityLabel().map(|s|s.to_string()),"toolTip":v.toolTip().map(|s|s.to_string()),"help":v.accessibilityHelp().map(|s|s.to_string()),"placeholder":v.downcast_ref::<NSTextField>().and_then(|t|t.placeholderAttributedString().map(|s|s.string()).or_else(||t.placeholderString())).map(|s|s.to_string()),"text":v.downcast_ref::<NSTextField>().map(|t|t.stringValue().to_string())})).collect::<Vec<_>>(),"textIdentity":format!("{:p}",&*self.text),"textHelp":self.text.accessibilityHelp().map(|s|s.to_string()),"outputHelp":self.output.accessibilityHelp().map(|s|s.to_string()),"marked":self.has_marked_text(),"undo":self.text.undoManager().is_some_and(|u|u.canUndo())})
     }
     /// Reflow attached controls only: resizing must not replace an active field
     /// editor, marked-text composition, undo manager, or callback identity.
     pub fn layout(&self, frame: NSRect) {
         self.scroll.setFrame(frame);
         self.app_list.set_frame(frame);
-        let width = (self.scroll.contentSize().width - 4.).max(1.);
-        let old = self.width.replace(width);
-        if (old - width).abs() < 0.5 {
-            return;
+        if self.size.replace(frame.size) != frame.size {
+            self.arrange();
         }
-        for child in self.document.subviews() {
-            let mut f = child.frame();
-            if f.origin.x > 0. && (f.origin.x - (old - 44.)).abs() < 1. {
-                f.origin.x = width - 44.;
-            } else if (f.size.width - old).abs() < 1. {
-                f.size.width = width;
-            } else if (f.size.width - (old - 52.)).abs() < 1. {
-                f.size.width = (width - 52.).max(1.);
-            }
-            child.setFrame(f);
-            if let Some(scroll) = child.downcast_ref::<NSScrollView>() {
-                if let Some(text) = scroll.documentView() {
-                    text.setFrameSize(NSSize::new(
-                        (scroll.contentSize().width - 4.).max(1.),
-                        text.frame().size.height,
-                    ));
-                }
-            }
-        }
-        self.document
-            .setFrameSize(NSSize::new(width, self.document.frame().size.height));
-        self.scroll
-            .reflectScrolledClipView(&self.scroll.contentView());
+    }
+    fn arrange(&self) {
+        self.page.arrange();
         if let Some(snippet) = self.snippet.borrow().as_ref() {
             snippet.layout();
         }
+    }
+    /// The current value of a field, for what is said about it.
+    fn current(&self, key: &str) -> String {
+        if key == "hotkey" {
+            return self.record.borrow().as_ref().and_then(|record| record.load()).and_then(|record| record.value()).unwrap_or_default();
+        }
+        let field = self.fields.borrow().iter().find(|field| field.key == key).map(|field| field.input.stringValue());
+        field.unwrap_or_else(|| self.text.string()).to_string()
+    }
+    fn kind(&self) -> String {
+        self.base.borrow()["kind"].as_str().unwrap_or("").to_owned()
+    }
+    /// Says at the field itself why saving was refused, and returns what is
+    /// left for the bar. `answer` is the form and the attempt it is about;
+    /// nothing for a check that this window did itself.
+    pub fn refuse(&self, error: &str, answer: Option<(u64, u64)>) -> String {
+        let (kind, before) = (self.kind(), self.marked());
+        let new = {
+            let mut refusals = self.refusals.borrow_mut();
+            match answer {
+                Some((token, attempt)) => refusals.answer(token, attempt, error, &kind, |key| self.current(key)),
+                None => refusals.own(error, &kind, |key| self.current(key)),
+            }
+        };
+        let field = self.refusals.borrow().marked().map(|problem| (problem.field, problem.text.clone()));
+        if let Some((key, text)) = field.filter(|_| new) {
+            if self.page.folds(key) {
+                if let Some(button) = self.advanced.borrow().as_ref() {
+                    button.expand(true);
+                }
+            }
+            self.annotate();
+            self.page.reveal(key);
+            parts::announce(&self.scroll, &text);
+        } else if before != self.marked() {
+            self.annotate();
+        }
+        self.refusals.borrow().summary(error)
+    }
+    /// Follows the typing: checks the placeholders, and stops marking a field
+    /// that is being repaired.
+    pub fn edited(&self) {
+        let repaired = self.refusals.borrow_mut().edited(|key| self.current(key));
+        if repaired || self.placeholders.borrow().is_some() {
+            self.annotate();
+        }
+    }
+    /// Whether a field is marked as the reason that saving was refused.
+    pub fn marked(&self) -> bool {
+        self.refusals.borrow().marked().is_some()
+    }
+    fn annotate(&self) {
+        /// Checking follows every key; longer text is checked when it runs.
+        const CHECKED: usize = 1 << 16;
+        let kind = self.kind();
+        let mut changed = false;
+        let marked = self.refusals.borrow().marked().map(|problem| (problem.field, problem.text.clone()));
+        for key in ["title", "target", "keyword", "aliases", "hotkey", "timeout", "autoQuitMinutes"] {
+            let status = match &marked {
+                Some((field, text)) if *field == key => Some((text.clone(), Role::Danger)),
+                _ if key == "target" && self.placeholders.borrow().is_some() => match self.current(key) {
+                    text if text.len() > CHECKED => None,
+                    text => match check(&text, &kind) {
+                        Check::Problem(problem) => Some((problem, Role::Danger)),
+                        Check::Asks(asked) if asked.is_empty() => None,
+                        Check::Asks(asked) => Some((format!("Asks for {}.", asked.join(", ")), Role::Muted)),
+                    },
+                },
+                _ => None,
+            };
+            changed |= self.page.say(key, status);
+        }
+        if changed {
+            self.arrange();
+        }
+    }
+    /// Every control of the page, from top to bottom.
+    pub fn controls(&self) -> Vec<Retained<NSView>> {
+        self.page.controls()
     }
     #[cfg(feature = "test-tools")]
     pub fn app_read(&self) -> Value {
@@ -452,6 +525,7 @@ impl CommandFields {
             *b.ivars().owner.borrow_mut() = None;
             b.setEnabled(false);
             b.setTitle(ns_string!(""));
+            b.ivars().icon.borrow_mut().take();
             unsafe {
                 b.setTarget(None);
                 b.setAction(None);
@@ -479,12 +553,20 @@ impl CommandFields {
                 .unwrap_or_else(|| id.clone())
         };
         button.setTitle(&NSString::from_str(&title));
+        *button.ivars().icon.borrow_mut() = crate::native_rows::app_icon(&id, self.hidden.get());
         unsafe {
             button.setAccessibilityValue(Some(&NSString::from_str(&id)));
         }
         button.setEnabled(
             self.edit_enabled.get() && !self.app_pending.get() && !self.app_list.is_open(),
         );
+    }
+    /// Shows the icons that a worker has read in the meantime.
+    pub fn icons_changed(&self) {
+        if self.application.borrow().is_some() {
+            self.app_list.icons_changed();
+            self.display_app();
+        }
     }
     pub fn update_apps(&self, choices: ruycast_native::app_choice::Choices, pending: bool) {
         if *self.app_choices.borrow() != choices || self.app_pending.get() != pending {
@@ -505,10 +587,11 @@ impl CommandFields {
         if !self.app_valid(token) || self.app_pending.get() || self.has_marked_text() {
             return;
         }
-        self.app_list.set_frame(self.scroll.frame());
+        let Some(button) = self.application.borrow().clone() else { return };
+        parts::bring_into_view(&button);
         let choices = self.app_choices.borrow().clone();
         let id = self.app_value.borrow().clone();
-        if self.app_list.open_apps(token, choices, &id) {
+        if self.app_list.open_apps(token, choices, &id, &button, self.hidden.get()) {
             self.scroll.setAccessibilityHidden(true);
             self.controls_enabled(false);
             if let Some(b) = self.application.borrow().as_ref() {
@@ -553,42 +636,31 @@ impl CommandFields {
         }
     }
     pub fn new(main: MainThreadMarker, parent: &NSView, width: f64) -> Self {
-        let scroll = NSScrollView::new(main);
-        scroll.setFrame(rect(18., 76., width - 84., 238.));
-        scroll.setHasVerticalScroller(true);
-        scroll.setAutohidesScrollers(true);
-        scroll.setDrawsBackground(false);
-        let document: Retained<Document> = unsafe {
-            let d = Document::alloc(main).set_ivars(());
-            msg_send![super(d),initWithFrame:rect(0.,0.,width-108.,900.)]
-        };
-        scroll.setDocumentView(Some(&document));
-        parent.addSubview(&scroll);
-        let (text_scroll, text) = text_area(main, width - 108., 180.);
-        let output = NSPopUpButton::initWithFrame_pullsDown(
-            NSPopUpButton::alloc(main),
-            rect(0., 0., 230., 28.),
-            false,
-        );
-        for title in ["Plain text", "Teams", "Mail (HTML)"] {
-            output.addItemWithTitle(&NSString::from_str(title));
-        }
+        let page = Rc::new(Page::new(main, parent));
+        let (scroll, document) = (page.scroll.clone(), page.document.clone());
+        scroll.setFrame(rect(0., 0., width, 1.));
+        let (text_scroll, text) = text_area(main, width, TEXT_BOX);
+        let output = ui::Popup::new(main, "Output", &["Plain text", "Teams", "Mail (HTML)"], false);
+        output.setFrameSize(NSSize::new(RECORDER, size::CONTROL));
+        let output = output.into_super().into_super();
         let enabled = NSButton::new(main);
         enabled.setButtonType(NSButtonType::Switch);
         enabled.setTitle(ns_string!("Enabled"));
         enabled.setAccessibilityLabel(Some(ns_string!("Enabled")));
-        let auto_quit = NSButton::new(main);
-        auto_quit.setButtonType(NSButtonType::Switch);
-        auto_quit.setTitle(ns_string!("Auto Quit"));
-        auto_quit.setAccessibilityLabel(Some(ns_string!("Auto Quit")));
+        let auto_quit = parts::toggle(main, "Auto Quit");
         let auto_quit_risk = NSButton::new(main);
         auto_quit_risk.setButtonType(NSButtonType::Switch);
         auto_quit_risk.setTitle(ns_string!("Allow quitting when activity is unknown"));
         auto_quit_risk.setAccessibilityLabel(Some(ns_string!("Allow quitting when activity is unknown")));
-        let add_argument = NSButton::new(main);
-        add_argument.setTitle(ns_string!("Add Argument"));
-        add_argument.setAccessibilityLabel(Some(ns_string!("Add Argument")));
+        let add_argument = ui::PushButton::new(main, "Add Argument", "", ui::Emphasis::Normal);
+        add_argument.setFrameSize(NSSize::new(add_argument.fitting_width(), size::CONTROL));
+        let add_argument = add_argument.into_super().into_super();
         Self {
+            page,
+            placeholders: RefCell::new(None),
+            refusals: RefCell::default(),
+            record: RefCell::new(None),
+            hidden: Cell::new(false),
             advanced: RefCell::new(None),
             #[cfg(feature = "test-tools")]
             retained_advanced: RefCell::new(None),
@@ -601,7 +673,7 @@ impl CommandFields {
             app_list: crate::native_choice::Widget::new(
                 main,
                 parent,
-                rect(18., 76., width - 84., 238.),
+                rect(0., 0., width, 1.),
             ),
             app_value: RefCell::new(String::new()),
             app_changed: Cell::new(false),
@@ -621,8 +693,7 @@ impl CommandFields {
             add_argument,
             remove_arguments: RefCell::new(vec![]),
             base: RefCell::new(Value::Null),
-            date_preview: RefCell::new(None),
-            width: Cell::new(width - 108.),
+            size: Cell::new(NSSize::new(0., 0.)),
             owner: RefCell::new(None),
             focus: Cell::new(None),
         }
@@ -692,20 +763,18 @@ impl CommandFields {
         }
     }
     pub fn clear(&self) {
-        if let Some(label) = self.date_preview.borrow_mut().take() { label.removeFromSuperview(); }
         self.snippet.borrow_mut().take();
         self.text.ivars().ruler.borrow_mut().take();
         self.retire_app();
         self.clear_undo();
         self.detach_fields();
-        for child in self.document.subviews().to_vec() {
-            child.removeFromSuperview();
-        }
+        self.page.clear();
         self.fields.borrow_mut().clear();
         self.arguments.borrow_mut().clear();
         self.remove_arguments.borrow_mut().clear();
         self.text.setString(ns_string!(""));
         *self.base.borrow_mut() = Value::Null;
+        *self.refusals.borrow_mut() = Default::default();
         self.focus.set(None);
     }
     pub fn bind(&self, owner: &Controller) {
@@ -731,6 +800,9 @@ impl CommandFields {
     fn detach_fields(&self) {
         if let Some(button) = self.advanced.borrow_mut().take() {
             button.retire();
+        }
+        if let Some(menu) = self.placeholders.borrow_mut().take() {
+            menu.retire();
         }
         self.snippet.borrow_mut().take();
         self.text.ivars().ruler.borrow_mut().take();
@@ -782,71 +854,76 @@ impl CommandFields {
         } else {
             args.push(json!(""));
         }
+        let place = self.scroll.contentView().bounds().origin;
         self.load(main, &value, record);
+        // The page is built again: go on where the change was made.
+        let added = remove.is_none().then(|| self.arguments.borrow().last().cloned()).flatten();
+        match (added, self.scroll.window()) {
+            (Some(text), Some(window)) => {
+                window.makeFirstResponder(Some(&*text));
+            }
+            _ => {
+                let clip = self.scroll.contentView();
+                let bounds = NSRect::new(place, clip.bounds().size);
+                clip.scrollToPoint(clip.constrainBoundsRect(bounds).origin);
+                self.scroll.reflectScrolledClipView(&clip);
+            }
+        }
         Ok(())
     }
-    fn field(
-        &self,
-        main: MainThreadMarker,
-        key: &'static str,
-        title: &str,
-        value: &str,
-        y: &mut f64,
-    ) {
-        let heading = label(main, title, *y, self.width.get());
-        self.document.addSubview(&heading);
-        *y += 24.;
-        let input = NSTextField::textFieldWithString(&NSString::from_str(value), main);
-        input.setFrame(rect(0., *y, self.width.get(), 28.));
-        input.setFont(Some(&NSFont::systemFontOfSize(14.)));
-        input.setAccessibilityLabel(Some(&NSString::from_str(title)));
+    fn field(&self, main: MainThreadMarker, key: &'static str, title: &str, value: &str) {
         let kind = self.base.borrow()["kind"].as_str().unwrap_or("").to_string();
-        explain(&heading, Some(&input), field_help(&kind, key));
-        if let Some(example) = field_example(&kind, key) {
-            input.setPlaceholderString(Some(&NSString::from_str(example)));
-        }
-        self.document.addSubview(&input);
+        let input = parts::field(main, title, value, field_example(&kind, key));
         if let Some(owner) = self.owner.borrow().as_ref().and_then(Weak::load) {
             unsafe {
                 input.setDelegate(Some(ProtocolObject::from_ref(&*owner)));
             }
         }
+        let wide = kind == "url" && key == "target";
+        let mut line = Line::new(main, key, title, &input, if wide { Place::Wide(Some(size::CONTROL)) } else { Place::Field }).hint(field_hint(&kind, key));
+        if let Some(heading) = &line.label {
+            explain(heading, Some(&input), field_help(&kind, key));
+        }
+        if wide {
+            let menu = Placeholders::new(main, Into::Field(Weak::new(&*input)), &kind);
+            line.beside.push(menu.ivars().popup.clone().into_super().into_super().into_super().into_super().into_super());
+            *self.placeholders.borrow_mut() = Some(menu);
+        }
+        self.page.add(line);
         self.fields.borrow_mut().push(Field { key, input });
-        *y += 44.;
+    }
+    /// A control with its name, and its help on both.
+    fn line(&self, main: MainThreadMarker, key: &'static str, title: &str, control: &NSView, place: Place) -> Line {
+        let kind = self.base.borrow()["kind"].as_str().unwrap_or("").to_string();
+        let line = Line::new(main, key, title, control, place).hint(field_hint(&kind, key));
+        if let Some(heading) = &line.label {
+            explain(heading, None, field_help(&kind, key));
+        }
+        line
     }
     pub fn load_input(&self, main: MainThreadMarker, label_text: &str, value: &str, capture: bool) {
         self.clear();
         *self.text.ivars().owner.borrow_mut() = self.owner.borrow().as_ref().cloned();
         *self.base.borrow_mut() = json!({"kind":"input"});
         self.text.ivars().capture.set(capture);
-        self.document
-            .addSubview(&label(main, label_text, 0., self.width.get()));
         self.text.setString(&NSString::from_str(value));
         self.text
             .setAccessibilityLabel(Some(&NSString::from_str(label_text)));
         set_help(&self.text, None);
-        self.text_scroll
-            .setFrame(rect(0., 26., self.width.get(), 180.));
-        self.document.addSubview(&self.text_scroll);
-        self.document.setFrame(rect(0., 0., self.width.get(), 212.));
+        self.page.card();
+        self.page.add(Line::new(main, "input", label_text, &self.text_scroll, Place::Wide(None)).hint(if capture { "⇧↵ New line" } else { "" }));
+        self.arrange();
         self.scroll
             .contentView()
             .scrollToPoint(NSPoint::new(0., 0.));
     }
     pub fn update_date_preview(&self, preview: Option<&ruycast_native::task_date::TaskDate>) {
-        if let Some(preview) = preview {
-            let mut current = self.date_preview.borrow_mut();
-            let field = current.get_or_insert_with(|| {
-                let field = label(self.text.mtm(), "", 214., self.width.get());
-                self.document.addSubview(&field);
-                field
-            });
-            field.setFrame(rect(0., 214., self.width.get(), 20.));
-            field.setStringValue(&NSString::from_str(&preview.label));
-            self.document.setFrame(rect(0., 0., self.width.get(), 240.));
-        } else if let Some(field) = self.date_preview.borrow_mut().take() { field.removeFromSuperview(); }
+        let status = preview.map(|preview| (preview.label.clone(), if preview.is_valid() || preview.input.is_empty() { Role::Ink } else { Role::Danger }));
+        if self.page.say("input", status) {
+            self.arrange();
+        }
     }
-    pub fn load(&self, main: MainThreadMarker, command: &Value, record: &NSButton) {
+    pub fn load(&self, main: MainThreadMarker, command: &Value, record: &crate::native_surface::RecordButton) {
         let advanced_expanded = self.base.borrow()["id"] == command["id"]
             && self
                 .advanced
@@ -857,9 +934,7 @@ impl CommandFields {
         self.retire_app();
         self.clear_undo();
         self.detach_fields();
-        for child in self.document.subviews().to_vec() {
-            child.removeFromSuperview();
-        }
+        self.page.clear();
         self.fields.borrow_mut().clear();
         self.arguments.borrow_mut().clear();
         self.remove_arguments.borrow_mut().clear();
@@ -867,7 +942,7 @@ impl CommandFields {
         *self.text.ivars().owner.borrow_mut() = self.owner.borrow().as_ref().cloned();
         let kind = command["kind"].as_str().unwrap_or("");
         set_help(&self.text, None);
-        let mut y = 0.;
+        *self.record.borrow_mut() = Some(Weak::new(record));
         // Applications open small editors for one part at a time; an
         // application's bundle is its identity and is never edited here.
         self.enabled.setState(if command["enabled"] == false {
@@ -875,309 +950,182 @@ impl CommandFields {
         } else {
             NSControlStateValueOn
         });
+        let string = |key: &str| command[key].as_str().unwrap_or("").to_owned();
         let scope = command["_editScope"].as_str().map(str::to_owned);
         let full = scope.is_none();
+        self.page.card();
         if full || scope.as_deref() == Some("name") {
-            self.field(
-                main,
-                "title",
-                "Name",
-                // Invisible marks from an app's display name are not shown,
-                // and so a rename saves the title without them (#2034).
-                &if kind == "app" {
-                    rustcast_core::clean_title(command["title"].as_str().unwrap_or(""))
-                } else {
-                    command["title"].as_str().unwrap_or("").to_owned()
-                },
-                &mut y,
-            );
+            // Invisible marks from an app's display name are not shown,
+            // and so a rename saves the title without them (#2034).
+            let title = if kind == "app" { rustcast_core::clean_title(&string("title")) } else { string("title") };
+            self.field(main, "title", "Name", &title);
         }
         if scope.as_deref() == Some("text") {
-            self.document.addSubview(&label(main, "Text", y, self.width.get()));
-            y += 24.;
-            self.text_scroll.setFrame(rect(0., y, self.width.get(), 260.));
-            self.text.setString(&NSString::from_str(command["target"].as_str().unwrap_or("")));
+            self.text.setString(&NSString::from_str(&string("target")));
             self.text.setAccessibilityLabel(Some(ns_string!("Text")));
-            self.document.addSubview(&self.text_scroll);
-            y += 276.;
+            self.page.add(Line::new(main, "target", "Text", &self.text_scroll, Place::Wide(None)));
         }
-        if !full {
-        } else if kind == "snippet" {
-            let heading = label(main, "Text", y, self.width.get());
-            self.document.addSubview(&heading);
-            y += 24.;
-            self.text_scroll
-                .setFrame(rect(0., y, self.width.get(), 180.));
-            self.text.setString(&NSString::from_str(
-                command["target"].as_str().unwrap_or(""),
-            ));
-            self.text.setAccessibilityLabel(Some(ns_string!("Text")));
-            explain(&heading, None, field_help(kind, "target"));
-            set_help(&self.text, field_help(kind, "target"));
-            self.document.addSubview(&self.text_scroll);
-            let owner = self.owner.borrow().as_ref().cloned();
-            let snippet = crate::native_snippet_editor::SnippetEditor::new(
-                main,
-                &self.document,
-                &self.text,
-                &self.text_scroll,
-                &heading,
-                std::rc::Rc::new(move || {
-                    if let Some(owner) = owner.as_ref().and_then(Weak::load) {
-                        owner.snippet_link_changed();
-                    }
-                }),
-            );
-            *self.text.ivars().ruler.borrow_mut() = Some(snippet.ruler());
-            *self.snippet.borrow_mut() = Some(snippet);
-            y += 196.;
-            let output_label = label(main, "Output", y, self.width.get());
-            explain(&output_label, Some(&self.output), field_help(kind, "snippetOutput"));
-            self.document.addSubview(&output_label);
-            y += 24.;
-            self.output.setFrame(rect(0., y, 230., 28.));
-            self.output
-                .setAccessibilityLabel(Some(ns_string!("Output")));
-            self.output
-                .selectItemAtIndex(match command["snippetOutput"].as_str() {
-                    Some("teams") => 1,
-                    Some("html") => 2,
-                    _ => 0,
-                });
-            self.document.addSubview(&self.output);
-            y += 44.;
-            self.field(
-                main,
-                "keyword",
-                "Keyword",
-                command["keyword"].as_str().unwrap_or(""),
-                &mut y,
-            );
-        } else if kind != "script" && kind != "app" {
+        if full && kind == "snippet" {
+            self.snippet_lines(main, command);
+        } else if full && kind != "script" && kind != "app" {
             let title = match kind {
                 "url" => "Website",
                 "path" => "Folder",
-                "app" => "Application",
-                "script" => "Target",
                 _ => "Action",
             };
-            self.field(
-                main,
-                "target",
-                title,
-                command["target"].as_str().unwrap_or(""),
-                &mut y,
-            );
+            self.field(main, "target", title, &string("target"));
         }
         if kind == "app" && (full || scope.as_deref() == Some("autoQuit")) {
-            self.auto_quit.setFrame(rect(0., y, self.width.get(), 28.));
             self.auto_quit.setState(if command["_autoQuit"]["enabled"] == true {
                 NSControlStateValueOn
             } else {
                 NSControlStateValueOff
             });
-            self.document.addSubview(&self.auto_quit);
-            y += 36.;
-            self.field(
-                main,
-                "autoQuitMinutes",
-                "Quit after (minutes)",
-                &command["_autoQuit"]["minutes"]
-                    .as_u64()
-                    .unwrap_or(30)
-                    .to_string(),
-                &mut y,
-            );
             // Turning Auto Quit on is the consent: the note right under it says
             // what Ruycast cannot see. A separate, required second checkbox
             // read as optional and blocked saving without a visible reason.
             self.auto_quit_risk.removeFromSuperview();
-            let note = label(
-                main,
-                "Ruycast cannot see recordings or helper audio, so it may quit during one.",
-                y,
-                self.width.get(),
+            self.page.add(
+                Line::new(main, "autoQuit", "Auto Quit", &self.auto_quit, Place::Own)
+                    .hint("Ruycast cannot see recordings or helper audio, so it may quit during one."),
             );
-            note.setTextColor(Some(&NSColor::secondaryLabelColor()));
-            self.document.addSubview(&note);
-            y += 36.;
+            let minutes = command["_autoQuit"]["minutes"].as_u64().unwrap_or(30);
+            self.field(main, "autoQuitMinutes", "Quit after (minutes)", &minutes.to_string());
         }
         if full {
-        self.field(
-            main,
-            "aliases",
-            "Aliases",
-            &command["aliases"]
-                .as_array()
-                .map(|a| {
-                    a.iter()
-                        .filter_map(Value::as_str)
-                        .collect::<Vec<_>>()
-                        .join(", ")
-                })
-                .unwrap_or_default(),
-            &mut y,
-        );
-        let shortcut_label = label(main, "Shortcut", y, self.width.get());
-        // The record button owns its tool tip while recording; it gets the
-        // help as accessibility help only.
-        explain(&shortcut_label, None, field_help(kind, "hotkey"));
-        set_help(record, field_help(kind, "hotkey"));
-        self.document.addSubview(&shortcut_label);
-        y += 24.;
-        record.setFrame(rect(0., y, 230., 30.));
-        self.document.addSubview(record);
-        y += 46.;
-        if ["url", "path"].contains(&kind) {
-            let open_with = label(main, "Open with", y, self.width.get());
-            let open_with_help = field_help(kind, "applicationID");
-            self.document.addSubview(&open_with);
-            y += 24.;
-            *self.app_value.borrow_mut() =
-                command["applicationID"].as_str().unwrap_or("").to_string();
-            let owner = self.owner.borrow().as_ref().and_then(Weak::load);
-            let token = owner
-                .as_ref()
-                .and_then(|o| o.current_app_editor_token())
-                .unwrap_or(0);
-            let b = AppButton::alloc(main).set_ivars(AppButtonState {
-                owner: RefCell::new(owner.as_ref().map(|o| Weak::new(&**o))),
-                token: Cell::new(token),
-            });
-            let b: Retained<AppButton> =
-                unsafe { msg_send![super(b),initWithFrame:rect(0.,y,self.width.get(),28.)] };
-            b.setBezelStyle(NSBezelStyle::Push);
-            b.setLineBreakMode(NSLineBreakMode::ByTruncatingTail);
-            b.setAccessibilityLabel(Some(ns_string!("Open with")));
-            explain(&open_with, Some(&b), open_with_help);
-            b.setImage(
-                NSImage::imageWithSystemSymbolName_accessibilityDescription(
-                    ns_string!("chevron.down"),
-                    None,
-                )
-                .as_deref(),
-            );
-            b.setImagePosition(NSCellImagePosition::ImageRight);
-            unsafe {
-                b.setTarget(owner.as_deref().map(|o| &***o));
-                b.setAction(Some(objc2::sel!(openAppChoice:)));
+            if ["url", "path"].contains(&kind) {
+                self.open_with_line(main, command);
             }
-            self.document.addSubview(&b);
-            *self.application.borrow_mut() = Some(b);
-            self.display_app();
-            y += 44.;
+            if shows_field(kind, "inputPrompt") {
+                self.field(main, "inputPrompt", "Input prompt", &string("inputPrompt"));
+            }
+            self.page.card();
+            if kind == "snippet" {
+                self.field(main, "keyword", "Keyword", &string("keyword"));
+            }
+            let aliases: Vec<_> = command["aliases"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
+            self.field(main, "aliases", "Aliases", &aliases.join(", "));
+            // The record button owns its tool tip while recording; it gets the
+            // help as accessibility help only.
+            set_help(record, field_help(kind, "hotkey"));
+            record.setFrameSize(NSSize::new(RECORDER, size::CONTROL));
+            self.page.add(self.line(main, "hotkey", "Hotkey", record, Place::Own));
         }
-        if shows_field(kind, "inputPrompt") {
-            self.field(
-                main,
-                "inputPrompt",
-                "Input prompt",
-                command["inputPrompt"].as_str().unwrap_or(""),
-                &mut y,
-            );
-        }
-        if kind == "script" {
-            let closed_height = y + 36.;
-            let button = AdvancedButton::alloc(main).set_ivars(AdvancedState {
-                active: Cell::new(true),
-                expanded: Cell::new(false),
-                controls: RefCell::new(vec![]),
-                document: Weak::new(&self.document),
-                scroll: Weak::new(&self.scroll),
-                closed_height,
-                open_height: Cell::new(closed_height),
-            });
-            let button: Retained<AdvancedButton> =
-                unsafe { msg_send![super(button), initWithFrame: rect(0., y, 18., 24.)] };
-            button.setButtonType(NSButtonType::OnOff);
-            button.setBezelStyle(NSBezelStyle::Disclosure);
-            button.setTitle(ns_string!(""));
-            button.setAccessibilityLabel(Some(ns_string!("Advanced")));
-            unsafe {
-                button.setTarget(Some(&button));
-                button.setAction(Some(objc2::sel!(toggleAdvanced:)));
-            }
-            self.document.addSubview(&button);
-            let title = label(main, "Advanced", y + 2., 120.);
-            title.setFrameOrigin(NSPoint::new(24., y + 2.));
-            self.document.addSubview(&title);
-            y = closed_height;
-            let start = self.document.subviews().len();
-            self.field(
-                main,
-                "target",
-                "Target",
-                command["target"].as_str().unwrap_or(""),
-                &mut y,
-            );
-            let arguments_label = label(main, "Arguments", y, self.width.get());
-            explain(&arguments_label, None, field_help(kind, "arguments"));
-            self.document.addSubview(&arguments_label);
-            y += 24.;
-            for (i, arg) in command["arguments"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .enumerate()
-            {
-                let (scroll, text) = text_area(main, self.width.get() - 52., 60.);
-                scroll.setFrame(rect(0., y, self.width.get() - 52., 60.));
-                text.setString(&NSString::from_str(arg.as_str().unwrap_or("")));
-                text.setAccessibilityLabel(Some(&NSString::from_str(&format!(
-                    "Argument {}",
-                    i + 1
-                ))));
-                set_help(&text, field_help(kind, "arguments"));
-                self.document.addSubview(&scroll);
-                *text.ivars().owner.borrow_mut() = self.owner.borrow().as_ref().cloned();
-                self.arguments.borrow_mut().push(text);
-                let remove = NSButton::new(main);
-                remove.setTitle(ns_string!("−"));
-                remove.setAccessibilityLabel(Some(&NSString::from_str(&format!(
-                    "Remove argument {}",
-                    i + 1
-                ))));
-                remove.setTag(i as isize);
-                remove.setFrame(rect(self.width.get() - 44., y, 40., 28.));
-                self.document.addSubview(&remove);
-                self.remove_arguments.borrow_mut().push(remove);
-                y += 76.;
-            }
-            self.add_argument.setFrame(rect(0., y, 150., 28.));
-            self.document.addSubview(&self.add_argument);
-            y += 44.;
-            self.field(
-                main,
-                "timeout",
-                "Timeout in seconds",
-                &command["timeout"]
-                    .as_f64()
-                    .map(|n| n.to_string())
-                    .unwrap_or_default(),
-                &mut y,
-            );
-            *button.ivars().controls.borrow_mut() = self
-                .document
-                .subviews()
-                .iter()
-                .skip(start)
-                .map(|v| Weak::new(&*v))
-                .collect();
-            button.ivars().open_height.set(y);
-            button.expand(advanced_expanded);
-            if !advanced_expanded {
-                y = closed_height;
-            }
-            *self.advanced.borrow_mut() = Some(button);
-        }
+        if full && kind == "script" {
+            self.script_lines(main, command, advanced_expanded);
         }
         self.bind_buttons();
-        self.document.setFrameSize(NSSize::new(self.width.get(), y));
+        self.arrange();
+        self.annotate();
         self.scroll
             .contentView()
             .scrollToPoint(NSPoint::new(0., 0.));
         self.scroll
             .reflectScrolledClipView(&self.scroll.contentView());
+    }
+    fn snippet_lines(&self, main: MainThreadMarker, command: &Value) {
+        self.text.setString(&NSString::from_str(command["target"].as_str().unwrap_or("")));
+        set_help(&self.text, field_help("snippet", "target"));
+        let mut line = self.line(main, "target", "Text", &self.text_scroll, Place::Wide(Some(TEXT_BOX)));
+        let owner = self.owner.borrow().as_ref().cloned();
+        let snippet = crate::native_snippet_editor::SnippetEditor::new(
+            main,
+            &self.document,
+            &self.text,
+            &self.text_scroll,
+            line.label.as_ref().expect("the text has a heading"),
+            Rc::new(move || {
+                if let Some(owner) = owner.as_ref().and_then(Weak::load) {
+                    owner.snippet_link_changed();
+                }
+            }),
+        );
+        let menu = Placeholders::new(main, Into::Text(Weak::new(&**self.text)), "snippet");
+        line.beside = vec![snippet.open_button(), menu.ivars().popup.clone().into_super().into_super().into_super().into_super().into_super()];
+        self.page.add(line);
+        *self.text.ivars().ruler.borrow_mut() = Some(snippet.ruler());
+        *self.snippet.borrow_mut() = Some(snippet);
+        *self.placeholders.borrow_mut() = Some(menu);
+        self.output.selectItemAtIndex(match command["snippetOutput"].as_str() {
+            Some("teams") => 1,
+            Some("html") => 2,
+            _ => 0,
+        });
+        set_help(&self.output, field_help("snippet", "snippetOutput"));
+        self.output.setToolTip(field_help("snippet", "snippetOutput").map(NSString::from_str).as_deref());
+        self.page.add(self.line(main, "snippetOutput", "Output", &self.output, Place::Own));
+    }
+    fn open_with_line(&self, main: MainThreadMarker, command: &Value) {
+        *self.app_value.borrow_mut() = command["applicationID"].as_str().unwrap_or("").to_string();
+        let owner = self.owner.borrow().as_ref().and_then(Weak::load);
+        let token = owner.as_ref().and_then(|o| o.current_app_editor_token()).unwrap_or(0);
+        self.hidden.set(owner.as_ref().is_none_or(|owner| owner.hidden_fixture()));
+        let b = AppButton::alloc(main).set_ivars(AppButtonState {
+            owner: RefCell::new(owner.as_ref().map(|o| Weak::new(&**o))),
+            token: Cell::new(token),
+            icon: RefCell::new(None),
+        });
+        let b: Retained<AppButton> = unsafe { msg_send![super(b),initWithFrame:rect(0.,0.,1.,size::CONTROL)] };
+        b.setBordered(false);
+        b.setFocusRingType(NSFocusRingType::None);
+        b.setAccessibilityLabel(Some(ns_string!("Open with")));
+        unsafe {
+            b.setTarget(owner.as_deref().map(|o| &***o));
+            b.setAction(Some(objc2::sel!(openAppChoice:)));
+        }
+        let line = Line::new(main, "applicationID", "Open with", &b, Place::Field);
+        if let Some(heading) = &line.label {
+            explain(heading, Some(&b), field_help("url", "applicationID"));
+        }
+        self.page.add(line);
+        *self.application.borrow_mut() = Some(b);
+        self.display_app();
+    }
+    fn script_lines(&self, main: MainThreadMarker, command: &Value, open: bool) {
+        let button = AdvancedButton::alloc(main).set_ivars(AdvancedState {
+            active: Cell::new(true),
+            expanded: Cell::new(false),
+            page: Rc::downgrade(&self.page),
+        });
+        let button: Retained<AdvancedButton> =
+            unsafe { msg_send![super(button), initWithFrame: rect(0., 0., parts::fold_width("Advanced"), size::CONTROL)] };
+        button.setButtonType(NSButtonType::OnOff);
+        button.setBordered(false);
+        button.setFocusRingType(NSFocusRingType::None);
+        button.setTitle(ns_string!("Advanced"));
+        button.setAccessibilityLabel(Some(ns_string!("Advanced")));
+        unsafe {
+            button.setAccessibilityRole(Some(NSAccessibilityDisclosureTriangleRole));
+            button.setTarget(Some(&button));
+            button.setAction(Some(objc2::sel!(toggleAdvanced:)));
+        }
+        self.page.add(Line::new(main, "advanced", "", &button, Place::Fold));
+        self.page.card();
+        self.field(main, "target", "Target", command["target"].as_str().unwrap_or(""));
+        for (i, arg) in command["arguments"].as_array().into_iter().flatten().enumerate() {
+            let (scroll, text) = text_area(main, size::FORM_WIDTH, ARGUMENT);
+            text.setString(&NSString::from_str(arg.as_str().unwrap_or("")));
+            text.setAccessibilityLabel(Some(&NSString::from_str(&format!("Argument {}", i + 1))));
+            set_help(&text, field_help("script", "arguments"));
+            *text.ivars().owner.borrow_mut() = self.owner.borrow().as_ref().cloned();
+            text.ivars().leaves.set(true);
+            self.arguments.borrow_mut().push(text);
+            let remove = parts::symbol_button(main, "minus.circle", &format!("Remove argument {}", i + 1));
+            remove.setTag(i as isize);
+            let mut line = Line::new(main, "argument", if i == 0 { "Arguments" } else { "" }, &scroll, Place::Box(ARGUMENT));
+            line.beside = vec![remove.clone().into_super().into_super()];
+            if let Some(heading) = &line.label {
+                explain(heading, None, field_help("script", "arguments"));
+            }
+            self.page.add(line);
+            self.remove_arguments.borrow_mut().push(remove);
+        }
+        let title = if self.arguments.borrow().is_empty() { "Arguments" } else { "" };
+        self.page.add(self.line(main, "arguments", title, &self.add_argument, Place::Own));
+        let timeout = command["timeout"].as_f64().map(|n| n.to_string()).unwrap_or_default();
+        self.field(main, "timeout", "Timeout in seconds", &timeout);
+        button.expand(open);
+        *self.advanced.borrow_mut() = Some(button);
     }
     pub fn value(&self, hotkey: Option<String>) -> Result<Value, String> {
         if self
@@ -1314,6 +1262,10 @@ impl CommandFields {
             snippet.enabled(enabled);
         }
         let enabled = enabled && !self.link_open();
+        if let Some(menu) = self.placeholders.borrow().as_ref() {
+            menu.ivars().popup.setEnabled(enabled);
+            menu.ivars().popup.setHidden(self.link_open());
+        }
         if let Some(b) = self.application.borrow().as_ref() {
             b.setEnabled(enabled && !self.app_pending.get());
         }
@@ -1360,9 +1312,7 @@ impl CommandFields {
             if let Some(name) = self.text.accessibilityLabel() {
                 result.push(name.to_string());
             }
-            if let Some(preview) = self.date_preview.borrow().as_ref() {
-                result.push(preview.stringValue().to_string());
-            }
+            result.extend(self.page.note("input"));
         }
         if self.base.borrow()["kind"] == "snippet" {
             if let Some(snippet) = self.snippet.borrow().as_ref() {

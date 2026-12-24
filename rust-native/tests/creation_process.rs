@@ -117,7 +117,7 @@ fn validation_retains_new_identity_then_repairs() {
     let before = fs::read(&h.config).unwrap();
     let draft = new_command(&h, "New Snippet");
     probe(&h, "save-editor");
-    view(&h, |v| text_contains(v, "need id, title and target"));
+    view(&h, |v| text_contains(v, "Enter the text to paste"));
     assert_eq!(fs::read(&h.config).unwrap(), before);
     assert_eq!(probe(&h, "command-read")["value"]["id"], draft["id"]);
     field(&h, "target", "Valid");

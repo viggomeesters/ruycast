@@ -96,13 +96,13 @@ fn loaded_config_alias_unicode_disabled_and_native_labels() {
         for text in ["Café Ω notes", "Quicklink", "R⌘ N", "Open ↵"] {
             assert!(contains(&reply["screenText"], text));
         }
-        assert!(contains(&reply["accessibilityText"], "Right Command + n"));
+        assert!(reply["accessibilityText"].as_array().unwrap().iter().any(|label| label.as_str().unwrap().ends_with(", Right Command + n")));
         assert!(!contains(&reply["screenText"], "Hidden Ω"));
     }
     assert_eq!(fs::read(&host.config).unwrap(), before);
 }
 #[test]
-fn different_command_kinds_keep_contextual_footer() {
+fn the_bar_says_what_return_does_for_each_kind() {
     let host = profile();
     let mut config = default_config();
     let defaults = config["commands"].as_array().unwrap();
@@ -130,7 +130,7 @@ fn different_command_kinds_keep_contextual_footer() {
     ] {
         let reply = render(
             &host,
-            "different_command_kinds_keep_contextual_footer",
+            "the_bar_says_what_return_does_for_each_kind",
             &format!("pick-{kind}"),
             "dark",
             "760",

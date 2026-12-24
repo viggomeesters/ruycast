@@ -52,6 +52,17 @@ impl PassiveNotice {
             && self.dismissal == ui.latest_dismissal()
     }
 }
+/// The open actions menu.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Menu {
+    pub items: Vec<crate::action_menu::Item>,
+    pub submenu: Option<crate::action_menu::Submenu>,
+    /// The highlighted row; none when its item is gone.
+    pub selected: Option<usize>,
+    pub page: u64,
+    /// Why there are no items.
+    pub note: &'static str,
+}
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct View {
     pub launcher_scope: Option<crate::session::LauncherScope>,
@@ -90,8 +101,9 @@ pub struct View {
     pub message: String,
     pub actions_open: bool,
     pub menu_token: u64,
-    pub action_items: Vec<crate::actions::Item>,
-    pub action_selection: usize,
+    /// Every action for the selected row; their shortcuts work without the menu.
+    pub action_items: Vec<crate::action_menu::Item>,
+    pub menu: Menu,
     pub action_target: Option<crate::actions::Target>,
     pub editor: Option<crate::actions::EditorView>,
     pub separate_command_keys: bool,
@@ -254,7 +266,7 @@ impl View {
             actions_open: false,
             menu_token: 0,
             action_items: vec![],
-            action_selection: 0,
+            menu: Default::default(),
             action_target: None,
             editor: None,
             separate_command_keys: true,
@@ -271,7 +283,8 @@ pub enum InputOperation {
 pub enum Action {
     ClipboardDeferred { action: Box<Action>, show_serial: u64, store_revision: u64, results_revision: u64 },
     PreviewInput { token: u64, value: String },
-    LauncherBack(crate::session::LauncherScope),
+    /// From a scope, such as Windows or Snippets, to the main search.
+    LauncherBack,
     Clipboard{operation:String,id:Option<String>,revision:u64,epoch:u64,dismissal:u64},
     Monitor{token:u64,operation:crate::monitor::Operation},
     ProcessSort(crate::processes::Sort),
@@ -290,9 +303,12 @@ pub enum Action {
         value: String,
         operation: InputOperation,
     },
+    /// An action for the inline input: a key in its menu, or an item by name.
+    /// Without a menu token it is a shortcut while the menu is closed.
     InputMenu {
         token: u64,
-        menu_token: u64,
+        menu_token: Option<u64>,
+        page: u64,
         key: Option<String>,
         name: Option<String>,
     },
@@ -328,6 +344,14 @@ pub enum Action {
         key: String,
         target: Option<crate::actions::Target>,
         menu_token: u64,
+        /// The list that was on screen.
+        page: u64,
+    },
+    /// The text in the search field of the actions menu.
+    MenuText {
+        menu_token: u64,
+        page: u64,
+        text: String,
     },
     SubmitTemplate {
         token: u64,

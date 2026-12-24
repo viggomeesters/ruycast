@@ -1,0 +1,184 @@
+//! Runtime side of the actions menu. What is shown, what a key does and what
+//! may run all come from `action_menu::available_actions`.
+use super::*;
+use crate::action_menu::{self, Context, Item, Place, Step, Submenu};
+
+fn place(state: &SharedState, window: &WindowRuntime) -> Place {
+    if let Some(result) = window.results.surface() {
+        let list = !result.detail_visible && !result.busy;
+        return Place::Result {
+            choice: list && result.query_valid && result.selection.is_some(),
+            details: list && result.detail.is_some(),
+            text: result.detail_visible,
+            choices: result.has_choices,
+            busy: result.busy,
+        };
+    }
+    if window.session.clipboard_mode {
+        return Place::Clipboard(clipboard::menu_state(state, window));
+    }
+    if window.editing.run_inline() {
+        let enabled = window.editing.token().and_then(|token| window.editing.input(token)).is_none_or(|(command, _, _)| command.enabled != Some(false));
+        return Place::Input { enabled };
+    }
+    if window.session.library.is_some() {
+        return Place::Library;
+    }
+    if let Some(mode) = &window.utility.mode {
+        let typing = utilities::kind(mode) == Some("text")
+            && window.session.selected().is_some_and(|c| crate::utilities::type_command(c).is_some());
+        return Place::Utility { typing };
+    }
+    let (refresh, safari) = system::menu_sources(window);
+    Place::Launcher { refresh, safari }
+}
+pub(super) fn saved(state: &SharedState, command: &rustcast_core::Command) -> bool {
+    state.configuration.current().commands.iter().any(|saved| saved.id == command.id)
+}
+/// Everything that can be done with what the window shows now.
+pub(super) fn available(state: &SharedState, window: &WindowRuntime) -> Vec<Item> {
+    let command = window.session.selected();
+    let undo = state.undo.latest();
+    action_menu::available_actions(&Context {
+        place: place(state, window),
+        command,
+        saved: command.is_some_and(|command| saved(state, command)),
+        undo: undo.as_ref().map(|(_, label)| label.as_str()),
+    })
+}
+/// The items of the open menu, or of its submenu, for the typed text.
+pub(super) fn shown(state: &SharedState, window: &WindowRuntime) -> Vec<Item> {
+    let menu = &window.editing.menu;
+    let items = match menu.submenu {
+        None => available(state, window),
+        Some(submenu) => {
+            let command = window.session.selected().filter(|command| !window.open_with.pending() && window.open_with.is_for(command));
+            command.map_or_else(Vec::new, |command| {
+                action_menu::app_items(submenu, &window.open_with.apps, window.open_with.current.as_deref(), command.application_id.as_deref())
+            })
+        }
+    };
+    action_menu::matching(items, &menu.query)
+}
+pub(super) fn fill(view: &mut View, state: &SharedState, window: &WindowRuntime) {
+    view.action_items = available(state, window);
+    view.menu = Default::default();
+    if !window.session.actions_open {
+        return;
+    }
+    let menu = &window.editing.menu;
+    view.menu.items = shown(state, window);
+    view.menu.submenu = menu.submenu;
+    view.menu.page = menu.page;
+    view.menu.selected = menu.position(&view.menu.items);
+    view.menu.note = if !view.menu.items.is_empty() {
+        ""
+    } else if menu.submenu.is_some() && window.open_with.pending() {
+        "Loading…"
+    } else if menu.submenu.is_some() && window.open_with.apps.is_empty() {
+        "No app found that can open this"
+    } else {
+        "No matching actions"
+    };
+}
+/// Remembers which item is highlighted, before it is on screen.
+pub(super) fn highlight(state: &SharedState, window: &mut WindowRuntime) {
+    if window.session.actions_open && window.editing.menu.selected.is_none() {
+        window.editing.menu.selected = shown(state, window).first().map(Item::name);
+    }
+}
+pub(super) fn type_text(window: &mut WindowRuntime, page: u64, text: &str) {
+    if window.editing.menu.page == page && window.editing.menu.query != text {
+        window.editing.menu.query = text.into();
+        window.editing.menu.selected = None;
+    }
+}
+/// Handles a key in the open menu; returns the action that Return chose. A key
+/// for a list that is no longer there does nothing.
+pub(super) fn key(state: &SharedState, window: &mut WindowRuntime, page: u64, key: &str) -> Option<Item> {
+    if window.editing.menu.page != page && key != "cancelOperation:" {
+        return None;
+    }
+    let items = shown(state, window);
+    match action_menu::step(&items, &window.editing.menu, key) {
+        Step::Stay => None,
+        Step::Select(name) => {
+            window.editing.menu.selected = Some(name);
+            None
+        }
+        Step::Leave => {
+            let from = window.editing.menu.submenu;
+            let selected = available(state, window).iter().find(|item| item.submenu() == from).map(Item::name);
+            window.editing.turn_menu(None, selected);
+            None
+        }
+        Step::Enter(submenu) => {
+            if let Err(error) = enter(state, window, submenu) {
+                window.message = error;
+            }
+            None
+        }
+        Step::Run(item) => Some(item),
+    }
+}
+/// Shows the apps for the selected item, also when the menu was closed.
+pub(super) fn enter(state: &SharedState, window: &mut WindowRuntime, submenu: Submenu) -> Result<(), String> {
+    let command = window.session.selected().ok_or("No item selected.")?;
+    if !available(state, window).iter().any(|item| item.submenu() == Some(submenu)) {
+        return Err("Action is unavailable.".into());
+    }
+    let events = state.events.clone();
+    let wake = Arc::new(move || {
+        let _ = events.try_send(HostEvent::UiWake);
+    });
+    // Tests never ask macOS about the apps on this Mac.
+    let fixture = state.fixture.then(|| {
+        state.app_choices.0.iter().map(|app| crate::open_with::App { id: app.id.clone(), name: app.label.clone() }).collect()
+    });
+    window.open_with.start(command, fixture, wake)?;
+    if !window.session.actions_open {
+        window.session.actions_open = true;
+        window.editing.begin_menu();
+    }
+    window.editing.turn_menu(Some(submenu), None);
+    Ok(())
+}
+/// Opens the selected item once with `app`. Placeholders are asked for first.
+pub(super) fn open_with(state: &mut SharedState, window: &mut WindowRuntime, ui: &Arc<Connection>, dismissal: u64, app: &str) -> Result<(), String> {
+    let command = window.session.selected().filter(|command| window.open_with.is_for(command)).ok_or("Selection changed. Try again.")?;
+    if !window.open_with.offers(app) {
+        return Err("This app is no longer available. Choose another app.".into());
+    }
+    window.open_in = Some((command.id.clone(), app.into()));
+    let result = admit_chosen(state, window, ui, dismissal);
+    // Fields that are asked for first have taken the choice with them.
+    window.open_in = None;
+    result
+}
+/// Why a request to run a command with a chosen app cannot be done.
+pub(super) fn refused_app(state: &SharedState, window: &WindowRuntime, request: &Value) -> Option<String> {
+    if request["op"] != "execute" || request["applicationID"].is_null() {
+        return None;
+    }
+    if request["applicationID"].as_str().is_none_or(|app| app.trim().is_empty()) {
+        return Some("Give the bundle identifier of an app, such as com.apple.Safari.".into());
+    }
+    let (command, _) = resolve_command(state, window, request["id"].as_str()?).ok()?;
+    (!action_menu::openable(&command)).then(|| "Only links, files and folders can be opened with another app.".into())
+}
+/// The app chosen for this one opening, instead of the saved one.
+pub(super) fn chosen_app(window: &WindowRuntime, command: &rustcast_core::Command) -> Option<String> {
+    window.open_in.as_ref().filter(|(id, _)| *id == command.id).map(|(_, app)| app.clone())
+}
+/// Saves the app on the quicklink; an empty name means the macOS default.
+pub(super) fn always_open_with(state: &mut SharedState, window: &mut WindowRuntime, ui: &Arc<Connection>, deadline: Instant, app: &str) -> Result<(), String> {
+    let command = window.session.selected().filter(|command| window.open_with.is_for(command)).cloned().ok_or("Selection changed. Try again.")?;
+    if !app.is_empty() && !window.open_with.offers(app) {
+        return Err("This app is no longer available. Choose another app.".into());
+    }
+    let app = (!app.is_empty()).then(|| app.to_owned());
+    start_configuration_edit(state, window, ui, deadline, move |store, _, _, _| {
+        let receipt = crate::actions::set_application(store, &command, app.as_deref())?;
+        Ok((saved_warning(receipt), ConfigAfter::None))
+    })
+}

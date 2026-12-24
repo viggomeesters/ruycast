@@ -1,7 +1,7 @@
 //! User-facing labels shared by the native launcher and its action surfaces.
+use crate::theme::size;
 use rustcast_core::Command;
 
-pub const LAUNCHER_CARD_CORNER_RADIUS: f64 = 6.;
 /// Display-only icon authority. Never carries snippet bodies, script arguments,
 /// shortcut payloads, full quicklink URLs, or clipboard content.
 #[derive(Clone, Debug, PartialEq)]
@@ -84,57 +84,28 @@ pub fn website_origin(raw: &str) -> Option<String> {
 }
 /// The room every launcher state keeps to the edges of a normal screen.
 pub const SCREEN_MARGIN: f64 = crate::theme::space::XL;
-pub fn palette_size(clipboard: bool, compact: bool) -> (f64, f64) {
+pub fn palette_size(clipboard: bool) -> (f64, f64) {
     if clipboard {
         (1080., 700.)
-    } else if compact {
-        (600., 72.)
     } else {
-        (760., 490.)
+        (size::LAUNCHER_WIDTH, size::LAUNCHER_HEIGHT)
     }
 }
-pub fn empty_results_y(panel_height: f64) -> f64 {
-    (panel_height - 160.).clamp(0., (panel_height - 24.).max(0.))
-}
-pub fn palette_frame(visible: [f64; 4], clipboard: bool, compact: bool) -> [f64; 4] {
+/// Where a window of `height` opens on this part of the screen.
+pub fn palette_frame(visible: [f64; 4], clipboard: bool, height: f64) -> [f64; 4] {
     let [x, y, w, h] = visible;
     let inset = (w.min(h) / 12.).clamp(0., SCREEN_MARGIN);
-    let (base_width, base_height) = palette_size(clipboard, compact);
+    let (base_width, base_height) = palette_size(clipboard);
     let width = base_width.min((w - 2. * inset).max(1.));
-    let height = base_height.min((h - 2. * inset).max(1.));
+    let full_height = base_height.min((h - 2. * inset).max(1.));
     if clipboard {
-        return [x + (w - width) / 2., y + (h - height) / 2., width, height];
+        return [x + (w - width) / 2., y + (h - full_height) / 2., width, full_height];
     }
     // Every launcher state shares the top edge of the centered full launcher,
     // so the search field opens at one predictable spot on each screen.
-    let full_height = palette_size(false, false).1.min((h - 2. * inset).max(1.));
+    let height = height.min(full_height);
     let top = y + (h + full_height) / 2.;
     [x + (w - width) / 2., top - height, width, height]
-}
-pub fn resized_palette_frame(
-    current: [f64; 4],
-    search_field: [f64; 4],
-    visible: Option<[f64; 4]>,
-    clipboard: bool,
-    compact: bool,
-) -> [f64; 4] {
-    let [current_x, current_y, current_width, current_height] = current;
-    let [_, input_y, _, field_height] = search_field;
-    let field_y = current_y + input_y;
-    let top_inset = (current_height - input_y - field_height).max(0.);
-    let center_x = current_x + current_width / 2.;
-    let (mut width, mut height) = palette_size(clipboard, compact);
-    let mut x = center_x - width / 2.;
-    if let Some([visible_x, visible_y, visible_width, _]) = visible {
-        // Keep the horizontal center while resizing, inside the screen margins.
-        width = width.min((visible_width - 2. * SCREEN_MARGIN).max(1.));
-        let (left, right) = (visible_x + SCREEN_MARGIN, visible_x + visible_width - SCREEN_MARGIN - width);
-        x = (center_x - width / 2.).min(right).max(left);
-        let top = field_y + field_height + top_inset;
-        height = height.min((top - visible_y - SCREEN_MARGIN).max(1.));
-    }
-    let input_y = height - top_inset - field_height;
-    [x, field_y - input_y, width, height]
 }
 /// Row label for a command; System Settings panes are not user quicklinks.
 pub fn row_kind_label(id: &str, kind: &str) -> &'static str {
@@ -263,7 +234,7 @@ pub fn shortcut(value: &str) -> (String, String) {
         "return" => "↵",
         "space" => "␣",
         "tab" => "⇥",
-        "escape" => "⎋",
+        "escape" => "esc",
         "delete" | "backspace" => "⌫",
         "left-control" => "⌃",
         "left-option" => "⌥",
@@ -343,57 +314,25 @@ mod icon_tests {
     #[test]
     fn every_palette_is_centered_inside_its_screen() {
         for screen in SCREENS {
-            for (clipboard, compact) in [(false, false), (false, true), (true, false)] {
-                let palette = Frame::from(palette_frame(screen, clipboard, compact));
+            for (clipboard, height) in [(false, size::LAUNCHER_HEIGHT), (false, size::SEARCH_BAR), (true, 0.)] {
+                let palette = Frame::from(palette_frame(screen, clipboard, height));
                 assert!(palette.width > 0. && palette.height > 0.);
                 assert!(palette.inside(screen.into()), "{palette:?} leaves {screen:?}");
                 assert!(palette.shares_center(screen.into()), "{palette:?} in {screen:?}");
             }
         }
-        // A small screen gives up its room before its margin.
-        for (clipboard, compact) in [(false, false), (true, false)] {
-            let screen = Frame::from(SCREENS[3]);
-            let palette = Frame::from(palette_frame(SCREENS[3], clipboard, compact));
-            assert_eq!(palette, screen.inset(SCREEN_MARGIN), "clipboard {clipboard}");
-        }
-        // Where the screen has room, the clipboard is larger and the empty launcher smaller.
-        let [full, compact, clipboard] =
-            [(false, false), (false, true), (true, false)].map(|(clipboard, compact)| Frame::from(palette_frame(SCREENS[0], clipboard, compact)));
-        assert!(clipboard.width > full.width && clipboard.height > full.height);
-        assert!(compact.width < full.width && compact.height < full.height);
     }
 
     #[test]
-    fn the_empty_message_stays_inside_a_short_panel() {
-        let heights = [72., 252., 490.];
-        for height in heights {
-            assert!((0. ..height).contains(&empty_results_y(height)));
-        }
-        assert!(heights.windows(2).all(|pair| empty_results_y(pair[0]) < empty_results_y(pair[1])));
-    }
-
-    #[test]
-    fn resizing_keeps_the_search_field_and_opens_at_one_position_per_screen() {
-        // #1987: compact and full launchers share the same top edge and center.
+    fn the_launcher_opens_at_one_position_per_screen() {
+        // #1987: every height shares the same top edge, left edge and width.
         for screen in &SCREENS[..4] {
-            let full = palette_frame(*screen, false, false);
-            let compact = palette_frame(*screen, false, true);
-            assert!(Frame::from(full).shares_top(compact.into()));
-            assert!(Frame::from(full).shares_center(compact.into()));
-            // The same distance to the top edge in both states.
-            let field = |panel: [f64; 4]| [24., panel[3] - 70., panel[2] - 48., 44.];
-            assert_eq!(resized_palette_frame(compact, field(compact), Some(*screen), false, false), full);
-            assert_eq!(resized_palette_frame(full, field(full), Some(*screen), false, true), compact);
+            let full = Frame::from(palette_frame(*screen, false, size::LAUNCHER_HEIGHT));
+            for height in [size::SEARCH_BAR, 200., 300.] {
+                let small = Frame::from(palette_frame(*screen, false, height));
+                assert!(small.shares_top(full) && small.shares_left(full));
+                assert_eq!((small.width, small.height), (full.width, height));
+            }
         }
-    }
-
-    #[test]
-    fn resizing_near_a_screen_edge_stays_on_screen() {
-        let screen = SCREENS[0];
-        let compact = [20., 400., 600., 72.];
-        let resized = Frame::from(resized_palette_frame(compact, [24., 2., 552., 44.], Some(screen), false, false));
-        assert!(resized.inside(Frame::from(screen).inset(SCREEN_MARGIN)), "{resized:?} leaves the margin");
-        assert!(resized.shares_top(compact.into()), "the search field stays where it was");
-        assert!(resized.width > compact[2] && resized.height > compact[3]);
     }
 }

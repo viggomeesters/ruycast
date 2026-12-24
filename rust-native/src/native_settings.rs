@@ -87,14 +87,6 @@ pub(crate) fn page_frame(window: NSSize, message: &str) -> NSRect {
 pub(crate) fn bar_height(message: &str, width: f64) -> f64 {
     ui::message_height(message, width - 2. * space::GUTTER)
 }
-/// Every control in turn, and from the last one to the first.
-pub(crate) fn key_loop(views: &[Retained<NSView>]) {
-    for (index, view) in views.iter().enumerate() {
-        // SAFETY: a view keeps no strong reference to the next one, and AppKit
-        // clears the link when that view goes away.
-        unsafe { view.setNextKeyView(Some(&views[(index + 1) % views.len()])) };
-    }
-}
 /// The column that every page shares.
 pub(crate) fn column(width: f64) -> f64 {
     (width - 2. * space::GUTTER).clamp(1., size::PAGE_WIDTH)
@@ -329,7 +321,7 @@ impl Settings {
             page.heading("Permissions to Allow");
             page.card(&missing);
         }
-        page.heading("Shortcuts");
+        page.heading("Hotkeys");
         page.card(&[self.recorder_row(owner, s, page, 0), self.recorder_row(owner, s, page, 1)]);
         page.heading("Keyboard");
         page.card(&[
@@ -337,9 +329,9 @@ impl Settings {
             page.row(
                 "Separate Left and Right Command",
                 if separate(s) {
-                    "Record L⌘ or R⌘ shortcuts to launch apps independently."
+                    "Record L⌘ or R⌘ hotkeys to launch apps independently."
                 } else {
-                    "L⌘ and R⌘ shortcuts are paused. New shortcuts use either Command key."
+                    "L⌘ and R⌘ hotkeys are paused. New hotkeys use either Command key."
                 },
                 Some(&sides),
             ),

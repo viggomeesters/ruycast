@@ -1,6 +1,5 @@
 //! Clipboard history beyond copy and paste, actions on files, and undo.
 use super::*;
-use crate::actions::Item;
 use crate::clipboard_history::Which;
 use crate::clipboard_items::{self as items, count, Filter};
 use crate::system_search::Ticket;
@@ -46,48 +45,21 @@ fn pinned(state: &SharedState, ids: &[String]) -> bool {
 fn file(clip: &rustcast_core::Clip) -> Option<PathBuf> {
     clip.file_urls.as_ref()?.first().and_then(|url| crate::file_actions::from_url(url))
 }
-pub(super) fn undo_item(state: &SharedState) -> Option<Item> {
-    state.undo.latest().map(|(_, label)| Item { id: "undo", title: format!("Undo {label}"), shortcut: Some("cmd+z") })
-}
-/// Everything the clipboard view can do now, in menu order.
-pub(super) fn actions(state: &SharedState, window: &WindowRuntime) -> Vec<Item> {
-    let mut list: Vec<(&'static str, String, Option<&'static str>)> = vec![];
-    let chosen = window.clipboard_view.chosen.len();
-    if let Some(clip) = selected(state, window) {
-        let several = |verb: &str| match chosen {
-            0 => verb.to_owned(),
-            1 => format!("{verb} 1 Chosen Item"),
-            _ => format!("{verb} {chosen} Chosen Items"),
-        };
-        list.push(("clipboard.paste", several("Paste"), Some("return")));
-        list.push(("clipboard.copy", several("Copy"), Some("cmd+return")));
-        let in_choice = window.clipboard_view.chosen.contains(&clip.id);
-        list.push(("clipboard.choose", if in_choice { "Leave Out" } else { "Choose for Paste" }.into(), Some("cmd+s")));
-        if clip.recognized_text.as_deref().is_some_and(|text| !text.is_empty()) {
-            list.push(("clipboard.copy-text", "Copy Text from Image".into(), Some("cmd+shift+c")));
-        }
-        if items::is_text(clip) {
-            list.push(("clipboard.edit", "Edit…".into(), Some("cmd+e")));
-            list.push(("clipboard.snippet", "Save as Snippet…".into(), Some("cmd+n")));
-        }
-        if file(clip).is_some() {
-            list.push(("file.reveal", "Show in Finder".into(), Some("cmd+shift+f")));
-            list.push(("file.quick-look", "Quick Look".into(), Some("cmd+y")));
-        }
-        list.push(("clipboard.pin", several(if pinned(state, &targets(state, window)) { "Unpin" } else { "Pin" }), Some("cmd+p")));
-        list.push(("clipboard.delete", several("Delete"), Some("ctrl+x")));
+/// The state of the clipboard view that decides what its menu offers.
+pub(super) fn menu_state(state: &SharedState, window: &WindowRuntime) -> crate::action_menu::Clipboard {
+    let chosen = &window.clipboard_view.chosen;
+    crate::action_menu::Clipboard {
+        item: selected(state, window).map(|clip| crate::action_menu::Clip {
+            chosen: chosen.contains(&clip.id),
+            text: items::is_text(clip),
+            recognized: clip.recognized_text.as_deref().is_some_and(|text| !text.is_empty()),
+            file: file(clip).is_some(),
+            pinned: pinned(state, &targets(state, window)),
+        }),
+        chosen: chosen.len(),
+        next_filter: window.clipboard_view.filter.next().title(),
+        removable: state.clipboard.as_ref().is_some_and(|store| store.items.iter().any(|clip| !clip.pinned)),
     }
-    if let Some(undo) = undo_item(state) {
-        list.push((undo.id, undo.title, undo.shortcut));
-    }
-    list.push(("clipboard.filter", format!("Show {}", window.clipboard_view.filter.next().title()), Some("cmd+f")));
-    if state.clipboard.as_ref().is_some_and(|store| store.items.iter().any(|clip| !clip.pinned)) {
-        list.push(("clipboard.delete-hour", "Delete Last Hour".into(), None));
-        list.push(("clipboard.delete-day", "Delete Last 24 Hours".into(), None));
-        list.push(("clipboard.clear", "Clear History, Keep Pinned".into(), None));
-    }
-    list.push(("clipboard.settings", "Settings".into(), Some("cmd+,")));
-    list.into_iter().map(|(id, title, shortcut)| Item { id, title, shortcut }).collect()
 }
 /// The rows of the view, pinned items first.
 pub(super) fn rows(store: &crate::clipboard_history::Store, window: &mut WindowRuntime) -> Vec<rustcast_core::Command> {

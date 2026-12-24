@@ -674,7 +674,7 @@ fn native_process_actions_remain_ephemeral_and_direct_kill_is_once_in_both_theme
             .as_str()
             .unwrap()
             .starts_with("Quit"));
-        assert!(labels[1].as_str().unwrap().starts_with("Force Quit"));
+        assert!(labels.last().unwrap().as_str().unwrap().starts_with("Force Quit"));
         for label in labels {
             let label = label.as_str().unwrap();
             assert!(
@@ -1612,7 +1612,12 @@ fn scoped_cli_search_uses_configuration_catalog_in_clipboard_and_utility_modes()
 
 #[test]
 fn force_quit_asks_first_and_escape_leaves_the_process_alone() {
-    let host = Host::new(true, "dark");
+    for theme in ["dark", "light"] {
+        force_quit(theme);
+    }
+}
+fn force_quit(theme: &str) {
+    let host = Host::new(true, theme);
     let effects = |host: &Host| host.ok(json!({"op":"system.fixture","action":"read"}))["result"]["effects"].clone();
     let key = |code: u32, flags: u64, chars: &str| {
         host.ok(json!({"op":"native.test","action":"key-event","code":code,"flags":flags,"chars":chars}));
@@ -1625,19 +1630,21 @@ fn force_quit_asks_first_and_escape_leaves_the_process_alone() {
     let ask = || {
         key(40, 1 << 20, "k");
         host.wait_probe("read", |v| v["actionsVisible"] == true);
-        key(125, 0, "\u{f701}");
-        host.wait_probe("read", |v| v["actionSelection"] == 1);
+        // The action that loses work is the last one.
+        for _ in 0..4 { key(125, 0, "\u{f701}"); }
+        host.wait_probe("read", |v| v["actionSelection"].as_u64() == Some(v["actionLabels"].as_array().unwrap().len() as u64 - 1));
         key(36, 0, "\r");
         host.wait_probe("read", |v| v["formVisible"] == true)
     };
     let form = ask();
     let text = form["screenText"].to_string();
-    assert!(text.contains("Force Quit") && text.contains("Owned Process 2"), "{text}");
+    assert!(text.contains("Force Quit") && text.contains("“Owned Process 2” · process "), "{text}");
     key(53, 0, "");
     host.wait_probe("read", |v| v["formVisible"] == false);
     assert_eq!(effects(&host), json!([]));
     ask();
-    host.capture_palette("force-quit-dark");
+    ruycast_native::layout_rules::check(&host.probe("launcher-layout-read")["result"], &["Force quit this process?", "Owned Process 2", "Unsaved changes", "Cancel", "Force Quit"]);
+    host.capture_palette(&format!("force-quit-{theme}"));
     key(36, 0, "\r");
     host.wait_probe("read", |v| v["rows"] == 1 && v["formVisible"] == false);
     assert_eq!(effects(&host), json!(["force-quit-owned"]));

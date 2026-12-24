@@ -2,7 +2,7 @@
 
 ![The launcher after entering a search](screenshots/launcher-results.png)
 
-The Rust launcher opens with a compact search field and expands below it when results appear. Use Settings to manage commands, snippets, shortcuts and clipboard preferences.
+The Rust launcher opens with a compact search field and expands below it when results appear. Use Settings to manage commands, snippets, hotkeys and clipboard preferences.
 
 The [historical hero](../assets/hero.png) shows the retired Swift interface. The original renderer is available at [the retired Swift package revision](https://github.com/viggomeesters/ruycast/tree/f1259ea51dd312c3049d6af77b9275a7fdad54e3).
 

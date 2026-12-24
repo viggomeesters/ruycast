@@ -171,7 +171,7 @@ fn typing_only_creates_shortcut_cells_for_bound_results() {
         assert_eq!(v["selectedRow"], 0);
         assert!(v["screenText"].as_array().unwrap().contains(&json!(title)));
         let labels = v["accessibilityText"].as_array().unwrap();
-        assert_eq!(labels.contains(&json!("Right Command + n")), !shortcut.is_null());
+        assert_eq!(labels.iter().any(|label| label.as_str().unwrap().ends_with(", Right Command + n")), !shortcut.is_null());
         assert_eq!(probe(&h, "selected-shortcut-cell"), shortcut);
     }
 }
@@ -461,6 +461,85 @@ fn native_picker_save_then_run_uses_selected_bundle_with_exact_hide() {
     assert!(trace
         .iter()
         .any(|r| r["phase"] == "resolve" && r["bundleID"] == "dev.fixture.success"));
+}
+fn resolved(h: &Bridge) -> Vec<Value> {
+    rows(&h.base.join("workspace-trace.jsonl")).into_iter().filter(|row| row["phase"] == "resolve").map(|row| row["bundleID"].clone()).collect()
+}
+fn saved_command(h: &Bridge) -> Value {
+    let config: Value = serde_json::from_slice(&fs::read(&h.config).unwrap()).unwrap();
+    config["commands"].as_array().unwrap().iter().find(|command| command["id"] == "fixture.open").unwrap().clone()
+}
+#[test]
+fn open_with_opens_once_and_asks_for_placeholders_first() {
+    let before = command("url", "https://example.invalid/{query}");
+    let h = host_with_picker(before.clone(), true);
+    show(&h, "nativeopen");
+    // The shortcut opens the submenu directly.
+    key(&h, 31, CMD, "o", false);
+    let menu = view(&h, |v| v["actionLabels"].as_array().unwrap().iter().any(|label| label.as_str().unwrap().starts_with("Fixture Selected Browser")));
+    assert!(menu["actionsVisible"] == true && opens(&h).is_empty());
+    key(&h, 36, 0, "\r", false);
+    view(&h, |v| v["runInputInline"] == true);
+    assert!(opens(&h).is_empty(), "the placeholder comes first");
+    h.probe("run-inline-type", json!({"text":"own words"}));
+    key(&h, 36, 0, "\r", false);
+    done(&h);
+    assert_eq!(opens(&h).iter().filter(|row| row["phase"] == "open-with").count(), 1);
+    assert_eq!(resolved(&h), ["dev.fixture.success"]);
+    assert_eq!(saved_command(&h), before, "one opening saves nothing");
+    // The next ordinary opening uses the system default again.
+    show(&h, "nativeopen");
+    key(&h, 36, 0, "\r", false);
+    view(&h, |v| v["runInputInline"] == true);
+    h.probe("run-inline-type", json!({"text":"again"}));
+    key(&h, 36, 0, "\r", false);
+    done(&h);
+    assert_eq!(opens(&h).last().unwrap()["phase"], "open-default");
+}
+#[test]
+fn always_open_with_saves_the_app_on_the_quicklink() {
+    let h = host_with_picker(command("url", "https://example.invalid/always"), true);
+    show(&h, "nativeopen");
+    action(&h, "Always Open With…");
+    let menu = view(&h, |v| v["actionLabels"].as_array().unwrap().len() == 1);
+    assert!(menu["screenText"].as_array().unwrap().iter().any(|text| text == "Always Open With…"));
+    key(&h, 36, 0, "\r", false);
+    h.wait(|_| saved_command(&h)["applicationID"] == "dev.fixture.success");
+    h.settled(|_| true);
+    assert!(opens(&h).is_empty());
+    activate(&h);
+    assert_eq!(resolved(&h), ["dev.fixture.success"]);
+    // Now it can go back to the default.
+    show(&h, "nativeopen");
+    action(&h, "Always Open With…");
+    let menu = view(&h, |v| v["actionLabels"].as_array().unwrap().last() == Some(&json!("macOS Default")));
+    // A second Return, also one that is held down, keeps the saved app.
+    assert_eq!(menu["actionSelection"], 0);
+    key(&h, 36, 0, "\r", true);
+    h.settled(|_| true);
+    assert_eq!(h.probe("read", json!({}))["actionsVisible"], true);
+    key(&h, 125, 0, "", false);
+    view(&h, |v| v["actionSelection"] == 1);
+    key(&h, 36, 0, "\r", false);
+    h.wait(|_| saved_command(&h).get("applicationID").is_none());
+}
+#[test]
+fn an_app_chosen_for_a_cancelled_form_is_forgotten() {
+    let h = host_with_picker(command("url", "https://example.invalid/{query}"), true);
+    show(&h, "nativeopen");
+    key(&h, 31, CMD, "o", false);
+    view(&h, |v| v["actionLabels"].as_array().unwrap().iter().any(|label| label.as_str().unwrap().starts_with("Fixture Selected Browser")));
+    key(&h, 36, 0, "\r", false);
+    view(&h, |v| v["runInputInline"] == true);
+    key(&h, 53, 0, "", false);
+    view(&h, |v| v["runInputInline"] == false);
+    // Straight from the search field, as a link or an alias does.
+    h.probe("query", json!({"query":"nativeopen own words"}));
+    view(&h, |v| v["runInputInline"] == true);
+    key(&h, 36, 0, "\r", false);
+    done(&h);
+    assert_eq!(opens(&h).last().unwrap()["phase"], "open-default");
+    assert!(resolved(&h).is_empty(), "{:?}", resolved(&h));
 }
 fn command(kind: &str, target: &str) -> Value {
     json!({"id":"fixture.open","title":"Native Open Fixture","kind":kind,"target":target,"aliases":["nativeopen"]})
@@ -835,6 +914,28 @@ fn long_choice_and_label_render_with_complete_accessibility_names() {
             assert_eq!(template_fields(&h, |_| true)["values"][1], value);
         }
     }
+}
+#[test]
+fn a_refused_run_marks_the_empty_fields_until_they_are_filled_in() {
+    let h = host(command("url", "https://example.invalid/{Place}/{Day of travel}"));
+    template_form(&h);
+    let shown = |expected: bool| {
+        let end = Instant::now() + Duration::from_secs(4);
+        while probe(&h, "read")["screenText"].to_string().contains("Fill in the marked fields.") != expected {
+            assert!(Instant::now() < end, "marked should be {expected}: {}", probe(&h, "read")["screenText"]);
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    };
+    h.probe("template-type", json!({"index":0,"text":"Rome"}));
+    probe(&h, "save-editor");
+    shown(true);
+    capture(&h, "template-refused");
+    assert!(opens(&h).is_empty());
+    h.probe("template-type", json!({"index":1,"text":"Monday"}));
+    shown(false);
+    probe(&h, "save-editor");
+    done(&h);
+    assert!(opens(&h)[0]["url"].as_str().unwrap().ends_with("Rome/Monday"));
 }
 fn large_choices() -> String {
     (0..10_000)

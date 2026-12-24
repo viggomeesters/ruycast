@@ -392,6 +392,7 @@ mod tests {
             label: "Place".into(),
             default_value: String::new(),
             options: vec!["cafe\u{301}".into(), "Other".into()],
+            required: true,
         }]);
         assert_eq!(fields.option_index(0, "café"), Some(0));
         assert_eq!(fields.option_index(1, "café"), None);

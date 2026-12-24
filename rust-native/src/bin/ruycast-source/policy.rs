@@ -170,6 +170,10 @@ rust-native/src/native_dashboard.rs
 rust-native/src/native_edit.rs
 rust-native/src/native_edit_menu.rs
 rust-native/src/native_editor.rs
+rust-native/src/native_form.rs
+rust-native/src/native_placeholder.rs
+rust-native/src/form_parts.rs
+rust-native/src/form_rules.rs
 rust-native/src/theme.rs
 rust-native/src/components.rs
 rust-native/src/native_keyboard.rs
@@ -427,6 +431,7 @@ rust/src/calculator/zones.rs
 rust/src/lib.rs
 rust/src/link.rs
 rust/src/placeholder.rs
+rust/src/placeholder_check.rs
 rust/src/private_storage.rs
 rust/src/product_version.rs
 rust/src/script.rs
@@ -443,6 +448,13 @@ rust-native/src/monitor.rs
 rust-native/src/native_monitor.rs
 rust-native/src/native_os_controls.rs
 rust-native/src/native_rows.rs
+rust-native/src/native_results.rs
+rust-native/src/native_launcher.rs
+rust-native/src/native_actions.rs
+rust-native/src/action_menu.rs
+rust-native/src/launcher_layout.rs
+rust-native/src/open_with.rs
+rust-native/src/runtime_menu.rs
 rust-native/src/local_icons.rs
 rust-native/src/clipboard_queries.rs
 rust-native/src/os_command.rs

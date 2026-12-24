@@ -58,6 +58,9 @@ mod request_values;
 pub mod runtime;
 pub mod runtime_health;
 pub mod components;
+pub mod action_menu;
+pub mod launcher_layout;
+pub mod open_with;
 pub mod session;
 pub mod theme;
 pub mod snippet_days;
@@ -115,6 +118,8 @@ pub mod selection;
 pub mod templates;
 
 pub mod template_form;
+pub mod form_rules;
+pub mod form_parts;
 
 pub mod paste;
 pub mod snippet_choice;

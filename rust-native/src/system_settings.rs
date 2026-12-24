@@ -290,7 +290,7 @@ mod tests {
             Some("Displays"),
         );
         let pane = scan(&t.0, &AtomicBool::new(false)).unwrap().remove(0);
-        let ids: Vec<_> = crate::actions::items(Some(&pane), false)
+        let ids: Vec<_> = crate::action_menu::available_actions(&crate::action_menu::Context::launcher(Some(&pane), false))
             .into_iter()
             .map(|i| i.id)
             .collect();

@@ -92,12 +92,12 @@ pub mod size {
     pub const ROW: f64 = 40.;
     pub const ROW_TWO_LINES: f64 = 52.;
     pub const SECTION: f64 = 28.;
-    pub const MENU_ROW: f64 = 34.;
+    pub const MENU_ROW: f64 = 32.;
     pub const CONTROL: f64 = 30.;
     pub const CAP: f64 = 20.;
     /// Every row icon sits in this square, so titles share one left edge.
     pub const ICON: f64 = 24.;
-    pub const GLYPH: f64 = 16.;
+    pub const GLYPH: f64 = 14.;
     pub const HAIRLINE: f64 = 1.;
     pub const FOCUS: f64 = 2.;
     pub const LAUNCHER_WIDTH: f64 = 760.;
@@ -111,6 +111,10 @@ pub mod size {
     pub const SWITCH: f64 = 36.;
     /// Text columns stay readable on a wide window.
     pub const FORM_WIDTH: f64 = 560.;
+    /// Beside a field: short labels share this width, so all fields line up.
+    pub const FORM_LABEL: f64 = 96.;
+    /// A form that floats above another app.
+    pub const FORM_PANEL: f64 = 480.;
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -254,8 +258,8 @@ mod tests {
     }
     /// Screens that still carry their own numbers. Lower these when a screen
     /// moves to the components; they never go up.
-    const OWN_FONT_SIZES: usize = 32;
-    const OWN_CORNERS: usize = 10;
+    const OWN_FONT_SIZES: usize = 4;
+    const OWN_CORNERS: usize = 1;
     #[test]
     fn screens_do_not_gain_their_own_sizes() {
         let source = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
@@ -280,6 +284,7 @@ mod tests {
             assert!(role.size() >= 11. && role.line() >= role.size() * 1.2, "{role:?}");
         }
         assert!(Type::BodyStrong.line() + Type::Secondary.line() + 2. * space::S <= size::ROW_TWO_LINES);
+        assert!(Type::Heading.line() + Type::Secondary.line() + 2. * space::S <= size::ROW_TWO_LINES);
         assert!(Type::Body.line() + 2. * space::S <= size::ROW);
         assert!(Type::Body.line() + space::S <= size::CONTROL);
         assert!(Type::Caption.line() + space::XS <= size::CAP);

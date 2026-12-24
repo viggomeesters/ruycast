@@ -96,7 +96,7 @@ impl Report {
             *sources.entry(source).or_default() += count;
         }
         let started = sources.values().sum();
-        let mut started_with: Vec<_> = [("hotkey", "Shortcut"), ("launcher", "Launcher"), ("snippet", "Snippet keyword"), ("cli", "Command line")]
+        let mut started_with: Vec<_> = [("hotkey", "Hotkey"), ("launcher", "Launcher"), ("snippet", "Snippet keyword"), ("cli", "Command line")]
             .into_iter()
             .map(|(source, name)| (name, sources.get(source).copied().unwrap_or(0)))
             .filter(|(_, uses)| *uses > 0)
@@ -280,7 +280,7 @@ mod tests {
         assert_eq!(names, ["LEFT", "MAIL", "SIG"]);
         assert_eq!(percent(report.top_commands[0].share), "50%");
         let sources: Vec<_> = report.started_with.iter().map(|row| (row.name.as_str(), row.uses)).collect();
-        assert_eq!(sources, [("Shortcut", 10), ("Launcher", 6), ("Snippet keyword", 3), ("Command line", 1)]);
+        assert_eq!(sources, [("Hotkey", 10), ("Launcher", 6), ("Snippet keyword", 3), ("Command line", 1)]);
         assert_eq!(report.seconds_saved, 6 * 2 + 2 * 8 + 10 * 3 + 2);
         for (kind, seconds) in SECONDS_SAVED {
             assert!(assumption_text().contains(&format!("{seconds} per {kind}")));

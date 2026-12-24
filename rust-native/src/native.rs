@@ -18,10 +18,9 @@ use std::cell::{Cell, RefCell};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 
 const COMMANDS_SEARCH_PROMPT: &str = "Search commands…";
-const LAUNCHER_RESULTS_INSET: f64 = 168.;
-const PLAIN_LAUNCHER_RESULTS_INSET: f64 = 132.;
-const LAUNCHER_RESULTS_MIN_HEIGHT: f64 = 250.;
-const LAUNCHER_EMPTY_RESULTS_HEIGHT: f64 = 160.;
+const LAUNCHER_PROMPT: &str = "Search apps, tabs or commands…";
+#[path = "native_launcher.rs"]
+mod launcher;
 
 define_class!(
     // SAFETY: NSView drawing remains on AppKit's main thread.
@@ -34,28 +33,11 @@ define_class!(
         fn draw(&self, _dirty: NSRect) {
             let _timing = ruycast_native::performance_trace::shared().scope(ruycast_native::performance_trace::Stage::HostDraw);
             let bounds=self.bounds();
+            // The launcher's ground is a view of its own below the content.
+            if self.ivars().launcher { return; }
             let palette=crate::native_settings::palette(self,self.ivars().graphite.get());
-            if !self.ivars().launcher {
-                crate::native_settings::color(palette.background).setFill();
-                NSRectFill(bounds);
-                return;
-            }
-            let card=NSBezierPath::bezierPathWithRoundedRect_xRadius_yRadius(
-                rect(0.5,0.5,(bounds.size.width-1.).max(0.),(bounds.size.height-1.).max(0.)),
-                presentation::LAUNCHER_CARD_CORNER_RADIUS,
-                presentation::LAUNCHER_CARD_CORNER_RADIUS,
-            );
             crate::native_settings::color(palette.background).setFill();
-            card.fill();
-            NSColor::colorWithSRGBRed_green_blue_alpha(
-                palette.muted[0],
-                palette.muted[1],
-                palette.muted[2],
-                0.24,
-            )
-            .setStroke();
-            card.setLineWidth(1.);
-            card.stroke();
+            NSRectFill(bounds);
         }
     }
 );
@@ -162,13 +144,20 @@ define_class!(
         fn edit_key(&self, event: &NSEvent) -> bool {
             if self.ivars().failed.get() { false } else { match catch_unwind(AssertUnwindSafe(|| {
                 let owner=self.ivars().owner.borrow().as_ref().and_then(Weak::load);
-                if owner.is_some_and(|owner|owner.route_key(event)){return true;}
-                if crate::native_edit::perform(event, self.firstResponder().as_deref()) { true }
+                if owner.as_ref().is_some_and(|owner|owner.route_key(event)){return true;}
+                if crate::native_edit::perform(event, self.firstResponder().as_deref()) { if let Some(owner)=owner{owner.menu_edited();} true }
                 else { unsafe { msg_send![super(self), performKeyEquivalent: event] } }
             })) {
                 Ok(handled) => handled,
                 Err(_) => { self.ivars().failed.set(true); self.orderOut(None); false }
             }}
+        }
+        #[unsafe(method(sendEvent:))]
+        fn send(&self, event: &NSEvent) {
+            let owner = self.ivars().owner.borrow().as_ref().and_then(Weak::load);
+            if !owner.is_some_and(|owner| owner.hold_key(event)) {
+                unsafe { let _: () = msg_send![super(self), sendEvent: event]; }
+            }
         }
         #[unsafe(method(keyDown:))]
         fn route_down(&self,event:&NSEvent){let owner=self.ivars().owner.borrow().as_ref().and_then(Weak::load);if !owner.is_some_and(|owner|owner.route_key(event)){unsafe{let _:()=msg_send![super(self),keyDown:event];}}}
@@ -224,50 +213,6 @@ define_class!(
                 self.orderOut(None);
             }
             unsafe{let _:()=msg_send![super(self),close];}
-        }
-    }
-);
-
-define_class!(
-    // SAFETY: View callbacks are confined to AppKit's main thread.
-    #[unsafe(super = NSTableRowView)]
-    #[thread_kind = MainThreadOnly]
-    #[ivars=bool]
-    struct ResultRow;
-    impl ResultRow {
-        #[unsafe(method(drawSelectionInRect:))]
-        fn draw_selection(&self, _: NSRect) {
-            let dark = self.effectiveAppearance().name().to_string().to_lowercase().contains("dark");
-            let outline = *self.ivars();
-            let bounds = self.bounds();
-            if self.window().is_some_and(|window| window.downcast_ref::<PalettePanel>().is_some_and(|panel| panel.ivars().management)) {
-                ui::draw_selection(bounds);
-                return;
-            }
-            let (left, right) = if outline {
-                // The table document can extend beyond its horizontal viewport.
-                // Keep the rim inside the visible width while rows scroll vertically.
-                let visible = self.visibleRect();
-                (
-                    bounds.origin.x.max(visible.origin.x),
-                    (bounds.origin.x + bounds.size.width).min(visible.origin.x + visible.size.width),
-                )
-            } else {
-                (bounds.origin.x, bounds.origin.x + bounds.size.width)
-            };
-            let path = NSBezierPath::bezierPathWithRoundedRect_xRadius_yRadius(
-                rect(left + 2., bounds.origin.y + 1., (right - left - 4.).max(1.), (bounds.size.height - 2.).max(1.)),
-                8.,
-                8.,
-            );
-            NSColor::labelColor().colorWithAlphaComponent(if dark { 0.085 } else { 0.065 }).setFill();
-            path.fill();
-            if outline {
-                let palette = ruycast_native::settings_surface::Palette::new(dark, false);
-                crate::native_settings::color(palette.accent).setStroke();
-                path.setLineWidth(2.);
-                path.stroke();
-            }
         }
     }
 );
@@ -437,19 +382,6 @@ pub(crate) enum RecordMenuContext {
         dismissal: u64,
     },
 }
-#[derive(Clone,PartialEq)]
-struct SnippetHotkeyBinding {
-    target:ruycast_native::actions::Target,
-    dismissal:u64,
-    configuration:u64,
-    query:String,
-    launcher:Option<ruycast_native::session::LauncherScope>,
-    system:Option<ruycast_native::system_search::Scope>,
-}
-struct SnippetHotkeyControl {
-    button:Retained<NSButton>,
-    binding:SnippetHotkeyBinding,
-}
 pub(crate) struct State {
     outside: RefCell<Option<OutsideMonitors>>,
     outside_generation: Cell<u64>,
@@ -471,12 +403,14 @@ pub(crate) struct State {
     handled_dashboard_request: Cell<u64>,
     /// The removal that ⌘Z brings back, as last seen.
     undo_seen: Cell<Option<u64>>,
-    table_height: f64,
     surface: crate::native_surface::Surface,
     result_panel: crate::native_result::ResultPanel,
     session: RefCell<Model>,
     panel: Retained<PalettePanel>,
-    launcher_compact: Cell<bool>,
+    launcher_height: Cell<f64>,
+    /// Where the parts of the launcher are now, and whether it is only a field.
+    placed: Cell<Option<(ruycast_native::launcher_layout::Parts, bool)>>,
+    chrome: Option<crate::native_results::Chrome>,
     source_callback_started: Cell<Option<std::time::Instant>>,
     #[cfg(feature = "test-tools")]
     typing_layout_time: Cell<std::time::Duration>,
@@ -486,19 +420,14 @@ pub(crate) struct State {
     typing_full_reloads: Cell<u8>,
     #[cfg(feature = "test-tools")]
     last_opening_geometry: Cell<Option<(bool, u64)>>,
-    launcher_fitted_height: Cell<Option<f64>>,
     hidden_launcher_screen: Cell<Option<NSRect>>,
     input: Retained<NSTextField>,
     table: Retained<ResultTable>,
     heading: Retained<NSTextField>,
     empty: Retained<NSTextField>,
     footer: Retained<NSTextField>,
-    snippet_hotkey:RefCell<Option<SnippetHotkeyControl>>,
-    #[cfg(feature="test-tools")]
-    stale_snippet_hotkey:RefCell<Option<Retained<NSButton>>>,
     #[cfg(feature = "test-tools")]
     held_record_menu: RefCell<Option<Retained<NSMenu>>>,
-    launcher_back: Retained<NSButton>,
     notice: Retained<NSTextField>,
     #[cfg(feature = "test-tools")]
     stale_text: RefCell<Option<Retained<crate::native_editor::CommandText>>>,
@@ -520,6 +449,11 @@ pub(crate) struct State {
     reconciling: Cell<bool>,
     restore_result_focus: Cell<bool>,
     resident_timer: RefCell<Option<crate::main_loop::Timer>>,
+    held: RefCell<Option<launcher::Held>>,
+    held_timer: RefCell<Option<crate::main_loop::Timer>>,
+    spoken: RefCell<launcher::Spoken>,
+    #[cfg(feature = "test-tools")]
+    announced: RefCell<Vec<String>>,
     resident_due: Cell<Option<(u64, u64)>>,
     keyboard: RefCell<Option<ruycast_native::keyboard_service::Client>>,
     run_inline_token: Cell<u64>,
@@ -590,6 +524,7 @@ define_class!(
             let opening = self.ivars().opening_for_input.get().map(|run| (run, std::time::Instant::now()));
             self.guard_callback(|| {
                 if self.ivars().reconciling.get(){return;}
+                self.form_edited();
                 if self.ivars().session.borrow().run_inline(){
                     let same = note.object().is_some_and(|o|std::ptr::eq::<objc2::runtime::AnyObject>(&*o,&*self.ivars().input as *const _ as *const _));
                     if same {
@@ -719,16 +654,10 @@ define_class!(
     }
     unsafe impl NSTableViewDelegate for Controller {
         #[unsafe(method(tableView:heightOfRow:))]
-        fn row_height(&self,_:&NSTableView,row:isize)->f64 {self.guard_callback(||{let session=self.ivars().session.borrow();session.row(row as usize).map_or(39.,|r|crate::native_rows::height(&r,session.management()))}).unwrap_or(39.)}
+        fn row_height(&self,_:&NSTableView,row:isize)->f64 {self.guard_callback(||{let session=self.ivars().session.borrow();let scope=launcher::row_scope(&session);session.row(row as usize).map_or(ruycast_native::theme::size::ROW,|r|if session.management(){crate::native_rows::library_height(&r)}else{crate::native_results::height(&r,scope)})}).unwrap_or(ruycast_native::theme::size::ROW)}
         #[unsafe(method_id(tableView:rowViewForRow:))]
         fn row_background(&self, _: &NSTableView, _: isize) -> Option<Retained<NSTableRowView>> {
-            self.guard_callback(|| {
-                let model = self.ivars().session.borrow();
-                let outline = !model.management() && model.clipboard().is_none();
-                let row = ResultRow::alloc(self.mtm()).set_ivars(outline);
-                let row: Retained<ResultRow> = unsafe { msg_send![super(row), initWithFrame: rect(0.,0.,100.,39.)] };
-                row.into_super()
-            })
+            self.guard_callback(|| crate::native_results::ResultRow::new(self.mtm()).into_super())
         }
         #[unsafe(method_id(tableView:viewForTableColumn:row:))]
         fn row_view(&self, table: &NSTableView, column: Option<&NSTableColumn>, row: isize) -> Option<Retained<NSView>> {
@@ -738,25 +667,19 @@ define_class!(
                 let name = identifier.to_string();
                 let session = self.ivars().session.borrow();
                 let command = session.row(usize::try_from(row).ok()?)?;
-                if command.is_group && name!="title"{return None;}
-                if session.management() && name=="title" {
-                    #[cfg(feature = "test-tools")]
-                    crate::native_rows::record_website_work(|work| work.binds.push(row as usize));
-                    return Some(if command.is_group {crate::native_rows::library_group(self.mtm(),command.title,column.width())}
-                        else {crate::native_rows::library_title(self.mtm(),&command,column.width(),!self.ivars().panel.ivars().ordering_allowed)});
-                }
+                let hidden = !self.ivars().panel.ivars().ordering_allowed;
+                #[cfg(feature = "test-tools")]
                 if name=="title" && !command.is_group {
-                    #[cfg(feature = "test-tools")]
                     crate::native_rows::record_website_work(|work| work.binds.push(row as usize));
-                    return Some(crate::native_rows::title(self.mtm(),&command,column.width(),!self.ivars().panel.ivars().ordering_allowed,session.management()));
                 }
-                if !session.management() && name=="shortcut" {
-                    if let Some(value) = command.hotkey.or(command.imported_hotkey) {
-                        return Some(crate::native_rows::shortcut(self.mtm(), value, column.width(), command.hotkey.is_none()));
-                    }
-                    // NSTableView accepts a missing cell. An empty field would be
-                    // built and purged on every result-list reload.
-                    command.app_shortcut?;
+                if let Some(chrome) = &self.ivars().chrome {
+                    let countdown = command.app.filter(|_| !command.system).and_then(crate::native_auto_quit::countdown);
+                    return Some(chrome.cells.view(self.mtm(), &command, launcher::row_scope(&session), column.width(), hidden, countdown));
+                }
+                if command.is_group && name!="title"{return None;}
+                if name=="title" {
+                    return Some(if command.is_group {crate::native_rows::library_group(self.mtm(),command.title,column.width())}
+                        else {crate::native_rows::library_title(self.mtm(),&command,column.width(),hidden)});
                 }
                 if name=="enabled" {
                     if let Model::Live{view,..}=&*session {
@@ -775,43 +698,25 @@ define_class!(
                         return Some(button.into_super().into_super().into_super().into_super());
                     }
                 }
-                if command.system && name=="title" {
-                    let width=column.width();let view=NSView::initWithFrame(NSView::alloc(self.mtm()),rect(0.,0.,width,39.));
-                    let title=label(self.mtm(),command.title,rect(0.,18.,width,19.),13.);
-                    let subtitle=label(self.mtm(),command.subtitle.unwrap_or(""),rect(0.,1.,width,16.),11.);
-                    title.setLineBreakMode(NSLineBreakMode::ByTruncatingTail);subtitle.setLineBreakMode(NSLineBreakMode::ByTruncatingTail);
-                    if !command.enabled{title.setTextColor(Some(&NSColor::secondaryLabelColor()));}
-                    subtitle.setTextColor(Some(&NSColor::secondaryLabelColor()));
-                    title.setAccessibilityLabel(Some(&NSString::from_str(command.title)));subtitle.setAccessibilityLabel(Some(&NSString::from_str(command.subtitle.unwrap_or(""))));
-                    view.addSubview(&title);view.addSubview(&subtitle);return Some(view);
-                }
                 let text = match name.as_str() {
                     "aliases"=>command.aliases.join(", "),
                     "enabled"=>if command.enabled{"Enabled".into()}else{"Disabled".into()},
-                    "shortcut" => command.app_shortcut.map(|s|s.keys.join(" ")).or_else(||command.hotkey.map(presentation::shortcut).map(|v|v.0)).unwrap_or_default(),
-                    "kind" => if let Some(countdown)=command.app.filter(|_|!command.system&&!session.management()).and_then(crate::native_auto_quit::countdown) {countdown} else {if command.system {if command.id.starts_with("system.tab:"){"Safari Tab"}else if command.id.starts_with("system.window:"){"Window"}else if command.id.starts_with("system.menu:"){"Menu Action"}else if command.id.starts_with("system.kill:"){"Process"}else if command.id.starts_with(rustcast_core::script_folder::ID_PREFIX){"Script"}else{"Shortcut"}}else{command.subtitle.unwrap_or_else(||presentation::row_kind_label(command.id,command.kind))}.into()},
+                    "shortcut" => command.hotkey.map(presentation::shortcut).map(|v|v.0).unwrap_or_default(),
+                    "kind" => presentation::row_kind_label(command.id, command.kind).into(),
                     _ => command.title.to_string(),
                 };
                 if name == "kind" {
-                    let library = session.management();
-                    let height = crate::native_rows::height(&command, library);
+                    let height = ruycast_native::theme::size::ROW;
                     let view = NSView::initWithFrame(NSView::alloc(self.mtm()), rect(0., 0., column.width(), height));
-                    let field = if library {ui::text(self.mtm(), &text, Type::Secondary, ui::Role::Muted)} else {label(self.mtm(), &text, rect(0., 0., column.width(), 18.), 12.)};
+                    let field = ui::text(self.mtm(), &text, Type::Secondary, ui::Role::Muted);
                     let text_height = field.intrinsicContentSize().height.ceil();
-                    let label_width = if library { column.width() } else { (column.width() - 12.).max(0.) };
                     // A label draws its text two points in, a button in the other columns does not.
-                    field.setFrame(rect(if library { -2. } else { 0. }, (height - text_height) / 2., label_width, text_height));
-                    if !library {
-                        field.setTextColor(Some(&NSColor::secondaryLabelColor()));
-                        field.setAlignment(NSTextAlignment::Right);
-                    }
+                    field.setFrame(rect(-2., (height - text_height) / 2., column.width(), text_height));
                     field.setLineBreakMode(NSLineBreakMode::ByTruncatingTail);
                     field.setAutoresizingMask(NSAutoresizingMaskOptions::ViewWidthSizable);
-                    if library {
-                        view.setAccessibilityElement(true);
-                        view.setAccessibilityRole(Some(unsafe { NSAccessibilityStaticTextRole }));
-                        view.setAccessibilityLabel(Some(&NSString::from_str(&text)));
-                    }
+                    view.setAccessibilityElement(true);
+                    view.setAccessibilityRole(Some(unsafe { NSAccessibilityStaticTextRole }));
+                    view.setAccessibilityLabel(Some(&NSString::from_str(&text)));
                     view.addSubview(&field);
                     return Some(view);
                 }
@@ -832,7 +737,7 @@ define_class!(
                 field.setStringValue(&NSString::from_str(&text));
                 field.setFrame(rect(0.,9.,column.width(),22.));
                 let accessible = if name=="shortcut" {
-                    command.app_shortcut.map(|s|format!("App shortcut: {}",s.label)).or_else(||command.hotkey.map(presentation::shortcut).map(|v|v.1)).unwrap_or_default()
+                    command.hotkey.map(presentation::shortcut).map(|v|v.1).unwrap_or_default()
                 } else { text };
                 field.setAccessibilityLabel(Some(&NSString::from_str(&accessible)));
                 Some(field.into_super().into_super())
@@ -847,7 +752,10 @@ define_class!(
                 let index = usize::try_from(self.ivars().table.selectedRow()).ok();
                 self.ivars().session.borrow_mut().select_row(index);
                 self.update_footer();
-                self.reconcile_snippet_hotkey();
+                if self.ivars().chrome.is_some() {
+                    let data = self.ivars().session.borrow().surface();
+                    self.apply_launcher(&data);
+                }
             });
         }
     }
@@ -863,15 +771,21 @@ define_class!(
         #[unsafe(method(selectLibraryTab:))]
         fn select_tab(&self,sender:&NSButton){self.guard_callback(||{if let Some(tab)=crate::native_library::TABS.get(sender.tag() as usize){self.ivars().surface.stop();self.library_navigate("tab",tab);}});}
         #[unsafe(method(launcherBack:))]
-        fn launcher_back(&self, _: &NSButton) { self.guard_callback(|| self.ivars().session.borrow().launcher_back()); }
+        fn launcher_back(&self, _: &NSButton) { self.guard_callback(|| self.leave_scope()); }
+        #[unsafe(method(runPrimary:))]
+        fn primary(&self, _: &NSButton) { self.guard_callback(|| self.run_primary()); }
         #[unsafe(method(filterLibrary:))]
         fn filter_library(&self,sender:&NSPopUpButton){self.guard_callback(||{if let Some(filter)=crate::native_library::FILTERS.get(sender.indexOfSelectedItem() as usize){self.library_navigate("filter",filter);}});}
         #[unsafe(method(addLibraryCommand:))]
         fn add_command(&self,sender:&NSPopUpButton){self.guard_callback(||{let name=match sender.indexOfSelectedItem(){1=>"new-snippet",2=>"new-quicklink",3=>"new-script",_=>return};sender.selectItemAtIndex(0);if self.ivars().session.borrow().surface().editor.is_some_and(|e|e.inline){self.library_create(name);}else{self.ivars().session.borrow_mut().named(name,false,None);}});}
         #[unsafe(method(toggleActions:))]
-        fn toggle_action_button(&self,_:Option<&NSObject>){self.guard_callback(||{if self.ivars().session.borrow().surface().editor.is_some_and(|e|e.run_inline){self.toggle_input_menu();}else{self.sync_query();self.ivars().session.borrow_mut().toggle_actions();self.reconcile();}});}
+        fn toggle_action_button(&self,_:Option<&NSObject>){self.guard_callback(||{if self.ivars().session.borrow().surface().editor.is_some_and(|e|e.run_inline){self.toggle_input_menu();}else{self.sync_query();if self.menu_open(){self.ivars().session.borrow_mut().close_menu();}else{self.open_menu();}self.reconcile();}});}
         #[unsafe(method(chooseAction:))]
-        fn choose_action(&self,sender:&NSButton){self.guard_callback(||{let data=self.ivars().session.borrow().surface();if let Some(item)=data.items.get(sender.tag() as usize){if data.editor.as_ref().is_some_and(|e|e.run_inline){if self.ivars().surface.input_button_current(sender,data.menu_token){self.ivars().session.borrow().input_menu(Some(item.id.into()),None);}}else if self.ivars().surface.action_button_current(sender){self.ivars().session.borrow_mut().named(item.id,true,None);}}});}
+        fn choose_action(&self,sender:&NSButton){self.guard_callback(||{
+            if !self.ivars().surface.actions.current(sender) {return;}
+            let data=self.ivars().session.borrow().surface();
+            if let Some(item)=data.menu.items.get(sender.tag() as usize){self.run_menu_item(item,true);}
+        });}
         #[unsafe(method(openAppChoice:))]
         fn open_app_action(&self,button:&crate::native_editor::AppButton){self.guard_callback(||{
             let token=button.ivars().token.get();
@@ -887,20 +801,6 @@ define_class!(
         fn management_resized(&self,_:&NSNotification){self.guard_callback(||{if !self.ivars().reconciling.get(){self.reconcile();}});}
         #[unsafe(method(recordSetting:))]
         fn record_setting(&self,sender:&NSButton){self.guard_callback(||{self.ivars().settings.record(self,sender.tag() as usize);});}
-        #[unsafe(method(snippetHotkey:))]
-        fn snippet_hotkey_action(&self,sender:&NSButton){self.guard_callback(||{
-            let binding={let control=self.ivars().snippet_hotkey.borrow();control.as_ref()
-                .filter(|c|std::ptr::eq::<NSButton>(&*c.button,sender)&&sender.isEnabled()&&!sender.isHidden())
-                .map(|c|c.binding.clone())};
-            let Some(binding)=binding else{return;};
-            if self.ivars().input.currentEditor().and_then(|editor|editor.downcast_ref::<NSTextView>().map(|text|unsafe{msg_send![text,hasMarkedText]})).unwrap_or(false){return;}
-            self.sync_query();
-            let Some((current,true))=self.snippet_hotkey_binding() else{return;};
-            if binding!=current || self.inline_has_marked_text(){return;}
-            let mut model=self.ivars().session.borrow_mut();
-            let index=model.selection();
-            model.named("set-hotkey",false,index);
-        });}
         #[unsafe(method(recordShortcut:))]
         fn record_action(&self,_:Option<&NSObject>){self.guard_callback(||{
             let data=self.ivars().session.borrow().surface();
@@ -1002,6 +902,50 @@ impl Controller {
         })
     }
 
+    /// After the menu the cursor is behind the typed text again.
+    fn end_selection(&self) {
+        if let Some(text) = self.ivars().input.currentEditor().and_then(|editor| editor.downcast::<NSTextView>().ok()) {
+            text.setSelectedRange(objc2_foundation::NSRange::new(text.string().length(), 0));
+        }
+    }
+    pub(crate) fn menu_open(&self) -> bool {
+        self.ivars().session.borrow().actions_open()
+    }
+    fn menu_composing(&self) -> bool {
+        self.ivars().panel.firstResponder().and_then(|responder| {
+            responder.downcast_ref::<NSTextView>().map(|text| unsafe { msg_send![text, hasMarkedText] })
+        }).unwrap_or(false)
+    }
+    /// The keys of a script result that have to do with its actions menu.
+    fn result_menu_key(&self, event: &NSEvent) -> bool {
+        if event.r#type() != NSEventType::KeyDown || self.menu_composing() {
+            return false;
+        }
+        let flags = event.modifierFlags().intersection(NSEventModifierFlags::DeviceIndependentFlagsMask) & !(NSEventModifierFlags::Function | NSEventModifierFlags::NumericPad);
+        let open = self.menu_open();
+        let toggles = flags == NSEventModifierFlags::Command
+            && event.charactersIgnoringModifiers().is_some_and(|text| text.to_string().eq_ignore_ascii_case("k"));
+        if toggles {
+            if !event.isARepeat() {
+                if open { self.ivars().session.borrow_mut().key("cancelOperation:", false); } else { self.open_menu(); }
+                self.reconcile();
+            }
+            return true;
+        }
+        let key = match event.keyCode() {
+            125 => "moveDown:",
+            126 => "moveUp:",
+            36 | 76 => "insertNewline:",
+            48 => "insertTab:",
+            53 => "cancelOperation:",
+            _ => return false,
+        };
+        if open && flags.is_empty() && key == "insertNewline:" && event.isARepeat() {
+            return true;
+        }
+        open && flags.is_empty() && self.menu_key(key)
+    }
+
     fn cancel_performance_input(&self) {
         ruycast_native::performance_trace::shared().cancel_input(Some(self.performance_field()));
     }
@@ -1023,8 +967,28 @@ impl Controller {
         if cancel { trace.cancel_input(Some(self.performance_field())); }
         else if reconciled { trace.did_reconcile_field(self.performance_field()); }
     }
+    /// Rechecks an open form after typing in it.
+    pub(crate) fn form_edited(&self) {
+        let state = self.ivars();
+        if !state.surface.form.isHidden() {
+            let editor = state.session.borrow().surface().editor;
+            state.surface.edited(&state.notice, editor.as_ref());
+        }
+    }
+    /// Shows why this window did not save the open form.
+    fn form_refused(&self, error: &str) {
+        let state = self.ivars();
+        state.notice.setStringValue(&NSString::from_str(error));
+        state.notice.setHidden(false);
+        let editor = state.session.borrow().surface().editor;
+        state.surface.feedback(&state.notice, editor.as_ref(), true);
+    }
+    pub(crate) fn hidden_fixture(&self) -> bool {
+        !self.ivars().panel.ivars().ordering_allowed
+    }
     pub(crate) fn date_input_changed(&self, sender: &crate::native_editor::CommandText) {
         self.guard_callback(|| {
+            if !self.ivars().reconciling.get() { self.form_edited(); }
             if !self.ivars().reconciling.get()
                 && std::ptr::eq(sender, &*self.ivars().surface.command.text)
                 && !self.ivars().session.borrow().run_inline()
@@ -1120,8 +1084,7 @@ impl Controller {
     ) -> Retained<Self> {
         let session: Model = session.into();
         let management = session.management();
-        let height = if management { 650. } else { 490. };
-        let search_offset = if management { 108. } else { 0. };
+        let height = if management { 650. } else { ruycast_native::theme::size::LAUNCHER_HEIGHT };
         let style = if management {
             NSWindowStyleMask::Titled
                 | NSWindowStyleMask::Closable
@@ -1186,56 +1149,45 @@ impl Controller {
             msg_send![super(view), initWithFrame: rect(0., 0., width, height)]
         };
         panel.setContentView(Some(&view));
+        let chrome = (!management).then(|| crate::native_results::Chrome::new(mtm, &view, width));
         let input = NSTextField::textFieldWithString(ns_string!(""), mtm);
         input.setFrame(if management {
             crate::native_library::search_frame(NSSize::new(width, height), true)
         } else {
-            rect(24., 420. + search_offset, width - 48., 44.)
+            rect(0., 0., width, 26.)
         });
-        if !management { input.setFont(Some(&NSFont::systemFontOfSize(17.))); }
-        let prompt = if management {
-            NSString::from_str(COMMANDS_SEARCH_PROMPT)
-        } else {
-            NSString::from_str("Search apps, tabs or commands…")
-        };
         if management {
             ui::dress_field(mtm, &input);
-            ui::set_hint(&input, &prompt.to_string());
+            ui::set_hint(&input, COMMANDS_SEARCH_PROMPT);
         } else {
-            input.setPlaceholderString(Some(&prompt));
-            input.setAccessibilityLabel(Some(&prompt));
-        }
-        if !management {
-            input.setBezeled(false);
-            input.setDrawsBackground(false);
-            input.setFocusRingType(NSFocusRingType::None);
-            if let Some(cell) = input.cell() {
-                cell.setFocusRingType(NSFocusRingType::None);
-            }
+            crate::native_results::dress_search(&input, LAUNCHER_PROMPT);
         }
         view.addSubview(&input);
         let heading = label(
             mtm,
             "Results",
-            rect(24., if management {height-180.} else {384. + search_offset}, width - 48., 20.),
+            rect(24., height - 180., width - 48., 20.),
             11.,
         );
         heading.setTextColor(Some(&NSColor::secondaryLabelColor()));
         view.addSubview(&heading);
         let scroll = NSScrollView::new(mtm);
-        scroll.setFrame(rect(16., 50., width - 32., 322. + search_offset));
+        scroll.setFrame(rect(16., 50., width - 32., 430.));
         scroll.setHasVerticalScroller(management);
         scroll.setAutohidesScrollers(true);
         scroll.setDrawsBackground(false);
         scroll.setBorderType(NSBorderType::NoBorder);
         let table: Retained<ResultTable> = unsafe {
             let table = ResultTable::alloc(mtm).set_ivars(Cell::new(false));
-            msg_send![super(table), initWithFrame: rect(0.,0.,width-32.,322.+search_offset)]
+            msg_send![super(table), initWithFrame: rect(0.,0.,width-32.,430.)]
         };
-        table.setFrame(rect(0., 0., width - 32., 322. + search_offset));
+        table.setFrame(rect(0., 0., width - 32., 430.));
         table.setHeaderView(None);
-        table.setRowHeight(39.);
-        table.setIntercellSpacing(NSSize::new(10., 0.));
+        table.setRowHeight(ruycast_native::theme::size::ROW);
+        table.setIntercellSpacing(NSSize::new(0., 0.));
+        if !management {
+            table.setStyle(NSTableViewStyle::Plain);
+        }
         table.setAllowsMultipleSelection(false);
         table.setBackgroundColor(&NSColor::clearColor());
         table.setAllowsEmptySelection(true);
@@ -1251,7 +1203,7 @@ impl Controller {
                 ("enabled", 56.),
             ]
         } else {
-            vec![("title", width - 292.), ("shortcut", 112.), ("kind", 108.)]
+            vec![("title", width - 16.)]
         };
         for (name, column_width) in columns {
             let column = NSTableColumn::initWithIdentifier(
@@ -1288,17 +1240,11 @@ impl Controller {
         let footer = label(mtm, "", rect(24., 14., width - 48., 22.), 11.);
         footer.setTextColor(Some(&NSColor::secondaryLabelColor()));
         view.addSubview(&footer);
-        let launcher_back = NSButton::new(mtm);
-        launcher_back.setTitle(ns_string!("Back"));
-        launcher_back.setAccessibilityLabel(Some(ns_string!("Back")));
-        launcher_back.setBordered(false);
-        launcher_back.setFrame(rect(18., 10., 68., 28.));
-        launcher_back.setHidden(true);
-        view.addSubview(&launcher_back);
         let notice = label(mtm, "", rect(24., 42., width - 48., 24.), 11.);
         notice.setTextColor(Some(&NSColor::systemRedColor()));
         view.addSubview(&notice);
-        let surface = crate::native_surface::Surface::new(mtm, &view, width, height - 490.);
+        let bar_button = chrome.as_ref().map(|chrome| chrome.bar.actions.clone().into_super().into_super());
+        let surface = crate::native_surface::Surface::new(mtm, &view, width, height - 490., bar_button);
         let result_panel = crate::native_result::ResultPanel::new(mtm, &view, width, height);
         let toolbar =
             management.then(|| crate::native_library::Toolbar::new(mtm, &view, width, height));
@@ -1318,12 +1264,13 @@ impl Controller {
             menu_bar:Default::default(),
             handled_dashboard_request:Cell::new(0),
             undo_seen: Cell::new(None),
-            table_height: if management { crate::native_library::list_frame(NSSize::new(width, height), "").size.height } else { 322. + search_offset },
             surface,
             result_panel,
             session: RefCell::new(session),
             panel,
-            launcher_compact: Cell::new(false),
+            launcher_height: Cell::new(height),
+            placed: Cell::new(None),
+            chrome,
             source_callback_started: Cell::new(None),
             #[cfg(feature = "test-tools")]
             typing_layout_time: Cell::new(std::time::Duration::ZERO),
@@ -1333,19 +1280,14 @@ impl Controller {
             typing_full_reloads: Cell::new(0),
             #[cfg(feature = "test-tools")]
             last_opening_geometry: Cell::new(None),
-            launcher_fitted_height: Cell::new(None),
             hidden_launcher_screen: Cell::new(None),
             input,
             table,
             heading,
             empty,
             footer,
-            snippet_hotkey:RefCell::new(None),
-            #[cfg(feature="test-tools")]
-            stale_snippet_hotkey:RefCell::new(None),
             #[cfg(feature = "test-tools")]
             held_record_menu: RefCell::new(None),
-            launcher_back,
             notice,
             #[cfg(feature = "test-tools")]
             stale_text: RefCell::new(None),
@@ -1368,6 +1310,11 @@ impl Controller {
             reconciling: Cell::new(false),
             restore_result_focus: Cell::new(false),
             resident_timer: RefCell::new(None),
+            held: RefCell::new(None),
+            held_timer: RefCell::new(None),
+            spoken: RefCell::new(Default::default()),
+            #[cfg(feature = "test-tools")]
+            announced: RefCell::new(vec![]),
             resident_due: Cell::new(None),
             keyboard: RefCell::new(None),
             run_inline_token: Cell::new(0),
@@ -1409,8 +1356,12 @@ impl Controller {
                 .setDelegate(Some(ProtocolObject::from_ref(&*controller)));
             controller.ivars().table.setTarget(Some(&controller));
             controller.ivars().table.setAction(Some(sel!(activateRow:)));
-            controller.ivars().launcher_back.setTarget(Some(&controller));
-            controller.ivars().launcher_back.setAction(Some(sel!(launcherBack:)));
+            if let Some(chrome) = &controller.ivars().chrome {
+                chrome.back.setTarget(Some(&controller));
+                chrome.back.setAction(Some(sel!(launcherBack:)));
+                chrome.bar.primary.setTarget(Some(&controller));
+                chrome.bar.primary.setAction(Some(sel!(runPrimary:)));
+            }
         }
         if let Some(toolbar) = &controller.ivars().toolbar {
             toolbar.bind(&controller);
@@ -1425,6 +1376,9 @@ impl Controller {
             let editor = unsafe { state.panel.fieldEditor_forObject(true, Some(&state.input)) };
             if let Some(editor) = editor {
                 let _ = editor.inputContext();
+                if let Some(text) = editor.downcast_ref::<NSTextView>() {
+                    text.setInsertionPointColor(Some(&ruycast_native::components::color(ruycast_native::components::Role::Accent)));
+                }
             }
         }
         if management {
@@ -1455,10 +1409,11 @@ impl Controller {
         controller.reconcile();
         controller
     }
-    /// Redraws only the right-hand label column, e.g. for an Auto Quit countdown.
+    /// Redraws the labels on the right, e.g. for an Auto Quit countdown. Rows
+    /// that did not change keep their views.
     pub(crate) fn refresh_kind_column(&self) {
         let table = &self.ivars().table;
-        let column = table.columnWithIdentifier(ns_string!("kind"));
+        let column = table.columnWithIdentifier(if self.ivars().chrome.is_some() { ns_string!("title") } else { ns_string!("kind") });
         let rows = table.numberOfRows();
         if column < 0 || rows <= 0 {
             return;
@@ -1469,6 +1424,9 @@ impl Controller {
         );
     }
     fn update_footer(&self) {
+        if self.ivars().chrome.is_some() {
+            return;
+        }
         let session = self.ivars().session.borrow();
         let commands = session.library_info().is_some_and(|library| library.tab == "commands");
         let value = session
@@ -1485,199 +1443,6 @@ impl Controller {
             .footer
             .setStringValue(&NSString::from_str(&value));
     }
-    fn snippet_hotkey_binding(&self)->Option<(SnippetHotkeyBinding,bool)> {
-        let state=self.ivars();let model=state.session.borrow();
-        let Model::Live{view,connection}=&*model else{return None;};
-        if model.management() || !view.visible || view.clipboard.is_some() || view.editor.is_some()
-            || view.script_result.is_some() || view.dashboard.is_some() || view.settings.is_some()
-            || view.utility_scope.is_some() || connection.stop_requested()
-            || connection.latest_epoch()!=view.epoch || connection.latest_dismissal()!=view.dismissal {return None;}
-        let row=view.selection.and_then(|index|view.rows.get(index))?;
-        if row.is_group || row.kind!="snippet" || !view.action_items.iter().any(|item|item.id=="set-hotkey") {return None;}
-        Some((SnippetHotkeyBinding{
-            target:ruycast_native::actions::Target{id:row.id.clone(),catalog_revision:view.catalog_revision,epoch:view.epoch},
-            dismissal:view.dismissal,configuration:view.config_revision,query:view.query.clone(),launcher:view.launcher_scope,system:view.system_scope,
-        },!view.execution_running && !view.utility_busy && state.surface.pending.get().is_none() && !state.surface.record.active()))
-    }
-    fn retire_snippet_hotkey(&self) {
-        let old=self.ivars().snippet_hotkey.borrow_mut().take();
-        if let Some(old)=old {unsafe{old.button.setTarget(None);old.button.setAction(None);}old.button.removeFromSuperview();}
-    }
-    fn reconcile_snippet_hotkey(&self) {
-        let next=self.snippet_hotkey_binding();
-        let changed=self.ivars().snippet_hotkey.borrow().as_ref().map(|c|&c.binding)!=next.as_ref().map(|(binding,_)|binding);
-        if changed {
-            self.retire_snippet_hotkey();
-            if let Some((binding,_))=&next {
-                let button=NSButton::new(self.mtm());button.setTitle(ns_string!("Set Hotkey…"));
-                unsafe{button.setTarget(Some(self));button.setAction(Some(objc2::sel!(snippetHotkey:)));}
-                button.setBordered(false);button.setFont(Some(&NSFont::systemFontOfSize(11.)));
-                button.setAlignment(NSTextAlignment::Left);
-                button.setAccessibilityLabel(Some(ns_string!("Set Hotkey…")));
-                button.setAccessibilityRole(Some(unsafe{NSAccessibilityButtonRole}));
-                if let Some(parent)=self.ivars().panel.contentView(){parent.addSubview(&button);}
-                *self.ivars().snippet_hotkey.borrow_mut()=Some(SnippetHotkeyControl{button,binding:binding.clone()});
-            }
-        }
-        let state=self.ivars();
-        let ordinary={let model=state.session.borrow();!model.management() && model.clipboard().is_none()};
-        if ordinary {
-            let width=state.panel.contentView().map_or(760.,|v|v.bounds().size.width);
-            let scoped=!state.launcher_back.isHidden();
-            let x=if scoped{100.}else{24.};
-            let base_width=if scoped{width-270.}else{width-48.};
-            let button=state.snippet_hotkey.borrow().as_ref().map(|c|c.button.clone());
-            if let Some(button)=button {
-                button.setFrame(rect(x,10.,88.,26.));button.setEnabled(next.as_ref().is_some_and(|(_,enabled)|*enabled));
-                state.footer.setFrame(rect(x+100.,14.,(base_width-100.).max(1.),22.));
-            }else{state.footer.setFrame(rect(x,14.,base_width.max(1.),22.));}
-        }
-    }
-    /// Shared Show/mode-switch geometry. Hidden fixtures branch before screen
-    /// inventory and cursor reads; injected geometry is never window ordering.
-    fn layout_for_mode(&self, clipboard: bool, injected: Option<NSRect>, run: Option<OpeningRun>) {
-        let state=self.ivars();let hidden=!state.panel.ivars().ordering_allowed;
-        let trace = ruycast_native::performance_trace::shared();
-        let geometry = trace.opening_layout(run, OpeningLayoutPhase::ResultGeometry);
-        let (compact, fitted_height) = self.launcher_layout();
-        drop(geometry);
-        let display = trace.opening_layout(run, OpeningLayoutPhase::DisplayLookup);
-        let visible=if let Some(frame)=injected{Some(frame)}else if hidden{
-            let width=std::env::var("RUYCAST_NATIVE_TEST_WIDTH").ok().and_then(|s|s.parse::<f64>().ok()).filter(|w|(480.0..=1200.0).contains(w));
-            Some(rect(-20000.,-20000.,width.map_or(1440.,|w|w+48.),900.))
-        }else{
-            let mouse=NSEvent::mouseLocation();NSScreen::screens(self.mtm()).iter().find(|s|objc2_foundation::NSPointInRect(mouse,s.frame())).or_else(||NSScreen::mainScreen(self.mtm())).map(|s|s.visibleFrame())
-        };
-        drop(display);
-        if let Some(frame)=visible {
-            if state.session.borrow().management(){
-                if !hidden{let size=state.panel.frame().size;state.panel.setFrameOrigin(NSPoint::new(frame.origin.x+(frame.size.width-size.width)/2.,frame.origin.y+(frame.size.height-size.height)/2.));}
-            }else{
-                let screen = [frame.origin.x, frame.origin.y, frame.size.width, frame.size.height];
-                let [x, y, width, height] = presentation::palette_frame(screen, clipboard, compact);
-                // Fit the results before ordering the panel. Keep the top/search anchor
-                // of the chosen display, including when reopening with a prefilled query.
-                let height_wanted = fitted_height.unwrap_or(height).min(height);
-                let target = rect(x, y + height - height_wanted, width, height_wanted);
-                if state.panel.frame() != target {
-                    let _frame = trace.opening_layout(run, OpeningLayoutPhase::PanelFrame);
-                    state.panel.setFrame_display(target, false);
-                }
-                state.launcher_compact.set(compact);
-                state.launcher_fitted_height.set(fitted_height);
-                if hidden {
-                    state.hidden_launcher_screen.set(visible);
-                }
-                let _chrome = trace.opening_layout(run, OpeningLayoutPhase::Chrome);
-                self.layout_launcher_chrome();
-            }
-        }
-    }
-    fn launcher_layout(&self) -> (bool, Option<f64>) {
-        let model = self.ivars().session.borrow();
-        let surface = model.surface();
-        let ordinary = model.visible()
-            && !model.management()
-            && model.clipboard().is_none()
-            && model.message().is_empty()
-            && surface.launcher_scope.is_none()
-            && matches!(surface.system_scope,None|Some(ruycast_native::system_search::Scope::MainTabs))
-            && surface.editor.is_none()
-            && !surface.actions_open
-            && model.dashboard().is_none()
-            && model.script_result().is_none()
-            && model.utility_scope().is_none()
-            && !model.foreground_execution_running();
-        if !ordinary {
-            return (false, None);
-        }
-        if model.query().is_empty() {
-            return (true, None);
-        }
-        let count = model.row_count();
-        if count == 0 {
-            return (false, Some(LAUNCHER_EMPTY_RESULTS_HEIGHT));
-        }
-
-        let (_, max_height) = presentation::palette_size(false, false);
-        // Measure at most one viewport using the same heights as the table delegate.
-        let results_inset = if model.results_heading() == "Results" {
-            PLAIN_LAUNCHER_RESULTS_INSET
-        } else {
-            LAUNCHER_RESULTS_INSET
-        };
-        let mut height = results_inset + 8.;
-        for index in 0..count {
-            if let Some(row) = model.row(index) {
-                height += crate::native_rows::height(&row, false);
-            }
-            if height >= max_height {
-                return (false, Some(max_height));
-            }
-        }
-        (false, Some(height))
-    }
-
-    fn resize_launcher(&self, compact: bool, fitted_height: Option<f64>) -> bool {
-        let state=self.ivars();
-        let frame=state.panel.frame();
-        let search=state.input.frame();
-        let center=NSPoint::new(frame.origin.x+frame.size.width/2.,frame.origin.y+frame.size.height/2.);
-        let visible = if state.panel.ivars().ordering_allowed {
-            NSScreen::screens(self.mtm()).iter()
-                .find(|screen|objc2_foundation::NSPointInRect(center,screen.frame()))
-                .or_else(||NSScreen::mainScreen(self.mtm()))
-                .map(|screen|screen.visibleFrame())
-        } else {
-            state.hidden_launcher_screen.get()
-        }.map(|visible|[visible.origin.x,visible.origin.y,visible.size.width,visible.size.height]);
-        let [x, y, width, available_height] = presentation::resized_palette_frame(
-            [frame.origin.x,frame.origin.y,frame.size.width,frame.size.height],
-            [search.origin.x,search.origin.y,search.size.width,search.size.height],
-            visible,false,compact);
-        // A fitted-height change keeps the current width; keep its x with it so
-        // the panel never drifts sideways.
-        let (x, width) = if compact == state.launcher_compact.get() {
-            (frame.origin.x, frame.size.width)
-        } else {
-            (x, width)
-        };
-        let mut height = fitted_height.map_or(available_height, |target| target.min(available_height));
-        let mut bottom = y + available_height - height;
-        if let Some([_, screen_y, _, screen_height]) = visible {
-            let minimum = match fitted_height {
-                Some(target) => target.min(LAUNCHER_RESULTS_MIN_HEIGHT),
-                None if !compact && state.launcher_fitted_height.get().is_some() => {
-                    presentation::palette_size(false, false).1
-                }
-                None => 0.,
-            }.min((screen_height - 2. * presentation::SCREEN_MARGIN).max(1.));
-            // Keep the search anchored unless a low window would clip results or a full surface.
-            if height < minimum {
-                height = minimum;
-                bottom = screen_y + presentation::SCREEN_MARGIN;
-            }
-        }
-        let next = rect(x, bottom, width, height);
-        if next != frame {
-            state.panel.setFrame_display(next, false);
-        }
-        state.launcher_compact.set(compact);
-        state.launcher_fitted_height.set(fitted_height);
-        self.layout_launcher_chrome();
-        next.size != frame.size
-    }
-
-    fn layout_launcher_chrome(&self) {
-        let state = self.ivars();
-        if let Some(content) = state.panel.contentView() {
-            let size = content.bounds().size;
-            state.input.setFrame(rect(24., size.height - 70., size.width - 48., 44.));
-            state.heading.setFrame(rect(24., size.height - 110., size.width - 48., 20.));
-            state.footer.setFrame(rect(24., 14., size.width - 48., 22.));
-            state.notice.setFrame(notice_frame(state, size.width));
-        }
-    }
     fn reconcile(&self) {
         let state = self.ivars();
         ui::set_graphite(self.management_graphite());
@@ -1686,11 +1451,7 @@ impl Controller {
         let layout_started = std::time::Instant::now();
         #[cfg(feature = "test-tools")]
         state.typing_full_reloads.set(0);
-        let (compact, fitted_height) = self.launcher_layout();
-        let needs_resize = state.session.borrow().visible()
-            && (compact != state.launcher_compact.get()
-                || fitted_height != state.launcher_fitted_height.get());
-        let viewport_resized = needs_resize && self.resize_launcher(compact, fitted_height);
+        let viewport_resized = self.fit_launcher();
         let removal = state.session.borrow().undo_id();
         if state.undo_seen.replace(removal) != removal && removal.is_some() {
             // Text undo starts again here: what it holds later was typed after
@@ -1710,28 +1471,32 @@ impl Controller {
             let size = parent.bounds().size;
             let (search_layout, management, graphite) = {
                 let model = state.session.borrow();
-                let layout = (model.visible() && (compact || fitted_height.is_some()))
-                    .then(|| (size, model.show_serial()));
-                (layout, model.management(), model.theme() == Some("graphite"))
+                let data = model.surface();
+                let listed = model.visible() && !model.management() && model.clipboard().is_none()
+                    && data.editor.is_none() && !data.actions_open && model.script_result().is_none();
+                (listed.then(|| (size, model.show_serial())), model.management(), model.theme() == Some("graphite"))
             };
             let previous = state.search_layout.replace(search_layout);
             if search_layout.is_none() || previous != search_layout {
                 state.surface.layout(size.width, size.height, management);
-                state.result_panel.layout(size.width, size.height);
                 if let Some(content) = parent.downcast_ref::<PaletteContent>() {
                     content.ivars().graphite.set(graphite);
                     content.setNeedsDisplay(true);
                 }
                 state.surface.theme(graphite);
             }
+            if !management {
+                self.layout_launcher();
+            }
         }
         #[cfg(feature = "test-tools")]
         state.typing_layout_time.set(layout_started.elapsed());
         let management = state.session.borrow().management();
         let graphite = self.management_graphite();
-        if management && state.graphite.replace(graphite) != graphite {
+        if state.graphite.replace(graphite) != graphite {
             // Same appearance, other colors: AppKit does not see this change.
             state.rendered_revision.set(u64::MAX);
+            if let Some(chrome) = &state.chrome { chrome.cells.clear(); }
             if let Some(content) = state.panel.contentView() { redraw_all(&content); }
         }
         let library_tab = state.session.borrow().library_info().map(|library| library.tab.clone());
@@ -1779,75 +1544,14 @@ impl Controller {
             }
             (session.row_count(), selection, reveal)
         };
-        let (heading, hide_suggestions, plain_results) = {
-            let model = state.session.borrow();
-            let heading = model.results_heading();
-            let launcher_list = !management && model.clipboard().is_none();
-            // A choice list shows its own title above the rows, also before typing.
-            let hide_suggestions = launcher_list && heading == "Suggestions" && model.script_result().is_none();
-            let plain_results = launcher_list && heading == "Results"
-                && match &*model {
-                    Model::Fixture(_) => true,
-                    Model::Live { view, .. } => {
-                        view.launcher_scope.is_none()
-                            && view.utility_scope.is_none()
-                            && view.editor.is_none()
-                            && view.script_result.is_none()
-                    }
-                };
-            (heading, hide_suggestions, plain_results)
-        };
-        let hide_heading = management || hide_suggestions || plain_results;
-        state.heading.setStringValue(&NSString::from_str(if hide_heading {
-            ""
-        } else {
-            &heading
-        }));
-        let mut message = state.session.borrow().message().to_string();
-        let date_preview = state.session.borrow().surface().editor
-            .filter(|e|e.run_inline)
-            .and_then(|e|e.task_date);
-        let showing_date = message.is_empty() && date_preview.is_some();
-        if showing_date {message = date_preview.as_ref().expect("date preview").label.clone();}
-        let notice_color = if (message == "Running…" && state.session.borrow().execution_running())
-            || message == "Loading…"
-        {
-            NSColor::secondaryLabelColor()
-        } else if showing_date || state.session.borrow().utility_scope().is_some() {
-            NSColor::labelColor()
-        } else {
-            NSColor::systemRedColor()
-        };
-        state.notice.setTextColor(Some(&notice_color));
-        state.notice.setStringValue(&NSString::from_str(&message));
-        state.notice.setHidden(message.is_empty());
-        let content_size = state.panel.contentView().map(|content| content.bounds().size);
-        let width = content_size.map_or_else(|| state.scroll.frame().size.width, |size| size.width - 32.);
-        let table_top_inset = if plain_results {
-            PLAIN_LAUNCHER_RESULTS_INSET
-        } else if hide_suggestions {
-            140.
-        } else {
-            LAUNCHER_RESULTS_INSET
-        };
-        let min_table_height = if fitted_height.is_some() { 1. } else { 80. };
-        let table_height = content_size
-            .map(|size| (size.height - table_top_inset).max(min_table_height))
-            .unwrap_or(state.table_height);
-        if !management { state.scroll.setFrame(if message.is_empty() {
-            rect(16., 50., width, table_height)
-        } else {
-            rect(16., 76., width, table_height - 26.)
-        }); }
-        if let Some(size) = content_size {
-            let y = if plain_results {
-                (size.height - PLAIN_LAUNCHER_RESULTS_INSET + 8.).max(0.)
-            } else {
-                presentation::empty_results_y(size.height)
-            };
-            state.empty.setFrame(rect(24., y, size.width - 48., 24.));
+        if management {
+            let message = state.session.borrow().message().to_string();
+            let progress = message == "Loading…" || (message == "Running…" && state.session.borrow().execution_running());
+            state.notice.setTextColor(Some(&*if progress { NSColor::secondaryLabelColor() } else { NSColor::systemRedColor() }));
+            state.notice.setStringValue(&NSString::from_str(&message));
+            state.notice.setHidden(message.is_empty());
+            state.empty.setHidden(count != 0);
         }
-        state.empty.setHidden(count != 0 || hide_suggestions);
         if let Some(index) = selection {
             if state.table.selectedRow() != index as isize {
                 state.table.selectRowIndexes_byExtendingSelection(
@@ -1909,20 +1613,7 @@ impl Controller {
             let prompt = NSString::from_str(if editor.task_date.is_some() {
                 "Date, e.g. tomorrow"
             } else {editor.command["inputPrompt"].as_str().unwrap_or("Input")});
-            state.input.setPlaceholderString(Some(&prompt));
-            state.input.setAccessibilityLabel(Some(&prompt));
-            state
-                .heading
-                .setStringValue(&NSString::from_str(&editor.title));
-            state.footer.setStringValue(if data.actions_open {
-                ns_string!("Choose ↵ · Close Esc")
-            } else if editor.input_disabled {
-                ns_string!("Disabled · Expand ⌘↵")
-            } else if editor.command["captureInput"] == true {
-                ns_string!("Save ↵ · Expand ⌘↵")
-            } else {
-                ns_string!("Run ↵ · Expand ⌘↵")
-            });
+            crate::native_results::set_prompt(&state.input, &prompt.to_string());
         } else if state.run_inline_token.replace(0) != 0 {
             state.run_inline_selection.set(None);
             state.pending_input_menu.set(None);
@@ -1941,25 +1632,20 @@ impl Controller {
             state
                 .input
                 .setStringValue(&NSString::from_str(state.session.borrow().query()));
-            state
-                .input
-                .setPlaceholderString(Some(ns_string!("Search apps, tabs or commands…")));
-            state
-                .input
-                .setAccessibilityLabel(Some(ns_string!("Search apps, tabs or commands…")));
+            crate::native_results::set_prompt(&state.input, LAUNCHER_PROMPT);
         }
         let editing = data.editor.is_some()
             && run_inline.is_none()
             && data.visible
             && !state.surface.inline_visible.get();
         let restore =
-            (was_inline || !state.surface.form.isHidden() || !state.surface.menu.isHidden())
+            (was_inline || !state.surface.form.isHidden() || !state.surface.actions.view.isHidden())
                 && data.editor.is_none()
                 && !data.actions_open;
         state.input.setHidden(editing);
-        state.heading.setHidden(editing || hide_heading);
+        state.heading.setHidden(true);
         state.scroll.setHidden(editing);
-        state.footer.setHidden(editing);
+        state.footer.setHidden(editing || !management);
         if editing {
             state.empty.setHidden(true);
         }
@@ -1984,8 +1670,6 @@ impl Controller {
             }
         }
         state.surface.apply(&data, &state.panel);
-        // The editor's Save and Cancel row spans y 22-54: keep an error above
-        // it, so it neither covers nor blocks the buttons.
         if let Some(content) = state.panel.contentView() {
             let width = content.bounds().size.width;
             state.notice.setFrame(notice_frame(state, width));
@@ -2000,11 +1684,11 @@ impl Controller {
             };
             let notice = index(&state.notice);
             let form = index(&state.surface.form);
-            let menu = index(&state.surface.menu);
+            let menu = index(&state.surface.actions.view);
             let place = if !state.surface.form.isHidden() {
                 (notice < form).then_some((objc2_app_kit::NSWindowOrderingMode::Above, &*state.surface.form as &NSView))
             } else {
-                (notice > menu).then_some((objc2_app_kit::NSWindowOrderingMode::Below, &*state.surface.menu as &NSView))
+                (notice > menu).then_some((objc2_app_kit::NSWindowOrderingMode::Below, &*state.surface.actions.view as &NSView))
             };
             if let Some((mode, relative)) = place {
                 parent.addSubview_positioned_relativeTo(&state.notice, mode, Some(relative));
@@ -2012,6 +1696,7 @@ impl Controller {
         }
         let link_open=state.surface.command.link_open();
         state.surface.cancel.setEnabled(!link_open);
+        state.surface.cancel.setHidden(link_open);
         if link_open {state.surface.save.setHidden(true);state.surface.save.setEnabled(false);state.surface.record.stop();state.surface.record.setEnabled(false);}
         if let Some(toolbar)=state.toolbar.as_ref(){for button in &toolbar.tabs{button.setEnabled(!link_open);}}
 
@@ -2072,9 +1757,17 @@ impl Controller {
             toolbar.apply(state.session.borrow().library_info(), editing);
         }
         if data.actions_open && !editing {
-            state.panel.makeFirstResponder(Some(&state.surface.menu));
+            if !state.surface.actions.focused() {
+                state.panel.makeFirstResponder(Some(&state.surface.actions.search));
+            }
         } else if restore && data.visible {
-            state.panel.makeFirstResponder(Some(&state.input));
+            if state.session.borrow().script_result().is_some() {
+                state.result_panel.focus_query();
+                state.result_panel.focus();
+            } else {
+                state.panel.makeFirstResponder(Some(&state.input));
+                self.end_selection();
+            }
         }
         let result = state.session.borrow().script_result().cloned();
         state
@@ -2082,28 +1775,12 @@ impl Controller {
             .apply(self, result.as_ref(), data.visible);
         if let Some(r) = result {
             state.surface.form.setHidden(true);
-            state.surface.menu.setHidden(true);
             state.surface.inline_clip.setHidden(true);
-            state.surface.actions_button.setHidden(true);
-            state.footer.setHidden(true);
             state.input.setHidden(true);
             state.input.setEnabled(!r.busy);
-            state.heading.setHidden(false);
-            state.heading.setStringValue(&NSString::from_str(&r.title));
-            state
-                .heading
-                .setAccessibilityLabel(Some(&state.heading.stringValue()));
-            state.scroll.setHidden(r.detail_visible);
-            state
-                .empty
-                .setHidden(r.detail_visible || !r.rows.is_empty());
-            state
-                .empty
-                .setStringValue(&NSString::from_str("No results"));
             let prompt = NSString::from_str(&r.placeholder);
-            state.input.setPlaceholderString(Some(&prompt));
-            state.input.setAccessibilityLabel(Some(&prompt));
-            if r.detail_visible {
+            crate::native_results::set_prompt(&state.input, &prompt.to_string());
+            if r.detail_visible && !data.actions_open {
                 state.result_panel.focus();
             }
         } else {
@@ -2120,29 +1797,20 @@ impl Controller {
                 } else {
                     data.launcher_scope.map(|s| s.placeholder())
                         .or_else(|| data.system_scope.map(|s| s.placeholder()))
-                        .unwrap_or("Search apps, tabs or commands…")
+                        .unwrap_or(LAUNCHER_PROMPT)
                 });
                 if management {
                     ui::set_hint(&state.input, &prompt.to_string());
                 } else {
-                    state.input.setPlaceholderString(Some(&prompt));
-                    state.input.setAccessibilityLabel(Some(&prompt));
+                    crate::native_results::set_prompt(&state.input, &prompt.to_string());
                 }
-                state.empty.setStringValue(&NSString::from_str(if data.system_busy{"Loading…"}else if data.launcher_scope.is_none() && matches!(data.system_scope, None | Some(ruycast_native::system_search::Scope::MainTabs)){"No commands found"}else{"No results"}));
             }
         }
-        state.launcher_back.setHidden(data.launcher_scope.is_none() || data.editor.is_some() || data.actions_open || state.session.borrow().script_result().is_some());
-        if let Some(scope) = data.launcher_scope {
-            state.heading.setStringValue(&NSString::from_str(scope.title()));
-            state.footer.setFrame(rect(100., 14., state.panel.contentView().map_or(760., |v|v.bounds().size.width)-270., 22.));
-        }
         if let Some(mode)=state.session.borrow().utility_scope(){
-            if data.editor.is_none(){let prompt=NSString::from_str(match mode.as_str(){"utility-password-history"=>"Search password history…","utility-username-history"=>"Search username history…",_=>"Search text history…"});state.input.setPlaceholderString(Some(&prompt));state.input.setAccessibilityLabel(Some(&prompt));}
-            state.empty.setStringValue(ns_string!("No history found"));
-            if data.editor.is_none(){state.empty.setHidden(state.session.borrow().utility_busy()||!message.is_empty()||count>0);}
+            if data.editor.is_none(){let prompt=NSString::from_str(match mode.as_str(){"utility-password-history"=>"Search password history…","utility-username-history"=>"Search username history…",_=>"Search text history…"});crate::native_results::set_prompt(&state.input, &prompt.to_string());}
         }
         let dashboard=state.session.borrow().dashboard();
-        state.process_controls.apply(self,state.session.borrow().process_state(),state.panel.contentView().map(|v|v.bounds().size.width).unwrap_or(760.),state.panel.contentView().map(|v|v.bounds().size.height).unwrap_or(490.));
+        state.process_controls.apply(self,state.session.borrow().process_state());
         state.dashboard.apply(self,dashboard.clone());
         let settings=match &*state.session.borrow(){Model::Live{view,..}=>view.settings.clone(),_=>None};
         state.settings.apply(self,settings.clone().filter(|s|["general","advanced"].contains(&s.tab.as_str())));
@@ -2150,28 +1818,20 @@ impl Controller {
         if dashboard.is_some() || settings.is_some() {
             state.input.setHidden(true);state.heading.setHidden(true);state.scroll.setHidden(true);
             state.empty.setHidden(true);state.footer.setHidden(true);state.notice.setHidden(true);
-            state.surface.form.setHidden(true);state.surface.menu.setHidden(true);
+            state.surface.form.setHidden(true);state.surface.actions.close();
             state.surface.inline_clip.setHidden(true);state.surface.actions_button.setHidden(true);
         }
-        {let model=state.session.borrow();state.table.setRowHeight(if model.clipboard().is_some(){58.}else{39.});state.clipboard_panel.apply(self,model.clipboard(),model.epoch(),model.dismissal(),&state.scroll,!state.panel.ivars().ordering_allowed);if model.clipboard().is_none()&&!model.management(){for column in state.table.tableColumns(){column.setHidden(false);if column.identifier().to_string()=="title"{column.setWidth(state.scroll.frame().size.width-260.);}}}
-        if model.clipboard().is_some(){state.heading.setStringValue(&NSString::from_str("Clipboard"));state.input.setPlaceholderString(Some(&NSString::from_str("Search clipboard")));state.input.setAccessibilityLabel(Some(&NSString::from_str("Search clipboard")));state.footer.setStringValue(&NSString::from_str("Copy ⌘↵ · Paste ↵"));state.footer.setFrame(rect(100.,14.,state.panel.contentView().map_or(760.,|v|v.bounds().size.width)-270.,22.));state.surface.actions_button.setHidden(false);state.empty.setStringValue(&NSString::from_str(&model.clipboard().map(|s|s.empty(model.query())).unwrap_or_default()));state.empty.setFrame(rect(26.,230.,state.scroll.frame().size.width-20.,24.));state.empty.setTextColor(Some(&NSColor::secondaryLabelColor()));
-            for column in state.table.tableColumns(){let title=column.identifier().to_string()=="title";column.setHidden(!title);if title{column.setWidth(state.scroll.frame().size.width-16.);}}
-            state.input.setAccessibilityLabel(Some(&NSString::from_str("Search clipboard")));}}
-        let hide_empty_main_actions = {
-            let session = state.session.borrow();
-            hide_suggestions
-                && count == 0
-                && data.launcher_scope.is_none()
-                && session.clipboard().is_none()
-                && session.utility_scope().is_none()
-                && data.editor.is_none()
-                && session.script_result().is_none()
-                && dashboard.is_none()
-                && settings.is_none()
-        };
-        state.surface.actions_button.setHidden(
-            state.surface.actions_button.isHidden() || hide_empty_main_actions,
-        );
+        if !management {
+            self.apply_launcher(&data);
+            let model = state.session.borrow();
+            state.clipboard_panel.apply(self, model.clipboard(), model.epoch(), model.dismissal(), &state.scroll, !state.panel.ivars().ordering_allowed);
+            if model.clipboard().is_some() {
+                let prompt = ns_string!("Search clipboard");
+                crate::native_results::set_prompt(&state.input, &prompt.to_string());
+                for column in state.table.tableColumns() { column.setWidth(state.scroll.frame().size.width); }
+            }
+        }
+        state.surface.feedback(&state.notice, data.editor.as_ref(), false);
         if state.session.borrow().clipboard().is_some(){state.table.setFrameSize(NSSize::new(state.scroll.contentSize().width,state.table.frame().size.height));}
         let title_width = state.table.tableColumns().iter()
             .find(|column| column.identifier().to_string() == "title")
@@ -2191,7 +1851,17 @@ impl Controller {
                 unsafe { state.table.deselectAll(None); }
             }
         }
-        if data.actions_open{if let Some(parent)=state.panel.contentView(){parent.addSubview_positioned_relativeTo(&state.surface.menu,NSWindowOrderingMode::Above,None);}}
+        if data.actions_open {
+            if let Some(parent) = state.panel.contentView() {
+                let menu = &*state.surface.actions.view;
+                let front = parent.subviews().lastObject().is_some_and(|last| std::ptr::eq::<NSView>(&*last, menu as &NSView));
+                // Moving a view ends the typing in it.
+                if !front {
+                    parent.addSubview_positioned_relativeTo(menu, NSWindowOrderingMode::Above, None);
+                    state.panel.makeFirstResponder(Some(&state.surface.actions.search));
+                }
+            }
+        }
         {
             let preferences=settings.as_ref().filter(|s|s.tab=="clipboard");
             let epoch=preferences.map_or(0,|s|s.epoch);let dismissal=preferences.map_or(0,|s|s.dismissal);
@@ -2245,7 +1915,6 @@ impl Controller {
             }
             if !editing { *state.shown_tab.borrow_mut() = tab; }
         }
-        self.reconcile_snippet_hotkey();
         state.reconciling.set(false);
         self.process_dashboard_request();
         self.reconcile_performance_input();
@@ -2353,7 +2022,7 @@ impl Controller {
     }
 
     fn contains_action_menu(&self, view: &NSView) -> bool {
-        std::ptr::eq(view, &*self.ivars().surface.menu as &NSView)
+        std::ptr::eq(view, &*self.ivars().surface.actions.view as &NSView)
             || view.subviews().iter().any(|child| self.contains_action_menu(&child))
     }
 
@@ -2386,7 +2055,6 @@ impl Drop for Cleanup<'_> {
         self.0.ivars().process_controls.cleanup();
         self.0.ivars().clipboard_panel.cleanup();
         self.0.ivars().result_panel.cleanup();
-        self.0.retire_snippet_hotkey();
         self.0.ivars().surface.cleanup();
         if let Some(toolbar) = &self.0.ivars().toolbar {
             toolbar.cleanup();
@@ -2398,8 +2066,13 @@ impl Drop for Cleanup<'_> {
             self.0.ivars().table.setDelegate(None);
             self.0.ivars().table.setTarget(None);
             self.0.ivars().table.setAction(None);
-            self.0.ivars().launcher_back.setTarget(None);
-            self.0.ivars().launcher_back.setAction(None);
+            if let Some(chrome) = &self.0.ivars().chrome {
+                for button in [&*chrome.back as &NSButton, &chrome.bar.primary] {
+                    button.setTarget(None);
+                    button.setAction(None);
+                }
+                chrome.cells.clear();
+            }
         }
         self.0.ivars().panel.close();
     }
@@ -2411,7 +2084,7 @@ fn rect(x: f64, y: f64, w: f64, h: f64) -> NSRect {
 
 /// The menu action whose shortcut this key press is. Plain and Shift-only
 /// presses (Return, Escape, typing) keep their own handling.
-fn shortcut_action(items: &[ruycast_native::actions::Item], event: &NSEvent) -> Option<&'static str> {
+fn shortcut_action<'a>(items: &'a [ruycast_native::action_menu::Item], event: &NSEvent) -> Option<&'a ruycast_native::action_menu::Item> {
     let flags = event.modifierFlags();
     let mods: Vec<&str> = [
         (NSEventModifierFlags::Control, "ctrl"),
@@ -2441,7 +2114,6 @@ fn shortcut_action(items: &[ruycast_native::actions::Item], event: &NSEvent) -> 
                 parts.pop() == Some(key) && parts.len() == mods.len() && parts.iter().all(|p| mods.contains(p))
             })
         })
-        .map(|item| item.id)
 }
 
 fn label(mtm: MainThreadMarker, text: &str, frame: NSRect, size: f64) -> Retained<NSTextField> {
@@ -2641,19 +2313,11 @@ pub fn check(
         if state.panel.animationBehavior() != NSWindowAnimationBehavior::None {
             return Err("launcher must opt out of AppKit window animations".into());
         }
-        if state.table.numberOfRows() != 0
-            || !state.empty.isHidden()
-            || !state.footer.stringValue().is_empty()
-            || !state.surface.actions_button.isHidden()
-            || state.input.isHidden()
-        {
+        let chrome = state.chrome.as_ref().ok_or("launcher has no chrome")?;
+        if state.table.numberOfRows() != 0 || !chrome.empty_text().is_empty() || !chrome.bar.view.isHidden() || state.input.isHidden() {
             return Err(format!(
-                "main launcher did not open as an empty search field (rows={}, empty_hidden={}, footer={:?}, actions_hidden={}, input_hidden={})",
-                state.table.numberOfRows(),
-                state.empty.isHidden(),
-                state.footer.stringValue(),
-                state.surface.actions_button.isHidden(),
-                state.input.isHidden()
+                "main launcher did not open as an empty search field (rows={}, empty={:?}, bar={:?}, input_hidden={})",
+                state.table.numberOfRows(), chrome.empty_text(), chrome.bar_text(), state.input.isHidden()
             ));
         }
         crate::native_edit::check(
@@ -2677,8 +2341,8 @@ pub fn check(
         controller.reconcile();
         let compact_frame=state.panel.frame();
         let compact_input=state.input.frame();
-        if compact_frame.size.width>600.
-            || compact_frame.size.height!=72.
+        let (full_width, full_height) = presentation::palette_size(false);
+        if compact_frame.size.height>=full_height/2.
             || compact_input.origin.y<0.
             || compact_input.origin.y+compact_input.size.height>compact_frame.size.height
         {
@@ -2713,9 +2377,9 @@ pub fn check(
             let _: () = msg_send![&*controller, controlTextDidChange: &*note];
         }
         let expanded_frame=state.panel.frame();
-        if expanded_frame.size.width>760.
+        if expanded_frame.size.width>full_width
             || expanded_frame.size.height<=compact_frame.size.height
-            || expanded_frame.size.height>490.
+            || expanded_frame.size.height>full_height
         {
             return Err("typing did not expand the launcher within the small-screen bounds".into());
         }
@@ -2732,7 +2396,7 @@ pub fn check(
         if state.session.borrow().selected().map(|c| c.id) != Some("fixture.42") {
             return Err("native input did not reconcile".into());
         }
-        if state.surface.actions_button.isHidden() {
+        if chrome.bar.view.isHidden() || state.surface.actions_button.isHidden() {
             return Err("typing did not restore launcher actions".into());
         }
         let editor = state.input.currentEditor().ok_or("no field editor")?;
@@ -2769,7 +2433,7 @@ pub fn check(
         if state.session.borrow().activated_id() != Some("fixture.42") {
             return Err("Return did not select exact item".into());
         }
-        let search_label = ns_string!("Search apps, tabs or commands…");
+        let search_label = &NSString::from_str(LAUNCHER_PROMPT);
         unsafe {
             let actual: Option<Retained<NSString>> = msg_send![&*state.input, accessibilityLabel];
             if actual.as_deref() != Some(search_label) {
@@ -2784,7 +2448,7 @@ pub fn check(
             let _: () = msg_send![&*controller, controlTextDidChange: &*note];
         }
         let empty_frame=state.panel.frame();
-        if empty_frame.size.width>600.||empty_frame.size.height!=72. {
+        if empty_frame.size!=compact_frame.size {
             return Err("clearing the query did not restore the compact search bar".into());
         }
         let empty_input=state.input.frame();
@@ -2794,10 +2458,9 @@ pub fn check(
             return Err("clearing the query moved the search field".into());
         }
         if state.table.numberOfRows() != 0
-            || !state.empty.isHidden()
+            || !chrome.empty_text().is_empty()
             || state.session.borrow().selection().is_some()
-            || !state.footer.stringValue().is_empty()
-            || !state.surface.actions_button.isHidden()
+            || !chrome.bar.view.isHidden()
         {
             return Err("clearing search did not restore the empty launcher".into());
         }
@@ -2806,9 +2469,9 @@ pub fn check(
             let _: () = msg_send![&*controller, controlTextDidChange: &*note];
         }
         let typed_frame=state.panel.frame();
-        if typed_frame.size.width>760.
+        if typed_frame.size.width>full_width
             || typed_frame.size.height<=empty_frame.size.height
-            || typed_frame.size.height>490.
+            || typed_frame.size.height>full_height
         {
             return Err("typing after clearing did not expand the results panel".into());
         }
@@ -2819,10 +2482,6 @@ pub fn check(
         {
             return Err("typing moved the search field instead of extending results below it".into());
         }
-        let empty_y=state.empty.frame().origin.y;
-        if empty_y<0. || empty_y+state.empty.frame().size.height>typed_frame.size.height {
-            return Err("empty-results label does not fit the shortened panel".into());
-        }
         if let Some(path)=std::env::var_os("RUYCAST_NATIVE_EXPANDED_SCREENSHOT") {
             let path=std::path::PathBuf::from(path);
             if !path.is_absolute() {
@@ -2830,11 +2489,11 @@ pub fn check(
             }
             snapshot(&controller,Some(&path))?;
         }
-        state.result_panel.layout(592.,252.);
+        state.result_panel.layout(&ruycast_native::launcher_layout::parts(592., 252., None, None));
         if state.result_panel.scroll.frame().origin.y+state.result_panel.scroll.frame().size.height>252. {
             return Err("script details do not fit a screen-clamped panel".into());
         }
-        if let Some(content)=state.panel.contentView(){let size=content.bounds().size;state.result_panel.layout(size.width,size.height);}
+        controller.layout_launcher();
         if state.table.numberOfRows() != 100 {
             return Err("native result cap mismatch after typing".into());
         }
@@ -2921,8 +2580,8 @@ pub fn check(
             let _: () = msg_send![&*controller, controlTextDidChange: &*note];
         }
         if state.table.numberOfRows() != 0
-            || state.empty.isHidden()
-            || !state.footer.stringValue().is_empty()
+            || chrome.empty_text().is_empty()
+            || !chrome.bar.primary.isHidden()
         {
             return Err("native empty state has stale results/action".into());
         }
@@ -2946,7 +2605,7 @@ pub fn check(
             }
             Ok(())
         };
-        click(NSPoint::new(10., 120.))?;
+        click(NSPoint::new(10., 420.))?;
         if state.session.borrow().activated_id().is_some() || !state.session.borrow().visible() {
             return Err("empty-space click activated selected command".into());
         }
@@ -2971,19 +2630,14 @@ pub fn check(
         }
         state.session.borrow_mut().move_selection(24);
         controller.reconcile();
-        let kind = state.table.rectOfColumn(2);
-        let viewport = state.table.visibleRect();
-        if state.scroll.hasVerticalScroller()
-            || kind.origin.x + kind.size.width - 12. > viewport.origin.x + viewport.size.width
-        {
-            return Err("launcher type labels extend beyond the scrollbar-free viewport".into());
+        if state.scroll.hasVerticalScroller() {
+            return Err("the launcher list shows a scrollbar".into());
         }
         let screenshot_frame=state.panel.frame();
-        if screenshot_frame.size.width>600.||screenshot_frame.size.height!=72. {
+        if screenshot_frame.size!=compact_frame.size {
             return Err("compact launcher screenshot has the wrong frame".into());
         }
         snapshot(&controller, output)?;
-        controller.resize_launcher(false, None);
         let screen_text = screen_text(&controller);
         if state.failed.get() {
             return Err("native callback failed".into());
@@ -3042,8 +2696,6 @@ fn inline_tracking_trace(controller: &Controller, phase: &str) {
         let _ = writeln!(file, "{event}");
     }
 }
-/// In an editor the notice is one line in the 16 pt gap between the Save
-/// row (top at 54) and the content (from 70), so it covers neither.
 fn redraw_all(view: &NSView) {
     view.setNeedsDisplay(true);
     for child in view.subviews() { redraw_all(&child); }
@@ -3063,13 +2715,12 @@ fn page_status(dashboard: Option<&ruycast_native::analytics_dashboard::Surface>,
     };
     (message, tone)
 }
+/// Where a message shows outside a form; a form has its own bar.
 fn notice_frame(state: &State, width: f64) -> NSRect {
     if state.panel.ivars().management && state.surface.form.isHidden() {
         crate::native_library::status_frame(NSSize::new(width, 0.), &state.notice.stringValue().to_string())
-    } else if state.surface.form.isHidden() {
-        rect(24., 42., width - 48., 24.)
     } else {
-        rect(24., 54., width - 48., 16.)
+        rect(24., 42., width - 48., 24.)
     }
 }
 fn snapshot(controller: &Controller, output: Option<&std::path::Path>) -> Result<(), String> {
@@ -3096,7 +2747,7 @@ fn screen_text(controller: &Controller) -> Vec<String> {
     let state = controller.ivars();
     if state.settings.visible(){let mut text=state.toolbar.as_ref().map(|t|t.text()).unwrap_or_default();text.extend(state.settings.text_values());return text;}
     if !state.clipboard_preferences.root.isHidden(){let mut text=state.toolbar.as_ref().map(|t|t.text()).unwrap_or_default();text.extend(state.clipboard_preferences.text());return text;}
-    if state.session.borrow().clipboard().is_some(){let model=state.session.borrow();let mut text=state.clipboard_panel.text();text.extend((0..model.row_count()).filter_map(|i|model.row(i).map(|r|r.title.to_owned())));text.extend([state.heading.stringValue().to_string(),state.input.placeholderString().map(|s|s.to_string()).unwrap_or_default(),state.footer.stringValue().to_string()]);if !state.empty.isHidden(){text.push(state.empty.stringValue().to_string());}
+    if state.session.borrow().clipboard().is_some(){let model=state.session.borrow();let mut text=state.clipboard_panel.text();text.extend((0..model.row_count()).filter_map(|i|model.row(i).map(|r|r.title.to_owned())));text.push(state.input.accessibilityLabel().map(|s|s.to_string()).unwrap_or_default());if let Some(chrome)=&state.chrome{text.push(chrome.back.title().to_string());text.extend(chrome.empty_text());text.extend(chrome.bar_text());}
         if !state.notice.isHidden(){text.push(state.notice.stringValue().to_string());}return text;}
     if !state.dashboard.scroll.isHidden() {let mut text=state.toolbar.as_ref().map(|t|t.text()).unwrap_or_default();text.extend(state.dashboard.text_values());return text;}
     if !state.surface.form.isHidden() {
@@ -3105,6 +2756,7 @@ fn screen_text(controller: &Controller) -> Vec<String> {
             state.surface.heading.stringValue().to_string(),
             state.surface.field_label.stringValue().to_string(),
         ]);
+        text.extend(state.surface.note_text());
         if !state.surface.command.scroll.isHidden() {
             text.extend(state.surface.command.screen_text());
         }
@@ -3125,7 +2777,9 @@ fn screen_text(controller: &Controller) -> Vec<String> {
         return text;
     }
     let mut screen_text = state.toolbar.as_ref().map(|t| t.text()).unwrap_or_default();
-    if !state.launcher_back.isHidden() { screen_text.push(state.launcher_back.title().to_string()); }
+    if let Some(chrome) = state.chrome.as_ref().filter(|chrome| !chrome.back.isHidden()) {
+        screen_text.extend(["Back".into(), chrome.back.title().to_string()]);
+    }
     if state.toolbar.is_some() {
         screen_text.extend(
             state
@@ -3161,7 +2815,7 @@ fn screen_text(controller: &Controller) -> Vec<String> {
         } else {
             state.input.stringValue().to_string()
         },
-        state.heading.stringValue().to_string(),
+        if state.heading.isHidden() { String::new() } else { state.heading.stringValue().to_string() },
     ]);
     let shown = state.table.rowsInRect(state.table.visibleRect());
     for row in
@@ -3207,14 +2861,15 @@ fn screen_text(controller: &Controller) -> Vec<String> {
     if !state.footer.isHidden() && !state.footer.stringValue().is_empty() {
         screen_text.push(state.footer.stringValue().to_string());
     }
-    let snippet_button=state.snippet_hotkey.borrow().as_ref().map(|c|c.button.clone());
-    if let Some(button)=snippet_button.filter(|b|!b.isHidden()){screen_text.push(button.title().to_string());}
-    if !state.surface.actions_button.isHidden() {
+    if let Some(chrome) = &state.chrome {
+        screen_text.extend(chrome.empty_text());
+        screen_text.extend(chrome.bar_text());
+    } else if !state.surface.actions_button.isHidden() {
         screen_text.push(state.surface.actions_button.title().to_string());
     }
-    if !state.surface.menu.isHidden() {
-        screen_text.push(state.surface.menu_heading.stringValue().to_string());
-        for button in state.surface.menu_buttons() {
+    if !state.surface.actions.view.isHidden() {
+        screen_text.extend(state.surface.actions.labels());
+        for button in state.surface.actions.buttons() {
             if !button.isHidden() {
                 screen_text.push(button.title().to_string());
             }
@@ -3266,7 +2921,8 @@ fn accessibility_text(controller: &Controller) -> Vec<String> {
     let state = controller.ivars();
     if state.settings.visible(){let mut text=state.toolbar.as_ref().map(|t|t.accessibility_text()).unwrap_or_default();text.extend(state.settings.text_values());return text;}
     if !state.clipboard_preferences.root.isHidden(){let mut text=state.toolbar.as_ref().map(|t|t.accessibility_text()).unwrap_or_default();text.extend(state.clipboard_preferences.accessibility());return text;}
-    if state.session.borrow().clipboard().is_some(){let mut text=state.clipboard_panel.accessibility();for view in [&*state.heading as &NSView,&*state.input as &NSView,&*state.footer as &NSView,&*state.empty as &NSView]{if !view.isHidden(){if let Some(label)=view.accessibilityLabel(){text.push(label.to_string());}}}return text;}
+    if state.session.borrow().clipboard().is_some(){let mut text=state.clipboard_panel.accessibility();if let Some(label)=state.input.accessibilityLabel(){text.push(label.to_string());}
+        if let Some(chrome)=&state.chrome{text.push(chrome.back.title().to_string());text.extend(chrome.empty_text());text.extend(chrome.bar_text());}return text;}
     if !state.dashboard.scroll.isHidden() {let mut text=state.toolbar.as_ref().map(|t|t.accessibility_text()).unwrap_or_default();text.extend(state.dashboard.accessibility_values());return text;}
     if !state.surface.form.isHidden() {
         let mut result = state
@@ -3278,6 +2934,7 @@ fn accessibility_text(controller: &Controller) -> Vec<String> {
             state.surface.heading.stringValue().to_string(),
             state.surface.field_label.stringValue().to_string(),
         ]);
+        result.extend(state.surface.note_text());
         if !state.surface.command.scroll.isHidden() {
             result.extend(state.surface.command.accessibility_text());
         }
@@ -3285,8 +2942,9 @@ fn accessibility_text(controller: &Controller) -> Vec<String> {
         for view in [
             &*state.surface.alias as &NSView,
             &*state.surface.record as &NSView,
-            &*state.surface.save as &NSView,
-            &*state.surface.cancel as &NSView,
+            &**state.surface.save as &NSView,
+            &**state.surface.cancel as &NSView,
+            &*state.surface.back as &NSView,
         ] {
             let hidden_by_picker = state.surface.command.app_list.is_open()
                 && std::ptr::eq(view, &*state.surface.record as &NSView);
@@ -3339,8 +2997,7 @@ fn accessibility_text(controller: &Controller) -> Vec<String> {
         &*state.heading as &NSView,
         &*state.footer as &NSView,
         &*state.surface.actions_button as &NSView,
-        &*state.launcher_back as &NSView,
-    ] {
+    ].into_iter().chain(state.chrome.as_ref().map(|chrome| &*chrome.back as &NSView)) {
         if !view.isHidden() {
             if let Some(label) = view.accessibilityLabel() {
                 if !label.is_empty() {
@@ -3349,8 +3006,8 @@ fn accessibility_text(controller: &Controller) -> Vec<String> {
             }
         }
     }
-    if !state.surface.menu.isHidden() {
-        for button in state.surface.menu_buttons() {
+    if !state.surface.actions.view.isHidden() {
+        for button in state.surface.actions.buttons() {
             if !button.isHidden() {
                 if let Some(label) = (&*button as &NSView).accessibilityLabel() {
                     result.push(label.to_string());
@@ -3380,9 +3037,9 @@ fn accessibility_text(controller: &Controller) -> Vec<String> {
     }
     result.extend(state.surface.template.visible_text());
     result.extend(state.result_panel.accessibility_text());
-    let snippet_button=state.snippet_hotkey.borrow().as_ref().map(|c|c.button.clone());
-    if let Some(button)=snippet_button.filter(|b|!b.isHidden()){
-        if let Some(label)=NSAccessibility::accessibilityLabel(&*button){result.push(label.to_string());}
+    if let Some(chrome) = &state.chrome {
+        result.extend(chrome.empty_text());
+        result.extend(chrome.bar_text());
     }
     result
 }
@@ -3393,6 +3050,7 @@ fn refresh_icon_rows(current: &Controller, changes: &crate::native_rows::Changes
     if !session.visible() || !(changes.websites.progressed || changes.progress) {
         return;
     }
+    state.surface.command.icons_changed();
     let indices = crate::native_rows::affected_indices(&state.table, &session, changes);
     if let Some(clipboard) = session.clipboard() {
         if crate::native_rows::clipboard_changed(&clipboard.source, changes) {
@@ -4691,6 +4349,7 @@ fn fixture_typing_edit(controller: &Controller, query: &str) {
         );
         let _: () = msg_send![controller, controlTextDidChange: &*note];
     }
+    controller.end_selection();
 }
 
 #[cfg(feature = "test-tools")]
@@ -4712,21 +4371,7 @@ fn native_probe(
             Some("alias-main-gap-ack-arm") => {
                 return alias_gap_arm(controller,connection,AliasGapDispatch::Acknowledged).map(|result|serde_json::json!({"ok":true,"result":result}));
             }
-            Some("snippet-hotkey")=>{
-                let button=state.snippet_hotkey.borrow().as_ref().map(|c|c.button.clone());
-                match request["operation"].as_str().unwrap_or("read") {
-                    "retain"=>{*state.stale_snippet_hotkey.borrow_mut()=button.clone();},
-                    "stale"=>{let old=state.stale_snippet_hotkey.borrow().clone();if let Some(old)=old{unsafe{old.performClick(None);}}},
-                    "click"=>{if let Some(button)=&button{unsafe{button.performClick(None);}}},
-                    "read"=>{},_=>return Err("Unknown own snippet hotkey probe.".into()),
-                }
-                let result=if let Some(button)=button {
-                    let center=button.convertPoint_toView(NSPoint::new(button.bounds().size.width/2.,button.bounds().size.height/2.),state.panel.contentView().as_deref());
-                    let hit=state.panel.contentView().and_then(|parent|parent.hitTest(center)).is_some_and(|hit|std::ptr::eq::<NSView>(&*hit,&*button as *const NSButton as *const NSView));
-                    serde_json::json!({"present":true,"hidden":button.isHidden(),"enabled":button.isEnabled(),"title":button.title().to_string(),"keyEquivalent":button.keyEquivalent().to_string(),"label":NSAccessibility::accessibilityLabel(&*button).map(|s|s.to_string()),"role":button.accessibilityRole().map(|s|s.to_string()),"identity":format!("{:p}",&*button),"frame":[button.frame().origin.x,button.frame().origin.y,button.frame().size.width,button.frame().size.height],"hit":hit})
-                }else{serde_json::json!({"present":false})};
-                return Ok(serde_json::json!({"ok":true,"result":result}));
-            }
+            Some("form-focus") => return Ok(serde_json::json!({"ok":true,"result":state.surface.focus_probe(&state.panel, request)?})),
             Some("snippet-link")=>{
                 let mut result=state.surface.command.snippet_probe(request)?;
                 result["parentSaveEnabled"]=serde_json::json!(state.surface.save.isEnabled());
@@ -5007,16 +4652,7 @@ fn native_probe(
                         let _: () = msg_send![&*state.surface.record,flagsChanged:&*event];
                     }
                 } else {
-                    let handled: bool =
-                        unsafe { msg_send![&*state.panel,performKeyEquivalent:&*event] };
-                    state.key_event_handled.set(Some(handled));
-                    if !handled {
-                        if let Some(responder) = state.panel.firstResponder() {
-                            unsafe {
-                                let _: () = msg_send![&*responder,keyDown:&*event];
-                            }
-                        }
-                    }
+                    controller.deliver(&event);
                 }
             }
             Some("select-and-alias") | Some("unseen-selection-and-alias") => {
@@ -5232,7 +4868,8 @@ fn native_probe(
                 }
                 *state.stale_input_menu.borrow_mut() = state
                     .surface
-                    .menu_buttons()
+                    .actions
+                    .buttons()
                     .into_iter()
                     .filter(|b| !b.isHidden())
                     .nth(request["index"].as_u64().unwrap_or(1) as usize);
@@ -5453,10 +5090,10 @@ fn native_probe(
                 }
             }
             Some("launcher-back") => {
-                if state.launcher_back.isHidden() { return Err("Launcher Back is unavailable.".into()); }
+                let back = state.chrome.as_ref().map(|chrome| &chrome.back).filter(|back| !back.isHidden()).ok_or("Launcher Back is unavailable.")?;
                 // SAFETY: This owned button targets this live main-thread Controller
                 // with the matching launcherBack: signature established at construction.
-                unsafe { state.launcher_back.performClick(None); }
+                unsafe { back.performClick(None); }
             }
             Some("template-mark") => {
                 state.surface.template.mark_field(
@@ -5903,8 +5540,8 @@ fn native_probe(
                         Some(panel)
                     } else { None };
                     let window: &NSWindow = other.as_deref().map(|p| &**p).unwrap_or(&state.panel);
-                    let parent = unsafe { state.surface.menu.superview() };
-                    let frame = state.surface.menu.frame();
+                    let parent = unsafe { state.surface.actions.view.superview() };
+                    let frame = state.surface.actions.view.frame();
                     // Restore even if a callback unwinds. No window is ordered.
                     struct RestoreMenu<'a> {
                         menu: &'a NSView, parent: Option<Retained<NSView>>,
@@ -5919,9 +5556,9 @@ fn native_probe(
                             }
                         }
                     }
-                    let _restore = RestoreMenu { menu: &state.surface.menu, parent,
+                    let _restore = RestoreMenu { menu: &state.surface.actions.view, parent,
                         panel: (route == "local-action-menu").then_some(other.as_deref()).flatten(), frame };
-                    if route == "local-action-menu" { window.setContentView(Some(&state.surface.menu)); }
+                    if route == "local-action-menu" { window.setContentView(Some(&state.surface.actions.view)); }
                     let event = NSEvent::mouseEventWithType_location_modifierFlags_timestamp_windowNumber_context_eventNumber_clickCount_pressure(
                         NSEventType::LeftMouseDown, NSPoint::new(0., 0.), NSEventModifierFlags::empty(),
                         0., window.windowNumber(), None, 1, 1, 1.,
@@ -5965,19 +5602,30 @@ fn native_probe(
             }
             Some("action-button") => {
                 let index = request["index"].as_u64().ok_or("Missing action")? as usize;
-                let buttons = state.surface.menu_buttons();
+                let buttons = state.surface.actions.buttons();
                 let button = buttons
                     .iter()
-                    .filter(|b| !b.isHidden() && !state.surface.menu.isHidden())
+                    .filter(|b| !b.isHidden() && !state.surface.actions.view.isHidden())
                     .nth(index)
                     .ok_or("No such visible action")?;
                 unsafe {
                     button.performClick(None);
                 }
             }
+            Some("end-of-text") => controller.end_selection(),
+            Some("menu-type") => {
+                if state.surface.actions.view.isHidden() { return Err("The actions menu is closed".into()); }
+                let text = request["text"].as_str().unwrap_or("");
+                state.surface.actions.search.setStringValue(&NSString::from_str(text));
+                controller.menu_typed(text);
+            }
+            Some("bar-primary") => {
+                let chrome = state.chrome.as_ref().ok_or("No launcher bar")?;
+                if !chrome.press_primary() { return Err("The bar has no primary action".into()); }
+            }
             Some("retain-action-button") => {
-                *state.stale_input_menu.borrow_mut() = state.surface.menu_buttons().into_iter()
-                    .filter(|b| !b.isHidden() && !state.surface.menu.isHidden())
+                *state.stale_input_menu.borrow_mut() = state.surface.actions.buttons().into_iter()
+                    .filter(|b| !b.isHidden() && !state.surface.actions.view.isHidden())
                     .nth(request["index"].as_u64().unwrap_or(0) as usize);
                 if state.stale_input_menu.borrow().is_none() { return Err("No action to retain".into()); }
             }
@@ -6806,22 +6454,20 @@ fn native_probe(
                 state.timers.borrow_mut().push(timer);
             }
             Some("result-control") => {
-                if !state
-                    .result_panel
-                    .click(request["name"].as_str().unwrap_or(""))
-                {
-                    return Err("Result control unavailable".into());
-                }
+                let name = format!("result.{}", request["name"].as_str().unwrap_or(""));
+                let item = state.session.borrow().surface().items.into_iter().find(|item| item.id == name).ok_or("Result control unavailable")?;
+                controller.run_menu_item(&item, false);
             }
             Some("retain-result-button") => {
-                if !state
-                    .result_panel
-                    .retain_button(request["name"].as_str().unwrap_or(""))
-                {
-                    return Err("Result control unavailable".into());
-                }
+                let name = format!("result.{}", request["name"].as_str().unwrap_or(""));
+                let model = state.session.borrow();
+                let item = model.surface().items.into_iter().find(|item| item.id == name).ok_or("Result control unavailable")?;
+                state.result_panel.stale.set(model.script_result().map(|result| (result.token, item)));
             }
-            Some("stale-result-button") => state.result_panel.click_stale(),
+            Some("stale-result-button") => {
+                let (token, item) = state.result_panel.stale.take().ok_or("No result control retained")?;
+                controller.result_control(token, item.id.trim_start_matches("result."));
+            }
             Some("result-query-event") => connection.query_result(
                 request["token"].as_u64().unwrap_or(0),
                 request["query"].as_str().unwrap_or(""),
@@ -6878,11 +6524,8 @@ fn native_probe(
             }
             Some("selected-shortcut-cell") => {
                 let row = state.table.selectedRow();
-                let column = state.table.columnWithIdentifier(ns_string!("shortcut"));
-                let field = (row >= 0 && column >= 0).then(|| {
-                    state.table.viewAtColumn_row_makeIfNecessary(column, row, true)
-                }).flatten();
-                return Ok(serde_json::json!({"ok":true,"result":field.as_deref().map(crate::native_rows::texts)}));
+                let view = (row >= 0).then(|| state.table.viewAtColumn_row_makeIfNecessary(0, row, true)).flatten();
+                return Ok(serde_json::json!({"ok":true,"result":view.as_deref().and_then(crate::native_results::shortcut_text)}));
             }
             Some("launcher-layout-read") => {
                 let frame = state.panel.frame();
@@ -6906,15 +6549,14 @@ fn native_probe(
                     "height": frame.size.height,
                     "searchOrigin": [frame.origin.x + input.origin.x, frame.origin.y + input.origin.y],
                     "searchToResultsGap": input.origin.y - (results.origin.y + results.size.height),
-                    "headingToResultsGap": (!state.heading.isHidden()).then(|| state.heading.frame().origin.y - (results.origin.y + results.size.height)),
-                    "heading": (!state.heading.isHidden()).then(|| state.heading.stringValue().to_string()),
+                    "heading": state.chrome.as_ref().filter(|chrome| !chrome.back.isHidden()).map(|chrome| chrome.back.title().to_string()),
                     "accessibilitySelectedRows": NSAccessibility::accessibilitySelectedRows(&**state.table).map_or(0, |rows| rows.len()),
                     "selectedRowVisible": row_visible,
                     "frame": in_window(frame),
                     "search": in_window(input),
                     "results": in_window(results),
-                    "headingFrame": in_window(state.heading.frame()),
-                    "footer": in_window(state.footer.frame())
+                    "headingFrame": state.chrome.as_ref().map(|chrome| in_window(chrome.back.frame())),
+                    "bar": state.chrome.as_ref().filter(|chrome| !chrome.bar.view.isHidden()).map(|chrome| in_window(chrome.bar.view.frame()))
                 });
                 if let Some(content) = state.panel.contentView() {
                     let background = crate::native_settings::palette(&content, controller.management_graphite()).background;
@@ -6959,7 +6601,7 @@ fn native_probe(
             Some("read") => {}
             _ => return Err("Unknown native probe action".into()),
         }
-        let menu_controls=state.surface.menu_buttons().iter().filter(|b|!b.isHidden() && !state.surface.menu.isHidden()).map(|button|{
+        let menu_controls=state.surface.actions.buttons().iter().filter(|b|!b.isHidden() && !state.surface.actions.view.isHidden()).map(|button|{
             let frame=button.frame();
             let content=state.panel.contentView();
             let center=content.as_ref().map(|v|v.convertPoint_fromView(NSPoint::new(button.bounds().size.width/2.,button.bounds().size.height/2.),Some(button)));
@@ -6967,11 +6609,12 @@ fn native_probe(
             let inside=content.as_ref().zip(center).is_some_and(|(v,p)|{let b=v.bounds();p.x>=b.origin.x&&p.y>=b.origin.y&&p.x<b.origin.x+b.size.width&&p.y<b.origin.y+b.size.height});
             serde_json::json!({"title":button.title().to_string(),"frame":[frame.origin.x,frame.origin.y,frame.size.width,frame.size.height],"hit":hit,"inside":inside})
         }).collect::<Vec<_>>();
-        let mut response = serde_json::json!({"ok":true,"result":{"rows":state.table.numberOfRows(),"selectedRow":state.table.selectedRow(),"selectedId":state.session.borrow().selected().map(|row|row.id.to_string()),"actionSelection":state.session.borrow().surface().action_selection,"menuControls":menu_controls,"responderMenu":state.panel.firstResponder().is_some_and(|r|std::ptr::eq::<objc2::runtime::AnyObject>(&*r as *const _ as *const _,&*state.surface.menu as *const _ as *const _)),"responderSearch":state.panel.firstResponder().is_some_and(|r|std::ptr::eq::<objc2::runtime::AnyObject>(&*r as *const _ as *const _,&*state.input as *const _ as *const _) || r.downcast_ref::<NSTextView>().and_then(|t|t.delegate()).is_some_and(|d|std::ptr::eq::<objc2::runtime::AnyObject>(&*d as *const _ as *const _,&*state.input as *const _ as *const _))),"input":state.input.stringValue().to_string(),"modelQuery":state.session.borrow().query(),"scriptResult":state.session.borrow().script_result(),"resultPanel":state.result_panel.probe(),"appearance":state.panel.effectiveAppearance().name().to_string(),"explicitAppearance":state.panel.appearance().map(|a|a.name().to_string()),"windowShown":state.panel.isVisible(),"blockedOrders":state.panel.ivars().blocked_orders.get(),"orderingAllowed":state.panel.ivars().ordering_allowed,"hiddenVisibilityRepairs":state.panel.ivars().hidden_repairs.get(),"lastHiddenVisibilityRepair":state.panel.ivars().last_hidden_repair.borrow().clone(),"windowKey":state.panel.isKeyWindow(),"windowMain":state.panel.isMainWindow(),"prefillTestRuns":connection.test_prefill_runs(),"actionsVisible":!state.surface.menu.isHidden(),"actionLabels":state.surface.menu_buttons().iter().filter(|b|!b.isHidden() && !state.surface.menu.isHidden()).map(|b|b.title().to_string().split('\t').next().unwrap_or_default().to_string()).collect::<Vec<_>>(),"actionShortcuts":state.surface.menu_buttons().iter().filter(|b|!b.isHidden() && !state.surface.menu.isHidden()).map(|b|b.title().to_string().split_once('\t').map(|(_,s)|s.to_string()).unwrap_or_default()).collect::<Vec<_>>(),"formVisible":!state.surface.form.isHidden(),"saveEnabled":state.surface.save.isEnabled(),"runInputInline":state.session.borrow().surface().editor.is_some_and(|e|e.run_inline),"inlineVisible":state.surface.inline_visible.get(),"aliasValue":state.surface.alias.stringValue().to_string(),"recording":state.surface.record.recording(),"recordingPreparing":state.surface.record.preparing(),"editorSaving":state.session.borrow().editor_saving(),"editorRequestPending":state.surface.pending.get().is_some(),"commandScrollY":state.surface.command.scroll.contentView().bounds().origin.y,"commandScrollMaxY":state.surface.command.scroll.documentView().map(|v|(v.frame().size.height-state.surface.command.scroll.contentView().bounds().size.height).max(0.)),"editorToken":state.session.borrow().surface().editor.map(|e|e.token),"editorId":state.session.borrow().surface().editor.map(|e|e.id),"screenText":screen_text(controller),"accessibilityText":accessibility_text(controller)}});
+        let mut response = serde_json::json!({"ok":true,"result":{"rows":state.table.numberOfRows(),"selectedRow":state.table.selectedRow(),"selectedId":state.session.borrow().selected().map(|row|row.id.to_string()),"actionSelection":state.session.borrow().surface().menu.selected,"menuControls":menu_controls,"responderMenu":state.panel.firstResponder().is_some_and(|r|std::ptr::eq::<objc2::runtime::AnyObject>(&*r as *const _ as *const _,&*state.surface.actions.view as *const _ as *const _) || state.surface.actions.focused()),"responderSearch":state.panel.firstResponder().is_some_and(|r|std::ptr::eq::<objc2::runtime::AnyObject>(&*r as *const _ as *const _,&*state.input as *const _ as *const _) || r.downcast_ref::<NSTextView>().and_then(|t|t.delegate()).is_some_and(|d|std::ptr::eq::<objc2::runtime::AnyObject>(&*d as *const _ as *const _,&*state.input as *const _ as *const _))),"input":state.input.stringValue().to_string(),"modelQuery":state.session.borrow().query(),"scriptResult":state.session.borrow().script_result(),"resultPanel":state.result_panel.probe(),"appearance":state.panel.effectiveAppearance().name().to_string(),"explicitAppearance":state.panel.appearance().map(|a|a.name().to_string()),"windowShown":state.panel.isVisible(),"blockedOrders":state.panel.ivars().blocked_orders.get(),"orderingAllowed":state.panel.ivars().ordering_allowed,"hiddenVisibilityRepairs":state.panel.ivars().hidden_repairs.get(),"lastHiddenVisibilityRepair":state.panel.ivars().last_hidden_repair.borrow().clone(),"windowKey":state.panel.isKeyWindow(),"windowMain":state.panel.isMainWindow(),"prefillTestRuns":connection.test_prefill_runs(),"actionsVisible":!state.surface.actions.view.isHidden(),"actionLabels":state.surface.actions.buttons().iter().filter(|b|!b.isHidden() && !state.surface.actions.view.isHidden()).map(|b|b.title().to_string()).collect::<Vec<_>>(),"actionShortcuts":state.surface.actions.keys(),"formVisible":!state.surface.form.isHidden(),"saveEnabled":state.surface.save.isEnabled(),"runInputInline":state.session.borrow().surface().editor.is_some_and(|e|e.run_inline),"inlineVisible":state.surface.inline_visible.get(),"aliasValue":state.surface.alias.stringValue().to_string(),"recording":state.surface.record.recording(),"recordingPreparing":state.surface.record.preparing(),"editorSaving":state.session.borrow().editor_saving(),"editorRequestPending":state.surface.pending.get().is_some(),"commandScrollY":state.surface.command.scroll.contentView().bounds().origin.y,"commandScrollMaxY":state.surface.command.scroll.documentView().map(|v|(v.frame().size.height-state.surface.command.scroll.contentView().bounds().size.height).max(0.)),"editorToken":state.session.borrow().surface().editor.map(|e|e.token),"editorId":state.session.borrow().surface().editor.map(|e|e.id),"screenText":screen_text(controller),"accessibilityText":accessibility_text(controller)}});
         let recorder = serde_json::json!({"recorderResponder":state.panel.firstResponder().is_some_and(|r|std::ptr::eq::<objc2::runtime::AnyObject>(&*r as *const _ as *const _,&*state.surface.record as *const _ as *const _)),"recorderAccessibilityLabel":NSAccessibilityButton::accessibilityLabel(&**state.surface.record).map(|label|label.to_string()),"recorderAcquireStarts":state.recorder_acquire_starts.get(),"recorderPendingInputs":connection.pending_owned_inputs(),"keyEventHandled":state.key_event_handled.get()});
         response["result"].as_object_mut().expect("Native read object").extend(recorder.as_object().expect("Recorder read object").clone());
-        let lifecycle = serde_json::json!({"releasedWhenClosed":state.panel.isReleasedWhenClosed(),"panelOpaque":state.panel.isOpaque(),"panelHasShadow":state.panel.hasShadow(),"panelBackgroundAlpha":state.panel.backgroundColor().alphaComponent(),"panelLevel":state.panel.level(),"movableByWindowBackground":state.panel.isMovableByWindowBackground(),"collectionBehavior":state.panel.collectionBehavior().0,"outsideGeneration":state.outside_generation.get(),"outsideArmed":state.outside.borrow().is_some(),"outsideGlobalInstalled":state.outside.borrow().as_ref().is_some_and(|m|m.global.is_some()),"outsideLocalInstalled":state.outside.borrow().as_ref().is_some_and(|m|m.local.is_some())});
+        let lifecycle = serde_json::json!({"availableActions":state.session.borrow().surface().items.iter().map(|item|item.title.clone()).collect::<Vec<_>>(),"releasedWhenClosed":state.panel.isReleasedWhenClosed(),"panelOpaque":state.panel.isOpaque(),"panelHasShadow":state.panel.hasShadow(),"panelBackgroundAlpha":state.panel.backgroundColor().alphaComponent(),"panelLevel":state.panel.level(),"movableByWindowBackground":state.panel.isMovableByWindowBackground(),"collectionBehavior":state.panel.collectionBehavior().0,"outsideGeneration":state.outside_generation.get(),"outsideArmed":state.outside.borrow().is_some(),"outsideGlobalInstalled":state.outside.borrow().as_ref().is_some_and(|m|m.global.is_some()),"outsideLocalInstalled":state.outside.borrow().as_ref().is_some_and(|m|m.local.is_some())});
         response["result"].as_object_mut().expect("Native read object").extend(lifecycle.as_object().expect("Lifecycle read object").clone());
+        response["result"]["announced"] = serde_json::json!(state.announced.take());
         Ok(response)
     })();
     result.unwrap_or_else(|error| serde_json::json!({"ok":false,"error":error}))
@@ -7222,14 +6865,8 @@ impl Controller {
             {
                 return;
             }
-            if let Err(error) = surface
-                .command
-                .change_argument(self.mtm(), index, &surface.record)
-            {
-                self.ivars()
-                    .notice
-                    .setStringValue(&NSString::from_str(&error));
-                self.ivars().notice.setHidden(false);
+            if let Err(error) = surface.change_argument(self.mtm(), index) {
+                self.form_refused(&error);
             }
         });
     }
@@ -7311,6 +6948,7 @@ impl Controller {
                     .run_inline_selection
                     .set(text.as_ref().map(|t| t.selectedRange()));
                 if operation == ruycast_native::connected::InputOperation::Menu {
+                    self.hold_keys();
                     state.pending_input_menu.set(Some(request.1));
                 }
                 state.surface.pending.set(Some(request));
@@ -7433,10 +7071,7 @@ impl Controller {
                             }
                         }
                         Err(error) => {
-                            self.ivars()
-                                .notice
-                                .setStringValue(&NSString::from_str(&error));
-                            self.ivars().notice.setHidden(false);
+                            self.form_refused(&error);
                         }
                     }
                     return;
@@ -7474,10 +7109,7 @@ impl Controller {
                         }
                     }
                     Err(error) => {
-                        self.ivars()
-                            .notice
-                            .setStringValue(&NSString::from_str(&error));
-                        self.ivars().notice.setHidden(false);
+                        self.form_refused(&error);
                     }
                 }
                 return;
@@ -7558,10 +7190,7 @@ impl Controller {
     }
     pub(crate) fn recording_error(&self, token: u64, message: &str) {
         if self.recording_owner() == Some(token) {
-            self.ivars()
-                .notice
-                .setStringValue(&NSString::from_str(message));
-            self.ivars().notice.setHidden(false);
+            self.form_refused(message);
         }
     }
     pub(crate) fn recorder_menu_context(
@@ -7664,6 +7293,7 @@ impl Controller {
                 .is_some_and(|e| e.mode == ruycast_native::actions::Mode::Edit)
             {
                 self.ivars().surface.record.configure(value);
+                self.form_edited();
                 return;
             }
             if self.ivars().surface.pending.get().is_none() {
@@ -7820,6 +7450,9 @@ impl Controller {
                 return true;
             }
             let result = self.ivars().session.borrow().script_result().cloned();
+            if result.is_some() && self.result_menu_key(event) {
+                return true;
+            }
             if let Some(r) = result {
                 if event.r#type() == NSEventType::KeyDown
                     && event
@@ -7873,10 +7506,7 @@ impl Controller {
                 if event
                     .modifierFlags()
                     .contains(NSEventModifierFlags::Command)
-                    && ([36, 76].contains(&event.keyCode())
-                        || event
-                            .charactersIgnoringModifiers()
-                            .is_some_and(|s| s.to_string().eq_ignore_ascii_case("k")))
+                    && [36, 76].contains(&event.keyCode())
                 {
                     return true;
                 }
@@ -7931,7 +7561,7 @@ impl Controller {
                             .map(|t| unsafe { msg_send![t, hasMarkedText] })
                     })
                     .unwrap_or(false);
-                if marked {
+                if marked || self.menu_composing() {
                     return false;
                 }
                 if self.ivars().session.borrow().input_menu_open()
@@ -7945,7 +7575,7 @@ impl Controller {
                         _ => None,
                     };
                     if let Some(key) = key {
-                        if !event.isARepeat() {
+                        if key != "insertNewline:" || !event.isARepeat() {
                             self.ivars().session.borrow_mut().key(key, false);
                         }
                         return true;
@@ -7986,14 +7616,12 @@ impl Controller {
                     }
                     return true;
                 }
-                if self.ivars().session.borrow().input_menu_open() {
-                    let items = self.ivars().session.borrow().surface().items;
-                    if let Some(id) = shortcut_action(&items, event) {
-                        if !event.isARepeat() {
-                            self.ivars().session.borrow().input_menu(Some(id.into()), None);
-                        }
-                        return true;
+                let items = self.ivars().session.borrow().surface().items;
+                if let Some(item) = shortcut_action(&items, event) {
+                    if !event.isARepeat() {
+                        self.run_menu_item(item, self.menu_open());
                     }
+                    return true;
                 }
                 return false;
             }
@@ -8031,7 +7659,12 @@ impl Controller {
                             && flags.is_empty()))
                 {
                     if !event.isARepeat() {
-                        self.save_editor();
+                        // Return is for the button with the focus.
+                        if flags.is_empty() && self.ivars().surface.leaves(&self.ivars().panel) {
+                            self.cancel_editor();
+                        } else {
+                            self.save_editor();
+                        }
                     }
                     return true;
                 }
@@ -8080,7 +7713,7 @@ impl Controller {
                             .borrow_mut()
                             .key("cancelOperation:", false);
                     } else {
-                        self.ivars().session.borrow_mut().toggle_actions();
+                        self.open_menu();
                     }
                     self.reconcile();
                 }
@@ -8120,17 +7753,17 @@ impl Controller {
             let composing = self.ivars().panel.firstResponder().and_then(|r| {
                 r.downcast_ref::<NSTextView>().map(|t| unsafe { msg_send![t, hasMarkedText] })
             }).unwrap_or(false);
-            let typed_since = !data.actions_open && self.ivars().panel.firstResponder()
-                .and_then(|r| r.downcast_ref::<NSTextView>().and_then(|text| text.undoManager()))
-                .is_some_and(|manager| manager.canUndo());
-            if let Some(id) = shortcut_action(&data.items, event).filter(|id| !(composing || *id == "undo" && typed_since)) {
+            let typed_since = if data.actions_open {
+                self.ivars().surface.actions.undoes_typing()
+            } else {
+                self.ivars().panel.firstResponder()
+                    .and_then(|r| r.downcast_ref::<NSTextView>().and_then(|text| text.undoManager()))
+                    .is_some_and(|manager| manager.canUndo())
+            };
+            if let Some(item) = shortcut_action(&data.items, event).filter(|item| !(composing || item.id == "undo" && typed_since)) {
                 if !event.isARepeat() {
                     self.sync_query();
-                    self.ivars().session.borrow_mut().named(
-                        id,
-                        data.actions_open,
-                        usize::try_from(self.ivars().table.selectedRow()).ok(),
-                    );
+                    self.run_menu_item(item, data.actions_open);
                     self.reconcile();
                 }
                 return true;
@@ -8142,11 +7775,16 @@ impl Controller {
                         | NSEventModifierFlags::Option))
                     .is_empty()
             {
+                if self.menu_composing() {
+                    return false;
+                }
                 let key = match event.keyCode() {
                     125 => "moveDown:",
                     126 => "moveUp:",
                     36 | 76 => "insertNewline:",
                     53 => "cancelOperation:",
+                    123 if self.ivars().surface.actions.steps(sel!(moveLeft:)) => "moveLeft:",
+                    124 if self.ivars().surface.actions.steps(sel!(moveRight:)) => "moveRight:",
                     48 => {
                         if flags.contains(NSEventModifierFlags::Shift) {
                             "insertBacktab:"
@@ -8156,6 +7794,10 @@ impl Controller {
                     }
                     _ => return false,
                 };
+                if key == "insertNewline:" && event.isARepeat() {
+                    return true;
+                }
+                self.hold_for_submenu(key);
                 self.ivars().session.borrow_mut().key(key, false);
                 self.reconcile();
                 return true;

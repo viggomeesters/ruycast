@@ -1,6 +1,8 @@
 mod keyboard_environment;
 mod main_loop;
 mod native;
+mod native_actions;
+mod native_results;
 mod native_dashboard;
 mod native_settings;
 mod native_menu_bar;
@@ -9,6 +11,8 @@ mod native_choice;
 mod native_edit;
 mod native_edit_menu;
 mod native_editor;
+mod native_form;
+mod native_placeholder;
 mod native_snippet_editor;
 mod native_keyboard;
 mod native_library;

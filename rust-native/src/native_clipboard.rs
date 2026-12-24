@@ -9,7 +9,7 @@ use objc2_app_kit::*;
 use objc2_foundation::{NSData, NSObject, NSPoint, NSString};
 use ruycast_native::clipboard_history::Surface;
 use ruycast_native::clipboard_items::{self as items, Filter};
-use ruycast_native::components::{color, draw_button, facts, facts_height, font, rect, swatch, text, Emphasis, Paint, PushButton, Role, Shape};
+use ruycast_native::components::{button_width, color, draw_button, facts, facts_height, font, rect, swatch, text, Emphasis, Paint, Role, Shape};
 use ruycast_native::theme::{size, space, Type};
 use std::cell::RefCell;
 
@@ -165,7 +165,7 @@ impl Panel {
     }
     fn make_buttons(&self) {
         let Some(parent) = (unsafe { self.root.superview() }) else { return };
-        for _ in 0..3 {
+        for _ in 0..2 {
             let button = ClipboardButton::alloc(self.root.mtm()).set_ivars(ButtonState { binding: RefCell::new(None) });
             let button: Retained<ClipboardButton> = unsafe { msg_send![super(button),initWithFrame:rect(0.,0.,70.,size::CONTROL)] };
             button.setBordered(false);
@@ -196,7 +196,6 @@ impl Panel {
             }
             self.root.setHidden(true);
             self.cleanup();
-            list.setFrameSize(objc2_foundation::NSSize::new(width - 32., list.frame().size.height));
             return;
         };
         self.root.setHidden(false);
@@ -211,10 +210,12 @@ impl Panel {
         list.setFrameSize(objc2_foundation::NSSize::new(list_width, list.frame().size.height));
         let beside = list.frame();
         let x = beside.origin.x + list_width + space::M;
-        self.root.setFrame(rect(x, beside.origin.y, width - x - space::GUTTER, beside.size.height));
-        self.line.setFrame(rect(0., 0., size::HAIRLINE, beside.size.height));
+        // The line runs from the search row to the bar.
+        let height = beside.size.height + beside.origin.y - size::ACTION_BAR + space::XS;
+        self.root.setFrame(rect(x, size::ACTION_BAR, width - x - space::GUTTER, height));
+        self.line.setFrame(rect(0., 0., size::HAIRLINE, height));
         self.show_content(s, hidden);
-        self.place_buttons(owner, s, epoch, dismissal, width, beside);
+        self.place_buttons(owner, s, epoch, dismissal);
     }
     fn show_content(&self, s: &Surface, hidden: bool) {
         let frame = self.root.bounds().size;
@@ -256,20 +257,16 @@ impl Panel {
         self.text.setTextColor(Some(&color(if content || found.is_some() { Role::Ink } else { Role::Muted })));
         self.text.setFrameSize(objc2_foundation::NSSize::new(inner - LABEL_INSET, self.text.frame().size.height));
     }
-    fn place_buttons(&self, owner: &Controller, s: &Surface, epoch: u64, dismissal: u64, width: f64, beside: objc2_foundation::NSRect) {
-        let row = beside.origin.y + beside.size.height + space::XS;
-        for (i, b) in self.buttons.borrow().iter().enumerate() {
-            let (operation, title, spoken) = match i {
-                0 => ("pause", if s.paused { "Resume" } else { "Pause" }.to_owned(), if s.paused { "Resume clipboard history" } else { "Pause clipboard history" }.to_owned()),
-                1 => ("back", "Back".to_owned(), "Back".to_owned()),
-                _ => ("filter", format!("{} ▾", s.filter.title()), format!("Show {}", s.filter.title())),
-            };
-            let own = PushButton::new(self.root.mtm(), &title, "", Emphasis::Quiet).fitting_width();
-            b.setFrame(match i {
-                0 => rect(width - space::GUTTER - own, row, own, size::CONTROL),
-                1 => rect(space::M, space::S, own, size::CONTROL),
-                _ => rect(beside.origin.x + beside.size.width - own, row, own, size::CONTROL),
-            });
+    /// The two buttons after the search field, from the right.
+    fn place_buttons(&self, owner: &Controller, s: &Surface, epoch: u64, dismissal: u64) {
+        let Some(window) = (unsafe { self.root.superview() }).map(|parent| parent.bounds().size) else { return };
+        let row = window.height - ((size::SEARCH_BAR + size::CONTROL) / 2.).round();
+        let mut right = window.width - space::GUTTER + space::M;
+        for (b, (operation, title, spoken)) in self.buttons.borrow().iter().zip(controls(s)) {
+            let own = button_width(&title, "");
+            right -= own;
+            b.setFrame(rect(right, row, own, size::CONTROL));
+            right -= space::XS;
             b.setTitle(&NSString::from_str(&title));
             b.setAccessibilityLabel(Some(&NSString::from_str(&spoken)));
             *b.ivars().binding.borrow_mut() = Some(Binding {
@@ -305,17 +302,6 @@ impl Panel {
                     }
                 }
             }
-            "back" => {
-                let button = self
-                    .buttons
-                    .borrow()
-                    .get(1)
-                    .cloned()
-                    .ok_or("Clipboard Back unavailable")?;
-                unsafe {
-                    button.performClick(None);
-                }
-            }
             _ => (),
         }
         Ok(())
@@ -349,6 +335,18 @@ impl Panel {
         text.extend(views.filter(|view| !view.isHidden()).filter_map(|view| view.accessibilityLabel()).map(|label| label.to_string()));
         text
     }
+}
+/// Operation, title and spoken title of the buttons after the search field.
+fn controls(s: &Surface) -> [(&'static str, String, String); 2] {
+    let (pause, spoken) = if s.paused { ("Resume", "Resume clipboard history") } else { ("Pause", "Pause clipboard history") };
+    [
+        ("pause", pause.into(), spoken.into()),
+        ("filter", format!("{} ▾", s.filter.title()), format!("Show {}", s.filter.title())),
+    ]
+}
+/// The room that these buttons take from the search field.
+pub fn controls_width(s: &Surface) -> f64 {
+    controls(s).iter().map(|(_, title, _)| button_width(title, "") + space::XS).sum::<f64>() - space::M
 }
 /// What the pane says, and whether that is the content of the item itself.
 fn message(s: &Surface) -> (String, bool) {

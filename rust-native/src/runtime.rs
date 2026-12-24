@@ -20,6 +20,8 @@ mod answers;
 mod clipboard;
 #[path = "runtime_outside.rs"]
 mod outside;
+#[path = "runtime_menu.rs"]
+mod menu;
 use std::{
     sync::{mpsc, Arc},
     time::{Duration, Instant},
@@ -344,7 +346,7 @@ type Stamp = (
     Option<String>,
     Option<String>,
     u64,
-    (bool, u64, usize, Option<crate::actions::EditorView>),
+    (bool, u64, Option<crate::actions::EditorView>, crate::action_menu::State, bool),
     (
         u64,
         u64,
@@ -365,6 +367,7 @@ struct FieldRequest {
     dismissal: u64,
     alias: bool,
     launch: bool,
+    open_in: Option<String>,
     deadline: Instant,
 }
 struct CreationRequest {
@@ -473,6 +476,10 @@ struct WindowRuntime {
     last_view: Option<View>,
     results: crate::script_session::Owner,
     row_by_id: std::collections::HashMap<String, usize>,
+    /// The apps in the Open With submenu.
+    open_with: crate::open_with::Lookup,
+    /// The command that is being opened once with another app, and that app.
+    open_in: Option<(String, String)>,
 }
 impl WindowRuntime {
     /// The failure report Return copies: only while the launcher still shows
@@ -556,6 +563,8 @@ impl WindowRuntime {
             last_view: None,
             row_by_id: Default::default(),
             results: Default::default(),
+            open_with: Default::default(),
+            open_in: None,
         }
     }
     fn retire_creation(&mut self) {
@@ -777,6 +786,8 @@ impl WindowRuntime {
             );
         }
         self.sync(state);
+        self.open_with.poll();
+        menu::highlight(state, self);
         self.advance_clipboard_scan(ui);
         let clipboard=if self.session.clipboard_mode && self.session.visible && self.editing.token().is_none() {
             state.clipboard.as_ref().map(|store|{
@@ -818,8 +829,9 @@ impl WindowRuntime {
             (
                 self.session.actions_open,
                 self.editing.menu_token,
-                self.editing.action_selection,
                 self.editing.view(),
+                self.editing.menu.clone(),
+                self.open_with.pending(),
             ),
             (
                 self.show_serial,
@@ -904,7 +916,6 @@ impl WindowRuntime {
             }))
         } else {None};
         view.clipboard=clipboard;
-        if view.clipboard.is_some(){view.action_items.clear();}
         view.utility_scope=self.utility.mode.clone();
         view.utility_busy=self.utility.busy;
         if let Some(mode)=&self.utility.mode {
@@ -938,30 +949,11 @@ impl WindowRuntime {
         view.selection_scroll_serial = self.session.selection_scroll_serial;
         view.actions_open = self.session.actions_open;
         view.menu_token = self.editing.menu_token;
-        view.action_selection = self.editing.action_selection;
         view.action_target = crate::actions::target(&self.session, self.epoch);
-        view.action_items = crate::actions::items(
-            self.session.selected(),
-            self.session.selected().is_some_and(|c| {
-                state
-                    .configuration
-                    .current()
-                    .commands
-                    .iter()
-                    .any(|saved| saved.id == c.id)
-            }),
-        );
-        let saved = self.session.selected().is_some_and(|c| state.configuration.current().commands.iter().any(|s| s.id == c.id));
-        utility_items(&mut view.action_items, self, saved);
-        if self.session.library.is_some() {
-            library_items(&mut view.action_items);
-        }
-        system::extend_items(&mut view.action_items,self);
-        view.action_items.extend(clipboard::undo_item(state));
         if self.editing.run_inline() {
-            view.action_items = input_items(&self.editing);
             view.action_target = None;
         }
+        menu::fill(&mut view, state, self);
         view.editor = if self.creation_request.is_some() {
             None
         } else {
@@ -984,7 +976,7 @@ impl WindowRuntime {
                     .iter()
                     .map(|r| crate::connected::Row {
                         id: r.id.clone(),
-                        icon: crate::presentation::Icon::Symbol("command"),
+                        icon: crate::presentation::Icon::Symbol("text.alignleft"),
                         detail: None,
                         app: None,
                         keyword: None,
@@ -1004,8 +996,6 @@ impl WindowRuntime {
             } else {
                 result.selection
             };
-            view.actions_open = false;
-            view.action_items.clear();
             view.action_target = None;
             view.message = if result.error.is_empty() && result.busy {
                 "Running…".into()
@@ -1023,7 +1013,6 @@ impl WindowRuntime {
         }
         if view.clipboard.is_some() {
             view.rows=Arc::new(view.rows.iter().cloned().map(|mut r|{r.action="Paste";r.kind="Clipboard".into();r}).collect());
-            view.action_items=clipboard::actions(state,self);
             view.action_target=crate::actions::target(&self.session,self.epoch);
         }
         self.last_view = Some(view.clone());
@@ -1734,6 +1723,10 @@ pub fn run_with_services(
                 }
                 if request.value["op"] == "search" && (request.value["mode"].as_str().or(request.value["scope"].as_str()).is_none_or(|s|crate::system_search::Scope::parse(s).is_some())) {
                     system::cli_search(&mut state,request);
+                    continue;
+                }
+                if let Some(error) = menu::refused_app(&state, &palette, &request.value) {
+                    let _ = request.respond(json!({"ok":false,"error":error}));
                     continue;
                 }
                 let request = if admitted { request } else { match outside::request(&mut state, &palette, ui.as_ref(), request) { Some(request) => request, None => continue } };
@@ -3051,7 +3044,12 @@ fn start_cli_open(
     let hook_live = live.clone();
     let logged_id =
         crate::activity::Activity::log_id(analytics_id(&command), &values, &state.configuration.paths.home);
-    let prepared = answers::expanded(state, &command);
+    let prepared = answers::expanded(state, &command).map(|mut prepared| {
+        if let Some(app) = request.value["applicationID"].as_str() {
+            prepared.application_id = Some(app.into());
+        }
+        prepared
+    });
     let reading = answers::Reading::new(state, prepared.as_ref().unwrap_or(&command));
     let requested_key = request.value["id"].as_str().map(command_key);
     let services_permit = crate::main_services::Permit::default();
@@ -3255,7 +3253,10 @@ fn start_native_open(
     let capture_services = services.clone();
     let capture_dispatch = dispatch.clone();
     let capture_revoked = revoked.clone();
-    let template = answers::expanded(state, &command)?;
+    let mut template = answers::expanded(state, &command)?;
+    if let Some(app) = menu::chosen_app(window, &command) {
+        template.application_id = Some(app);
+    }
     let reading = answers::Reading::new(state, &template);
     let prepare = Box::new(move || {
         let selection_live = capture_live.clone();
@@ -3511,19 +3512,6 @@ fn admit_request(
         }
     }
 }
-/// The Library's own menu: Return edits there, so Open answers to ⌘O, and an
-/// application keeps its full form as Edit next to its small editors.
-fn library_items(items: &mut Vec<crate::actions::Item>) {
-    // Text History opens in the launcher, not in the Library.
-    items.retain(|item| item.id != "text-history");
-    for item in items.iter_mut() {
-        if item.id == "open" { item.shortcut = Some("cmd+o"); }
-    }
-    if let Some(at) = items.iter().position(|item| item.id == "rename") {
-        items[at].shortcut = None;
-        items.insert(at, crate::actions::Item { id: "edit", title: "Edit".into(), shortcut: Some("cmd+e") });
-    }
-}
 /// The small editors an application gets instead of the full form.
 fn edit_scope(action: &str) -> Option<&'static str> {
     match action {
@@ -3531,35 +3519,6 @@ fn edit_scope(action: &str) -> Option<&'static str> {
         "auto-quit" => Some("autoQuit"),
         _ => None,
     }
-}
-fn input_items(editing: &crate::actions::Editing) -> Vec<crate::actions::Item> {
-    let enabled = editing
-        .token()
-        .and_then(|t| editing.input(t))
-        .is_none_or(|(c, _, _)| c.enabled != Some(false));
-    [
-        ("input-run", "Run", "return"),
-        ("input-expand", "Expand Input…", "cmd+return"),
-        ("input-cancel", "Cancel Input", "cmd+."),
-        ("edit", "Edit…", "cmd+e"),
-        ("set-alias", "Set Alias…", "cmd+alt+,"),
-        ("set-hotkey", "Set Hotkey…", "cmd+shift+,"),
-        (
-            if enabled { "disable" } else { "enable" },
-            if enabled { "Disable" } else { "Enable" },
-            "cmd+shift+d",
-        ),
-        ("remove", "Remove…", "ctrl+x"),
-        ("settings", "Settings", "cmd+,"),
-    ]
-    .into_iter()
-    .filter(|(id, _, _)| enabled || *id != "input-run")
-    .map(|(id, title, shortcut)| crate::actions::Item {
-        id,
-        title: title.into(),
-        shortcut: Some(shortcut),
-    })
-    .collect()
 }
 fn capture_inline_query(state: &SharedState, window: &mut WindowRuntime, ui: &Connection) {
     if ui.is_management || !window.session.visible || window.editing.token().is_some() || state.execution.any(|c|matches!(&c.destination,ExecutionDestination::Native{ui:owner,..} if std::ptr::eq(owner.as_ptr(),ui))) { return; }
@@ -3667,6 +3626,7 @@ fn request_fields(
     if alias {
         window.native_source = "launcher";
     }
+    let open_in = menu::chosen_app(window, command);
     if let Some(request) = window.field_request.as_mut().filter(|r| {
         r.command.id == command.id
             && r.config_revision == state.configuration.revision
@@ -3677,6 +3637,7 @@ fn request_fields(
         request.intent = window.input_intent;
         request.dismissal = ui.latest_dismissal();
         request.launch = false;
+        request.open_in = open_in;
         request.deadline = Instant::now() + Duration::from_secs(5);
         return Ok(());
     }
@@ -3695,6 +3656,7 @@ fn request_fields(
         dismissal: ui.latest_dismissal(),
         alias,
         launch: false,
+        open_in,
         deadline: Instant::now() + Duration::from_secs(5),
     });
     if !alias {
@@ -3804,6 +3766,7 @@ fn finish_fields(state: &mut SharedState, window: &mut WindowRuntime, ui: &Arc<C
         }
     } else if fields.0.is_empty() {
         let command = request.command;
+        window.open_in = request.open_in.map(|app| (command.id.clone(), app));
         let result = if command.kind == "snippet" {
             start_native_snippet(
                 state,
@@ -3825,6 +3788,7 @@ fn finish_fields(state: &mut SharedState, window: &mut WindowRuntime, ui: &Arc<C
                 None,
             )
         };
+        window.open_in = None;
         if let Err(error) = result {
             window.message = error;
         }
@@ -3843,6 +3807,7 @@ fn finish_fields(state: &mut SharedState, window: &mut WindowRuntime, ui: &Arc<C
         window
             .editing
             .open_template(&state.configuration, &request.command, fields);
+        window.editing.set_open_in(request.open_in);
         if request.launch {
             let token = window.editing.token().expect("template opened");
             if let Err(error) =
@@ -3867,6 +3832,14 @@ fn native_open_deadline(state: &SharedState) -> Option<Instant> {
     None
 }
 fn admit_native(
+    state: &mut SharedState,
+    window: &mut WindowRuntime,
+    ui: &Arc<Connection>,
+    dismissal: u64,
+) -> Result<(), String> {
+    admit_chosen(state, window, ui, dismissal)
+}
+fn admit_chosen(
     state: &mut SharedState,
     window: &mut WindowRuntime,
     ui: &Arc<Connection>,
@@ -3965,6 +3938,7 @@ fn admit_native_command(
             window.editing.set_run_inline(window.editing.token().expect("input opened"), true);
         }
         window.editing.capture_input(window.editing.token().expect("input opened"));
+        window.editing.set_open_in(menu::chosen_app(window, &command));
         window.session.actions_open = false;
         window.message.clear();
         return Ok(());
@@ -4000,6 +3974,12 @@ fn begin_native_job(
     }
     if !outside::admit_native(state, window, &command, values, input_token, result_origin.is_some())? {
         return Ok(());
+    }
+    if let Some(app) = input_token.and_then(|token| window.editing.open_in(token)) {
+        window.open_in = Some((command.id.clone(), app));
+        let result = start_native_open(state, window, ui, dismissal, command, values.clone(), input_token);
+        window.open_in = None;
+        return result;
     }
     if crate::management_commands::dashboard(&command) {
         crate::management_commands::validate_input(&command,values)?;
@@ -4193,6 +4173,9 @@ fn result_action(
 ) -> Result<(), String> {
     if window.results.token() != Some(token) {
         return Ok(());
+    }
+    if !["up", "down", "select"].contains(&name) {
+        window.session.actions_open = false;
     }
     if name == "close" {
         window.results.back(token);
@@ -5392,15 +5375,16 @@ fn process_inputs(
         if let Action::InputMenu {
             token,
             menu_token,
+            page,
             key,
             name,
         } = &input.action
         {
             if !window.editing.run_inline()
                 || window.editing.token() != Some(*token)
-                || window.editing.menu_token != *menu_token
-                || !window.session.actions_open
-                || ui.menu_cancelled(*menu_token)
+                || menu_token.map_or(window.session.actions_open || name.is_none(), |menu| {
+                    window.editing.menu_token != menu || !window.session.actions_open || ui.menu_cancelled(menu)
+                })
                 || ui.editor_cancelled(*token)
                 || window
                     .editing
@@ -5412,27 +5396,12 @@ fn process_inputs(
             {
                 continue;
             }
-            let items = input_items(&window.editing);
-            let chosen = if let Some(name) = name {
-                Some(name.clone())
-            } else {
-                match key.as_deref() {
-                    Some("moveDown:" | "insertTab:") => {
-                        window.editing.action_selection =
-                            (window.editing.action_selection + 1).min(items.len() - 1);
-                        None
-                    }
-                    Some("moveUp:" | "insertBacktab:") => {
-                        window.editing.action_selection =
-                            window.editing.action_selection.saturating_sub(1);
-                        None
-                    }
-                    Some("insertNewline:") => items
-                        .get(window.editing.action_selection)
-                        .map(|i| i.id.into()),
-                    _ => None,
-                }
-            };
+            let chosen = match name {
+                // A shortcut works for the actions that the menu would show.
+                Some(name) => menu::available(state, window).into_iter().find(|item| item.name() == *name),
+                None => key.as_deref().and_then(|key| menu::key(state, window, *page, key)),
+            }
+            .map(|item| item.name());
             if let Some(chosen) = chosen {
                 window.session.actions_open = false;
                 let result = match chosen.as_str() {
@@ -5479,7 +5448,7 @@ fn process_inputs(
                                 if let Some(scope) = scope {
                                     editing.scope(scope);
                                 }
-                                editing.bind_origin_menu(Some(menu));
+                                editing.bind_origin_menu(menu);
                                 Ok((None, ConfigAfter::None))
                             },
                         )
@@ -5562,6 +5531,12 @@ fn process_inputs(
             window.deferred_save = Some(input);
             continue;
         }
+        if let Action::MenuText { menu_token, page, text } = &input.action {
+            if window.session.actions_open && window.editing.menu_token == *menu_token && !ui.menu_cancelled(*menu_token) {
+                menu::type_text(window, *page, text);
+            }
+            continue;
+        }
         if window.session.clipboard_mode && window.clipboard_unpublished {
             if matches!(&input.action, Action::Clipboard { id: None, operation, .. } if matches!(operation.as_str(), "copy" | "paste" | "delete")) {
                 window.message = "Searching…".into(); window.stamp = None; continue;
@@ -5577,14 +5552,16 @@ fn process_inputs(
         if window.session.waits() {
             // A link opened this view. Only a choice of the user goes on.
             let choice = matches!(&input.action, Action::Key(key) if ["moveDown:", "moveUp:"].contains(&key.as_str()))
-                || matches!(&input.action, Action::Select { id: Some(_), .. } | Action::LauncherBack(_));
+                || matches!(&input.action, Action::Select { id: Some(_), .. } | Action::LauncherBack);
             if !choice { window.session.ignore(input.received); }
             if !choice || !window.session.join(input.received) { continue; }
             window.stamp = None;
         }
         if window.session.clipboard_mode && clipboard_input(state,window,ui,&input) {continue;}
-        if let Action::LauncherBack(scope) = &input.action {
-            if window.session.launcher_scope == Some(*scope) && window.editing.token().is_none() && window.results.token().is_none() {
+        if matches!(input.action, Action::LauncherBack) {
+            let scoped = window.session.launcher_scope.is_some() || window.utility.mode.is_some()
+                || window.system.scope != crate::system_search::Scope::MainTabs;
+            if !ui.is_management && scoped && window.editing.token().is_none() && window.results.token().is_none() {
                 if let Err(error) = window.show(Some(""), input.received, ui) { window.message = error; }
                 window.stamp = None;
             }
@@ -5592,7 +5569,7 @@ fn process_inputs(
         }
         match input.action {
             Action::ClipboardDeferred { .. } => {},
-            Action::LauncherBack(_) => {},
+            Action::LauncherBack => {},
             Action::ProcessSort(sort)=>{if window.system.scope==crate::system_search::Scope::Processes && window.editing.token().is_none(){system::process_sort(window,sort);}},
             Action::InlineGlobal { name, previous } => {
                 if !ui.is_management
@@ -5758,7 +5735,7 @@ fn process_inputs(
                 target,
                 menu_token,
             } => {
-                if target.is_none() && !crate::actions::global(&name) {
+                if target.is_none() && !crate::actions::global(&name) && !name.starts_with("result.") {
                     continue;
                 }
                 if menu_token.is_some_and(|token| {
@@ -5809,6 +5786,7 @@ fn process_inputs(
                 key,
                 target,
                 menu_token,
+                page,
             } => {
                 if !window.session.actions_open
                     || menu_token != window.editing.menu_token
@@ -5822,52 +5800,13 @@ fn process_inputs(
                         continue;
                     }
                 }
-                let mut items = crate::actions::items(
-                    window.session.selected(),
-                    window.session.selected().is_some_and(|c| {
-                        state
-                            .configuration
-                            .current()
-                            .commands
-                            .iter()
-                            .any(|saved| saved.id == c.id)
-                    }),
-                );
-                let saved = window.session.selected().is_some_and(|c| state.configuration.current().commands.iter().any(|s| s.id == c.id));
-                utility_items(&mut items, window, saved);
-                if window.session.library.is_some() {
-                    library_items(&mut items);
-                }
-                system::extend_items(&mut items,window);
-                items.extend(clipboard::undo_item(state));
-                match key.as_str() {
-                    "moveDown:" | "insertTab:" => {
-                        window.editing.action_selection =
-                            (window.editing.action_selection + 1).min(items.len().saturating_sub(1))
-                    }
-                    "moveUp:" | "insertBacktab:" => {
-                        window.editing.action_selection =
-                            window.editing.action_selection.saturating_sub(1)
-                    }
-                    "insertNewline:" => {
-                        if let Some(item) = items.get(window.editing.action_selection) {
-                            match perform_named(
-                                state,
-                                window,
-                                item.id,
-                                ui,
-                                Some(menu_token),
-                                input.dismissal,
-                                input.deadline,
-                            ) {
-                                Ok(warning) => window.message = warning.unwrap_or_default(),
-                                Err(error) => window.message = error,
-                            }
-                        }
-                    }
-                    _ => {}
+                let Some(item) = menu::key(state, window, page, &key) else { continue };
+                match perform_named(state, window, &item.name(), ui, Some(menu_token), input.dismissal, input.deadline) {
+                    Ok(warning) => window.message = warning.unwrap_or_default(),
+                    Err(error) => window.message = error,
                 }
             }
+            Action::MenuText { .. } => {}
             Action::SaveEditor {
                 token,
                 aliases: _,
@@ -6202,9 +6141,12 @@ fn dispatch(
             }
             Some("execute") => {
                 let id = request["id"].as_str().ok_or("Missing command id.")?;
-                let (command, _) = resolve_command(state, window, id)?;
+                let (mut command, _) = resolve_command(state, window, id)?;
                 if command.enabled == Some(false) {
                     return Err("Command is disabled.".into());
+                }
+                if let Some(app) = request["applicationID"].as_str() {
+                    command.application_id = Some(app.into());
                 }
                 if request["dryRun"] == true {
                     Ok(json!({"ok":true,"result":command,"dryRun":true}))
@@ -6232,29 +6174,6 @@ fn dispatch(
     result.unwrap_or_else(|error| json!({"ok":false,"error":error}))
 }
 
-/// The ⌘K items of a utility history view, shared by the shown menu and
-/// its keyboard navigation so both list the same items in the same order.
-fn utility_items(items: &mut Vec<crate::actions::Item>, window: &WindowRuntime, saved: bool) {
-    if window.utility.mode.is_none() {
-        return;
-    }
-    // Utility rows are transient: there is nothing saved to edit, bind,
-    // disable or remove, so those actions would only fail.
-    if !saved {
-        items.retain(|item| !matches!(item.id, "edit" | "rename" | "auto-quit" | "set-alias" | "set-hotkey" | "disable" | "enable" | "remove"));
-    }
-    for item in items.iter_mut() {
-        if matches!(item.id, "edit" | "rename") { item.shortcut = None; }
-    }
-    // A Text History row types its text; Return keeps making it the text
-    // Paste Text types.
-    if window.utility.mode.as_deref().and_then(utilities::kind) == Some("text")
-        && window.session.selected().is_some_and(|c| crate::utilities::type_command(c).is_some())
-    {
-        let at = items.iter().position(|i| i.id == "open").map_or(0, |i| i + 1);
-        items.insert(at, crate::actions::Item { id: "type-text", title: "Type Text".into(), shortcut: Some("cmd+return") });
-    }
-}
 /// Every command by its current name, and how many come from the configuration.
 fn known_commands(state: &SharedState) -> (Vec<rustcast_core::Command>, usize) {
     let saved = &state.configuration.current().commands;
@@ -6273,18 +6192,23 @@ fn perform_named(
         return Ok(None);
     }
     let command = window.session.selected().cloned();
-    let items = crate::actions::items(
-        command.as_ref(),
-        command.as_ref().is_some_and(|c| {
-            state
-                .configuration
-                .current()
-                .commands
-                .iter()
-                .any(|saved| saved.id == c.id)
-        }),
-    );
     if name == "undo" { return clipboard::undo(state, window, ui, None, deadline).map(|()| None); }
+    let (name, value) = crate::action_menu::split(name);
+    if let Some(submenu) = crate::action_menu::Submenu::of(name) {
+        menu::enter(state, window, submenu)?;
+        return Ok(None);
+    }
+    if let Some(name) = name.strip_prefix("result.") {
+        let token = window.results.token().ok_or("Action is unavailable.")?;
+        if name == "close" {
+            ui.cancel_result(token);
+        }
+        if let Err(error) = result_action(state, window, ui, token, name, None, dismissal) {
+            window.results.fail(token, &error);
+            return Err(error);
+        }
+        return Ok(None);
+    }
     if name=="safari-access" && window.session.library.is_none(){system::consent(state,window,ui,system::ConsentOrigin::Explicit)?;return Ok(None);}
     if name=="refresh-system" && window.session.library.is_none() {
         state.system.service.refresh();window.system.refresh();window.message.clear();window.session.actions_open=false;return Ok(None);
@@ -6292,21 +6216,22 @@ fn perform_named(
     // Settings and creation are left out of a selected row's menu, but the
     // Library's own add button and inline drafts still ask for them by name.
     let app_wide = matches!(name, "settings" | "new-snippet" | "new-quicklink" | "new-script");
-    // The Library keeps the full form for an application (Return and Edit).
-    let library_form = name == "edit"
-        && window.session.library.is_some()
-        && items.iter().any(|item| item.id == "rename");
-    // Type Text exists only in Text History, which actions::items cannot see.
-    let typing = name == "type-text"
-        && window.session.library.is_none()
-        && window.utility.mode.as_deref().and_then(utilities::kind) == Some("text");
-    if !app_wide && !library_form && !typing && !items.iter().any(|item| item.id == name) {
+    let chosen = matches!(name, "open-with-app" | "always-open-with-app") && value.is_some();
+    if !app_wide && !chosen && !menu::available(state, window).iter().any(|item| item.id == name) {
         return Err("Action is unavailable.".into());
     }
     window.session.actions_open = false;
     match name {
         "open" => {
             admit_native(state, window, ui, dismissal)?;
+            Ok(None)
+        }
+        "open-with-app" => {
+            menu::open_with(state, window, ui, dismissal, value.unwrap_or_default())?;
+            Ok(None)
+        }
+        "always-open-with-app" => {
+            menu::always_open_with(state, window, ui, deadline, value.unwrap_or_default())?;
             Ok(None)
         }
         "new-snippet" | "new-quicklink" | "new-script" => {
@@ -6348,6 +6273,9 @@ fn perform_named(
                 );
                 if let Some(scope) = edit_scope(name) {
                     window.editing.scope(scope);
+                }
+                if let Some(crate::system_search::Metadata::Process { process }) = window.system.snapshot.metadata.get(&command.id) {
+                    window.editing.process(process.identity.pid);
                 }
                 window.editing.bind_origin_menu(origin_menu);
             }
@@ -6513,7 +6441,7 @@ fn clipboard_request(state:&mut SharedState,window:&mut WindowRuntime,ui:Option<
 fn clipboard_input(state:&mut SharedState,window:&mut WindowRuntime,ui:&Arc<Connection>,input:&crate::connected::Input)->bool{
     if window.editing.token().is_some() {return false}
     let mut operation=None;
-    let menu;
+    let chosen;
     match &input.action {
         // Clipboard rows project private payloads as transient commands. They
         // must never enter the saved-command editor or configuration writer.
@@ -6531,10 +6459,10 @@ fn clipboard_input(state:&mut SharedState,window:&mut WindowRuntime,ui:&Arc<Conn
             if target.as_ref().is_some_and(|t|t.epoch!=window.epoch||t.catalog_revision!=window.session.results_revision()||window.session.selected().is_none_or(|c|c.id!=t.id)){return true}
             operation=Some(name.trim_start_matches("clipboard."));
         },
-        Action::MenuKey{key,target,menu_token}=>{
+        Action::MenuKey{key,target,menu_token,page}=>{
             if *menu_token!=window.editing.menu_token||!window.session.actions_open||ui.menu_cancelled(*menu_token)||target.as_ref().is_some_and(|t|t.epoch!=window.epoch||t.catalog_revision!=window.session.results_revision()||window.session.selected().is_none_or(|c|c.id!=t.id)){return true}
-            menu=clipboard::actions(state,window);let items=&menu;
-            match key.as_str(){"moveDown:"|"insertTab:"=>window.editing.action_selection=(window.editing.action_selection+1).min(items.len()-1),"moveUp:"|"insertBacktab:"=>window.editing.action_selection=window.editing.action_selection.saturating_sub(1),"insertNewline:"=>operation=items.get(window.editing.action_selection).map(|item|item.id.trim_start_matches("clipboard.")),_=>{}}
+            chosen=menu::key(state,window,*page,key);
+            operation=chosen.as_ref().map(|item|item.id.trim_start_matches("clipboard."));
         },
         Action::ToggleActions=>{window.session.actions_open = !window.session.actions_open;if window.session.actions_open{window.editing.begin_menu();}return true},
         _=>return false
@@ -6604,7 +6532,7 @@ mod inline_tests {
         process_inputs(&mut state,&mut window,&ui);
         window.publish(&state,&ui);
         let view=ui.view();
-        assert_eq!(view.action_items.iter().map(|i|i.title.as_str()).collect::<Vec<_>>(),["Paste","Copy","Choose for Paste","Edit…","Save as Snippet…","Pin","Delete","Show Pinned","Delete Last Hour","Delete Last 24 Hours","Clear History, Keep Pinned","Settings"]);
+        assert_eq!(view.action_items.iter().map(|i|i.title.as_str()).collect::<Vec<_>>(),["Paste","Choose for Paste","Copy","Edit…","Save as Snippet…","Pin","Show Pinned","Settings","Delete","Delete Last Hour","Delete Last 24 Hours","Clear History, Keep Pinned"]);
         assert!(view.actions_open);
         let stale=Action::Named{name:"clipboard.delete".into(),target:view.action_target.clone(),menu_token:Some(view.menu_token+1)};
         ui.action(stale);

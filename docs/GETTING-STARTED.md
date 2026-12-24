@@ -4,7 +4,7 @@ After [installing Ruycast](INSTALLATION.md), press **Control–Option–Space**,
 
 ## Make a command yours
 
-Open Settings from the menu bar or launcher. Choose a command, add an alias or record a shortcut. Command–K in the launcher opens actions for the selected item; arrow keys move inside that menu and Escape returns to search.
+Open Settings from the menu bar or launcher. Choose a command, add an alias or record a hotkey. Command–K in the launcher opens actions for the selected item; arrow keys move inside that menu and Escape returns to search.
 
 Add a quicklink, snippet or script in Settings. Quicklinks can request values such as a search query. Script arguments are passed literally to the executable.
 
@@ -28,7 +28,7 @@ Choose history limits, retention and excluded apps in Settings. Pause recording 
 
 ## Hyper and snippets
 
-Enable Caps Lock as Hyper in Settings, then record a command shortcut with Caps held. Shortcuts appear as a compact Hyper symbol plus the letter or arrow.
+Enable Caps Lock as Hyper in Settings, then record a command hotkey with Caps held. Hotkeys appear as a compact Hyper symbol plus the letter or arrow.
 
 Create a snippet with a keyword, then enable automatic expansion. Keyword expansion uses Accessibility, resets when focus/security conditions change and pauses while Raycast is running to avoid duplicate input. Snippet text can include a cursor marker and supported template fields; see the [configuration reference](CONFIG.md).
 

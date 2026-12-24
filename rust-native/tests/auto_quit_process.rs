@@ -133,7 +133,7 @@ fn app_editor_persists_auto_quit_and_renders_light_and_dark() {
             .unwrap()
             .contains(&json!("Allow quitting when activity is unknown")));
         // The Auto Quit editor shows only Auto Quit: no name, bundle or aliases.
-        for other in ["Name", "Application", "Aliases", "Shortcut"] {
+        for other in ["Name", "Application", "Aliases", "Hotkey"] {
             assert!(!screen["screenText"].as_array().unwrap().contains(&json!(other)), "{screen}");
         }
         if let Some(directory) = std::env::var_os("RUYCAST_AUTO_QUIT_EVIDENCE_DIR") {

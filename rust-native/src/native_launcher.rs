@@ -1,0 +1,516 @@
+//! The launcher window of the controller: how tall it is, what surrounds the
+//! list, and the keys and buttons of the action bar and actions menu.
+use super::*;
+use crate::native_results::{Bar, Empty, Scope as RowScope};
+use crate::native_surface::SurfaceData;
+use objc2::Message;
+use ruycast_native::components::{self as ui, Tone};
+use ruycast_native::connected::InputOperation;
+use ruycast_native::launcher_layout::{self, Content, Middle};
+use ruycast_native::system_search::Scope;
+use ruycast_native::theme::{size, space};
+
+/// The width of the sort control behind the search field.
+const SORT: f64 = 124.;
+
+/// How long a key waits for a menu that does not come.
+const MENU_WAIT: f64 = 0.4;
+/// Keys typed before the list they are meant for is on screen.
+pub(super) struct Held {
+    page: u64,
+    events: Vec<Retained<NSEvent>>,
+}
+/// What VoiceOver was told last.
+#[derive(Clone, Default)]
+pub(super) struct Spoken {
+    page: u64,
+    item: String,
+    problem: String,
+}
+
+/// What the rows share, so that a row need not say it again.
+pub(super) fn row_scope(model: &Model) -> RowScope {
+    if model.clipboard().is_some() {
+        RowScope::Clipboard
+    } else if model.script_result().is_some() {
+        RowScope::Choices
+    } else if model.scope_title().is_some() && !model.run_inline() {
+        RowScope::Named
+    } else {
+        RowScope::All
+    }
+}
+fn message(model: &Model, data: &SurfaceData) -> (String, Tone) {
+    let text = model.message().to_owned();
+    if text.is_empty() {
+        let input = data.editor.as_ref().filter(|editor| editor.run_inline);
+        if input.is_some_and(|editor| editor.input_disabled) {
+            return ("This command is disabled".into(), Tone::Plain);
+        }
+        let date = input.and_then(|editor| editor.task_date.as_ref());
+        return (date.map(|date| date.label.clone()).unwrap_or_default(), Tone::Plain);
+    }
+    let progress = text == "Loading…" || text == "Searching…" || (text == "Running…" && model.execution_running());
+    let tone = if progress { Tone::Plain } else { Tone::Failure };
+    (text, tone)
+}
+/// The bar, unless a form or an empty search field has the window.
+fn bar(model: &Model, data: &SurfaceData) -> Option<Bar> {
+    let inline = data.editor.as_ref().filter(|editor| editor.run_inline);
+    if data.editor.is_some() && inline.is_none() {
+        return None;
+    }
+    let (mut feedback, tone) = message(model, data);
+    if tone == Tone::Failure && middle(model, data) == Middle::Empty {
+        // The empty list explains it, with more room.
+        feedback.clear();
+    }
+    let primary = if let Some(result) = model.script_result() {
+        let ready = !result.detail_visible && !result.busy && result.query_valid && result.selection.is_some();
+        ready.then(|| ("Choose".into(), "↵"))
+    } else if let Some(editor) = inline {
+        Some(if editor.input_disabled {
+            ("Expand".into(), "⌘↵")
+        } else if editor.command["captureInput"] == true {
+            ("Save".into(), "↵")
+        } else {
+            ("Run".into(), "↵")
+        })
+    } else {
+        model.selected().filter(|row| !row.action.is_empty()).map(|row| (row.action.into(), "↵"))
+    };
+    let resting = primary.is_none() && feedback.is_empty() && !data.actions_open && model.scope_title().is_none() && model.query().is_empty();
+    (!resting).then_some(Bar { feedback, tone, primary, actions: !data.items.is_empty() })
+}
+fn empty(model: &Model, data: &SurfaceData) -> Empty {
+    let query = model.query().trim();
+    let (problem, tone) = message(model, data);
+    let say = |symbol: &'static str, title: String, hint: &str| Empty { symbol, title, hint: hint.into() };
+    if data.system_busy || model.utility_busy() || model.clipboard().is_some_and(|clipboard| clipboard.searching) {
+        return say("hourglass", "Loading…".into(), "");
+    }
+    if model.script_result().is_some() && tone != Tone::Failure {
+        return say("magnifyingglass", "No results".into(), "Try another word, or reload with ⌘R.");
+    }
+    if let Some(clipboard) = model.clipboard().filter(|_| tone != Tone::Failure) {
+        let filtered = clipboard.filter != ruycast_native::clipboard_items::Filter::All;
+        let hint = if !query.is_empty() { "Try fewer letters or another word." } else if filtered { "Press ⌘F to show something else." } else { "What you copy appears here." };
+        return say("doc.on.clipboard", clipboard.empty(query), hint);
+    }
+    let (symbol, things, none) = if model.script_result().is_some() {
+        ("magnifyingglass", "results", "")
+    } else if model.clipboard().is_some() {
+        ("doc.on.clipboard", "clipboard items", "What you copy appears here.")
+    } else if let Some(mode) = model.utility_scope() {
+        match mode.as_str() {
+            "utility-password-history" => ("key", "passwords", "Passwords you generate appear here."),
+            "utility-username-history" => ("person", "usernames", "Usernames you generate appear here."),
+            _ => ("clock", "texts", "Text you save with Set Text appears here."),
+        }
+    } else {
+        match (data.launcher_scope, data.system_scope) {
+            (Some(ruycast_native::session::LauncherScope::Snippets), _) => ("text.quote", "snippets", "Search for “New Snippet” to make the first one."),
+            (Some(ruycast_native::session::LauncherScope::Quicklinks), _) => ("link", "quicklinks", "Search for “New Quicklink” to make the first one."),
+            (None, Some(Scope::Tabs)) => ("safari", "Safari tabs", "Open a page in Safari, then refresh with ⌘R."),
+            (None, Some(Scope::Windows)) => ("macwindow", "windows", "Open a window, then refresh with ⌘R."),
+            (None, Some(Scope::Menus)) => ("menubar.rectangle", "menu actions", "Go to an app with a menu, then refresh with ⌘R."),
+            (None, Some(Scope::Shortcuts)) => ("square.stack.3d.up", "shortcuts", "Make one in the Shortcuts app, then refresh with ⌘R."),
+            (None, Some(Scope::Files)) => ("doc.text.magnifyingglass", "files", "Type a part of the name of a file or folder."),
+            (None, Some(Scope::Processes)) => ("cpu", "processes", "Refresh with ⌘R."),
+            (None, _) => ("magnifyingglass", "commands", ""),
+        }
+    };
+    if tone == Tone::Failure {
+        return say("exclamationmark.triangle", format!("Could not show {things}"), &problem);
+    }
+    if query.is_empty() {
+        if data.system_scope == Some(Scope::Files) && data.launcher_scope.is_none() {
+            return say(symbol, "Search files and folders".into(), none);
+        }
+        return say(symbol, format!("No {things} yet"), none);
+    }
+    say(symbol, format!("No {things} found"), "Try fewer letters or another word.")
+}
+fn middle(model: &Model, data: &SurfaceData) -> Middle {
+    if let Some(editor) = data.editor.as_ref().filter(|editor| !editor.run_inline) {
+        return ruycast_native::form_rules::body_height(editor).map_or(Middle::Full, Middle::Form);
+    }
+    if model.script_result().is_some_and(|result| result.detail_visible) {
+        return Middle::Full;
+    }
+    let count = model.row_count();
+    if count == 0 {
+        if model.run_inline() {
+            return Middle::Nothing;
+        }
+        let main = model.scope_title().is_none() && model.query().is_empty();
+        return if main { Middle::Nothing } else { Middle::Empty };
+    }
+    let scope = row_scope(model);
+    // The window is never taller than this many rows.
+    let shown = (size::LAUNCHER_HEIGHT / size::SECTION) as usize + 1;
+    Middle::Rows((0..count.min(shown)).filter_map(|index| model.row(index)).map(|row| crate::native_results::height(&row, scope)).sum())
+}
+
+impl Controller {
+    /// Shared Show/mode-switch geometry. Hidden fixtures branch before screen
+    /// inventory and cursor reads; injected geometry is never window ordering.
+    pub(super) fn layout_for_mode(&self, clipboard: bool, injected: Option<NSRect>, run: Option<OpeningRun>) {
+        let state = self.ivars();
+        let hidden = !state.panel.ivars().ordering_allowed;
+        let trace = ruycast_native::performance_trace::shared();
+        let geometry = trace.opening_layout(run, OpeningLayoutPhase::ResultGeometry);
+        let wanted = self.launcher_height();
+        drop(geometry);
+        let display = trace.opening_layout(run, OpeningLayoutPhase::DisplayLookup);
+        let visible = if let Some(frame) = injected {
+            Some(frame)
+        } else if hidden {
+            let width = std::env::var("RUYCAST_NATIVE_TEST_WIDTH").ok().and_then(|s| s.parse::<f64>().ok()).filter(|w| (480.0..=1200.0).contains(w));
+            Some(rect(-20000., -20000., width.map_or(1440., |w| w + 48.), 900.))
+        } else {
+            let mouse = NSEvent::mouseLocation();
+            NSScreen::screens(self.mtm()).iter()
+                .find(|s| objc2_foundation::NSPointInRect(mouse, s.frame()))
+                .or_else(|| NSScreen::mainScreen(self.mtm()))
+                .map(|s| s.visibleFrame())
+        };
+        drop(display);
+        let Some(frame) = visible else { return };
+        if state.session.borrow().management() {
+            if !hidden {
+                let size = state.panel.frame().size;
+                state.panel.setFrameOrigin(NSPoint::new(frame.origin.x + (frame.size.width - size.width) / 2., frame.origin.y + (frame.size.height - size.height) / 2.));
+            }
+            return;
+        }
+        let screen = [frame.origin.x, frame.origin.y, frame.size.width, frame.size.height];
+        let [x, y, width, height] = presentation::palette_frame(screen, clipboard, wanted);
+        let target = rect(x, y, width, height);
+        if state.panel.frame() != target {
+            let _frame = trace.opening_layout(run, OpeningLayoutPhase::PanelFrame);
+            state.panel.setFrame_display(target, false);
+        }
+        state.launcher_height.set(wanted);
+        if hidden {
+            state.hidden_launcher_screen.set(visible);
+        }
+        let _chrome = trace.opening_layout(run, OpeningLayoutPhase::Chrome);
+        self.layout_launcher();
+    }
+    fn launcher_height(&self) -> f64 {
+        let model = self.ivars().session.borrow();
+        let data = model.surface();
+        launcher_layout::height(Content {
+            middle: middle(&model, &data),
+            bar: bar(&model, &data).is_some(),
+            menu: data.actions_open.then(|| {
+                // Typing in the menu makes it shorter, not the window.
+                crate::native_actions::height(&data.items).max(crate::native_actions::height(&data.menu.items))
+            }),
+        })
+    }
+    /// Follows the content; true when the size of the window changed.
+    pub(super) fn fit_launcher(&self) -> bool {
+        let state = self.ivars();
+        let listed = {
+            let model = state.session.borrow();
+            model.visible() && !model.management() && model.clipboard().is_none()
+        };
+        if !listed {
+            return false;
+        }
+        let wanted = self.launcher_height();
+        if state.launcher_height.replace(wanted) == wanted {
+            return false;
+        }
+        let frame = state.panel.frame();
+        let center = NSPoint::new(frame.origin.x + frame.size.width / 2., frame.origin.y + frame.size.height / 2.);
+        let visible = if state.panel.ivars().ordering_allowed {
+            NSScreen::screens(self.mtm()).iter()
+                .find(|screen| objc2_foundation::NSPointInRect(center, screen.frame()))
+                .or_else(|| NSScreen::mainScreen(self.mtm()))
+                .map(|screen| screen.visibleFrame())
+        } else {
+            state.hidden_launcher_screen.get()
+        }
+        .map(|visible| [visible.origin.x, visible.origin.y, visible.size.width, visible.size.height]);
+        let [x, y, width, height] = launcher_layout::resized([frame.origin.x, frame.origin.y, frame.size.width, frame.size.height], wanted, visible);
+        let next = rect(x, y, width, height);
+        if next != frame {
+            state.panel.setFrame_display(next, false);
+            // The shadow follows the rounded shape at its new size.
+            state.panel.invalidateShadow();
+        }
+        next.size != frame.size
+    }
+    /// Puts the parts of the launcher in their places.
+    pub(super) fn layout_launcher(&self) {
+        let state = self.ivars();
+        let (Some(chrome), Some(content)) = (&state.chrome, state.panel.contentView()) else { return };
+        let window = content.bounds().size;
+        let (title, after, clipboard) = {
+            let model = state.session.borrow();
+            let after = model.clipboard().map(crate::native_clipboard::controls_width).or(model.process_state().map(|_| SORT));
+            (model.scope_title(), after, model.clipboard().is_some())
+        };
+        let editing = state.session.borrow().surface().editor.is_some_and(|editor| !editor.run_inline);
+        let back = chrome.name_scope(title.as_deref().filter(|_| !editing), window.width);
+        let parts = launcher_layout::parts(window.width, window.height, back, after);
+        let bare = window.height <= size::SEARCH_BAR || editing;
+        state.notice.setFrame(notice_frame(state, window.width));
+        if state.placed.replace(Some((parts, bare))) == Some((parts, bare)) {
+            return;
+        }
+        let frame = |[x, y, w, h]: [f64; 4]| rect(x, y, w, h);
+        chrome.place(&parts, bare);
+        state.input.setFrame(frame(parts.search));
+        state.result_panel.layout(&parts);
+        state.scroll.setFrame(frame(parts.list));
+        let [x, _, width, _] = parts.search;
+        state.process_controls.place(rect(x + width + space::M, parts.back[1], SORT, size::CONTROL));
+        if !clipboard {
+            for column in state.table.tableColumns() {
+                column.setWidth(parts.list[2]);
+            }
+        }
+    }
+    /// Shows what the runtime published, after the shared parts are set.
+    pub(super) fn apply_launcher(&self, data: &SurfaceData) {
+        let state = self.ivars();
+        let Some(chrome) = &state.chrome else { return };
+        self.layout_launcher();
+        let model = state.session.borrow();
+        let form = data.editor.as_ref().is_some_and(|editor| !editor.run_inline);
+        let detail = model.script_result().is_some_and(|result| result.detail_visible);
+        for unused in [&*state.heading, &*state.footer, &*state.empty] {
+            unused.setHidden(true);
+        }
+        // A form shows its own error; everywhere else the bar does.
+        let (text, _) = message(&model, data);
+        state.notice.setStringValue(&NSString::from_str(&text));
+        state.notice.setHidden(!form || text.is_empty());
+        state.notice.setTextColor(Some(&ui::color(ui::Role::Danger)));
+        let bar = bar(&model, data);
+        chrome.show_bar(bar.as_ref());
+        let window = state.panel.contentView().map_or(NSSize::new(0., 0.), |view| view.bounds().size);
+        // Beside an open menu or the clipboard preview the message has less room.
+        let width = if data.actions_open {
+            window.width - size::MENU_WIDTH - space::S
+        } else if model.clipboard().is_some() {
+            state.scroll.frame().size.width + 2. * space::S
+        } else {
+            window.width
+        };
+        let blank = model.visible() && middle(&model, data) == Middle::Empty && width >= size::MENU_WIDTH / 2.;
+        let height = (window.height - size::SEARCH_BAR - size::ACTION_BAR).max(1.);
+        chrome.show_empty(blank.then(|| empty(&model, data)), [0., size::ACTION_BAR, width, height]);
+        state.scroll.setHidden(form || detail || model.row_count() == 0);
+        drop(model);
+        self.speak(data, bar.as_ref());
+        if data.actions_open {
+            self.menu_arrived(data.menu.page);
+        }
+    }
+    pub(crate) fn menu_typed(&self, text: &str) {
+        self.guard_callback(|| {
+            self.ivars().surface.actions.typed.set(true);
+            self.ivars().session.borrow().menu_text(text);
+        });
+    }
+    /// Undo and redo change the search field of the menu without telling it.
+    pub(crate) fn menu_edited(&self) {
+        if self.menu_open() && self.ivars().surface.actions.focused() {
+            self.menu_typed(&self.ivars().surface.actions.search.stringValue().to_string());
+        }
+    }
+    pub(crate) fn menu_key(&self, key: &str) -> bool {
+        self.guard_callback(|| {
+            let known = ["moveDown:", "moveUp:", "moveRight:", "moveLeft:", "deleteBackward:", "insertTab:", "insertBacktab:", "insertNewline:", "cancelOperation:"];
+            if !known.contains(&key) {
+                return false;
+            }
+            if key == "insertNewline:" && self.repeats() {
+                return true;
+            }
+            self.hold_for_submenu(key);
+            self.ivars().session.borrow_mut().key(key, false);
+            self.reconcile();
+            true
+        })
+        .unwrap_or(false)
+    }
+    /// A Return that is held down must not also run what appears next.
+    fn repeats(&self) -> bool {
+        NSApplication::sharedApplication(self.mtm()).currentEvent().is_some_and(|event| event.r#type() == NSEventType::KeyDown && event.isARepeat())
+    }
+
+    /// Opens the actions menu. Keys typed before it is there wait for it.
+    pub(super) fn open_menu(&self) {
+        self.hold_keys();
+        self.ivars().session.borrow_mut().toggle_actions();
+    }
+    pub(super) fn hold_for_submenu(&self, key: &str) {
+        let enters = ["insertNewline:", "moveRight:"].contains(&key)
+            && self.ivars().session.borrow().highlighted().is_some_and(|item| item.submenu().is_some());
+        if enters {
+            self.hold_keys();
+        }
+    }
+    pub(super) fn hold_keys(&self) {
+        let state = self.ivars();
+        let page = state.session.borrow().menu_page();
+        state.held.borrow_mut().get_or_insert_with(|| Held { page, events: vec![] });
+        self.release_keys_after(MENU_WAIT);
+    }
+    fn release_keys_after(&self, seconds: f64) {
+        let owner = Weak::new(self);
+        let timer = crate::main_loop::Timer::new_default(self.mtm(), seconds, move || {
+            if let Some(owner) = owner.load() {
+                owner.release_keys();
+            }
+        });
+        *self.ivars().held_timer.borrow_mut() = timer.ok();
+        if self.ivars().held_timer.borrow().is_none() {
+            self.release_keys();
+        }
+    }
+    /// True when the key waits for the next list of the menu.
+    pub(crate) fn hold_key(&self, event: &NSEvent) -> bool {
+        let command = NSEventModifierFlags::Command | NSEventModifierFlags::Control;
+        if event.r#type() != NSEventType::KeyDown || event.modifierFlags().intersects(command) {
+            return false;
+        }
+        let mut held = self.ivars().held.borrow_mut();
+        let Some(held) = held.as_mut() else { return false };
+        held.events.push(event.retain());
+        true
+    }
+    /// The list that the keys waited for is on screen.
+    fn menu_arrived(&self, page: u64) {
+        let arrived = self.ivars().held.borrow().as_ref().is_some_and(|held| page != 0 && held.page != page);
+        if arrived {
+            // Not from here: a key may change what is being shown now.
+            self.release_keys_after(0.001);
+        }
+    }
+    fn release_keys(&self) {
+        let state = self.ivars();
+        let held = state.held.borrow_mut().take();
+        if !state.session.borrow().visible() {
+            return;
+        }
+        for event in held.into_iter().flat_map(|held| held.events) {
+            self.deliver(&event);
+        }
+    }
+    /// Gives a key to the window as AppKit does.
+    pub(super) fn deliver(&self, event: &NSEvent) {
+        let state = self.ivars();
+        if self.hold_key(event) {
+            return;
+        }
+        #[cfg(feature = "test-tools")]
+        if !state.panel.ivars().ordering_allowed {
+            return self.deliver_hidden(event);
+        }
+        state.panel.sendEvent(event);
+    }
+    #[cfg(feature = "test-tools")]
+    fn deliver_hidden(&self, event: &NSEvent) {
+        let state = self.ivars();
+        // A window that is never shown gets no events of its own.
+        let handled: bool = unsafe { msg_send![&*state.panel, performKeyEquivalent: event] };
+        state.key_event_handled.set(Some(handled));
+        if let Some(responder) = state.panel.firstResponder().filter(|_| !handled) {
+            unsafe { let _: () = msg_send![&*responder, keyDown: event]; }
+        }
+    }
+    /// The search field keeps the focus, so VoiceOver has to be told what is
+    /// highlighted in the menu and what went wrong.
+    fn speak(&self, data: &SurfaceData, bar: Option<&Bar>) {
+        let state = self.ivars();
+        let item = data.actions_open.then(|| match data.menu.selected.and_then(|index| data.menu.items.get(index)) {
+            Some(item) => crate::native_actions::spoken(item),
+            None => data.menu.note.to_owned(),
+        });
+        let problem = bar.filter(|bar| bar.tone == Tone::Failure).map(|bar| bar.feedback.clone());
+        let next = Spoken { page: data.menu.page, item: item.unwrap_or_default(), problem: problem.unwrap_or_default() };
+        let last = state.spoken.replace(next.clone());
+        if !next.problem.is_empty() && next.problem != last.problem {
+            self.announce(&next.problem, true);
+        }
+        if !next.item.is_empty() && (next.item != last.item || next.page != last.page) {
+            self.announce(&next.item, false);
+        }
+    }
+    fn announce(&self, text: &str, urgent: bool) {
+        let state = self.ivars();
+        #[cfg(feature = "test-tools")]
+        state.announced.borrow_mut().push(text.into());
+        if state.panel.ivars().ordering_allowed {
+            ui::announce(&state.panel, text, urgent);
+        }
+    }
+    /// What Return does, for the button that says it.
+    pub(super) fn run_primary(&self) {
+        let state = self.ivars();
+        let inline = state.session.borrow().surface().editor.filter(|editor| editor.run_inline);
+        // The label is about the row, not about the highlighted action.
+        state.session.borrow_mut().close_menu();
+        let model = state.session.borrow();
+        if let Some(clipboard) = model.clipboard() {
+            model.clipboard_action("paste", clipboard.selected_id.clone(), clipboard.revision, model.epoch(), model.dismissal());
+            drop(model);
+            self.reconcile();
+            return;
+        }
+        drop(model);
+        if let Some(editor) = inline {
+            self.inline_input_control(if editor.input_disabled { InputOperation::Expand } else { InputOperation::Run });
+            return;
+        }
+        if state.session.borrow().script_result().is_none() {
+            self.sync_query();
+        }
+        state.session.borrow_mut().key("insertNewline:", false);
+        self.reconcile();
+        if !state.session.borrow().visible() {
+            state.panel.orderOut(None);
+        }
+    }
+    /// One step back from the scope that is named before the search field.
+    pub(super) fn leave_scope(&self) {
+        let state = self.ivars();
+        if state.session.borrow().script_result().is_some() {
+            self.result_back();
+        } else if state.session.borrow().run_inline() {
+            if !self.cancel_pending_input_menu() {
+                self.cancel_editor();
+            }
+        } else {
+            let model = state.session.borrow();
+            if let Some(clipboard) = model.clipboard() {
+                model.clipboard_action("back", clipboard.selected_id.clone(), clipboard.revision, model.epoch(), model.dismissal());
+            } else {
+                model.launcher_back();
+            }
+        }
+    }
+    /// Runs an item of the open menu.
+    pub(super) fn run_menu_item(&self, item: &ruycast_native::action_menu::Item, menu: bool) {
+        let state = self.ivars();
+        let inline = state.session.borrow().run_inline();
+        if inline {
+            state.session.borrow().input_menu(Some(item.name()), None);
+            return;
+        }
+        let result = state.session.borrow().script_result().map(|result| result.token);
+        if let (Some(token), Some(name)) = (result, item.id.strip_prefix("result.")) {
+            self.result_control(token, name);
+            return;
+        }
+        let row = usize::try_from(state.table.selectedRow()).ok();
+        state.session.borrow_mut().named(&item.name(), menu, row);
+    }
+}

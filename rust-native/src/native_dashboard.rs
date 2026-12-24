@@ -258,7 +258,7 @@ impl Dashboard {
     /// The buttons of the suggestions. One that is still offered stays, and
     /// with it the keyboard focus.
     fn suggestions(&self, owner: &Controller, s: &Surface) -> Vec<Retained<DashboardButton>> {
-        let mut wanted: Vec<_> = s.insights.shortcut_suggestions.iter().map(|row| (Operation::Shortcut { id: row.id.clone() }, "Record Shortcut…", format!("Record Shortcut… for {}", row.name))).collect();
+        let mut wanted: Vec<_> = s.insights.shortcut_suggestions.iter().map(|row| (Operation::Shortcut { id: row.id.clone() }, "Record Hotkey…", format!("Record Hotkey… for {}", row.name))).collect();
         if s.insights.unused_commands > 0 {
             wanted.push((Operation::ShowUnused, "Show Commands", "Show Commands that were never used".into()));
         }
@@ -558,7 +558,7 @@ impl Dashboard {
             .shortcut_suggestions
             .iter()
             .zip(suggestions)
-            .map(|(row, button)| page.row(&format!("Give {} a shortcut", row.name), &format!("You opened it {} times by searching.", row.launches), Some(button)))
+            .map(|(row, button)| page.row(&format!("Give {} a hotkey", row.name), &format!("You opened it {} times by searching.", row.launches), Some(button)))
             .collect();
         if let (true, Some(button)) = (s.insights.unused_commands > 0, suggestions.last()) {
             let count = s.insights.unused_commands;

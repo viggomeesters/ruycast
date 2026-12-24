@@ -1512,8 +1512,9 @@ fn byte_label(bytes:u64)->String{crate::resource_sampler::memory_label(bytes)}
 fn sort_process_rows(rows:&mut[rustcast_core::Command],results:&Results,sort:crate::processes::Sort){rows.sort_by(|a,b|match(results.metadata.get(&a.id),results.metadata.get(&b.id)){(Some(os::Metadata::Process{process:a}),Some(os::Metadata::Process{process:b}))=>crate::processes::compare(a,b,sort),_=>a.id.cmp(&b.id)});}
 pub(super) fn process_sort(w:&mut WindowRuntime,sort:crate::processes::Sort){w.system.process_sort=sort;let mut rows=w.session.rows().cloned().collect::<Vec<_>>();sort_process_rows(&mut rows,&w.system.snapshot,sort);w.session.set_external_results(rows,true);w.stamp=None;}
 
-pub(super) fn extend_items(items: &mut Vec<crate::actions::Item>, window: &WindowRuntime) {
-    if window.session.library.is_none()
+/// Whether the menu offers to refresh the list, and to allow Safari access.
+pub(super) fn menu_sources(window: &WindowRuntime) -> (bool, bool) {
+    let refresh = window.session.library.is_none()
         && window.session.launcher_scope.is_none()
         && window.utility.mode.is_none()
         && !window.session.clipboard_mode
@@ -1521,21 +1522,8 @@ pub(super) fn extend_items(items: &mut Vec<crate::actions::Item>, window: &Windo
         && window.results.token().is_none()
         && (window.system.scope != Scope::MainTabs
             || window.session.selected().is_none_or(|command|
-                matches!(window.system.snapshot.metadata.get(&command.id), Some(os::Metadata::Tab { .. }))))
-    {
-        items.push(crate::actions::Item {
-            id: "refresh-system",
-            title: "Refresh".into(),
-            shortcut: Some("cmd+r"),
-        });
-        if [Scope::MainTabs, Scope::Tabs].contains(&window.system.scope) {
-            items.push(crate::actions::Item {
-                id: "safari-access",
-                title: "Allow Safari Access…".into(),
-                shortcut: Some("cmd+shift+a"),
-            });
-        }
-    }
+                matches!(window.system.snapshot.metadata.get(&command.id), Some(os::Metadata::Tab { .. }))));
+    (refresh, refresh && [Scope::MainTabs, Scope::Tabs].contains(&window.system.scope))
 }
 
 #[cfg(feature = "test-tools")]

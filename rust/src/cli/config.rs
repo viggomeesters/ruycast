@@ -40,7 +40,7 @@ fn import_commands(config: &mut Value, source: &Value, without_hotkeys: bool) ->
                 true
             });
         if omitted && candidate["importedHotkey"].as_str().is_none_or(|key| rustcast_core::shortcut(key).is_err()) {
-            conflicts.push(json!({"id":command["id"],"reason":"Invalid source shortcut."}));
+            conflicts.push(json!({"id":command["id"],"reason":"Invalid source hotkey."}));
             continue;
         }
         let existing = config["commands"].as_array_mut().ok_or("Commands must be an array.")?;
@@ -120,7 +120,7 @@ fn activate_imported_hotkeys(config: &mut Value) -> Result<usize> {
             continue;
         };
         if fields.get("hotkey").is_some_and(|key| !key.is_null() && *key != imported) {
-            return Err("An imported shortcut would replace a different configured shortcut.".into());
+            return Err("An imported hotkey would replace a different configured hotkey.".into());
         }
         fields.insert("hotkey".into(), imported);
         activated += 1;
@@ -162,7 +162,7 @@ fn import_window_hotkeys(config: &mut Value, source: &Value) -> Result<usize> {
             continue;
         }
         if !command["hotkey"].is_null() {
-            return Err(format!("Window command {id} already has a different shortcut."));
+            return Err(format!("Window command {id} already has a different hotkey."));
         }
         command["hotkey"] = previous["hotkey"].clone();
         imported += 1;
@@ -255,7 +255,7 @@ pub fn edit(parsed: &Parsed) -> std::result::Result<Value, Failure> {
                 || destination["configPath"] != json!(file)
                 || destination["accessibility"] != true
             {
-                return Err("Enable Accessibility for the running destination app before moving window shortcuts.".into());
+                return Err("Enable Accessibility for the running destination app before moving window hotkeys.".into());
             }
         }
         "config activate-imported-hotkeys" => {

@@ -43,11 +43,13 @@ impl From<Session> for Model {
         Self::Fixture(s)
     }
 }
+fn fixture_actions(session: &Session) -> Vec<ruycast_native::action_menu::Item> {
+    use ruycast_native::action_menu::{available_actions, Context};
+    available_actions(&Context::launcher(session.selected(), true))
+}
 impl Model {
     pub fn utility_scope(&self)->Option<String>{match self{Self::Live{view,..}=>view.utility_scope.clone(),_=>None}}
     pub fn utility_busy(&self)->bool{matches!(self,Self::Live{view,..} if view.utility_busy)}
-    pub fn results_heading(&self)->String{if let Self::Live{view,..}=self{use ruycast_native::system_search::Scope;match view.system_scope{Some(Scope::Processes)=>return format!("Processes · {}",self.row_count()),Some(Scope::Menus)=>return "Menu Actions".into(),Some(Scope::Windows)=>return "Windows".into(),Some(Scope::Tabs)=>return "Safari Tabs".into(),Some(Scope::Shortcuts)=>return "Apple Shortcuts".into(),Some(Scope::MainTabs) if view.rows.first().is_some_and(|r|matches!(view.system_metadata.get(&r.id),Some(ruycast_native::system_search::Metadata::Tab{..})))=>return "Safari Tabs".into(),_=>{}}}
-        if self.query().is_empty(){"Suggestions".into()}else{"Results".into()}}
     pub fn monitor(&self)->Option<std::sync::Arc<ruycast_native::monitor::Surface>>{match self{Self::Live{view,..}=>view.monitor.clone(),_=>None}}
     pub fn process_state(&self)->Option<(ruycast_native::processes::Sort,u64,u64)>{match self{Self::Live{view,..} if view.visible &&view.system_scope==Some(ruycast_native::system_search::Scope::Processes)&&view.editor.is_none()&&view.script_result.is_none()=>Some((view.process_sort,view.epoch,view.dismissal)),_=>None}}
     pub fn os_connection(&self)->Option<std::sync::Arc<Connection>>{match self{Self::Live{connection,..}=>Some(connection.clone()),_=>None}}
@@ -135,9 +137,6 @@ impl Model {
     }
     pub fn execution_running(&self) -> bool {
         matches!(self,Self::Live{view,..} if view.execution_running)
-    }
-    pub fn foreground_execution_running(&self) -> bool {
-        matches!(self, Self::Live { view, .. } if view.execution_running && !view.background_tab_consent_only)
     }
     pub fn live(connection: Arc<Connection>) -> Self {
         Self::Live {
@@ -302,7 +301,8 @@ impl Model {
             Self::Fixture(s) => crate::native_surface::SurfaceData {
                 visible: s.visible,
                 actions_open: s.actions_open,
-                items: ruycast_native::actions::items(s.selected(), true),
+                items: fixture_actions(s),
+                menu: ruycast_native::connected::Menu { items: fixture_actions(s), ..Default::default() },
                 title: s.selected().map(|c| c.title.clone()).unwrap_or_default(),
                 separate: true,
                 ..Default::default()
@@ -316,9 +316,9 @@ impl Model {
                 visible: view.visible,
                 execution_running: view.execution_running,
                 actions_open: view.actions_open,
-                action_selection: view.action_selection,
                 items: view.action_items.clone(),
-                title: if view.clipboard.is_some(){String::new()}else{view
+                menu: view.menu.clone(),
+                title: if view.clipboard.is_some()||view.script_result.is_some(){String::new()}else{view
                     .editor
                     .as_ref()
                     .filter(|e| e.run_inline)
@@ -331,8 +331,59 @@ impl Model {
             },
         }
     }
+    pub fn menu_text(&self, text: &str) {
+        if let Self::Live { view, connection } = self {
+            if view.actions_open {
+                connection.action(Action::MenuText { menu_token: view.menu_token, page: view.menu.page, text: text.into() });
+            }
+        }
+    }
+    /// Closes the menu, or goes back from its submenu.
+    fn leave_menu(&mut self) {
+        let Self::Live { view, connection } = self else { return };
+        if view.menu.submenu.is_some() {
+            connection.action(Action::MenuKey {
+                key: "cancelOperation:".into(),
+                target: view.action_target.clone(),
+                menu_token: view.menu_token,
+                page: view.menu.page,
+            });
+        } else {
+            view.actions_open = false;
+            connection.action(Action::CloseActions { token: view.menu_token });
+        }
+    }
+    /// Closes the menu from any of its lists.
+    pub fn close_menu(&mut self) {
+        match self {
+            Self::Fixture(s) => s.actions_open = false,
+            Self::Live { view, connection } => {
+                if std::mem::take(&mut view.actions_open) {
+                    connection.action(Action::CloseActions { token: view.menu_token });
+                }
+            }
+        }
+    }
+    /// The highlighted item of the open menu.
+    pub fn highlighted(&self) -> Option<&ruycast_native::action_menu::Item> {
+        let Self::Live { view, .. } = self else { return None };
+        view.menu.items.get(view.menu.selected.filter(|_| view.actions_open)?)
+    }
+    /// The number of the list in the open menu; 0 while the menu is closed.
+    pub fn menu_page(&self) -> u64 {
+        match self {
+            Self::Live { view, .. } if view.actions_open => view.menu.page,
+            _ => 0,
+        }
+    }
+    pub fn actions_open(&self) -> bool {
+        match self {
+            Self::Fixture(s) => s.actions_open,
+            Self::Live { view, .. } => view.actions_open,
+        }
+    }
     pub fn toggle_actions(&mut self) {
-        if self.script_result().is_some() || self.dashboard().is_some() {
+        if self.dashboard().is_some() {
             return;
         }
         match self {
@@ -340,17 +391,55 @@ impl Model {
             Self::Live { connection, .. } => connection.action(Action::ToggleActions),
         }
     }
+    /// Back from a scope to the main search.
     pub fn launcher_back(&self) {
-        if let Self::Live { view, connection } = self {
-            if let Some(scope) = view.launcher_scope { connection.action(Action::LauncherBack(scope)); }
+        if let Self::Live { connection, .. } = self {
+            connection.action(Action::LauncherBack);
         }
     }
+    /// The name of the scope around the search field.
+    pub fn scope_title(&self) -> Option<String> {
+        use ruycast_native::system_search::Scope;
+        let Self::Live { view, connection } = self else { return None };
+        if connection.is_management {
+            return None;
+        }
+        if let Some(result) = &view.script_result {
+            return Some(result.title.clone());
+        }
+        if let Some(editor) = view.editor.as_ref().filter(|editor| editor.run_inline) {
+            return Some(editor.title.clone());
+        }
+        if view.clipboard.is_some() {
+            return Some("Clipboard".into());
+        }
+        if let Some(scope) = view.launcher_scope {
+            return Some(scope.title().into());
+        }
+        if let Some(mode) = &view.utility_scope {
+            return Some(match mode.as_str() {
+                "utility-password-history" => "Passwords",
+                "utility-username-history" => "Usernames",
+                _ => "Text History",
+            }.into());
+        }
+        Some(match view.system_scope? {
+            Scope::MainTabs => return None,
+            Scope::Tabs => "Safari Tabs",
+            Scope::Windows => "Windows",
+            Scope::Menus => "Menu Actions",
+            Scope::Shortcuts => "Apple Shortcuts",
+            Scope::Files => "Files",
+            Scope::Processes => "Processes",
+        }.into())
+    }
     pub fn named(&mut self, name: &str, menu: bool, index: Option<usize>) {
-        if self.script_result().is_some() || self.dashboard().is_some() {
+        if self.dashboard().is_some() || (self.script_result().is_some() && !name.starts_with("result.")) {
             return;
         }
         if let Self::Live { view, connection } = self {
-            let target = if ruycast_native::actions::global(name) {
+            let global = ruycast_native::actions::global(name) || name.starts_with("result.");
+            let target = if global {
                 None
             } else if menu {
                 view.action_target.clone()
@@ -364,7 +453,7 @@ impl Model {
                         epoch: view.epoch,
                     })
             };
-            if target.is_none() && !ruycast_native::actions::global(name) {
+            if target.is_none() && !global {
                 return;
             }
             connection.action(Action::Named {
@@ -476,7 +565,8 @@ impl Model {
             if let Some(e) = view.editor.as_ref().filter(|e| e.run_inline) {
                 connection.action(Action::InputMenu {
                     token: e.token,
-                    menu_token: view.menu_token,
+                    menu_token: view.actions_open.then_some(view.menu_token),
+                    page: view.menu.page,
                     name,
                     key,
                 });
@@ -703,7 +793,7 @@ impl Model {
         }
     }
     pub fn key(&mut self, key: &str, marked: bool) -> bool {
-        if let Some(r) = self.script_result() {
+        if let Some(r) = self.script_result().filter(|_| !self.actions_open()) {
             if marked {
                 return false;
             }
@@ -742,14 +832,12 @@ impl Model {
                     && view.editor.as_ref().is_some_and(|e| e.run_inline)
                 {
                     if key == "cancelOperation:" {
-                        view.actions_open = false;
-                        connection.action(Action::CloseActions {
-                            token: view.menu_token,
-                        });
+                        self.leave_menu();
                     } else {
                         connection.action(Action::InputMenu {
                             token: view.editor.as_ref().unwrap().token,
-                            menu_token: view.menu_token,
+                            menu_token: Some(view.menu_token),
+                            page: view.menu.page,
                             key: Some(key.into()),
                             name: None,
                         });
@@ -764,10 +852,7 @@ impl Model {
                         return true;
                     }
                     if view.actions_open {
-                        view.actions_open = false;
-                        connection.action(Action::CloseActions {
-                            token: view.menu_token,
-                        });
+                        self.leave_menu();
                         return true;
                     }
                 }
@@ -776,6 +861,7 @@ impl Model {
                         key: key.into(),
                         target: view.action_target.clone(),
                         menu_token: view.menu_token,
+                        page: view.menu.page,
                     });
                     return true;
                 }

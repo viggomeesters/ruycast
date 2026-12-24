@@ -102,7 +102,7 @@ pub fn font(role: Type) -> Retained<NSFont> {
 }
 
 /// `NSControl` hides the settable property of `NSView` behind an old method.
-fn redraw(view: &NSView) {
+pub fn redraw(view: &NSView) {
     view.setNeedsDisplay(true);
 }
 
@@ -127,7 +127,8 @@ define_class!(
         fn draw(&self, _: NSRect) { paint(self.bounds(), self.ivars().get()); }
     }
 );
-fn paint(bounds: NSRect, paint: Paint) {
+/// Draws a rounded shape in the current view.
+pub fn paint(bounds: NSRect, paint: Paint) {
     let inset = if paint.line.is_some() { size::HAIRLINE / 2. } else { 0. };
     let path = NSBezierPath::bezierPathWithRoundedRect_xRadius_yRadius(
         rect(
@@ -260,6 +261,23 @@ pub fn backdrop(main: MainThreadMarker, frame: NSRect, ground: Role, corner: f64
 
 // Keys and buttons -----------------------------------------------------------
 
+/// Identifies the view that holds the caps of one shortcut.
+pub const KEY_CAPS: &str = "shortcut-keycaps";
+/// Draws key caps in the current view, up to `right`; returns where they start.
+pub fn draw_key_caps(keys: &str, right: f64, height: f64) -> f64 {
+    let mut x = right;
+    for key in keys.split_whitespace().rev() {
+        let label = styled(key, Type::Caption, Role::Muted);
+        let own = label.size();
+        let width = (own.width + 2. * space::XS).max(size::CAP).ceil();
+        x -= width;
+        let cap = rect(x, ((height - size::CAP) / 2.).round(), width, size::CAP);
+        paint(cap, Paint { fill: Some(Role::Fill), line: None, radius: radius::CAP });
+        label.drawAtPoint(NSPoint::new((x + (width - own.width) / 2.).round(), ((height - own.height) / 2.).round()));
+        x -= space::XS / 2.;
+    }
+    x + space::XS / 2.
+}
 /// Key caps for a shortcut as `presentation::shortcut` writes it, with spaces
 /// between the keys. VoiceOver reads `spoken` once.
 pub fn key_caps(main: MainThreadMarker, keys: &str, spoken: &str) -> Retained<Shape> {
@@ -278,6 +296,7 @@ pub fn key_caps(main: MainThreadMarker, keys: &str, spoken: &str) -> Retained<Sh
         x += width + space::XS / 2.;
     }
     group.setFrameSize(NSSize::new((x - space::XS / 2.).max(0.), size::CAP));
+    group.setIdentifier(Some(&NSString::from_str(KEY_CAPS)));
     group.setAccessibilityElement(true);
     // SAFETY: AppKit's constant role.
     group.setAccessibilityRole(Some(unsafe { NSAccessibilityStaticTextRole }));
@@ -328,7 +347,7 @@ pub fn draw_button(button: &NSButton, emphasis: Emphasis, keys: &str) {
         focus_ring(bounds, radius::CONTROL);
     }
 }
-fn styled(value: &str, role: Type, tone: Role) -> Retained<NSAttributedString> {
+pub fn styled(value: &str, role: Type, tone: Role) -> Retained<NSAttributedString> {
     let style = NSMutableParagraphStyle::new();
     style.setLineBreakMode(NSLineBreakMode::ByTruncatingTail);
     let (font, color) = (font(role), color(tone));
@@ -341,7 +360,7 @@ fn styled(value: &str, role: Type, tone: Role) -> Retained<NSAttributedString> {
     };
     unsafe { NSAttributedString::initWithString_attributes(NSAttributedString::alloc(), &NSString::from_str(value), Some(&attributes)) }
 }
-fn focused(view: &NSView) -> bool {
+pub fn focused(view: &NSView) -> bool {
     view.window().is_some_and(|window| {
         window.isKeyWindow() && window.firstResponder().is_some_and(|first| std::ptr::eq(Retained::as_ptr(&first).cast::<NSView>(), view))
     })
@@ -366,9 +385,9 @@ define_class!(
     unsafe impl NSAccessibilityButton for FocusButton {}
     impl FocusButton {
         #[unsafe(method(acceptsFirstResponder))]
-        fn accepts(&self) -> bool { self.isEnabled() && takes_focus() }
+        fn accepts(&self) -> bool { self.isEnabled() && !self.refusesFirstResponder() && takes_focus() }
         #[unsafe(method(becomeFirstResponder))]
-        fn become_first(&self) -> bool { redraw(self); unsafe { msg_send![super(self), becomeFirstResponder] } }
+        fn become_first(&self) -> bool { redraw(self); self.scrollRectToVisible(self.bounds()); unsafe { msg_send![super(self), becomeFirstResponder] } }
         #[unsafe(method(resignFirstResponder))]
         fn resign_first(&self) -> bool { redraw(self); unsafe { msg_send![super(self), resignFirstResponder] } }
     }
@@ -386,12 +405,12 @@ define_class!(
         #[unsafe(method(acceptsFirstResponder))]
         fn accepts(&self) -> bool { self.isEnabled() && takes_focus() }
         #[unsafe(method(becomeFirstResponder))]
-        fn become_first(&self) -> bool { redraw(self); unsafe { msg_send![super(self), becomeFirstResponder] } }
+        fn become_first(&self) -> bool { redraw(self); self.scrollRectToVisible(self.bounds()); unsafe { msg_send![super(self), becomeFirstResponder] } }
         #[unsafe(method(resignFirstResponder))]
         fn resign_first(&self) -> bool { redraw(self); unsafe { msg_send![super(self), resignFirstResponder] } }
     }
 );
-fn focus_ring(bounds: NSRect, corner: f64) {
+pub fn focus_ring(bounds: NSRect, corner: f64) {
     let path = NSBezierPath::bezierPathWithRoundedRect_xRadius_yRadius(
         rect(bounds.origin.x + 1., bounds.origin.y + 1., (bounds.size.width - 2.).max(0.), (bounds.size.height - 2.).max(0.)),
         corner,
@@ -427,6 +446,9 @@ impl PushButton {
         self.setAccessibilityLabel(Some(&NSString::from_str(title)));
         *self.ivars().keys.borrow_mut() = keys.into();
         redraw(self);
+    }
+    pub fn keys(&self) -> String {
+        self.ivars().keys.borrow().clone()
     }
     pub fn emphasize(&self, emphasis: Emphasis) {
         self.ivars().emphasis.set(emphasis);
@@ -537,7 +559,7 @@ pub fn draw_popup(popup: &NSPopUpButton) {
         focus_ring(bounds, radius::CONTROL);
     }
 }
-fn draw_image(image: &NSImage, frame: NSRect) {
+pub fn draw_image(image: &NSImage, frame: NSRect) {
     // SAFETY: a nil hint dictionary and an empty source rectangle are allowed.
     unsafe {
         image.drawInRect_fromRect_operation_fraction_respectFlipped_hints(frame, rect(0., 0., 0., 0.), NSCompositingOperation::SourceOver, 1., true, None);
@@ -803,6 +825,16 @@ define_class!(
         fn select(&self, frame: NSRect, view: &NSView, editor: &NSText, delegate: Option<&AnyObject>, start: isize, length: isize) {
             unsafe { msg_send![super(self), selectWithFrame: line_rect(frame), inView: view, editor: editor, delegate: delegate, start: start, length: length] }
         }
+        // The shared field editor would paint its own ground over the field.
+        #[unsafe(method_id(setUpFieldEditorAttributes:))]
+        fn set_up(&self, editor: &NSText) -> Retained<NSText> {
+            let editor: Retained<NSText> = unsafe { msg_send![super(self), setUpFieldEditorAttributes: editor] };
+            editor.setDrawsBackground(false);
+            if let Some(text) = editor.downcast_ref::<NSTextView>() {
+                text.setInsertionPointColor(Some(&color(Role::Accent)));
+            }
+            editor
+        }
         #[unsafe(method(drawWithFrame:inView:))]
         fn draw(&self, frame: NSRect, view: &NSView) {
             paint(frame, Paint { fill: Some(Role::Fill), line: Some(Role::Line), radius: radius::CONTROL });
@@ -852,6 +884,8 @@ pub enum Accessory {
     Note(String),
     /// A shortcut and how VoiceOver says it.
     Keys(String, String),
+    /// A shortcut that is shown but does nothing here.
+    IdleKeys(String, String),
     /// A short label in a shape, such as an alias.
     Tag(String),
 }
@@ -873,18 +907,32 @@ impl Row<'_> {
 /// subtitle goes first, then the title is shortened; accessories stay whole
 /// while they leave the title a third of the row.
 pub fn list_row(main: MainThreadMarker, row: &Row<'_>, width: f64) -> Retained<Shape> {
+    list_row_titled(main, row, width, Type::BodyStrong)
+}
+/// A row whose title is more than a name, such as an answer.
+pub fn list_row_titled(main: MainThreadMarker, row: &Row<'_>, width: f64, role: Type) -> Retained<Shape> {
     let height = row.height();
     let root = Shape::group(main, rect(0., 0., width, height));
     let mut x = space::M;
     if let Some(icon) = row.icon {
         let view = NSImageView::imageViewWithImage(icon, main);
         view.setImageScaling(NSImageScaling::ScaleProportionallyUpOrDown);
-        view.setContentTintColor(Some(&color(Role::Muted)));
+        view.setContentTintColor(Some(&color(Role::Ink)));
         view.setAccessibilityElement(false);
+        // A symbol gets a tile, so that it weighs as much as an app icon.
         let side = if icon.isTemplate() { size::GLYPH } else { size::ICON };
         view.setFrameSize(NSSize::new(side, side));
-        center(&view, x + (size::ICON - side) / 2., height);
-        root.addSubview(&view);
+        if icon.isTemplate() {
+            let tile = Shape::new(main, rect(0., 0., size::ICON, size::ICON), Paint { fill: Some(Role::Fill), line: None, radius: radius::CAP });
+            tile.setAccessibilityElement(false);
+            center(&view, (size::ICON - side) / 2., size::ICON);
+            tile.addSubview(&view);
+            center(&tile, x, height);
+            root.addSubview(&tile);
+        } else {
+            center(&view, x, height);
+            root.addSubview(&view);
+        }
     }
     x += size::ICON + space::M;
     let mut right = width - space::M;
@@ -892,6 +940,12 @@ pub fn list_row(main: MainThreadMarker, row: &Row<'_>, width: f64) -> Retained<S
         let view: Retained<NSView> = match accessory {
             Accessory::Note(note) => text(main, note, Type::Secondary, Role::Muted).into_super().into_super(),
             Accessory::Keys(keys, spoken) => key_caps(main, keys, spoken).into_super(),
+            Accessory::IdleKeys(keys, spoken) => {
+                let caps = key_caps(main, keys, spoken);
+                caps.setAlphaValue(0.6);
+                caps.setToolTip(Some(&NSString::from_str(spoken)));
+                caps.into_super()
+            }
             Accessory::Tag(tag) => {
                 let label = text(main, tag, Type::Caption, Role::Muted);
                 let own = label.frame().size.width.min(140.).ceil();
@@ -912,10 +966,13 @@ pub fn list_row(main: MainThreadMarker, row: &Row<'_>, width: f64) -> Retained<S
         right -= space::S;
     }
     let room = (right - x).max(0.);
-    let title = text(main, row.title, Type::BodyStrong, if row.enabled { Role::Ink } else { Role::Muted });
+    let title = text(main, row.title, role, if row.enabled { Role::Ink } else { Role::Muted });
     let own = title.frame().size;
     let title_width = own.width.ceil().min(room);
     title.setFrameSize(NSSize::new(title_width, own.height));
+    if own.width > room {
+        title.setToolTip(Some(&NSString::from_str(row.title)));
+    }
     root.addSubview(&title);
     let subtitle = row.subtitle.filter(|value| !value.is_empty()).map(|value| text(main, value, Type::Secondary, Role::Muted));
     match subtitle {
@@ -1019,12 +1076,26 @@ pub struct ActionBar {
     pub actions: Retained<PushButton>,
     feedback: Retained<NSTextField>,
     line: Retained<Shape>,
+    shown: RefCell<Option<BarState>>,
 }
+type BarState = (String, Tone, Option<(String, String)>, bool);
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tone {
     Plain,
     Success,
     Failure,
+}
+/// Has VoiceOver say something that is not about the focused control.
+pub fn announce(window: &NSWindow, text: &str, urgent: bool) {
+    let priority = if urgent { NSAccessibilityPriorityLevel::High } else { NSAccessibilityPriorityLevel::Medium };
+    let (text, priority) = (NSString::from_str(text), objc2_foundation::NSNumber::new_isize(priority.0));
+    unsafe {
+        let info = objc2_foundation::NSDictionary::<NSString, objc2::runtime::AnyObject>::from_slices(
+            &[NSAccessibilityAnnouncementKey, NSAccessibilityPriorityKey],
+            &[&*text as &objc2::runtime::AnyObject, &*priority as &objc2::runtime::AnyObject],
+        );
+        NSAccessibilityPostNotificationWithUserInfo(window, NSAccessibilityAnnouncementRequestedNotification, Some(&info));
+    }
 }
 impl ActionBar {
     pub fn new(main: MainThreadMarker, width: f64) -> Self {
@@ -1033,14 +1104,24 @@ impl ActionBar {
         let feedback = text(main, "", Type::Secondary, Role::Muted);
         let primary = PushButton::new(main, "", "↵", Emphasis::Quiet);
         let actions = PushButton::new(main, "Actions", "⌘K", Emphasis::Quiet);
+        for button in [&primary, &actions] {
+            // A click leaves the typing where it is.
+            button.setRefusesFirstResponder(true);
+        }
+        feedback.setUsesSingleLineMode(false);
         for child in [&*line as &NSView, &feedback, &primary, &actions] {
             view.addSubview(child);
         }
-        let bar = Self { view, primary, actions, feedback, line };
+        let bar = Self { view, primary, actions, feedback, line, shown: RefCell::new(None) };
         bar.layout(width);
         bar
     }
     pub fn set(&self, feedback: &str, tone: Tone, primary: Option<(&str, &str)>, actions: bool) {
+        let next = (feedback.to_owned(), tone, primary.map(|(title, keys)| (title.to_owned(), keys.to_owned())), actions);
+        if self.shown.borrow().as_ref() == Some(&next) {
+            return;
+        }
+        *self.shown.borrow_mut() = Some(next);
         self.feedback.setStringValue(&NSString::from_str(feedback));
         self.feedback.setAccessibilityLabel(Some(&NSString::from_str(feedback)));
         self.feedback.setTextColor(Some(&color(match tone {
@@ -1055,10 +1136,14 @@ impl ActionBar {
         self.actions.setHidden(!actions);
         self.layout(self.view.frame().size.width);
     }
+    pub fn feedback(&self) -> String {
+        self.feedback.stringValue().to_string()
+    }
     pub fn layout(&self, width: f64) {
         self.view.setFrameSize(NSSize::new(width, size::ACTION_BAR));
         self.line.setFrame(rect(0., 0., width, size::HAIRLINE));
-        let mut right = width - space::S;
+        // The titles of the buttons end where the rows above them end.
+        let mut right = width - space::GUTTER + space::M;
         for button in [&self.actions, &self.primary] {
             if button.isHidden() {
                 continue;
@@ -1069,9 +1154,20 @@ impl ActionBar {
             center(button, right - own, size::ACTION_BAR);
             right -= own + space::XS;
         }
+        let room = (right - space::GUTTER - space::M).max(0.);
+        // A long message takes a second line; the rest is in its tool tip.
+        self.feedback.setLineBreakMode(NSLineBreakMode::ByTruncatingTail);
+        self.feedback.setMaximumNumberOfLines(1);
         self.feedback.sizeToFit();
         let own = self.feedback.frame().size;
-        self.feedback.setFrameSize(NSSize::new((right - space::GUTTER - space::M).clamp(0., own.width.ceil()), own.height));
+        let fits = own.width <= room;
+        if !fits {
+            self.feedback.setMaximumNumberOfLines(2);
+            self.feedback.setPreferredMaxLayoutWidth(room);
+        }
+        let height = if fits { own.height } else { self.feedback.sizeThatFits(NSSize::new(room, size::ACTION_BAR)).height.min(2. * Type::Secondary.line()) };
+        self.feedback.setFrameSize(NSSize::new(if fits { own.width.ceil() } else { room }, height));
+        self.feedback.setToolTip((!fits).then(|| self.feedback.stringValue()).as_deref());
         center(&self.feedback, space::GUTTER, size::ACTION_BAR);
     }
 }

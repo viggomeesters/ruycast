@@ -155,7 +155,7 @@ fn original_project_part_choices_capture_at_760_and_480_pixels() {
             "Zoek project, onderdeel of code…",
             "Back",
             "Choose ↵",
-            "Reload ⌘R",
+            "Actions ⌘K",
         ] {
             assert!(
                 captured["screenText"]
@@ -167,20 +167,19 @@ fn original_project_part_choices_capture_at_760_and_480_pixels() {
             );
         }
         for label in [
-            "Project Koppelen",
+            "Back from Project Koppelen",
             "Example Project",
             "Planning",
             "Zoek project, onderdeel of code…",
-            "Back",
             "Choose ↵",
-            "Reload ⌘R",
+            "Actions ⌘K",
         ] {
             assert!(
                 captured["accessibilityText"]
                     .as_array()
                     .unwrap()
                     .iter()
-                    .any(|text| text == label),
+                    .any(|text| text.as_str().unwrap().split(", ").next() == Some(label) || text == label),
                 "missing accessibility label at {width}px: {label}"
             );
         }
@@ -739,7 +738,7 @@ fn choice_title_stays_above_the_rows_at_every_width_and_theme() {
                 let layout = host.probe("launcher-layout-read", json!({}));
                 assert_eq!(layout["heading"], "Project Koppelen");
                 assert!(
-                    layout["headingToResultsGap"].as_f64().unwrap() >= 0.,
+                    layout["searchToResultsGap"].as_f64().unwrap() >= 0.,
                     "title overlaps the rows at {width}px {theme} for {query:?}: {layout}"
                 );
             }
@@ -785,22 +784,22 @@ fn failure_can_add_first_readable_detail_without_replacing_choices() {
     let host = special_host("detail-failure");
     let old = open(&host)["scriptResult"].clone();
     assert!(old.get("detail").unwrap().is_null());
-    assert!(!actions::probe(&host, "read")["resultPanel"]["buttons"]
+    assert!(!actions::probe(&host, "read")["availableActions"]
         .as_array()
         .unwrap()
         .iter()
-        .any(|s| s == "Details ⌘D"));
+        .any(|s| s == "Show Details"));
     click(&host, "choose");
     let v = view(&host, |r| !r["detail"].is_null());
     assert_eq!(
         v["scriptResult"].get("token").unwrap(),
         old.get("token").unwrap()
     );
-    assert!(actions::probe(&host, "read")["resultPanel"]["buttons"]
+    assert!(actions::probe(&host, "read")["availableActions"]
         .as_array()
         .unwrap()
         .iter()
-        .any(|s| s == "Details ⌘D"));
+        .any(|s| s == "Show Details"));
     click(&host, "details");
     assert_eq!(
         view(&host, |r| r["detail_visible"] == true)["resultPanel"]["detail"],
@@ -893,7 +892,7 @@ fn failure_report_back_retains_ordinary_input_draft() {
                 .as_array()
                 .unwrap()
                 .iter()
-                .any(|s| s == "Run ⌘↵")
+                .any(|s| s == "Run")
     });
     let token = editor.get("editorToken").unwrap().clone();
     host.probe("run-input-type", json!({"text":"PRIVATE input"}));

@@ -312,7 +312,7 @@ fn overview_shows_the_week_and_its_suggestions_lead_to_the_command() {
         if days == 1 {
             continue;
         }
-        assert_eq!(suggestions[0], "Record Shortcut… for Finder");
+        assert_eq!(suggestions[0], "Record Hotkey… for Finder");
         probe(&h, "dashboard-suggestion", json!({"index":suggestions.len() - 1}));
         settled(&h, |s| s["managementUI"]["tab"] == "commands");
         let library = probe(&h, "library-read", json!({}));

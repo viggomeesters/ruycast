@@ -128,10 +128,10 @@ fn every_page_fits_at_each_size_and_theme() {
                 println!("{tab} in {theme} at {width}");
                 let (whole, first): (&[&str], &[&str]) = match tab {
                     "dashboard" => (&["Last 7 Days", "Refresh", "Technical Details", "Export Diagnostics…"], &["Last 7 Days", "Refresh"]),
-                    "general" => (&["Shortcuts", "Keyboard", "When Nothing Matches", "Search the Web", "Theme", "Lock Screen"], &["Shortcuts"]),
+                    "general" => (&["Hotkeys", "Keyboard", "When Nothing Matches", "Search the Web", "Theme", "Lock Screen"], &["Hotkeys"]),
                     "clipboard" => (&["Saved Items", "Excluded Apps", "Save"], &["History", "Saved Items"]),
                     "advanced" => (&["Open Configuration…", "Keep Failures", "Version"], &["Configuration File"]),
-                    "commands" => (&[], &["Search commands", "Name", "Enabled", "Finder", "Enable Finder", "Record Shortcut", "Actions"]),
+                    "commands" => (&[], &["Search commands", "Name", "Enabled", "Finder", "Enable Finder", "Record Hotkey", "Actions"]),
                     _ => (&[], &["Search", "Name", "Add"]),
                 };
                 if !whole.is_empty() {
