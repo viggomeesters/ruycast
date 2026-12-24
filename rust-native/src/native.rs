@@ -452,6 +452,8 @@ pub(crate) struct State {
     held: RefCell<Option<launcher::Held>>,
     held_timer: RefCell<Option<crate::main_loop::Timer>>,
     spoken: RefCell<launcher::Spoken>,
+    /// Which argument is still missing, until something is typed.
+    argument_hint: RefCell<String>,
     #[cfg(feature = "test-tools")]
     announced: RefCell<Vec<String>>,
     resident_due: Cell<Option<(u64, u64)>>,
@@ -1313,6 +1315,7 @@ impl Controller {
             held: RefCell::new(None),
             held_timer: RefCell::new(None),
             spoken: RefCell::new(Default::default()),
+            argument_hint: RefCell::new(String::new()),
             #[cfg(feature = "test-tools")]
             announced: RefCell::new(vec![]),
             resident_due: Cell::new(None),
@@ -1639,10 +1642,12 @@ impl Controller {
             && data.visible
             && !state.surface.inline_visible.get();
         let restore =
-            (was_inline || !state.surface.form.isHidden() || !state.surface.actions.view.isHidden())
+            (was_inline || state.surface.arguments.visible() || !state.surface.form.isHidden() || !state.surface.actions.view.isHidden())
                 && data.editor.is_none()
                 && !data.actions_open;
-        state.input.setHidden(editing);
+        let arguments = run_inline.is_some_and(|editor| editor.template_fields.is_some());
+        if !arguments { state.argument_hint.borrow_mut().clear(); }
+        state.input.setHidden(editing || arguments);
         state.heading.setHidden(true);
         state.scroll.setHidden(editing);
         state.footer.setHidden(editing || !management);
@@ -1717,6 +1722,7 @@ impl Controller {
         if state.run_inline_disabled.replace(input_disabled)
             && !input_disabled
             && run_inline.is_some()
+            && !arguments
             && data.visible
         {
             state.panel.makeFirstResponder(Some(&state.input));
@@ -1736,7 +1742,7 @@ impl Controller {
             }
         }
 
-        if entered_inline && !input_disabled && data.visible {
+        if entered_inline && !arguments && !input_disabled && data.visible {
             state.panel.makeFirstResponder(Some(&state.input));
             if let Some(text) = state
                 .input
@@ -1821,6 +1827,8 @@ impl Controller {
             state.surface.form.setHidden(true);state.surface.actions.close();
             state.surface.inline_clip.setHidden(true);state.surface.actions_button.setHidden(true);
         }
+        self.menu_shown(&data);
+        if management { self.speak(&data, None); }
         if !management {
             self.apply_launcher(&data);
             let model = state.session.borrow();
@@ -2817,6 +2825,7 @@ fn screen_text(controller: &Controller) -> Vec<String> {
         },
         if state.heading.isHidden() { String::new() } else { state.heading.stringValue().to_string() },
     ]);
+    screen_text.extend(state.surface.arguments.text());
     let shown = state.table.rowsInRect(state.table.visibleRect());
     for row in
         shown.location..(shown.location + shown.length).min(state.table.numberOfRows() as usize)
@@ -2985,6 +2994,7 @@ fn accessibility_text(controller: &Controller) -> Vec<String> {
             }
         }
     }
+    result.extend(state.surface.arguments.text());
     for view in [&*state.input as &NSView, &*state.table as &NSView] {
         if view.isHidden() {
             continue;
@@ -4651,8 +4661,8 @@ fn native_probe(
                     unsafe {
                         let _: () = msg_send![&*state.surface.record,flagsChanged:&*event];
                     }
-                } else {
-                    controller.deliver(&event);
+                } else if !controller.hold_key(&event) {
+                    controller.deliver_hidden(&event);
                 }
             }
             Some("select-and-alias") | Some("unseen-selection-and-alias") => {
@@ -5618,6 +5628,10 @@ fn native_probe(
                 let text = request["text"].as_str().unwrap_or("");
                 state.surface.actions.search.setStringValue(&NSString::from_str(text));
                 controller.menu_typed(text);
+            }
+            Some("argument-type") => {
+                let index = request["index"].as_u64().unwrap_or(0) as usize;
+                state.surface.arguments.type_text(index, request["text"].as_str().unwrap_or(""))?;
             }
             Some("bar-primary") => {
                 let chrome = state.chrome.as_ref().ok_or("No launcher bar")?;
@@ -6614,6 +6628,7 @@ fn native_probe(
         response["result"].as_object_mut().expect("Native read object").extend(recorder.as_object().expect("Recorder read object").clone());
         let lifecycle = serde_json::json!({"availableActions":state.session.borrow().surface().items.iter().map(|item|item.title.clone()).collect::<Vec<_>>(),"releasedWhenClosed":state.panel.isReleasedWhenClosed(),"panelOpaque":state.panel.isOpaque(),"panelHasShadow":state.panel.hasShadow(),"panelBackgroundAlpha":state.panel.backgroundColor().alphaComponent(),"panelLevel":state.panel.level(),"movableByWindowBackground":state.panel.isMovableByWindowBackground(),"collectionBehavior":state.panel.collectionBehavior().0,"outsideGeneration":state.outside_generation.get(),"outsideArmed":state.outside.borrow().is_some(),"outsideGlobalInstalled":state.outside.borrow().as_ref().is_some_and(|m|m.global.is_some()),"outsideLocalInstalled":state.outside.borrow().as_ref().is_some_and(|m|m.local.is_some())});
         response["result"].as_object_mut().expect("Native read object").extend(lifecycle.as_object().expect("Lifecycle read object").clone());
+        response["result"]["arguments"] = state.surface.arguments.inspect();
         response["result"]["announced"] = serde_json::json!(state.announced.take());
         Ok(response)
     })();
@@ -6927,6 +6942,22 @@ impl Controller {
             {
                 return;
             }
+            let arguments = &state.surface.arguments;
+            if arguments.visible() {
+                if self.menu_composing() {
+                    return;
+                }
+                let request = state.session.borrow().input_control(String::new(), arguments.capture(), operation);
+                if let Some(request) = request {
+                    if operation == ruycast_native::connected::InputOperation::Menu {
+                        self.hold_keys();
+                        state.pending_input_menu.set(Some(request.1));
+                    }
+                    state.surface.pending.set(Some(request));
+                    arguments.set_enabled(false);
+                }
+                return;
+            }
             let text = state
                 .input
                 .currentEditor()
@@ -6942,7 +6973,7 @@ impl Controller {
                 .map(|t| t.string())
                 .unwrap_or_else(|| state.input.stringValue());
             let value = string.to_string();
-            let request = state.session.borrow().input_control(value, operation);
+            let request = state.session.borrow().input_control(value, vec![], operation);
             if let Some(request) = request {
                 state
                     .run_inline_selection
@@ -7396,11 +7427,14 @@ impl Controller {
             self.reconcile();
         });
     }
-    /// Command and a digit open that settings page, as a click on its tab.
+    /// Command and a digit open that settings page, as a click on its tab. In
+    /// an empty launcher they open that row.
     fn choose_page(&self, event: &NSEvent) -> bool {
         let state = self.ivars();
-        let Some(toolbar) = &state.toolbar else { return false };
         let flags = event.modifierFlags().intersection(NSEventModifierFlags::DeviceIndependentFlagsMask);
+        let Some(toolbar) = &state.toolbar else {
+            return event.r#type() == NSEventType::KeyDown && flags == NSEventModifierFlags::Command && self.open_home_row(event);
+        };
         if event.r#type() != NSEventType::KeyDown || flags != NSEventModifierFlags::Command
             || state.surface.record.active() || state.settings.records.iter().any(|record| record.active())
             || state.settings.dialog_open() || state.dashboard.dialog_open()

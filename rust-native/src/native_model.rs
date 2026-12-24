@@ -540,11 +540,12 @@ impl Model {
     pub fn input_control(
         &self,
         value: String,
+        values: Vec<(String, String)>,
         operation: ruycast_native::connected::InputOperation,
     ) -> Option<(u64, u64)> {
         if let Self::Live { view, connection } = self {
             let e = view.editor.as_ref().filter(|e| e.run_inline)?;
-            Some((e.token, connection.input_control(e.token, value, operation)))
+            Some((e.token, connection.input_control(e.token, value, values, operation)))
         } else {
             None
         }
@@ -906,6 +907,13 @@ impl Model {
                 epoch: view.epoch,
             }),
         }
+    }
+    /// The row with this number, from 1, among the favorites and suggestions.
+    pub fn home_row(&self, number: usize) -> Option<usize> {
+        let Self::Live { view, .. } = self else { return None };
+        let home = view.visible && !view.actions_open && view.editor.is_none() && view.rows.first().is_some_and(|row| row.id.starts_with("home:"));
+        let mut rows = view.rows.iter().enumerate().filter(|(_, row)| !row.is_group).map(|(index, _)| index);
+        rows.nth(number.checked_sub(1)?).filter(|_| home)
     }
     pub fn activate_row(&mut self, index: Option<usize>) {
         if let Some(r) = self.script_result() {

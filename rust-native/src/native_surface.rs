@@ -387,6 +387,8 @@ pub struct Surface {
     pub alias_initial: RefCell<String>,
     pub command: crate::native_editor::CommandFields,
     pub template: Retained<crate::native_template::Form>,
+    /// The same fields when there is room for them in the search row.
+    pub arguments: crate::native_arguments::Strip,
 }
 fn rect(x: f64, y: f64, w: f64, h: f64) -> NSRect {
     NSRect::new(NSPoint::new(x, y), NSSize::new(w, h))
@@ -485,6 +487,7 @@ impl Surface {
         let (save, cancel) = (bar.primary.clone(), bar.cancel.clone());
         let body = rect(0., size::ACTION_BAR, width, 300. + top_offset);
         let template = crate::native_template::Form::new(main, &form, body);
+        let arguments = crate::native_arguments::Strip::new(main);
         let command = crate::native_editor::CommandFields::new(main, &form, width);
         command.scroll.setHidden(true);
         let actions_button = bar_button.unwrap_or_else(|| {
@@ -494,6 +497,7 @@ impl Surface {
             button
         });
         view.addSubview(&actions.view);
+        view.addSubview(&arguments.view);
         view.addSubview(&form);
         form.setHidden(true);
         let inline_clip: Retained<InlineClip> = unsafe {
@@ -537,6 +541,7 @@ impl Surface {
             alias_initial: RefCell::new(String::new()),
             command,
             template,
+            arguments,
         }
     }
     pub fn theme(&self,graphite:bool){self.form.ivars().set(graphite);self.form.setNeedsDisplay(true);}
@@ -836,6 +841,7 @@ impl Surface {
     pub fn bind(&self, owner: &Controller) {
         self.command.bind(owner);
         self.template.bind(owner);
+        self.arguments.bind(owner);
         self.record.bind_owner(owner);
         self.actions.bind(owner);
         for (b, selector) in [
@@ -855,6 +861,7 @@ impl Surface {
         self.actions.cleanup();
         self.command.cleanup();
         self.template.cleanup();
+        self.arguments.cleanup();
         self.stop();
         self.record.clear_owner();
         for b in [&*self.actions_button, &**self.cancel as &NSButton, &*self.back, &**self.save as &NSButton, &*self.record] {
@@ -884,6 +891,17 @@ impl Surface {
                 self.template.hide();
             } else {
                 self.template.retire();
+            }
+        }
+        // Kept while an editor for the same command is open.
+        let arguments = data.editor.as_ref().filter(|editor| data.visible && editor.run_inline && editor.template_fields.is_some());
+        if arguments.is_none() {
+            let expands = data.editor.as_ref().map(|editor| editor.token);
+            let waits = data.editor.as_ref().and_then(|editor| editor.suspended_input_token);
+            if data.visible && (self.arguments.keeps(waits) || self.arguments.keeps(expands)) {
+                self.arguments.hide();
+            } else {
+                self.arguments.retire();
             }
         }
         if !self.launcher {
@@ -924,11 +942,13 @@ impl Surface {
                 == Some(editor.token)
                 && !editor.saving;
             if let Some(fields) = &editor.template_fields {
-                self.template.show(
-                    editor.token,
-                    fields.clone(),
-                    !(pending || data.execution_running),
-                );
+                let enabled = !(pending || data.execution_running);
+                if editor.run_inline {
+                    self.arguments.show(editor.token, editor.resumed_input_from, fields, enabled && !data.actions_open);
+                } else {
+                    let typed = self.arguments.values_for(editor.token);
+                    self.template.show(editor.token, fields.clone(), typed, enabled);
+                }
             }
             if editor.run_inline {
                 self.actions_button

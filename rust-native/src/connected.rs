@@ -33,6 +33,26 @@ pub struct Row {
     pub aliases: Vec<String>,
     pub enabled: bool,
 }
+impl Row {
+    /// A line of text above a group of rows. It cannot be selected.
+    fn heading(id: &str, title: &str) -> Self {
+        Self {
+            icon: presentation::Icon::Symbol(""),
+            detail: None,
+            app: None,
+            keyword: None,
+            id: id.into(),
+            title: title.into(),
+            kind: String::new(),
+            hotkey: None,
+            imported_hotkey: None,
+            action: "",
+            is_group: true,
+            aliases: vec![],
+            enabled: true,
+        }
+    }
+}
 #[derive(Clone, Debug, PartialEq)]
 pub struct PassiveNotice {
     pub serial: u64,
@@ -200,27 +220,26 @@ impl View {
             let mut rows = Vec::with_capacity(commands.len() + 8);
             for (command, heading) in commands.into_iter().zip(headings) {
                 if let Some(title) = heading {
-                    rows.push(Row {
-                        icon: presentation::Icon::Symbol(""),
-                        detail: None,
-                        app: None,
-                        keyword: None,
-                        id: format!("day:{title}"),
-                        title,
-                        kind: String::new(),
-                        hotkey: None,
-                        imported_hotkey: None,
-                        action: "",
-                        is_group: true,
-                        aliases: vec![],
-                        enabled: true,
-                    });
+                    rows.push(Row::heading(&format!("day:{title}"), &title));
                 }
                 rows.push(command_row(command));
             }
             let selection = session.selected().and_then(|selected| {
                 rows.iter().position(|row| !row.is_group && row.id == selected.id)
             });
+            (rows, selection)
+        } else if let Some(pinned) = session.home() {
+            let mut rows = Vec::with_capacity(session.row_count() + 2);
+            for (index, command) in session.rows().enumerate() {
+                if index == 0 && pinned > 0 {
+                    rows.push(Row::heading("home:favorites", crate::home::FAVORITES));
+                }
+                if index == pinned {
+                    rows.push(Row::heading("home:suggestions", crate::home::SUGGESTIONS));
+                }
+                rows.push(command_row(command));
+            }
+            let selection = session.selection.map(|index| index + usize::from(pinned > 0) + usize::from(index >= pinned));
             (rows, selection)
         } else {
             (session.rows().map(command_row).collect(), session.selection)
@@ -301,6 +320,8 @@ pub enum Action {
         token: u64,
         attempt: u64,
         value: String,
+        /// The fields in the search row, when there are more than one text.
+        values: Vec<(String, String)>,
         operation: InputOperation,
     },
     /// An action for the inline input: a key in its menu, or an item by name.
@@ -981,12 +1002,13 @@ impl Connection {
     pub fn input_control_cancelled(&self, attempt: u64) -> bool {
         attempt != 0 && attempt <= self.input_control_cancelled.load(Ordering::Acquire)
     }
-    pub fn input_control(&self, token: u64, value: String, operation: InputOperation) -> u64 {
+    pub fn input_control(&self, token: u64, value: String, values: Vec<(String, String)>, operation: InputOperation) -> u64 {
         let attempt = self.submit_serial.fetch_add(1, Ordering::AcqRel) + 1;
         self.action(Action::InputControl {
             token,
             attempt,
             value,
+            values,
             operation,
         });
         attempt
@@ -1712,10 +1734,10 @@ mod tests {
         for _ in 0..128 {
             ui.action(Action::Key("moveDown:".into()));
         }
-        let attempt = ui.input_control(7, "literal Ω".into(), InputOperation::Expand);
+        let attempt = ui.input_control(7, "literal Ω".into(), vec![], InputOperation::Expand);
         ui.cancel_input_control(attempt);
         let (_, inputs, _) = ui.drain();
-        assert!(inputs.iter().any(|i|matches!(&i.action,Action::InputControl{token:7,attempt:a,value,operation:InputOperation::Expand} if *a==attempt && value=="literal Ω")));
+        assert!(inputs.iter().any(|i|matches!(&i.action,Action::InputControl{token:7,attempt:a,value,operation:InputOperation::Expand, ..} if *a==attempt && value=="literal Ω")));
         assert!(ui.input_control_cancelled(attempt));
         assert!(!ui.input_control_cancelled(attempt + 1));
     }

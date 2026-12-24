@@ -632,6 +632,11 @@ fn every_form_fits_at_each_width_and_theme() {
             for (query, last, name) in [("formone", 0, "Size"), ("formthree", 2, "Colour"), ("formnine", 0, "")] {
                 show(&h, query);
                 key(&h, 36, 0, "\r", false);
+                if !name.is_empty() {
+                    // A few values start in the search row.
+                    view(&h, |v| v["arguments"]["visible"] == true && v["arguments"]["enabled"] == true);
+                    key(&h, 36, CMD, "\r", false);
+                }
                 view(&h, |v| v["formVisible"] == true && text_contains(v, "Cancel"));
                 heights.push(shot(query, &[if name.is_empty() { "Date of arrival" } else { name }, "Cancel", "Run"]));
                 if !name.is_empty() {

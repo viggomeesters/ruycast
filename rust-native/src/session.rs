@@ -37,6 +37,8 @@ impl LauncherScope {
 pub struct Extras {
     pub calculator: bool,
     pub fallbacks: Vec<Command>,
+    /// The favorites, when an empty search shows something at all.
+    pub home: Option<Vec<String>>,
 }
 pub struct Session {
     pub extras: Extras,
@@ -47,6 +49,8 @@ pub struct Session {
     /// stays above the answer.
     named: bool,
     offers: Vec<Command>,
+    /// How many of the rows are favorites, while nothing is typed.
+    pinned: Option<usize>,
     /// Every source has answered this query. Until then a fallback is shown
     /// but not selected, so an early Return sends nothing.
     sources_done: bool,
@@ -133,6 +137,7 @@ impl Session {
             answer: None,
             named: false,
             offers: Vec::new(),
+            pinned: None,
             sources_done: false,
             navigation_revision: 0,
             clipboard_mode: false,
@@ -224,14 +229,22 @@ impl Session {
         self.refresh_preserving_selection();
         Ok(())
     }
+    /// The number of favorites on top, while the rows are not search results.
+    pub fn home(&self) -> Option<usize> {
+        self.pinned.filter(|_| self.external.is_none())
+    }
     fn search(&mut self) -> Vec<usize> {
         self.library_groups.take();
+        self.pinned = None;
         if self.clipboard_mode {
             let matcher = (!self.query.is_empty()).then(|| crate::clipboard_history::Matcher::new(&self.query));
             return (0..self.catalog.len()).filter(|&i|matcher.as_ref().is_none_or(|matcher| matcher.matches(&self.catalog.command(i).target))).collect();
         }
         if self.query.is_empty() && self.library.is_none() && self.launcher_scope.is_none() {
-            return vec![];
+            let Some(favorites) = self.extras.home.as_ref().filter(|_| self.extras_allowed) else { return vec![] };
+            let (rows, pinned) = crate::home::rows(&self.catalog, favorites);
+            self.pinned = Some(pinned);
+            return rows;
         }
         if self.library.as_ref().is_some_and(|n| ["dashboard","general","advanced","clipboard"].contains(&n.tab.as_str())) { return vec![]; }
         let mut rows = self
@@ -353,6 +366,18 @@ impl Session {
                 self.selection_explicit = false;
                 self.actions_open = false;
             }
+        }
+    }
+    /// Follows a change of the favorites. When the selected row went, the one
+    /// that took its place is selected.
+    pub fn refresh_home(&mut self) {
+        if !self.query.is_empty() || self.external.is_some() {
+            return;
+        }
+        let place = self.selection;
+        self.refresh_preserving_selection();
+        if self.selection.is_none() {
+            self.selection = place.map(|at| at.min(self.row_count().saturating_sub(1))).filter(|_| self.row_count() > 0);
         }
     }
     pub fn refresh_preserving_selection(&mut self) {
@@ -510,7 +535,7 @@ mod tests {
     fn text_from_a_link_waits_for_the_user_and_is_never_handed_on() {
         let (mut session, start) = (Session::new(fixture(8)), std::time::Instant::now());
         let at = |ms| start + std::time::Duration::from_millis(ms);
-        session.extras = Extras { calculator: false, fallbacks: vec![crate::fallback::web_search()] };
+        session.extras = Extras { calculator: false, fallbacks: vec![crate::fallback::web_search()], home: None };
         session.extras_allowed = true;
         session.receive(Some("notes"), start);
         assert!(session.row_count() > 0 && session.selection.is_none() && session.waits());
@@ -539,9 +564,33 @@ mod tests {
         assert_eq!(session.selection, Some(0));
     }
     #[test]
+    fn an_empty_search_shows_favorites_and_suggestions_in_the_main_search_only() {
+        let mut session = Session::new(fixture(8));
+        session.extras = Extras { home: Some(vec!["fixture.3".into()]), ..Default::default() };
+        session.set_query("");
+        assert_eq!((session.row_count(), session.home()), (0, None), "not in a scope");
+        session.extras_allowed = true;
+        session.set_query("");
+        assert_eq!((session.home(), session.selected().map(|c| c.id.as_str())), (Some(1), Some("fixture.3")));
+        session.extras.home = Some(vec!["fixture.5".into(), "fixture.3".into()]);
+        session.refresh_home();
+        assert_eq!((session.home(), session.selection), (Some(2), Some(1)), "the selection follows its row");
+        session.extras.home = Some(vec!["fixture.5".into()]);
+        session.refresh_home();
+        assert_eq!(session.selected().map(|c| c.id.as_str()), Some("fixture.5"));
+        session.set_query("fixture");
+        assert_eq!(session.home(), None);
+        // A link opened it: shown, but nothing is chosen.
+        session.receive(Some(""), std::time::Instant::now());
+        assert!(session.row_count() > 0 && session.selection.is_none());
+        session.extras.home = None;
+        session.set_query("");
+        assert_eq!(session.row_count(), 0);
+    }
+    #[test]
     fn main_search_puts_the_answer_first_and_fallbacks_below_weak_matches() {
         let mut session = Session::new(fixture(8));
-        session.extras = Extras { calculator: true, fallbacks: vec![crate::fallback::web_search()] };
+        session.extras = Extras { calculator: true, fallbacks: vec![crate::fallback::web_search()], home: None };
         let ids = |session: &Session| session.rows().map(|c| c.id.clone()).collect::<Vec<_>>();
         session.set_query("2 + 2");
         assert_eq!(session.row_count(), 0, "only the main search has extras");

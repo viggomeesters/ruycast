@@ -43,10 +43,12 @@ The settings are comments at the top of the file, one per line, in the comment s
 | `icon` | Name of an SF Symbol |
 | `aliases` | Other names, separated by commas |
 | `keyword` | One word to type before the text of a single argument |
-| `argument` | `Name`, then optionally `type=text` or `type=choice`, `options=a, b`, `default=a`, `optional`, `dash`, separated by `;`. Up to ten; the script gets them in this order, and an empty text for one left out |
+| `argument` | `Name`, then optionally `type=text`, `type=choice` or `type=password`, `options=a, b`, `default=a`, `optional`, `remember`, `dash`, separated by `;`. [What they mean](CONFIG.md#arguments). Up to ten; the script gets them in this order, and an empty text for one left out |
 | `output` | `none` ignores the output, `notice` shows its first line, `detail` shows all of it, `choices` expects [a list to choose from](CONFIG.md#interactive-script-choices) and runs the script again with the chosen value as its only argument |
 | `confirm` | `true` asks before every run |
 | `timeout` | 0.1–300 seconds; 30 when omitted |
+
+A link or an assistant cannot fill in a password argument: you type it in Ruycast.
 
 Text from a link or an assistant may not start with `-`, because a program could read it as an option. If your script handles that, for example with `grep -- "$1"`, add `dash` to the argument. Write `--` before `"$1"` in any case: what you type yourself is not refused.
 

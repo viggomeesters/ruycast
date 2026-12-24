@@ -451,6 +451,10 @@ rust-native/src/native_results.rs
 rust-native/src/native_launcher.rs
 rust-native/src/native_actions.rs
 rust-native/src/action_menu.rs
+rust-native/src/argument_values.rs
+rust-native/src/home.rs
+rust/src/favorites.rs
+rust-native/src/native_arguments.rs
 rust-native/src/launcher_layout.rs
 rust-native/src/open_with.rs
 rust-native/src/runtime_menu.rs

@@ -37,7 +37,7 @@ define_class!(
         #[unsafe(method(acceptsFirstResponder))]
         fn accepts(&self)->bool{self.isEnabled()}
         #[unsafe(method(drawRect:))]
-        fn draw(&self,_:NSRect){let icon=self.ivars().icon.borrow().clone();parts::draw_choice(self,icon.as_deref());}
+        fn draw(&self,_:NSRect){let icon=self.ivars().icon.borrow().clone();parts::draw_choice(self,icon.as_deref(),"Choose…");}
         #[unsafe(method(keyDown:))]
         fn key(&self,event:&NSEvent){let _lease=self.retain();let owner=self.ivars().owner.borrow().as_ref().and_then(Weak::load);if let Some(owner)=owner{owner.app_button_key(self,event);}}
     }

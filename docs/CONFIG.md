@@ -30,6 +30,8 @@ The shipped version-1 example is `config/default.json`. Unknown fields, invalid 
 | `clipboard.excludedApps` | Bundle IDs excluded while in the foreground; concealed/transient items and uncertain app-switch intervals are also skipped |
 | `clipboard.recognizeText` | Read the text in copied images so that you can search it; on unless `false`, and only while `clipboard.enabled` is on. It runs on this Mac with the Vision framework of macOS, one image at a time in a separate short-lived process, and uses no network. An image that cannot be read is not tried again. Text that was already found stays with its image until the image is deleted |
 | `calculator` | Answers to sums, units, dates and time zones in the launcher; on unless `false` |
+| `favorites` | At most 20 command IDs shown in this order while nothing is typed; see [Favorites and suggestions](#favorites-and-suggestions) |
+| `showSuggestions` | `false` opens the launcher as a search field only, without favorites and suggestions |
 | `fallbacks` | At most 10 command IDs offered with the typed text when nothing matches well; see [Fallbacks](#fallbacks) |
 | `scriptFolder` | Folder whose scripts appear as commands; `scripts` next to `config.json` when absent. See [Scripts, links and assistants](OUTSIDE.md) |
 | `commands` | Ordered command array; exact aliases rank first for typed searches, and usage ranks `ruycast search` without a query |
@@ -273,6 +275,14 @@ Sums are exact: `0.1 + 0.2 - 0.3` is 0. Only results without an end, such as `1 
 
 Months and years keep the day of the month and end on the last day of a shorter month. A date without a year is its next occurrence. Time zones come from the database in macOS.
 
+## Favorites and suggestions
+
+Before you type, the launcher shows your favorites and below them the five commands you opened last. Someone new sees a few commands to begin with. The suggestions come from the choices that already rank search results on this Mac; nothing else is kept.
+
+**Add to Favorites** (⇧⌘F) in the actions menu pins the selected command, and the same keys take it away. ⌥⌘↑ and ⌥⌘↓ move it. ⌘1 to ⌘9 open the first nine rows. From the command line: `ruycast favorites list`, `add ID`, `remove ID` and `move ID PLACE`.
+
+The order is `favorites` in the configuration. An ID without a command is kept and not shown. **Settings → General → Favorites and Suggestions** turns the list off, so that the launcher is a search field until you type. After a link opened the launcher no row is selected.
+
 ## Fallbacks
 
 When nothing matches the query, or only loosely, the launcher offers commands that take the typed text: `Search the Web for “…”`. Nothing is sent until you press Return, and Return does nothing until all sources have been searched or you select the row with an arrow key. Without a `fallbacks` setting this is one web search with DuckDuckGo. An empty list turns fallbacks off.
@@ -321,7 +331,22 @@ URL quicklinks support `{query}`, `{argument}`, named `{Place}` and `{argument n
 | `{uuid}` | A new random identifier |
 | `{cursor}` | Where the cursor ends up, in snippets |
 
-The snippet and quicklink editors offer these under **Insert Placeholder**. Below the text they show which values will be asked for, or what is wrong with a placeholder: an unknown name such as `{clipbord}`, an unknown modifier, a missing `}` or quote. It is a warning; the text can still be saved.
+### Arguments
+
+Quicklinks, snippets and [scripts in the script folder](OUTSIDE.md) ask for values in the same way. Up to three short ones are filled in after the name of the command in the search row: Tab goes to the next, Shift-Tab back, Return runs the command or goes to the first value that is still missing, Escape goes back. ⌘Return opens the form, which also comes by itself for more or longer values. A command name with a space behind it starts filling in at once.
+
+| In a quicklink or snippet | In a script header | Meaning |
+|---|---|---|
+| `{argument name="Name"}` | `argument = Name` | Text that has to be filled in |
+| `… options="One, Two"` | `…; type=choice; options=One, Two` | One of these: Up and Down, a first letter, or Space for the list |
+| `… default="One"` | `…; default=One` | Filled in beforehand |
+| `… optional` | `…; optional` | May stay empty |
+| `… remember` | `…; remember` | Starts with the value you gave last time |
+| `… type="password"` | `…; type=password` | Shown as dots; never remembered, logged or shown in a question |
+
+The last values are in the private `argument-values.json` in the profile on this Mac, never in the configuration folder. `ruycast arguments list` names the commands that have them, `ruycast arguments clear [ID]` forgets them, and so does removing the command.
+
+The snippet and quicklink editors offer the placeholders under **Insert Placeholder**. Below the text they show which values will be asked for, or what is wrong with a placeholder: an unknown name such as `{clipbord}`, an unknown modifier, a missing `}` or quote. It is a warning; the text can still be saved.
 
 In the text of a snippet, Tab types a tab; press **Control–Tab** to go to the next field. In a script argument Tab goes to the next field and **Option–Tab** types a tab.
 
@@ -348,7 +373,7 @@ Without `--text`, the text comes from standard input; the newline that ends it i
 
 ## Settings and configuration keys
 
-Settings → General changes `launcherHotkey`, `clipboardHotkey`, `hyperKeyEnabled`, `separateCommandKeys`, `snippetExpansionEnabled`, `calculator`, `fallbacks`, `theme` and `menuBarVisible`. **When Nothing Matches** lists the [fallbacks](#fallbacks) in order; it offers only commands that take one text, and leaves IDs that it does not show in the file. Settings → Clipboard changes `clipboard`: `enabled`, `limit`, `retentionDays`, `maxTextBytes`, the optional `maxAssetBytes` (default 15 MB per image, at most 100 MB) and `maxTotalAssetBytes` (default 100 MB for all images, at most 1 GB), and `excludedApps`. The size fields show whole units; a value you do not change stays exactly as it is.
+Settings → General changes `launcherHotkey`, `clipboardHotkey`, `hyperKeyEnabled`, `separateCommandKeys`, `snippetExpansionEnabled`, `calculator`, `showSuggestions`, `fallbacks`, `theme` and `menuBarVisible`. **When Nothing Matches** lists the [fallbacks](#fallbacks) in order; it offers only commands that take one text, and leaves IDs that it does not show in the file. Settings → Clipboard changes `clipboard`: `enabled`, `limit`, `retentionDays`, `maxTextBytes`, the optional `maxAssetBytes` (default 15 MB per image, at most 100 MB) and `maxTotalAssetBytes` (default 100 MB for all images, at most 1 GB), and `excludedApps`. The size fields show whole units; a value you do not change stays exactly as it is.
 
 **More Commands** in General adds built-in commands that a new configuration does not have: `search-files`, `kill-process`, `lock-screen`, `utility-set-text`, `utility-paste-text`, `utility-text-history`, `utility-generate-password`, `utility-generate-username`, `utility-generate-credentials`, `utility-password-history` and `utility-username-history`. Turning one off removes it again. A command that you changed, for example with a shortcut, is disabled instead and keeps your changes.
 
@@ -453,7 +478,7 @@ Accessibility permission is required. Search considers up to 200 regular applica
 
 ### Safari tabs
 
-Your configured hotkey opens the launcher as an empty search bar; results appear once you type. Typing matches tab titles/addresses alongside apps and commands, with at most 50 matching tabs and 100 combined UI results. Local matches appear immediately; optional tab results arrive asynchronously. A navigated selection, Actions menu or editor is not retargeted by late tab or permission results. The first explicit launcher hotkey/menu entry can request Safari Automation permission; typing, background CLI search and generic CLI `show` do not request it.
+Your configured hotkey opens the launcher with an empty search field, your favorites and suggestions. Typing matches tab titles/addresses alongside apps and commands, with at most 50 matching tabs and 100 combined UI results. Local matches appear immediately; optional tab results arrive asynchronously. A navigated selection, Actions menu or editor is not retargeted by late tab or permission results. The first explicit launcher hotkey/menu entry can request Safari Automation permission; typing, background CLI search and generic CLI `show` do not request it.
 
 The main tab group has a separate worker/store and a one-second budget measured from request time, including queue delay. When that budget expires or Safari/access is unavailable, ordinary results remain usable. Data sends use the remaining native timeout; callback delivery depends on the main run loop and is not hard real-time. Failed provider requests are throttled for one second. Hiding the launcher or changing query/mode cancels stale discovery; no startup or idle polling is added. Permission requests still use one shared controller. The two short-lived stores together retain at most 1,024 tab snapshots and 4 MiB of title/address UTF-8 content; per-response allocation remains an OS responsibility.
 

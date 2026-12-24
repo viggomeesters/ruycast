@@ -11,9 +11,11 @@ pub struct Sample {
 const fn sample(title: &'static str, text: &'static str) -> Sample {
     Sample { title, text, snippet_only: false }
 }
-pub const SAMPLES: [Sample; 14] = [
+pub const SAMPLES: [Sample; 16] = [
     sample("Ask for a Value", r#"{argument name="Name"}"#),
     sample("Ask with Choices", r#"{argument name="Name" options="One, Two"}"#),
+    sample("Ask and Remember the Answer", r#"{argument name="Name" remember}"#),
+    sample("Ask for a Password", r#"{argument name="Password" type="password"}"#),
     sample("Copied Text", "{clipboard}"),
     sample("Previously Copied Text", "{clipboard offset=1}"),
     sample("Selected Text", "{selection}"),
@@ -123,6 +125,12 @@ fn token(token: &str, kind: &str) -> Result<Option<String>, String> {
         }
         _ => {}
     }
+    if word == "argument" && body != word {
+        let kind = body.split_once("type=").map(|(_, rest)| rest.trim_start_matches('"').split(['"', ' ']).next().unwrap_or(""));
+        if let Some(kind) = kind.filter(|kind| !["text", "password"].contains(kind)) {
+            return Err(format!("Unknown type “{}” in {whole}. Use text or password.", short(kind)));
+        }
+    }
     let named = ["name=\"", "default=\"", "options=\""].iter().any(|part| body.contains(part));
     if !named {
         if let Some(known) = NAMES[..9].iter().find(|known| close(body, known)) {
@@ -226,6 +234,7 @@ mod tests {
             ("{argument name=\"Name}", "snippet", ["{argument name=\"Name}", "quote"]),
             ("Ends in {date", "snippet", ["{date", "Close"]),
             ("{clipboard and {uuid}", "snippet", ["{clipboard and", "Close"]),
+            ("{argument name=\"Pin\" type=\"secret\"}", "snippet", ["“secret”", "password"]),
             ("{\"a\": 1}", "snippet", ["{\"a\": 1}", "literal-brace"]),
             ("https://example.com/{cursor}", "url", ["{cursor}", "snippets only"]),
         ] {

@@ -197,6 +197,12 @@ pub struct Input {
     /// Text from a link or an assistant may start with `-`.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub dash: bool,
+    /// Never shown, remembered or logged, and only typed in Ruycast itself.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub secret: bool,
+    /// The launcher fills in the last value again.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub remember: bool,
 }
 impl Input {
     pub fn required(&self) -> bool {
@@ -263,6 +269,8 @@ struct Argument {
     default: Option<String>,
     #[serde(default)]
     dash: bool,
+    #[serde(default)]
+    remember: bool,
 }
 fn list(value: &str) -> Vec<String> {
     value.split(',').map(str::trim).filter(|text| !text.is_empty()).map(str::to_owned).collect()
@@ -275,10 +283,11 @@ fn argument(value: &str) -> Result<Argument> {
         match part.split_once('=').map(|(key, value)| (key.trim(), value.trim())) {
             None if part == "optional" => argument.optional = true,
             None if part == "dash" => argument.dash = true,
+            None if part == "remember" => argument.remember = true,
             Some(("type", kind)) => argument.kind = Some(kind.into()),
             Some(("options", options)) => argument.options = list(options),
             Some(("default", value)) => argument.default = Some(value.into()),
-            _ => return Err(format!("Unknown argument setting: {part}. Use type, options, default, optional or dash.")),
+            _ => return Err(format!("Unknown argument setting: {part}. Use type, options, default, optional, remember or dash.")),
         }
     }
     Ok(argument)
@@ -406,7 +415,7 @@ impl Description {
             return Err("A script with output = choices takes no arguments: it runs again with the chosen value.".into());
         }
         // One required text uses the launcher's inline input, like other scripts.
-        let inline = matches!(inputs.as_slice(), [input] if input.required() && input.options.is_empty());
+        let inline = matches!(inputs.as_slice(), [input] if input.required() && input.options.is_empty() && !input.secret && !input.remember);
         Ok(Command {
             id: format!("{ID_PREFIX}{file}"),
             title,
@@ -430,10 +439,11 @@ impl Argument {
             return Err("Each argument needs a name of 1–40 visible characters.".into());
         }
         match (self.kind.as_deref(), self.options.is_empty()) {
-            (None | Some("text"), true) | (None | Some("choice"), false) => {}
+            (None | Some("text" | "password"), true) | (None | Some("choice"), false) => {}
+            (Some("password"), false) => return Err(format!("{name} is a password and takes no options.")),
             (Some("choice"), true) => return Err(format!("{name} is a choice and needs options.")),
             (Some("text"), false) => return Err(format!("{name} is text and takes no options.")),
-            (Some(kind), _) => return Err(format!("Unknown type for {name}: {kind}. Use text or choice.")),
+            (Some(kind), _) => return Err(format!("Unknown type for {name}: {kind}. Use text, choice or password.")),
         }
         if self.options.len() > 50 || !self.options.iter().all(|option| !option.is_empty() && plain(option, 200)) {
             return Err(format!("{name} must have at most 50 options of 1–200 visible characters."));
@@ -443,7 +453,11 @@ impl Argument {
                 return Err(format!("The default of {name} must be one of its options and at most 200 characters."));
             }
         }
-        Ok(Input { name, options: self.options, optional: self.optional, default: self.default, dash: self.dash })
+        let secret = self.kind.as_deref() == Some("password");
+        if secret && (self.default.is_some() || self.remember) {
+            return Err(format!("{name} is a password: it takes no default and is never remembered."));
+        }
+        Ok(Input { name, options: self.options, optional: self.optional, default: self.default, dash: self.dash, secret, remember: self.remember })
     }
 }
 
@@ -967,6 +981,15 @@ mod tests {
     }
     const HELLO: &str = "#!/bin/sh\n# ruycast: title = Say hello\necho hi\n";
 
+    #[test]
+    fn a_password_takes_no_default_options_or_memory() {
+        let input = argument("Token; type=password; optional").and_then(Argument::input).unwrap();
+        assert!(input.secret && input.optional && !input.remember);
+        assert!(argument("Project; remember").and_then(Argument::input).unwrap().remember);
+        for wrong in ["Token; type=password; default=x", "Token; type=password; remember", "Token; type=password; options=a, b"] {
+            assert!(argument(wrong).and_then(Argument::input).unwrap_err().contains("password"), "{wrong}");
+        }
+    }
     #[test]
     fn a_header_describes_the_command_and_code_below_it_does_not() {
         let temp = Temp::new("header");

@@ -71,6 +71,9 @@ struct Draft {
     input_reference_now: f64,
     /// The app chosen for this one opening, instead of the saved one.
     open_in: Option<String>,
+    /// What stood in the search row when its actions menu was opened. Kept
+    /// out of the view, because it can hold a password.
+    values: Vec<(String, String)>,
 }
 impl Draft {
     fn date_preview(&self, value: &str, now: f64) -> Result<Option<crate::task_date::TaskDate>, String> {
@@ -101,6 +104,7 @@ impl Clone for Draft {
             file: self.file.clone(),
             input_reference_now: self.input_reference_now,
             open_in: self.open_in.clone(),
+            values: self.values.clone(),
         }
     }
 }
@@ -225,6 +229,7 @@ impl Editing {
             file: store.file.clone(),
             input_reference_now: now,
             open_in: None,
+            values: vec![],
         });
         Ok(())
     }
@@ -236,12 +241,15 @@ impl Editing {
     ) {
         self.open(store, command, Mode::Input);
         let view = &mut self.editor.as_mut().expect("opened template").view;
-        if fields.0.len() == 1 && fields.0[0].options.is_empty() {
-            let field = &fields.0[0];
-            view.command =
-                json!({"input":field.default_value,"inputPrompt":field.label,"inputKey":field.id});
-            view.run_inline = true;
-        } else {
+        if let [field] = fields.0.as_slice() {
+            // One plain text is the search field itself.
+            if field.options.is_empty() && !field.secret {
+                view.command = json!({"input":field.default_value,"inputPrompt":field.title(),"inputKey":field.id});
+                view.run_inline = true;
+            }
+        }
+        if !view.run_inline {
+            view.run_inline = fields.inline();
             view.template_fields = Some(fields);
         }
         let draft = self.editor.as_mut().expect("opened template");
@@ -576,6 +584,14 @@ impl Editing {
         if let Some(draft)=self.editor.as_mut().filter(|draft|draft.view.token==token&&draft.view.mode==Mode::Input&&(rustcast_core::builtins::runs(&draft.base,SET_TEXT)||matches!(draft.base.id.as_str(),"capture.quick-note"|"capture.quick-task"))){
             draft.view.command["captureInput"]=json!(true);
         }
+    }
+    pub fn keep_values(&mut self, token: u64, values: &[(String, String)]) {
+        if let Some(draft) = self.editor.as_mut().filter(|draft| draft.view.token == token) {
+            draft.values = values.to_vec();
+        }
+    }
+    pub fn kept_values(&self, token: u64) -> Vec<(String, String)> {
+        self.editor.as_ref().filter(|draft| draft.view.token == token).map(|draft| draft.values.clone()).unwrap_or_default()
     }
     pub fn set_open_in(&mut self, app: Option<String>) {
         if let Some(draft) = self.editor.as_mut() {
@@ -1562,7 +1578,7 @@ mod tests {
     fn selected_row_menu_only_offers_actions_for_that_row() {
         let ids = |c: Option<&Command>| items(c, true).into_iter().map(|i| i.id).collect::<Vec<_>>();
         let app = discovered();
-        assert_eq!(ids(Some(&app)), ["open", "copy-ruycast-link", "rename", "auto-quit", "set-alias", "set-hotkey", "disable", "remove"]);
+        assert_eq!(ids(Some(&app)), ["open", "copy-ruycast-link", "rename", "auto-quit", "set-alias", "set-hotkey", "disable", "favorite.add", "remove"]);
         let none = ids(None);
         assert_eq!(none, ["settings", "new-snippet", "new-quicklink", "new-script"]);
     }

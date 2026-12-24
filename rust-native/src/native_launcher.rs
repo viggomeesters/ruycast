@@ -138,11 +138,12 @@ fn middle(model: &Model, data: &SurfaceData) -> Middle {
     if model.script_result().is_some_and(|result| result.detail_visible) {
         return Middle::Full;
     }
+    if model.run_inline() {
+        // Other rows have nothing to do with what is being filled in.
+        return Middle::Nothing;
+    }
     let count = model.row_count();
     if count == 0 {
-        if model.run_inline() {
-            return Middle::Nothing;
-        }
         let main = model.scope_title().is_none() && model.query().is_empty();
         return if main { Middle::Nothing } else { Middle::Empty };
     }
@@ -257,6 +258,7 @@ impl Controller {
         let editing = state.session.borrow().surface().editor.is_some_and(|editor| !editor.run_inline);
         let back = chrome.name_scope(title.as_deref().filter(|_| !editing), window.width);
         let parts = launcher_layout::parts(window.width, window.height, back, after);
+        state.surface.arguments.place(crate::native_arguments::frame(parts.search));
         let bare = window.height <= size::SEARCH_BAR || editing;
         state.notice.setFrame(notice_frame(state, window.width));
         if state.placed.replace(Some((parts, bare))) == Some((parts, bare)) {
@@ -291,7 +293,12 @@ impl Controller {
         state.notice.setStringValue(&NSString::from_str(&text));
         state.notice.setHidden(!form || text.is_empty());
         state.notice.setTextColor(Some(&ui::color(ui::Role::Danger)));
-        let bar = bar(&model, data);
+        let mut bar = bar(&model, data);
+        let hint = state.argument_hint.borrow();
+        if let Some(bar) = bar.as_mut().filter(|_| !hint.is_empty()) {
+            (bar.feedback, bar.tone) = (hint.clone(), Tone::Failure);
+        }
+        drop(hint);
         chrome.show_bar(bar.as_ref());
         let window = state.panel.contentView().map_or(NSSize::new(0., 0.), |view| view.bounds().size);
         // Beside an open menu or the clipboard preview the message has less room.
@@ -305,12 +312,9 @@ impl Controller {
         let blank = model.visible() && middle(&model, data) == Middle::Empty && width >= size::MENU_WIDTH / 2.;
         let height = (window.height - size::SEARCH_BAR - size::ACTION_BAR).max(1.);
         chrome.show_empty(blank.then(|| empty(&model, data)), [0., size::ACTION_BAR, width, height]);
-        state.scroll.setHidden(form || detail || model.row_count() == 0);
+        state.scroll.setHidden(form || detail || model.run_inline() || model.row_count() == 0);
         drop(model);
         self.speak(data, bar.as_ref());
-        if data.actions_open {
-            self.menu_arrived(data.menu.page);
-        }
     }
     pub(crate) fn menu_typed(&self, text: &str) {
         self.guard_callback(|| {
@@ -347,7 +351,11 @@ impl Controller {
 
     /// Opens the actions menu. Keys typed before it is there wait for it.
     pub(super) fn open_menu(&self) {
-        self.hold_keys();
+        let data = self.ivars().session.borrow().surface();
+        // Nothing comes while a form is open.
+        if data.visible && data.editor.is_none() && !data.items.is_empty() {
+            self.hold_keys();
+        }
         self.ivars().session.borrow_mut().toggle_actions();
     }
     pub(super) fn hold_for_submenu(&self, key: &str) {
@@ -386,9 +394,12 @@ impl Controller {
         held.events.push(event.retain());
         true
     }
-    /// The list that the keys waited for is on screen.
-    fn menu_arrived(&self, page: u64) {
-        let arrived = self.ivars().held.borrow().as_ref().is_some_and(|held| page != 0 && held.page != page);
+    /// Lets the keys go on when the list they waited for is on screen, or when
+    /// something else came instead. In the launcher and in Settings.
+    pub(super) fn menu_shown(&self, data: &SurfaceData) {
+        let page = if data.actions_open { data.menu.page } else { 0 };
+        let other = data.editor.as_ref().is_some_and(|editor| !editor.run_inline);
+        let arrived = self.ivars().held.borrow().as_ref().is_some_and(|held| other || page != 0 && held.page != page);
         if arrived {
             // Not from here: a key may change what is being shown now.
             self.release_keys_after(0.001);
@@ -405,7 +416,7 @@ impl Controller {
         }
     }
     /// Gives a key to the window as AppKit does.
-    pub(super) fn deliver(&self, event: &NSEvent) {
+    fn deliver(&self, event: &NSEvent) {
         let state = self.ivars();
         if self.hold_key(event) {
             return;
@@ -417,7 +428,7 @@ impl Controller {
         state.panel.sendEvent(event);
     }
     #[cfg(feature = "test-tools")]
-    fn deliver_hidden(&self, event: &NSEvent) {
+    pub(super) fn deliver_hidden(&self, event: &NSEvent) {
         let state = self.ivars();
         // A window that is never shown gets no events of its own.
         let handled: bool = unsafe { msg_send![&*state.panel, performKeyEquivalent: event] };
@@ -428,7 +439,7 @@ impl Controller {
     }
     /// The search field keeps the focus, so VoiceOver has to be told what is
     /// highlighted in the menu and what went wrong.
-    fn speak(&self, data: &SurfaceData, bar: Option<&Bar>) {
+    pub(super) fn speak(&self, data: &SurfaceData, bar: Option<&Bar>) {
         let state = self.ivars();
         let item = data.actions_open.then(|| match data.menu.selected.and_then(|index| data.menu.items.get(index)) {
             Some(item) => crate::native_actions::spoken(item),
@@ -452,6 +463,28 @@ impl Controller {
             ui::announce(&state.panel, text, urgent);
         }
     }
+    /// Return in the fields of the search row: runs the command, or goes to the
+    /// first value that is still missing.
+    pub(crate) fn run_arguments(&self) {
+        self.guard_callback(|| {
+            let arguments = &self.ivars().surface.arguments;
+            if let Some(index) = arguments.missing() {
+                let hint = arguments.name(index).map(|name| format!("Enter {name}.")).unwrap_or_default();
+                *self.ivars().argument_hint.borrow_mut() = hint;
+                arguments.focus(index);
+                self.reconcile();
+                return;
+            }
+            self.inline_input_control(InputOperation::Run);
+        });
+    }
+    pub(crate) fn arguments_edited(&self) {
+        self.guard_callback(|| {
+            if !std::mem::take(&mut *self.ivars().argument_hint.borrow_mut()).is_empty() {
+                self.reconcile();
+            }
+        });
+    }
     /// What Return does, for the button that says it.
     pub(super) fn run_primary(&self) {
         let state = self.ivars();
@@ -467,7 +500,11 @@ impl Controller {
         }
         drop(model);
         if let Some(editor) = inline {
-            self.inline_input_control(if editor.input_disabled { InputOperation::Expand } else { InputOperation::Run });
+            if editor.template_fields.is_some() && !editor.input_disabled {
+                self.run_arguments();
+            } else {
+                self.inline_input_control(if editor.input_disabled { InputOperation::Expand } else { InputOperation::Run });
+            }
             return;
         }
         if state.session.borrow().script_result().is_none() {
@@ -496,6 +533,19 @@ impl Controller {
                 model.launcher_back();
             }
         }
+    }
+    /// ⌘1 to ⌘9 while nothing is typed.
+    pub(super) fn open_home_row(&self, event: &NSEvent) -> bool {
+        let digit = event.charactersIgnoringModifiers().and_then(|text| text.to_string().parse::<usize>().ok());
+        let state = self.ivars();
+        // What was typed a moment ago counts, also before its results are here.
+        let empty = state.input.stringValue().length() == 0;
+        let Some(row) = digit.filter(|_| empty).and_then(|digit| state.session.borrow().home_row(digit)) else { return false };
+        if !event.isARepeat() {
+            state.session.borrow_mut().activate_row(Some(row));
+            self.reconcile();
+        }
+        true
     }
     /// Runs an item of the open menu.
     pub(super) fn run_menu_item(&self, item: &ruycast_native::action_menu::Item, menu: bool) {

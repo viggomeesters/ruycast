@@ -18,8 +18,11 @@ fn place(state: &SharedState, window: &WindowRuntime) -> Place {
         return Place::Clipboard(clipboard::menu_state(state, window));
     }
     if window.editing.run_inline() {
-        let enabled = window.editing.token().and_then(|token| window.editing.input(token)).is_none_or(|(command, _, _)| command.enabled != Some(false));
-        return Place::Input { enabled };
+        let command = window.editing.token().and_then(|token| window.editing.input(token)).map(|(command, _, _)| command);
+        return Place::Input {
+            enabled: command.is_none_or(|command| command.enabled != Some(false)),
+            file: command.is_some_and(|command| command.folder_script.is_some()),
+        };
     }
     if window.session.library.is_some() {
         return Place::Library;
@@ -43,6 +46,10 @@ pub(super) fn available(state: &SharedState, window: &WindowRuntime) -> Vec<Item
         place: place(state, window),
         command,
         saved: command.is_some_and(|command| saved(state, command)),
+        favorite: command.and_then(|command| {
+            let config = state.configuration.current();
+            crate::home::place(config.favorites.as_deref().unwrap_or_default(), command)
+        }),
         undo: undo.as_ref().map(|(_, label)| label.as_str()),
     })
 }
@@ -154,6 +161,23 @@ pub(super) fn open_with(state: &mut SharedState, window: &mut WindowRuntime, ui:
     // Fields that are asked for first have taken the choice with them.
     window.open_in = None;
     result
+}
+/// Pins, unpins or moves the selected command.
+pub(super) fn favorite(state: &mut SharedState, window: &mut WindowRuntime, ui: &Arc<Connection>, deadline: Instant, name: &str) -> Result<(), String> {
+    use rustcast_core::favorites::{change, Change};
+    let id = window.session.selected().ok_or("No item selected.")?.id.clone();
+    let step = match name {
+        "add" => Change::Add,
+        "remove" => Change::Remove,
+        "up" => Change::Shift(-1),
+        _ => Change::Shift(1),
+    };
+    start_configuration_edit(state, window, ui, deadline, move |store, _, _, _| {
+        store.reload_limited(Some(32_000_000))?;
+        let mut config: Value = serde_json::from_slice(store.snapshot()).map_err(|_| "Configuration could not be read.")?;
+        change(&mut config, &id, step)?;
+        Ok((saved_warning(store.save(&config)?), ConfigAfter::None))
+    })
 }
 /// Why a request to run a command with a chosen app cannot be done.
 pub(super) fn refused_app(state: &SharedState, window: &WindowRuntime, request: &Value) -> Option<String> {

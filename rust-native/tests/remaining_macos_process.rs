@@ -1374,6 +1374,7 @@ fn configured_default_navigation_builtins_reach_the_native_interface() {
 #[test]
 fn scoped_launcher_native_results_execute_and_reset_without_settings_navigation() {
     let host = Host::with_config(true, "light", |config| {
+        config["showSuggestions"] = json!(false);
         let commands = config["commands"].as_array_mut().unwrap();
         for i in 0..130 {
             commands.push(json!({"id":format!("owned.noise.{i}"),"title":format!("qzscopeowned Noise {i}"),"kind":"script","target":"/usr/bin/true"}));

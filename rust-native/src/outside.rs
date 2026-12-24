@@ -57,7 +57,9 @@ pub fn inputs(command: &Command) -> Result<Vec<Input>, String> {
         .map(|field| Input {
             name: field.id.clone(),
             options: field.options.clone(),
-            optional: false,
+            optional: field.optional,
+            secret: field.secret,
+            remember: field.remember,
             default: Some(field.default_value.clone()).filter(|text| !text.is_empty()),
             ..Default::default()
         })
@@ -66,6 +68,9 @@ pub fn inputs(command: &Command) -> Result<Vec<Input>, String> {
 /// Every argument with its value, defaults included. Text for a script must
 /// not turn into an option of it.
 pub fn values(command: &Command, inputs: &[Input], given: &Value) -> Result<Value, String> {
+    if let Some(input) = inputs.iter().find(|input| input.secret && given.get(&input.name).is_some_and(|value| value != "")) {
+        return Err(format!("{} is a password. Run the command in Ruycast and type it there.", input.name));
+    }
     let filled = script_folder::fill(inputs, given)?;
     if command.kind == "script" {
         if let Some((input, _)) = inputs.iter().zip(&filled).find(|(input, value)| value.starts_with('-') && !input.dash && input.options.is_empty() && input.default.as_ref() != Some(*value)) {
@@ -97,7 +102,7 @@ pub fn subtitles<'a>(rows: impl Iterator<Item = &'a Command> + 'a) -> impl Itera
         (!subtitle.is_empty()).then(|| (command.id.clone(), subtitle.clone()))
     })
 }
-/// The launcher's form for a script with more than one plain argument.
+/// What the launcher asks for before it runs a script from the folder.
 pub fn form(command: &Command) -> Option<crate::template_form::Fields> {
     let script = command.folder_script.as_ref().filter(|script| !script.inputs.is_empty() && command.input_prompt.is_none())?;
     Some(crate::template_form::Fields::new(
@@ -111,10 +116,12 @@ pub fn form(command: &Command) -> Option<crate::template_form::Fields> {
                 }
                 crate::templates::Field {
                     id: input.name.clone(),
-                    label: if input.optional { format!("{} (optional)", input.name) } else { input.name.clone() },
+                    label: input.name.clone(),
                     default_value: input.default.clone().or_else(|| options.first().cloned()).unwrap_or_default(),
                     options,
-                    required: !input.optional,
+                    secret: input.secret,
+                    optional: !input.required(),
+                    remember: input.remember,
                 }
             })
             .collect(),
@@ -175,8 +182,13 @@ pub fn question(command: &Command, values: &Value, reason: Reason) -> Option<Que
         detail.push(runs);
     }
     detail.extend(command.bound_files.iter().map(|file| format!("File: {}\nFingerprint: {}", quoted(&file.path), file.digest.get(..16).unwrap_or("not readable")) + &file.unchecked().map_or_else(String::new, |note| format!("\n{note}"))));
+    let secrets: Vec<_> = inputs(command).unwrap_or_default().into_iter().filter(|input| input.secret).map(|input| input.name).collect();
     let given: Vec<_> = values.as_object().into_iter().flatten()
-        .filter_map(|(name, value)| Some(format!("{}: {}", visible(name), quoted(value.as_str()?))))
+        .filter_map(|(name, value)| {
+            let value = value.as_str()?;
+            let hidden = secrets.contains(name) && !value.is_empty();
+            Some(format!("{}: {}", visible(name), if hidden { "(hidden)".to_owned() } else { quoted(value) }))
+        })
         .collect();
     if !given.is_empty() {
         detail.push(given.join("\n"));
@@ -297,6 +309,16 @@ mod tests {
         let mut whole = json!({"id":"c","title":"C"});
         whole.as_object_mut().unwrap().extend(value.as_object().unwrap().clone());
         serde_json::from_value(whole).unwrap()
+    }
+    #[test]
+    fn a_link_or_assistant_never_fills_in_a_password() {
+        let command: Command = serde_json::from_value(json!({"id":"own","title":"Own","kind":"url","target":r#"https://example.test/{Name}?key={argument name="Token" type="password"}"#,"aliases":[]})).unwrap();
+        let inputs = inputs(&command).unwrap();
+        assert_eq!(inputs.iter().map(|input| input.secret).collect::<Vec<_>>(), [false, true]);
+        let error = values(&command, &inputs, &json!({"Name":"x","Token":"private"})).unwrap_err();
+        assert!(error.contains("Token is a password") && !error.contains("private"), "{error}");
+        let asked = question(&command, &json!({"Name":"x","Token":"private"}), Reason::Confirm).unwrap();
+        assert!(asked.detail.contains("Token: (hidden)") && !asked.detail.contains("private"), "{}", asked.detail);
     }
     #[test]
     fn configuration_clipboard_and_force_quit_never_start_from_outside() {

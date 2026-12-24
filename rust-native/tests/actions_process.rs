@@ -683,3 +683,57 @@ fn shortcuts_work_beside_an_inline_input_without_its_menu() {
     k(&h, 7, CTRL, "x");
     view(&h, |v| v["formVisible"] == true && v["editorId"] == "own.note" && v["runInputInline"] == false);
 }
+
+#[test]
+fn favorites_are_pinned_moved_and_opened_before_anything_is_typed() {
+    let mut h = Bridge::new(Config::current(), false);
+    let mut config = default_config();
+    config.as_object_mut().unwrap().remove("showSuggestions");
+    config["commands"].as_array_mut().unwrap().push(json!({"id":"own.note","title":"Own note","kind":"script","target":"/usr/bin/true","aliases":["ownnote"],"inputPrompt":"Text"}));
+    h.replace(&config, None);
+    h.start();
+    h.settled(|_| true);
+    // Someone new sees where to begin.
+    show(&h, "");
+    let start = probe(&h, "read");
+    assert!(text_contains(&start, "Suggestions") && !text_contains(&start, "Favorites") && text_contains(&start, "Clipboard History"), "{}", start["screenText"]);
+    assert!(start["selectedId"].is_string());
+    let favorites = || self::config(&h)["favorites"].clone();
+    for name in ["ownnote", "documents", "clip"] {
+        show(&h, name);
+        k(&h, 3, CMD | SHIFT, "f");
+        h.settled(|s| s["configurationUpdating"] == false);
+    }
+    h.wait(|_| favorites() == json!(["own.note", "path.documents", "clipboard"]));
+    show(&h, "");
+    let home = view(&h, |v| text_contains(v, "Favorites"));
+    assert_eq!(home["selectedId"], "own.note", "the first favorite");
+    assert!(home["rows"].as_u64().unwrap() > 5, "two headings, three favorites and what follows");
+    // Up is not there for the first one; down moves it and keeps it selected.
+    assert!(!home["availableActions"].as_array().unwrap().iter().any(|title| title == "Move Up in Favorites"));
+    k(&h, 125, CMD | OPT, "\u{f701}");
+    h.wait(|_| favorites() == json!(["path.documents", "own.note", "clipboard"]));
+    view(&h, |v| v["selectedId"] == "own.note" && v["availableActions"].as_array().unwrap().iter().any(|title| title == "Move Up in Favorites"));
+    // ⌘2 opens the second row, without its heading.
+    k(&h, 19, CMD, "2");
+    view(&h, |v| v["runInputInline"] == true && v["editorId"] == "own.note");
+    k(&h, 53, 0, "");
+    view(&h, |v| v["runInputInline"] == false);
+    // The CLI has the same list, by ID or alias.
+    assert_eq!(h.cli(&["favorites", "move", "clip", "1"])["ok"], true);
+    let listed = h.cli(&["favorites", "list"])["result"].clone();
+    assert_eq!(listed[0], json!({"place":1,"id":"clipboard","title":"Clipboard History"}));
+    assert_eq!(h.cli(&["favorites", "remove", "path.documents"])["ok"], true);
+    assert_eq!(favorites(), json!(["clipboard", "own.note"]));
+    assert!(!h.cli_output(&["favorites", "add", "no.such.command"]).status.success());
+    // The compact launcher shows nothing until something is typed.
+    let mut compact = self::config(&h);
+    compact["showSuggestions"] = json!(false);
+    h.replace(&compact, None);
+    h.rpc(&json!({"op":"reload"}));
+    show(&h, "");
+    view(&h, |v| v["rows"] == 0);
+    k(&h, 18, CMD, "1");
+    h.settled(|_| true);
+    assert_eq!(probe(&h, "read")["runInputInline"], false);
+}

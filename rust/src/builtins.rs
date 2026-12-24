@@ -250,6 +250,15 @@ impl Builtin {
         self.needs.contains(&need)
     }
 }
+/// What someone new is shown first, in this order. A command that is not in
+/// the catalogue is left out.
+pub const START: [Run; 5] = [
+    Run::Open(View::Clipboard),
+    Run::Search(Search::Files),
+    Run::Open(View::CreateQuicklink),
+    Run::Open(View::CreateSnippet),
+    Run::Settings,
+];
 /// The built-in behind a target of the kind `builtin`.
 pub fn get(target: &str) -> Option<&'static Builtin> {
     ALL.iter().find(|builtin| builtin.kind == "builtin" && builtin.target == target)

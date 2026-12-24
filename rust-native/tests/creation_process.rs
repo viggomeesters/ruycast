@@ -205,9 +205,9 @@ fn full_creation_menu_light_dark_and_maximum_actions_fit() {
         press(&h, 40, CMD, "k");
         let v = view(&h, |v| v["actionsVisible"] == true);
         let labels = v["actionLabels"].as_array().unwrap();
-        assert_eq!(labels.len(), 7, "{labels:?}");
-        assert_eq!(&labels[1..], &[json!("Copy Template"), json!("Edit"), json!("Set Alias…"), json!("Set Hotkey…"), json!("Disable"), json!("Remove")]);
-        assert_eq!(v["actionShortcuts"], json!(["↵", "⇧ ⌘ C", "⌘ E", "⌥ ⌘ ,", "⇧ ⌘ ,", "⇧ ⌘ D", "⌃ X"]));
+        assert_eq!(labels.len(), 8, "{labels:?}");
+        assert_eq!(&labels[1..], &[json!("Copy Template"), json!("Edit"), json!("Set Alias…"), json!("Set Hotkey…"), json!("Disable"), json!("Add to Favorites"), json!("Remove")]);
+        assert_eq!(v["actionShortcuts"], json!(["↵", "⇧ ⌘ C", "⌘ E", "⌥ ⌘ ,", "⇧ ⌘ ,", "⇧ ⌘ D", "⇧ ⌘ F", "⌃ X"]));
         h.capture(&format!("create-full-menu-{theme}"));
         press(&h, 53, 0, "");
     }

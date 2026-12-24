@@ -2,6 +2,7 @@ mod keyboard_environment;
 mod main_loop;
 mod native;
 mod native_actions;
+mod native_arguments;
 mod native_results;
 mod native_dashboard;
 mod native_settings;

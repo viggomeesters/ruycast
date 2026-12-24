@@ -14,16 +14,29 @@ use rustcast_core::{
 };
 use serde::{Deserialize, Serialize};
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Field {
     pub id: String,
     pub label: String,
     pub default_value: String,
     pub options: Vec<String>,
-    /// Whether running needs a value.
-    #[serde(skip)]
-    pub required: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub secret: bool,
+    /// May stay empty.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub optional: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub remember: bool,
+}
+impl Field {
+    /// The name as it is shown.
+    pub fn title(&self) -> String {
+        if self.optional && self.default_value.is_empty() { format!("{} (optional)", self.label) } else { self.label.clone() }
+    }
+    pub fn fits(&self, value: &str) -> bool {
+        self.optional || !value.trim().is_empty()
+    }
 }
 /// Callers distinguish transport/fixture admission from application data.
 #[derive(Clone, Copy, Deserialize)]
@@ -398,9 +411,7 @@ impl Plan {
                 fields.push(Field {
                     id: "input".into(),
                     label: prompt.clone(),
-                    default_value: String::new(),
-                    options: vec![],
-                    required: true,
+                    ..Default::default()
                 });
                 seen.insert("input".into());
             }
@@ -410,14 +421,28 @@ impl Plan {
                         continue;
                     }
                     let id = name(&token.value);
+                    let traits = placeholder::traits(&token.value);
                     if seen.insert(canonical(id)) {
                         fields.push(Field {
                             id: id.into(),
                             label: id.into(),
                             default_value: attribute("default", &token.value).unwrap_or("").into(),
-                            options: options(attribute("options", &token.value).unwrap_or("")),
-                            required: true,
+                            options: if traits.secret { vec![] } else { options(attribute("options", &token.value).unwrap_or("")) },
+                            secret: traits.secret,
+                            optional: traits.optional,
+                            remember: traits.remember,
                         });
+                    } else if traits != Default::default() {
+                        // One value can be used in several places; what any of them says counts.
+                        let key = canonical(id);
+                        if let Some(field) = fields.iter_mut().find(|field| canonical(&field.id) == key) {
+                            field.secret |= traits.secret;
+                            field.optional |= traits.optional;
+                            field.remember = (field.remember || traits.remember) && !field.secret;
+                            if field.secret {
+                                field.options.clear();
+                            }
+                        }
                     }
                 }
             }
@@ -429,6 +454,10 @@ impl Plan {
                 limits,
             })
         })
+    }
+    fn may_be_empty(&self, id: &str) -> bool {
+        let key = canonical(id);
+        self.fields.iter().any(|field| field.optional && canonical(&field.id) == key)
     }
     pub fn fields(&self) -> &[Field] {
         &self.fields
@@ -535,7 +564,7 @@ impl Plan {
                             .copied()
                             .or_else(|| attribute("default", t))
                             .unwrap_or("");
-                        if trim(value).is_empty() {
+                        if trim(value).is_empty() && !self.may_be_empty(field) {
                             return Err(format!("Enter {field}."));
                         }
                         value.to_string()
@@ -610,6 +639,15 @@ mod tests {
     }
     fn rendered(command: &Command, context: &Context<'_>) -> Result<String, String> {
         Plan::parse(command, Limits::application())?.render(&[], context).map(|r| r.0)
+    }
+    #[test]
+    fn only_an_optional_field_may_stay_empty() {
+        let plan = Plan::parse(&command(r#"{argument name="a" optional}-{argument name="b" type="password"}-{b}"#), Limits::application()).unwrap();
+        let [a, b] = plan.fields() else { panic!() };
+        assert_eq!((a.title().as_str(), a.optional, b.secret), ("a (optional)", true, true));
+        let given = |values: &[(&str, &str)]| plan.render(&values.iter().map(|(name, value)| ((*name).into(), (*value).into())).collect::<Vec<_>>(), &context()).map(|text| text.0);
+        assert_eq!(given(&[("a", ""), ("b", "x")]).unwrap(), "-x-x");
+        assert_eq!(given(&[("a", "1"), ("b", " ")]).unwrap_err(), "Enter b.");
     }
     #[test]
     fn a_literal_template_gives_back_its_text() {

@@ -10,6 +10,10 @@
 
 - Find an action by typing. The ⌘K menu has a search field, groups, and submenus (Right Arrow or Return opens one, Left Arrow or Escape goes back). Remove and Delete come last, in red. Every shortcut also works while the menu is closed.
 
+- Favorites and suggestions before you type. Pin a command with ⇧⌘F, move it with ⌥⌘↑ and ⌥⌘↓, and open the first nine rows with ⌘1 to ⌘9; below them are the commands you opened last. Turn it off in Settings → General to open the launcher as a search field only. `ruycast favorites` does the same from the command line.
+
+- Fill in arguments in the search row. Quicklinks, snippets and scripts from the script folder show up to three fields after their name: text, a choice, a password or an optional value. Tab goes to the next field, Return runs the command or goes to the value that is missing. `remember` starts with the last value, kept on this Mac only; a password is never remembered, logged or shown. While you fill in, other results are out of the way.
+
 - Open a quicklink, file or folder with another app. Open With… (⌘O) lists the apps that can open it and opens it once; Always Open With… saves the app on the quicklink. `ruycast run ID --app com.apple.Safari` does the same from the command line.
 
 - Edit in one clear form. Every editor, question and input form has the same layout: labels beside their fields, a bar with Cancel and Save, and an explanation at the field when something cannot be saved. The window that asks for the fields of a snippet now follows your theme too, graphite included.

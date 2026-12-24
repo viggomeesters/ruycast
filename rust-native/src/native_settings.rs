@@ -337,7 +337,8 @@ impl Settings {
             ),
             page.row("Expand Snippets While Typing", "Type the keyword of a snippet in any app to insert its text.", Some(&expansion)),
         ]);
-        self.search(owner, s, page, &calculator);
+        let home = self.toggle(owner, s, "showSuggestions", "Favorites and Suggestions", true);
+        self.search(owner, s, page, &home, &calculator);
         page.heading("Appearance");
         page.card(&[page.row("Theme", "", Some(&theme)), page.row("Menu Bar Icon", "", Some(&menu))]);
         page.heading("More Commands");
@@ -350,10 +351,13 @@ impl Settings {
             .collect();
         page.card(&rows);
     }
-    fn search(&self, owner: &Controller, s: &Surface, page: &mut Groups<'_>, calculator: &SettingButton) {
+    fn search(&self, owner: &Controller, s: &Surface, page: &mut Groups<'_>, home: &SettingButton, calculator: &SettingButton) {
         use ruycast_native::fallback::WEB_SEARCH;
         page.heading("Search");
-        page.card(&[page.row("Answers While You Type", "Sums, units, dates and time zones, worked out on this Mac.", Some(calculator))]);
+        page.card(&[
+            page.row("Favorites and Suggestions", "Shown before you type. Without it the launcher opens as a search field only.", Some(home)),
+            page.row("Answers While You Type", "Sums, units, dates and time zones, worked out on this Mac.", Some(calculator)),
+        ]);
         page.heading("When Nothing Matches");
         page.add(
             &ui::paragraph(owner.mtm(), "Offer these commands with the text you typed, in this order. Nothing is sent until you press Return.", Type::Secondary, ui::Role::Muted, page.width),
