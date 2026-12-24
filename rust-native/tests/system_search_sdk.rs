@@ -384,21 +384,20 @@ fn qualified_system_ui_image()->(PathBuf,PathBuf,OwnedKeyboardFixture){
     let fixture=build_owned_keyboard_fixture();(binary,fixture.artifact.clone(),fixture)
 }
 #[test]
-fn owned_keyboard_fixture_prepares_pinned_sources_without_loading_sdk() {let fixture=build_owned_keyboard_fixture();assert!(fixture.artifact.is_file());}
+fn owned_keyboard_fixture_prepares_its_sources_without_loading_sdk() {let fixture=build_owned_keyboard_fixture();assert!(fixture.artifact.is_file());}
 #[test]
 fn owned_keyboard_fixture_rechecks_changed_bytes_symlinks_and_sources_without_loading_sdk() {
     use std::os::unix::fs::{DirBuilderExt,MetadataExt,symlink};
     let parent=PathBuf::from(std::env::var_os("RUYCAST_NATIVE_TEST_FIXTURE_DIR").unwrap());assert!(parent.is_absolute());let meta=fs::symlink_metadata(&parent).unwrap();assert!(meta.is_dir()&&!meta.file_type().is_symlink());assert_eq!(fs::read(parent.join(".ruycast-ui-fixture-parent")).unwrap(),b"owned-ui-fixture-parent-v1");
     let directory=parent.join(format!("keyboard-negative-{}",std::process::id()));fs::DirBuilder::new().mode(0o700).create(&directory).unwrap();
-    let mut fixture=OwnedKeyboardFixture{artifact:directory.join("own-bytes"),directory,expected_sha:format!("{:x}",Sha256::digest(b"ownedfixture")),sourcepins:keyboard_fixture_sources(),owner:meta.uid()};
+    let mut fixture=OwnedKeyboardFixture{artifact:directory.join("own-bytes"),directory,expected_sha:format!("{:x}",Sha256::digest(b"ownedfixture")),sources_seen:keyboard_fixture_sources(),owner:meta.uid()};
     fs::write(&fixture.artifact,b"ownedfixture").unwrap();fixture.verify();
     fs::write(&fixture.artifact,b"changed").unwrap();assert!(std::panic::catch_unwind(||fixture.verify()).is_err());
     fs::write(&fixture.artifact,b"ownedfixture").unwrap();let target=fixture.directory.join("target");fs::rename(&fixture.artifact,&target).unwrap();symlink(&target,&fixture.artifact).unwrap();assert!(std::panic::catch_unwind(||fixture.verify()).is_err());
-    fs::remove_file(&fixture.artifact).unwrap();fs::rename(target,&fixture.artifact).unwrap();fixture.sourcepins.clear();assert!(std::panic::catch_unwind(||fixture.verify()).is_err());
+    fs::remove_file(&fixture.artifact).unwrap();fs::rename(target,&fixture.artifact).unwrap();let seen=fixture.sources_seen.values_mut().next().unwrap();*seen="0".repeat(64);assert!(std::panic::catch_unwind(||fixture.verify()).is_err(),"a source changed after the build");
 }
 #[test]
 fn owned_keyboard_fixture_loader_rejects_unknown_effects_without_loading_sdk() {
-    assert!(std::panic::catch_unwind(||assert_keyboard_source_hash("caps_sdk.rs","modified","qualified")).is_err());
     let artifact=Path::new("/owned/keyboard.dylib");
     let policy=keyboard_loader_policy();
     let commands=format!("cmd LC_ID_DYLIB\n name {} (offset 24)\nSection\n sectname __mod_init_func\n segname __DATA_CONST\n size 0x0000000000000008\n flags 0x00000009\nSection\n sectname __mod_term_func\n segname __DATA_CONST\n size 0x0000000000000008\n flags 0x0000000a\n",artifact.display());

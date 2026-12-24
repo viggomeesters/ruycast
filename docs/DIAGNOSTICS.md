@@ -52,6 +52,10 @@ Errors from before command logging was installed cannot be reconstructed from ag
 
 Rust release preparation retains matching unstripped binaries and dSYM under `.build/full-rust-release/symbols/`. Its receipt binds the UUID and every backed code/data section before and after stripping. V4 build verification also checks those retained diagnostic hashes. Keep them for local crash investigation; candidate apps and public source archives do not include them. A failed or interrupted preparation must recover its recorded known pair before another compiler invocation; unknown changed outputs are preserved and refused.
 
+## Unexpected restarts
+
+`ruycast status` reports `stability.lastUnexpectedRestart` (when, which build, why) and `stability.lastInternalError` (time, build, code location, thread). They come from `crashes.jsonl` in the profile, at most 50 entries, without error messages because those can hold user data. The app keeps `running.json` while it runs and removes it at every intended end: Quit, `ruycast restart`, an update, logout or shutdown. A file left by an earlier run in the same boot session means that run died. A crash in system code leaves no location; macOS keeps its own report in Console → Crash Reports. `ruycast restart` of a host that no longer answers is reported too. A force quit of Ruycast from outside cannot be told apart from a crash.
+
 ## Startup and control socket recovery
 
 A failed startup exits with a nonzero status after releasing its own resources. Inspect the startup error before retrying. The profile's `instance.lock` must be a regular file owned by the current user; a symlink, FIFO or other unexpected type is rejected.

@@ -3,7 +3,7 @@ use objc2::{
     AnyThread, DefinedClass, MainThreadMarker, define_class, msg_send, rc::Retained,
     runtime::AnyObject,
 };
-use objc2_app_kit::NSWorkspace;
+use objc2_app_kit::{NSRunningApplication, NSWorkspace};
 use objc2_foundation::{
     NSDictionary, NSKeyValueObservingOptions, NSObject, NSObjectNSKeyValueObserverRegistration,
     NSString,
@@ -112,12 +112,11 @@ impl Drop for Observation {
 
 pub fn raycast_absent() -> Option<bool> {
     ruycast_native::performance_trace::shared().measure(ruycast_native::performance_trace::Stage::MenuHealthRaycastLookup, || objc2::rc::autoreleasepool(|_| {
-        let apps = NSWorkspace::sharedWorkspace().runningApplications();
-        let expected = NSString::from_str("com.raycast.macos");
-        Some(!apps.iter().any(|app| {
-            app.bundleIdentifier()
-                .is_some_and(|id| *id == *expected)
-        }))
+        // Runs on the menu-health worker: NSRunningApplication's class lookup is
+        // documented thread safe, the shared workspace list is not.
+        Some(NSRunningApplication::runningApplicationsWithBundleIdentifier(
+            &NSString::from_str("com.raycast.macos"),
+        ).is_empty())
     }))
 }
 

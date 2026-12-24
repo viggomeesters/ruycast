@@ -46,7 +46,7 @@ fn run() -> Result<serde_json::Value, String> {
         unsafe { symbol(c"ruycast_system_fixture_mode")? };
     let effects: unsafe extern "C" fn() -> i32 =
         unsafe { symbol(c"ruycast_system_fixture_effects")? };
-    let platform = os::native::Native::new();
+    let platform = os::native::Native::new(None);
     let identity = os::native::identity(730001).ok_or("Owned identity missing")?;
     let screens = [
         rustcast_core::Frame {

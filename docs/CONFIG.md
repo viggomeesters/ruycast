@@ -210,10 +210,11 @@ ruycast completion fish > ~/.config/fish/completions/ruycast.fish
 
 Config commands work with the host stopped; execution/history commands require it.
 
-- `status`: process/profile/version, commands/discovered apps, clip count and state, Accessibility, config and hotkey errors. No clipboard bodies.
+- `status`: process/profile/version, commands/discovered apps, clip count and state, Accessibility, config and hotkey errors. No clipboard bodies. `configFallback` is `last-good` or `defaults` while `config.json` cannot be used, `clipboardRecovery` and `recoveredFiles` name set-aside files that you have not restored or dismissed, `stoppedServices` lists background services that stopped after an error, and `stability` holds the last unexpected restart and internal error.
+- `services restart`: start background services (clipboard capture, Auto Quit) that stopped after an error. Ruycast tries twice by itself, after 10 seconds and after a minute.
 - `commands [--all]`: the configured commands. `--all` adds the standard commands, discovered applications and System Settings panes, which `run` also accepts.
 - `search [QUERY] [--mode MODE] [--limit N]`: ranked matches over that same catalogue, or over another source with `--mode`. Without `--limit` the command catalogue gives at most 100 results; `--limit 0` gives all. Other sources keep their own bounds.
-- `run ID_OR_ALIAS [--dry-run]`: execute or inspect; dry run neither executes nor increments usage.
+- `run ID_OR_ALIAS [--dry-run]`: execute or inspect; dry run neither executes nor increments usage. For an ID from `processes` this asks the process to quit; `--force-quit --confirm` ends it at once without saving.
 - `window LAYOUT`: execute the configured `window.LAYOUT` action.
 - `show [MODE]`: explicit UI open, such as `show clipboard`; `reload` validates and applies config in the background.
 - `clipboard list [QUERY]`, `copy ID`, `paste ID`, `delete ID`, `clear`, `pause`, `resume`.
@@ -226,6 +227,8 @@ Config commands work with the host stopped; execution/history commands require i
 For direct local integrations the profile contains `control.sock`. Send one JSON object terminated by newline, max 1 MiB; the reply is one JSON object terminated by newline. Supported operations are visible in `AppState.handle`; the CLI is the maintained interface. No network listener is started.
 
 ## Local files
+
+`config.json` is never replaced while it cannot be read or validated. Ruycast then runs on `config.last-good.json`, a private copy of the last configuration that worked, kept in the profile. Without that copy it runs on the defaults with clipboard history off; existing history is not trimmed. Changes from Settings and the CLI are refused until the file is fixed, and the fixed file loads without a restart; Auto Quit is paused until then. The same happens when `config.json` has disappeared: put it back, or run `ruycast config init` to start over with defaults. A new default file is only made when there is no last-good copy either. A `clipboard.json` that cannot be read at start becomes `clipboard.damaged-DATE.json`, with its images in `clipboard-assets.damaged-DATE`; Ruycast never deletes either by itself. The clipboard view and `status` keep naming them until you answer: repair the JSON and run `ruycast clipboard restore` to merge the entries and images back (the copies stay), or run `ruycast recovery dismiss` to stop the report. Do not move the images back by hand while Ruycast runs: images the current history does not use are cleaned up. `ruycast clipboard clear` names leftover copies and deletes them only with `--with-damaged-copies`. `usage.json`, `utilities.json`, `search-ranking.json` and `search-queries.json` with its key are set aside the same way. A damaged command log or `analytics.json` stays in place, unused, until you reset it.
 
 `config.json` in the selected directory owns settings; `clipboard.json` holds text history; `usage.json` holds action counts; `paused.json` holds the capture pause preference. `control.sock`, `instance.lock`, `config.lock` and `launcher.log` are runtime files. Keep runtime/history files outside configuration Git. `RUYCAST_HOME` selects a separate local runtime profile; the production LaunchAgent pins that profile explicitly.
 

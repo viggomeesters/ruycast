@@ -110,7 +110,7 @@ mod tests {
         assert!(is_shipped(&web_search()) && !is_shipped(&found[0]));
     }
     #[test]
-    fn a_row_names_the_typed_text_and_offers_no_edits() {
+    fn a_row_names_the_typed_text_and_offers_creation_but_no_edits() {
         let row = row(&web_search(), " rust  lang ");
         assert_eq!(row.title, "Search the Web for “rust lang”");
         assert_eq!(command_id(&row), Some(WEB_SEARCH));
@@ -118,6 +118,9 @@ mod tests {
         assert!(matches!(crate::presentation::icon(&row), crate::presentation::Icon::Symbol(_)));
         assert!(matches!(crate::presentation::icon(&web_search()), crate::presentation::Icon::Symbol(_)));
         let items = crate::actions::items(Some(&row), false);
-        assert_eq!(items.iter().map(|i| i.id).collect::<Vec<_>>(), ["open"]);
+        let ids = |items: Vec<crate::actions::Item>| items.into_iter().map(|i| i.id).collect::<Vec<_>>();
+        let without_a_row = ids(crate::actions::items(None, false));
+        assert!(without_a_row.contains(&"new-snippet") && without_a_row.contains(&"new-quicklink"));
+        assert_eq!(ids(items), [vec!["open"], without_a_row].concat());
     }
 }

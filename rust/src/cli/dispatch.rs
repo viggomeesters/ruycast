@@ -61,7 +61,8 @@ fn run(parsed: &Parsed) -> std::result::Result<Value, Failure> {
         path @ ("clipboard copy" | "clipboard paste" | "clipboard delete") => {
             Ok(rpc(json!({"op":path.replace(' ', "."),"id":parsed.argument(0)}))?)
         }
-        "clipboard clear" => op("clipboard.clear"),
+        "clipboard clear" => Ok(rpc(json!({"op":"clipboard.clear","withDamagedCopies":parsed.has("--with-damaged-copies")}))?),
+        path @ ("clipboard restore" | "services restart" | "recovery dismiss") => op(&path.replace(' ', ".")),
         path @ ("clipboard pause" | "clipboard resume") => Ok(rpc(json!({"op":"clipboard.pause","paused":path.ends_with("pause")}))?),
         "logs" => Ok(rpc(logs_request(parsed)?)?),
         "logs path" => op("logs.path"),
@@ -111,6 +112,12 @@ fn run_request(parsed: &Parsed) -> std::result::Result<Value, Failure> {
         parse(input.as_bytes()).ok().filter(Value::is_object).unwrap_or_else(|| json!({"input":input}))
     });
     let mut request = json!({"op":"execute","id":parsed.argument(0),"confirmed":parsed.has("--confirm"),"dryRun":parsed.has("--dry-run"),"values":values});
+    if parsed.has("--force-quit") {
+        if !parsed.has("--confirm") {
+            return Err(wrong(parsed.spec, "--force-quit needs --confirm: unsaved changes are lost."));
+        }
+        request["forceQuit"] = json!(true);
+    }
     if let Some(foreground) = parsed.option("--foreground") {
         let foreground = parse(foreground.as_bytes())?;
         let valid = foreground.as_object().is_some_and(|fields| fields.len() == 4 && fields.keys().all(|k| ["pid", "uid", "seconds", "micros"].contains(&k.as_str())))

@@ -581,6 +581,7 @@ impl Surface {
         };
         inline_clip.setDocumentView(Some(&inline_document));
         inline_clip.setHidden(true);
+        inline_clip.setIdentifier(Some(ns_string!("inline-editor")));
         view.addSubview(&inline_clip);
         Self {
             inline_clip,
@@ -996,13 +997,15 @@ impl Surface {
             self.heading
                 .setStringValue(&NSString::from_str(&if editor.mode == Mode::Remove {
                     "Remove this command?".into()
+                } else if editor.mode == Mode::ForceQuit {
+                    "Force quit? Unsaved changes are lost.".into()
                 } else {
                     editor.title.clone()
                 }));
             let field = match editor.mode {
                 Mode::Alias => "Alias".to_string(),
                 Mode::Hotkey => "Hotkey".to_string(),
-                Mode::Remove => editor.title.clone(),
+                Mode::Remove | Mode::ForceQuit => editor.title.clone(),
                 Mode::Input if editor.command["captureInput"]==true=>"⇧↵ New line".to_string(),
                 Mode::Edit | Mode::Input => "".to_string(),
             };
@@ -1022,6 +1025,8 @@ impl Surface {
                 ns_string!("Run ⌘↵")
             } else if editor.mode == Mode::Remove {
                 ns_string!("Remove")
+            } else if editor.mode == Mode::ForceQuit {
+                ns_string!("Force Quit")
             } else {
                 ns_string!("Save")
             });
@@ -1076,7 +1081,7 @@ impl Surface {
                 } else if editor.mode == Mode::Hotkey && (panel.isKeyWindow() || data.allow_hidden)
                 {
                     self.record.begin();
-                } else if editor.mode == Mode::Remove {
+                } else if [Mode::Remove, Mode::ForceQuit].contains(&editor.mode) {
                     panel.makeFirstResponder(Some(&self.cancel));
                 }
             } else if [Mode::Edit, Mode::Input].contains(&editor.mode)

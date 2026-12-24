@@ -180,6 +180,20 @@ impl Provider {
         }
         Ok(results)
     }
+    fn end_process(&self, identity: Identity, force: bool, t: &Ticket) -> Result<(), String> {
+        t.check()?;
+        self.platform.end_process(identity, force, t)?;
+        *self.process_cache.lock().unwrap_or_else(|p| p.into_inner()) = None;
+        Ok(())
+    }
+    /// Only a listed process can be force quit; the caller has asked the user.
+    pub fn force_quit(&self, token: &str, t: &Ticket) -> Result<(), String> {
+        let target = self.targets.lock().unwrap_or_else(|p| p.into_inner()).targets.get(token).cloned();
+        match target {
+            Some(Target::Kill { identity }) => self.end_process(identity, true, t),
+            _ => Err(EXPIRED.into()),
+        }
+    }
     fn trusted(&self) -> Result<(), String> {
         if self.platform.trusted() {
             Ok(())
@@ -545,7 +559,7 @@ impl Provider {
             .ok_or(EXPIRED)?;
         let p = &self.platform;
         match target {
-            Target::Kill{identity}=>{t.check()?;p.terminate(identity,t)?;*self.process_cache.lock().unwrap_or_else(|p|p.into_inner())=None;return Ok(());},
+            Target::Kill{identity}=>return self.end_process(identity,false,t),
             Target::Window {
                 identity,
                 node,

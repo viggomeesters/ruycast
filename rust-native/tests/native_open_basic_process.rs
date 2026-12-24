@@ -40,7 +40,8 @@ fn launcher_opens_at_its_final_frame_with_one_result_layout() {
         let geometry = probe(&h, "launcher-layout-read");
         assert_eq!(geometry["retainedOpeningFrame"], true, "{geometry}");
         assert_eq!(geometry["openingResultLayouts"], 1, "{geometry}");
-        layout_rules::check(&geometry);
+        let shown: &[&str] = if query.is_empty() { &["Search"] } else { &["Search", "Native Open Fixture", "Actions"] };
+        layout_rules::check(&geometry, shown);
         if query.is_empty() {
             if !empty.is_null() {
                 assert_eq!(geometry["searchOrigin"], empty["searchOrigin"]);
@@ -1541,7 +1542,7 @@ fn new_quicklink_prefill_uses_real_named_main_service_without_execution() {
             false,
             Some(text),
         );
-        show(&h, "");
+        show(&h, "not-found-Ω");
         let before = fs::read(&h.config).unwrap();
         action(&h, "New Quicklink");
         view(&h, |v| v["formVisible"] == true);

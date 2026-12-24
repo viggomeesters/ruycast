@@ -77,6 +77,8 @@ pub fn website_origin(raw: &str) -> Option<String> {
     let port = url.port().map(|p| format!(":{}", p)).unwrap_or_default();
     Some(format!("{scheme}://{host}{port}/"))
 }
+/// The room every launcher state keeps to the edges of a normal screen.
+pub const SCREEN_MARGIN: f64 = crate::theme::space::XL;
 pub fn palette_size(clipboard: bool, compact: bool) -> (f64, f64) {
     if clipboard {
         (1080., 700.)
@@ -91,7 +93,7 @@ pub fn empty_results_y(panel_height: f64) -> f64 {
 }
 pub fn palette_frame(visible: [f64; 4], clipboard: bool, compact: bool) -> [f64; 4] {
     let [x, y, w, h] = visible;
-    let inset = (w.min(h) / 12.).clamp(0., 24.);
+    let inset = (w.min(h) / 12.).clamp(0., SCREEN_MARGIN);
     let (base_width, base_height) = palette_size(clipboard, compact);
     let width = base_width.min((w - 2. * inset).max(1.));
     let height = base_height.min((h - 2. * inset).max(1.));
@@ -120,11 +122,11 @@ pub fn resized_palette_frame(
     let mut x = center_x - width / 2.;
     if let Some([visible_x, visible_y, visible_width, _]) = visible {
         // Keep the horizontal center while resizing, inside the screen margins.
-        width = width.min((visible_width - 48.).max(1.));
-        let (left, right) = (visible_x + 24., visible_x + visible_width - 24. - width);
+        width = width.min((visible_width - 2. * SCREEN_MARGIN).max(1.));
+        let (left, right) = (visible_x + SCREEN_MARGIN, visible_x + visible_width - SCREEN_MARGIN - width);
         x = (center_x - width / 2.).min(right).max(left);
         let top = field_y + field_height + top_inset;
-        height = height.min((top - visible_y - 24.).max(1.));
+        height = height.min((top - visible_y - SCREEN_MARGIN).max(1.));
     }
     let input_y = height - top_inset - field_height;
     [x, field_y - input_y, width, height]
@@ -152,7 +154,7 @@ pub fn kind_label(kind: &str) -> &'static str {
 }
 pub fn action_title(command: &Command) -> &'static str {
     for (prefix, label) in [
-        ("system.kill:", "Kill"),
+        ("system.kill:", "Quit"),
         ("system.menu:", "Run"),
         ("system.tab:", "Switch to Tab"),
         ("system.window:", "Switch to Window"),
@@ -343,6 +345,12 @@ mod icon_tests {
                 assert!(palette.shares_center(screen.into()), "{palette:?} in {screen:?}");
             }
         }
+        // A small screen gives up its room before its margin.
+        for (clipboard, compact) in [(false, false), (true, false)] {
+            let screen = Frame::from(SCREENS[3]);
+            let palette = Frame::from(palette_frame(SCREENS[3], clipboard, compact));
+            assert_eq!(palette, screen.inset(SCREEN_MARGIN), "clipboard {clipboard}");
+        }
         // Where the screen has room, the clipboard is larger and the empty launcher smaller.
         let [full, compact, clipboard] =
             [(false, false), (false, true), (true, false)].map(|(clipboard, compact)| Frame::from(palette_frame(SCREENS[0], clipboard, compact)));
@@ -379,7 +387,7 @@ mod icon_tests {
         let screen = SCREENS[0];
         let compact = [20., 400., 600., 72.];
         let resized = Frame::from(resized_palette_frame(compact, [24., 2., 552., 44.], Some(screen), false, false));
-        assert!(resized.inside(screen.into()));
+        assert!(resized.inside(Frame::from(screen).inset(SCREEN_MARGIN)), "{resized:?} leaves the margin");
         assert!(resized.shares_top(compact.into()), "the search field stays where it was");
         assert!(resized.width > compact[2] && resized.height > compact[3]);
     }

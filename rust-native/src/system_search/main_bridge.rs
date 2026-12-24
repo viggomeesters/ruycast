@@ -20,12 +20,14 @@ enum Operation {
     Activate(Identity),
     Screens,
     Displays,
+    Applications,
 }
 enum Reply {
     Foreground(Option<Application>),
     Activated,
     Screens(Vec<rustcast_core::Frame>),
     Displays(Vec<Option<String>>),
+    Applications(Vec<Application>),
 }
 struct Request {
     op: Operation,
@@ -96,6 +98,12 @@ impl Client {
         let mut ids = ids.into_iter();
         let areas = self.screens(t)?.into_iter();
         Ok(areas.map(|area| crate::displays::Display { area, id: ids.next().flatten() }).collect())
+    }
+    pub fn applications(&self, t: &Ticket) -> Result<Vec<Application>, String> {
+        match self.request(Operation::Applications, t)? {
+            Reply::Applications(apps) => Ok(apps),
+            _ => Err("Invalid running apps reply.".into()),
+        }
     }
     pub fn attach_wake(&self, wake: Wake) {
         *self.wake.lock().unwrap_or_else(|p| p.into_inner()) = Some(wake.clone());
@@ -179,9 +187,9 @@ impl Main {
             .remember(self.fixture.load(Ordering::Acquire));
     }
     pub fn drain(&self) {
-        if objc2::MainThreadMarker::new().is_none() {
+        let Some(main) = objc2::MainThreadMarker::new() else {
             return;
-        }
+        };
         let fixture = self.fixture.load(Ordering::Acquire);
         self.drain_complete(
             || {
@@ -212,8 +220,6 @@ impl Main {
                         },
                     ]);
                 }
-                let main =
-                    objc2::MainThreadMarker::new().ok_or("Screens require the main thread.")?;
                 let screens = objc2_app_kit::NSScreen::screens(main);
                 if screens.is_empty() || screens.len() > 64 {
                     return Err("No screen available.".into());
@@ -240,6 +246,13 @@ impl Main {
                     crate::system_actions::perform(effect, ticket)
                 }
             },
+            |ticket| {
+                if fixture {
+                    Ok(vec![])
+                } else {
+                    native::running_applications(main, ticket)
+                }
+            },
         );
     }
     pub fn drain_with(
@@ -257,9 +270,13 @@ impl Main {
         activate: impl FnMut(Identity, &Ticket) -> Result<(), String>,
         screens: impl FnMut() -> Result<Vec<rustcast_core::Frame>, String>,
     ) {
-        self.drain_complete(foreground, activate, screens, |_, _| {
-            Err("Complete owned effect fixture unavailable.".into())
-        });
+        self.drain_complete(
+            foreground,
+            activate,
+            screens,
+            |_, _| Err("Complete owned effect fixture unavailable.".into()),
+            |_| Err("No owned running apps fixture supplied.".into()),
+        );
     }
     pub fn drain_complete(
         &self,
@@ -267,6 +284,7 @@ impl Main {
         mut activate: impl FnMut(Identity, &Ticket) -> Result<(), String>,
         mut screens: impl FnMut() -> Result<Vec<rustcast_core::Frame>, String>,
         mut effect: impl FnMut(crate::system_actions::Effect, &Ticket) -> Result<(), String>,
+        mut applications: impl FnMut(&Ticket) -> Result<Vec<Application>, String>,
     ) {
         for _ in 0..8 {
             let Ok(r) = self.receive.try_recv() else {
@@ -287,6 +305,7 @@ impl Main {
                     let label = match &r.op {
                         Operation::Foreground => "foreground",
                         Operation::Screens | Operation::Displays => "screens",
+                        Operation::Applications => "applications",
                         Operation::Activate(_) => "activate",
                         Operation::Effect(crate::system_actions::Effect::ActivityMonitor) => {
                             "activity-monitor"
@@ -316,6 +335,7 @@ impl Main {
                 } else {
                     crate::displays::identities()
                 })),
+                Operation::Applications => applications(&r.ticket).map(Reply::Applications),
             };
             if r.ticket.check().is_ok() {
                 let _ = r.reply.try_send(reply);
@@ -326,6 +346,35 @@ impl Main {
 #[cfg(test)]
 mod fixture_guard_tests {
     use super::*;
+    #[test]
+    fn a_worker_gets_the_running_apps_from_the_main_side() {
+        let (client, main) = channel();
+        let worker = std::thread::spawn(move || {
+            let ticket = Ticket {
+                deadline: std::time::Instant::now() + std::time::Duration::from_secs(2),
+                live: Arc::new(|| true),
+            };
+            // Without that side the lookup refuses instead of reading here.
+            assert!(native::Native::new(None).applications(&ticket).is_err());
+            native::Native::new(Some(client)).applications(&ticket)
+        });
+        let app = Application {
+            identity: Identity { pid: 730001, uid: 0, seconds: 1, micros: 0 },
+            name: "Owned".into(),
+            bundle_identifier: None,
+        };
+        while !worker.is_finished() {
+            main.drain_complete(
+                || panic!("foreground"),
+                |_, _| panic!("activation"),
+                || panic!("screens"),
+                |_, _| panic!("effect"),
+                |_| Ok(vec![app.clone()]),
+            );
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        assert_eq!(worker.join().unwrap().unwrap(), [app]);
+    }
     #[test]
     fn missing_startup_fixture_cannot_enter_any_sdk_closure() {
         let (client, main) = channel();
@@ -338,6 +387,7 @@ mod fixture_guard_tests {
             };
             assert!(client.foreground(&ticket).is_err());
             assert!(client.screens(&ticket).is_err());
+            assert!(client.applications(&ticket).is_err());
             for effect in [
                 crate::system_actions::Effect::ActivityMonitor,
                 crate::system_actions::Effect::Configuration("/owned/config.json".into()),
@@ -365,11 +415,12 @@ mod fixture_guard_tests {
                 |_, _| panic!("Native activation reached"),
                 || panic!("Native screens reached"),
                 |_, _| panic!("Native effect reached"),
+                |_| panic!("Native running apps reached"),
             );
             std::thread::sleep(std::time::Duration::from_millis(1));
         }
         let audit = worker.join().unwrap();
-        assert_eq!(audit["blocked"], 8);
+        assert_eq!(audit["blocked"], 9);
         assert_eq!(audit["enabled"], false);
         assert_eq!(audit["requests"], serde_json::json!({}));
     }

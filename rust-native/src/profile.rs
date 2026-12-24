@@ -1,6 +1,7 @@
 //! Profile/configuration authority for the Rust host. Call from its serialized
 //! worker, never the AppKit thread. Every mutating operation uses explicit paths.
 use crate::private_storage::{self, Publication, WriteOutcome};
+use crate::storage_recovery::{self, ConfigRecovery, LAST_GOOD};
 use rustcast_core::{validate, Config};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -302,8 +303,104 @@ pub struct ConfigStore {
     current: Config,
     pub revision: u64,
     pub last_error: Option<String>,
+    recovery: Option<ConfigRecovery>,
 }
 impl ConfigStore {
+    /// The running app must start even when config.json cannot be used: on the
+    /// last configuration that worked, else on defaults that touch no data.
+    pub fn open_or_recover(paths: ProfilePaths) -> Result<Self> {
+        paths.secure_root()?;
+        let earlier = paths.root.join(LAST_GOOD).try_exists().unwrap_or(true);
+        let lost = earlier && matches!(paths.config_file().and_then(|file| paths.exists(&file)), Ok(false));
+        // A missing file after an earlier run is a loss, not a first start:
+        // new defaults would replace the copy and trim the history to them.
+        let mut error = if lost {
+            "The file is missing. Put it back, or run ruycast config init to start over.".to_string()
+        } else {
+            match Self::open(paths.clone()) {
+                Ok(store) => {
+                    store.remember_good();
+                    return Ok(store);
+                }
+                Err(error) => error,
+            }
+        };
+        let kept = read_regular_limited(&paths.root.join(LAST_GOOD), Some(32_000_000))
+            .and_then(|bytes| parse(&bytes).map(|config| (bytes, config)));
+        let last_good = kept.is_ok();
+        let (bytes, current) = match kept {
+            Ok(kept) => kept,
+            Err(_) => {
+                let (value, config) = storage_recovery::safe_defaults()?;
+                (encode(&value)?, config)
+            }
+        };
+        let mut store = Self {
+            keyboard_generation: 0,
+            publication: None,
+            publication_live: None,
+            published_writes: 0,
+            write_in_progress: false,
+            effects: None,
+            effects_pending: false,
+            file: paths
+                .config_file()
+                .unwrap_or_else(|_| paths.root.join("config.json")),
+            paths,
+            bytes,
+            current,
+            revision: 0,
+            last_error: None,
+            recovery: None,
+        };
+        // The file may have changed since the failed read. Judge what is
+        // recorded as unusable, never something read at another moment.
+        let disk = store.disk(Some(32_000_000));
+        if let Some((file, bytes)) = &disk {
+            match parse(bytes) {
+                Ok(config) => {
+                    store.file = file.clone();
+                    store.bytes = bytes.clone();
+                    store.current = config;
+                    store.remember_good();
+                    return Ok(store);
+                }
+                Err(invalid) => error = invalid,
+            }
+        }
+        store.recovery = Some(ConfigRecovery { disk, error, last_good });
+        Ok(store)
+    }
+    /// Best effort: a missing copy only means defaults at the next bad start.
+    pub(crate) fn remember_good(&self) {
+        if self.recovery.is_some() {
+            return;
+        }
+        let path = self.paths.root.join(LAST_GOOD);
+        if read_regular_limited(&path, Some(32_000_000)).as_deref() != Ok(&self.bytes[..]) {
+            let _ = storage_recovery::write_replaceable(&path, &self.bytes);
+        }
+    }
+    pub fn recovery(&self) -> Option<&ConfigRecovery> {
+        self.recovery.as_ref()
+    }
+    /// What the user must know about the configuration, if anything.
+    pub fn problem(&self) -> Option<String> {
+        self.last_error
+            .clone()
+            .or_else(|| self.recovery.as_ref().map(ConfigRecovery::message))
+    }
+    fn disk(&self, limit: Option<usize>) -> Option<(PathBuf, Vec<u8>)> {
+        let file = self.paths.config_file().ok()?;
+        let bytes = self.paths.read(&file, limit).ok()?;
+        Some((file, bytes))
+    }
+    fn refuse_while_recovering(&self) -> Result<()> {
+        match &self.recovery {
+            Some(recovery) => Err(recovery.refusal()),
+            None => Ok(()),
+        }
+    }
     pub fn open(paths: ProfilePaths) -> Result<Self> {
         let file = paths.initialize()?;
         Self::read_existing(paths, file)
@@ -330,6 +427,7 @@ impl ConfigStore {
             current,
             revision: 0,
             last_error: None,
+            recovery: None,
         })
     }
     /// Serializes final read-only effect admission with the existing native/
@@ -355,6 +453,7 @@ impl ConfigStore {
             current: self.current.clone(),
             revision: self.revision,
             last_error: self.last_error.clone(),
+            recovery: self.recovery.clone(),
             effects: None,
             effects_pending: self.effects_pending,
             published_writes: self.published_writes,
@@ -409,6 +508,9 @@ impl ConfigStore {
         }
     }
     pub fn snapshot_is_current(&self, limit: Option<usize>) -> Result<bool> {
+        if let Some(recovery) = &self.recovery {
+            return Ok(self.disk(limit) == recovery.disk);
+        }
         let file = self.paths.config_file()?;
         Ok(file == self.file && self.paths.read(&file, limit)? == self.bytes)
     }
@@ -446,9 +548,33 @@ impl ConfigStore {
     pub fn reload_limited(&mut self, limit: Option<usize>) -> Result<bool> {
         let mut activation_warning = None;
         let result = (|| {
-            let file = self.paths.config_file()?;
-            let bytes = self.paths.read(&file, limit)?;
-            if file == self.file && bytes == self.bytes {
+            let mut repaired = None;
+            if let Some(last_good) = self.recovery.as_ref().map(|r| r.last_good) {
+                let disk = self.disk(limit);
+                let error = match &disk {
+                    Some((_, bytes)) => parse(bytes).err(),
+                    None => Some("The file is missing or cannot be read.".into()),
+                };
+                if let Some(error) = error {
+                    self.recovery = Some(ConfigRecovery { disk, error, last_good });
+                    if self.effects_pending {
+                        self.reconcile_effects()?;
+                        activation_warning = self.last_error.clone();
+                    }
+                    return Ok(false);
+                }
+                repaired = disk;
+            }
+            let recovering = repaired.is_some();
+            let (file, bytes) = match repaired {
+                Some(disk) => disk,
+                None => {
+                    let file = self.paths.config_file()?;
+                    let bytes = self.paths.read(&file, limit)?;
+                    (file, bytes)
+                }
+            };
+            if !recovering && file == self.file && bytes == self.bytes {
                 if self.effects_pending {
                     self.reconcile_effects()?;
                     activation_warning = self.last_error.clone();
@@ -456,7 +582,7 @@ impl ConfigStore {
                 return Ok(false);
             }
             let next = parse(&bytes)?;
-            let changed = file != self.file || bytes != self.bytes;
+            let changed = recovering || file != self.file || bytes != self.bytes;
             if changed {
                 let mut stage = self
                     .effects
@@ -487,6 +613,7 @@ impl ConfigStore {
                 self.file = file;
                 self.bytes = bytes;
                 self.current = next;
+                self.recovery = None;
                 self.revision = self.revision.wrapping_add(1);
                 self.effects_pending = false;
                 if let Some(stage) = stage.as_mut() {
@@ -512,6 +639,12 @@ impl ConfigStore {
         result
     }
     fn check_snapshot(&self) -> Result<()> {
+        if self.recovery.is_some() {
+            return match self.snapshot_is_current(None)? {
+                true => Ok(()),
+                false => Err("Configuration changed. Reload and try again.".into()),
+            };
+        }
         if self.paths.config_file()? != self.file
             || self.paths.read(&self.file, None)? != self.bytes
         {
@@ -522,6 +655,7 @@ impl ConfigStore {
     /// Stage attached platform effects before publication. Last-good config
     /// and routes survive an unpublished failure; published warnings adopt both.
     pub fn save(&mut self, value: &Value) -> Result<SaveReceipt> {
+        self.refuse_while_recovering()?;
         let next = validate(value)?;
         let bytes = encode(value)?;
         let _lock = ConfigLock::acquire(&self.paths)?;
@@ -605,6 +739,7 @@ impl ConfigStore {
                 "RUYCAST_CONFIG_DIR controls this configuration. Change or unset it first.".into(),
             );
         }
+        self.refuse_while_recovering()?;
         let destination = self.paths.absolute(directory)?;
         let _lock = ConfigLock::acquire(&self.paths)?;
         self.check_snapshot()?;
@@ -799,6 +934,74 @@ mod tests {
                 assert_eq!(fs::read(&external_file).unwrap(), external_bytes);
             }
         }
+    }
+    #[test]
+    fn a_damaged_file_keeps_the_app_usable_and_is_never_written_over() {
+        struct Shortcuts;
+        impl crate::config_effects::Stage for Shortcuts {
+            fn commit(&mut self) -> Result<crate::config_effects::Receipt> {
+                Ok(crate::config_effects::Receipt { generation: Some(1), warning: None })
+            }
+        }
+        let temp = Temp::new();
+        let mut good: Value = rustcast_core::default_config();
+        good["theme"] = "dark".into();
+        {
+            let mut store = ConfigStore::open_or_recover(temp.paths()).unwrap();
+            store.save(&good).unwrap();
+            store.remember_good();
+        }
+        let file = temp.paths().config_file().unwrap();
+        for damage in [&b""[..], b"{", b"{\"version\":1}"] {
+            fs::write(&file, damage).unwrap();
+            let mut store = ConfigStore::open_or_recover(temp.paths()).unwrap();
+            assert!(store.recovery().unwrap().last_good);
+            assert_eq!(store.current().theme.as_deref(), Some("dark"));
+            // Shortcuts must work, or the launcher could not even be opened.
+            store.configure_writer_effects(std::sync::Arc::new(|_| Ok(Box::new(Shortcuts))), true, std::sync::Arc::new(|| true));
+            assert!(!store.reload().unwrap());
+            assert!(!store.needs_effects() && store.keyboard_generation() == 1);
+            assert!(store.snapshot_is_current(None).unwrap());
+            assert!(store.problem().is_some());
+            assert!(store.save(&good).is_err());
+            assert!(store.relocate(temp.0.join("elsewhere").to_str().unwrap()).is_err());
+            assert_eq!(fs::read(&file).unwrap(), damage);
+            // Another typo is still not adopted; the repaired file is, even
+            // when it equals the settings that already run.
+            fs::write(&file, b"[").unwrap();
+            assert!(!store.snapshot_is_current(None).unwrap());
+            assert!(!store.reload().unwrap() && store.recovery().is_some());
+            fs::write(&file, serde_json::to_vec_pretty(&good).unwrap()).unwrap();
+            assert!(store.reload().unwrap());
+            assert!(store.recovery().is_none() && store.problem().is_none());
+            store.save(&good).unwrap();
+        }
+    }
+    #[test]
+    fn a_lost_file_keeps_the_last_good_copy_and_creates_nothing() {
+        let temp = Temp::new();
+        let mut good: Value = rustcast_core::default_config();
+        good["clipboard"]["limit"] = 900.into();
+        let mut store = ConfigStore::open_or_recover(temp.paths()).unwrap();
+        store.save(&good).unwrap();
+        store.remember_good();
+        let (file, copy) = (store.file.clone(), temp.paths().root.join(LAST_GOOD));
+        fs::remove_file(&file).unwrap();
+        let mut store = ConfigStore::open_or_recover(temp.paths()).unwrap();
+        assert!(store.recovery().unwrap().last_good && !file.exists());
+        assert_eq!(store.current().clipboard.limit, 900);
+        assert!(!store.reload().unwrap() && !file.exists());
+        // With an unreadable copy too, defaults run but still nothing is made.
+        fs::write(&copy, b"{").unwrap();
+        let blank = ConfigStore::open_or_recover(temp.paths()).unwrap();
+        assert!(!blank.recovery().unwrap().last_good && !file.exists());
+        assert_eq!(fs::read(&copy).unwrap(), b"{");
+        fs::write(&file, serde_json::to_vec(&good).unwrap()).unwrap();
+        assert!(store.reload().unwrap() && store.recovery().is_none());
+        // Only a profile that never ran starts with a new default file.
+        fs::remove_file(&file).unwrap();
+        fs::remove_file(&copy).unwrap();
+        assert!(ConfigStore::open_or_recover(temp.paths()).unwrap().recovery().is_none() && file.exists());
     }
     #[test]
     fn accepted_keyboard_generation_is_data_bound_and_unknown_activation_invalidates_it() {

@@ -64,7 +64,7 @@ fn policy_input_tree(root: &Path, path: &Path, values: &mut BTreeMap<String, Pol
     let metadata = fs::symlink_metadata(path).map_err(error)?;
     if (name == ".git" && (metadata.is_dir() || metadata.is_file()))
         || (metadata.is_dir()
-            && matches!(name, ".build" | ".dist" | "rust/target" | "rust-native/target"))
+            && matches!(name, ".build" | ".claude/worktrees" | ".dist" | "rust/target" | "rust-native/target"))
     {
         return Ok(());
     }
@@ -1287,6 +1287,8 @@ fn settings_sources(id: &str) -> &'static [&'static str] {
         // #1945: revalidated the original render crosswalk on d4754e6 using
         // render-updates-process (26 hidden AppKit captures across both themes).
         "--check-render-updates" => &[
+            "rust-native/src/components.rs",
+            "rust-native/src/theme.rs",
             "rust-native/src/layout_parts.rs",
             "rust-native/src/layout_rules.rs",
             "rust-native/src/runtime.rs",
@@ -7188,6 +7190,14 @@ mod tests {
         steps.extend(plan["renders"].as_array().unwrap().iter()
             .map(|render| format!("native-{}-{}", render[0].as_str().unwrap(), render[1].as_str().unwrap())));
         let inventory = inventory("settings").unwrap();
+        // The steps that run each integration test and the UI example.
+        let mut runs: BTreeMap<String, Vec<String>> = BTreeMap::new();
+        for step in plan["steps"].as_array().unwrap() {
+            let arguments = step["arguments"].as_array().unwrap();
+            for pair in arguments.windows(2).filter(|pair| pair[0] == "--test" || pair[0] == "--example") {
+                runs.entry(pair[1].as_str().unwrap().into()).or_default().push(step["name"].as_str().unwrap().into());
+            }
+        }
         for gate in SETTINGS {
             let id = gate.id;
             assert!(!gate.required_native_steps.is_empty() && !gate.native_cases.is_empty(), "{id}");
@@ -7199,6 +7209,11 @@ mod tests {
             let sources = bound_texts(id);
             for case in gate.native_cases {
                 assert!(case_exists(&sources, case), "{id}: missing case {case}");
+                let target = case.split("::").next().unwrap();
+                assert!(!target.ends_with("_process") || runs.contains_key(target), "{id}: no step runs {case}");
+                if let Some(steps) = runs.get(target) {
+                    assert!(steps.iter().any(|step| gate.required_native_steps.contains(&step.as_str())), "{id}: {case} needs one of {steps:?}");
+                }
             }
             assert_eq!(settings_provenance_source(id).unwrap().0, gate.original_source);
             let state = settings_mapping_state(gate);
@@ -7224,6 +7239,20 @@ mod tests {
         let covering = |path: &str| steps_covering(&BTreeSet::from([path.to_owned()]));
         assert!(covering("rust-native/src/native_edit.rs").contains("native-light-600"));
         assert!(covering("rust-native/src/analytics.rs").contains("analytics-runtime-process"));
+        for (source, steps) in [
+            ("runtime.rs", &["unit", "render-updates-process", "input-process-rust", "clipboard-history-host-process"][..]),
+            ("native.rs", &["render-updates-process", "actions-process", "library-process"]),
+            ("session.rs", &["unit", "render-updates-process", "system-search-cli-process"]),
+            ("native_settings.rs", &["settings-ui-process", "settings-preferences-process"]),
+            ("runtime_system.rs", &["system-search-sdk", "private-results-process"]),
+            ("clipboard_history.rs", &["clipboard-history-host-process", "clipboard-rich-paste"]),
+            ("theme.rs", &["render-updates-process"]),
+        ] {
+            let covered = covering(&format!("rust-native/src/{source}"));
+            for step in steps {
+                assert!(covered.contains(step), "{source} misses {step}");
+            }
+        }
         assert!(covering("rust-native/src/not-a-source.rs").is_empty());
     }
     #[test]

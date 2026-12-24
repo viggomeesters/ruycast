@@ -40,6 +40,7 @@ impl Choice {
         self.weight * 0.5f64.powf((now - self.at).max(0.) / HALF_LIFE)
     }
 }
+type Entries = HashMap<String, Vec<Choice>>;
 #[derive(Serialize, Deserialize)]
 struct File {
     schema: u32,
@@ -145,14 +146,23 @@ impl Reader {
     }
 }
 impl QueryRanking {
+    fn load(data: &Path, key: &Path) -> Option<([u8; 32], Entries)> {
+        let key: [u8; 32] = crate::ranking::read_bytes(key)?.try_into().ok()?;
+        let file: File = serde_json::from_slice(&crate::ranking::read_bytes(data)?).ok()?;
+        (file.schema == 1).then_some((key, file.entries))
+    }
+    /// The files to set aside together: hashes mean nothing without their key,
+    /// and the next choice would write over both. A key alone is an early stop.
+    pub fn damaged(root: &Path) -> Vec<&'static str> {
+        let present: Vec<_> = [DATA, KEY].into_iter().filter(|name| std::fs::symlink_metadata(root.join(name)).is_ok()).collect();
+        let whole = Self::load(&root.join(DATA), &root.join(KEY)).is_some();
+        let key_alone = present == [KEY] && crate::ranking::read_bytes(&root.join(KEY)).is_some_and(|key| key.len() == 32);
+        if whole || key_alone { vec![] } else { present }
+    }
     pub fn open(root: &Path, now: f64) -> Self {
         let (data, key_file) = (root.join(DATA), root.join(KEY));
-        let load = || -> Option<State> {
-            let key: [u8; 32] = crate::ranking::read_bytes(&key_file)?.try_into().ok()?;
-            let file: File = serde_json::from_slice(&crate::ranking::read_bytes(&data)?).ok()?;
-            (file.schema == 1).then(|| State { key: Some(key), entries: bounded(file.entries, now) })
-        };
-        let state = Mutex::new(load().unwrap_or_default());
+        let state = Self::load(&data, &key_file).map(|(key, entries)| State { key: Some(key), entries: bounded(entries, now) });
+        let state = Mutex::new(state.unwrap_or_default());
         Self {
             shared: Arc::new(Shared {
                 data,
@@ -284,6 +294,25 @@ mod tests {
         let ranking = QueryRanking::open(&root.0, NOW);
         assert_eq!(learned(&ranking, "proj", NOW), [("b", true), ("a", false)]);
         assert_eq!(ranking.entries(), 2);
+    }
+    #[test]
+    fn damaged_choices_and_their_key_leave_together_and_return_together() {
+        let root = Root::new("damaged");
+        let path = |name: &str| root.0.join(name);
+        assert!(QueryRanking::damaged(&root.0).is_empty());
+        QueryRanking::open(&root.0, NOW).record("pro", "a", NOW);
+        assert!(QueryRanking::damaged(&root.0).is_empty());
+        let (data, key) = (std::fs::read(path(DATA)).unwrap(), std::fs::read(path(KEY)).unwrap());
+        std::fs::write(path(KEY), b"short").unwrap();
+        assert_eq!(crate::storage_recovery::set_damaged_aside(&root.0).len(), 2);
+        assert!(!path(DATA).exists() && !path(KEY).exists());
+        let copies = crate::storage_recovery::copies(&root.0);
+        assert!(copies.iter().any(|name| std::fs::read(path(name)).unwrap() == data), "the choices are kept whole");
+        // The key alone is what an interrupted first save leaves behind.
+        std::fs::write(path(KEY), &key).unwrap();
+        assert!(QueryRanking::damaged(&root.0).is_empty());
+        std::fs::write(path(DATA), &data).unwrap();
+        assert_eq!(learned(&QueryRanking::open(&root.0, NOW), "pro", NOW), [("a", true)]);
     }
     #[test]
     fn a_new_habit_replaces_an_old_one_and_unused_choices_expire() {

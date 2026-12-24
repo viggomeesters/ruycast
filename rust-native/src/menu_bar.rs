@@ -4,6 +4,9 @@ pub struct State {
     pub visible: bool,
     pub healthy: bool,
     pub requires_input: bool,
+    /// Titles of background services that stopped, for the restart row.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub stopped_services: String,
 }
 
 /// What the status item shows for a visible menu. A pending lookup keeps the

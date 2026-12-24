@@ -32,7 +32,7 @@ struct LocalCatalog {
     usage_revision: u64,
 }
 impl Shared {
-    pub fn new(fixture: bool) -> Self {
+    pub fn new(fixture: bool, main: Option<os::main_bridge::Client>) -> Self {
         let sampler_source:Arc<dyn crate::resource_sampler::Source>={
             #[cfg(any(test,feature="test-tools"))]{if fixture{Arc::new(crate::resource_sampler::Fixture::default())}else{Arc::new(crate::resource_sampler::Native)}}
             #[cfg(not(any(test,feature="test-tools")))]{Arc::new(crate::resource_sampler::Native)}
@@ -57,13 +57,13 @@ impl Shared {
                 if let Some(f) = &owned {
                     f.clone()
                 } else {
-                    Arc::new(os::native::Native::new())
+                    Arc::new(os::native::Native::new(main))
                 }
             }
             #[cfg(not(any(test, feature = "test-tools")))]
             {
                 let _ = fixture;
-                Arc::new(os::native::Native::new())
+                Arc::new(os::native::Native::new(main))
             }
         };
         Self {
@@ -176,7 +176,8 @@ struct ActionJob {
     superseded: bool,
     /// Name and windows of an arrangement that is being saved.
     captured: Option<(String, Captured)>,
-    process_title:Option<String>,
+    /// Notice for an ended process; the list refreshes instead of closing.
+    process_notice:Option<String>,
     pending: ActionPending,
     scope_live: Arc<AtomicBool>,
     epoch: u64,
@@ -790,6 +791,17 @@ pub(super) fn start_native_values(
     values: &Value,
     input_token: Option<u64>,
 ) -> Result<(), String> {
+    start_action(state, w, ui, c, values, input_token, false)
+}
+fn start_action(
+    state: &mut SharedState,
+    w: &mut WindowRuntime,
+    ui: &Arc<Connection>,
+    c: &rustcast_core::Command,
+    values: &Value,
+    input_token: Option<u64>,
+    force: bool,
+) -> Result<(), String> {
     if w.system.action.is_some() {
         return Err("A system action is already running.".into());
     }
@@ -874,6 +886,8 @@ pub(super) fn start_native_values(
         arrange(state, &known, ticket).map(ActionPending::Arrange)
     } else if c.kind=="window" {
         state.system.service.layout(c.target.clone(),w.system.presses,state.system.previous(),state.services.as_ref().map(|s|s.system.clone()),ticket,wake(state)).map(ActionPending::Layout)
+    } else if force {
+        state.system.service.force_quit(c.target.clone(), ticket, wake(state)).map(ActionPending::Action)
     } else if shortcut {
         state.system.service.run_shortcut_prepared(
             known.arguments[1].clone(),
@@ -913,7 +927,7 @@ pub(super) fn start_native_values(
         allow_revision:false,keep_palette:false,
         superseded:false,
         captured:None,
-        process_title:c.target.starts_with("system.kill:").then(||c.title.clone()),
+        process_notice:c.target.starts_with("system.kill:").then(||if force{format!("Force quit {}",c.title)}else{format!("Asked {} to quit",c.title)}),
         pending,
         scope_live,
         epoch,
@@ -932,6 +946,10 @@ pub(super) fn start_native_values(
     w.message.clear();
     w.stamp = None;
     Ok(())
+}
+/// The user confirmed this process in the Force Quit form.
+pub(super) fn force_quit(state: &mut SharedState, w: &mut WindowRuntime, ui: &Arc<Connection>, c: &rustcast_core::Command) -> Result<(), String> {
+    start_action(state, w, ui, c, &json!({}), None, true)
 }
 pub(super) fn consent(
     state: &SharedState,
@@ -976,7 +994,7 @@ pub(super) fn consent(
         allow_revision:false,keep_palette:false,
         superseded:false,
         captured:None,
-        process_title:None,
+        process_notice:None,
         pending:ActionPending::Action(pending),
         scope_live,
         epoch,
@@ -1053,8 +1071,8 @@ fn finish_native(state: &mut SharedState, w: &mut WindowRuntime, ui: &Arc<Connec
                         state.system.service.refresh();
                         w.system.refresh();
                         w.system.refreshing=w.system.scope==Scope::MainTabs && (action.epoch!=ui.latest_epoch()||action.consent_selection_revision!=ui.consent_selection_revision());
-                    } else if let Some(title)=action.process_title {
-                        w.system.refresh();w.system.refreshing=true;w.notify(format!("Killed {title}"),true);
+                    } else if let Some(title)=action.process_notice {
+                        w.system.refresh();w.system.refreshing=true;w.notify(title,true);
                     } else if let Some((name, windows)) = action.captured {
                         let windows = std::mem::take(&mut *windows.lock().unwrap_or_else(|p| p.into_inner()));
                         let label = name.trim().to_owned();
@@ -1254,6 +1272,11 @@ pub(super) fn cli_execute(
         let _ = request.respond(json!({"ok":false,"error":error}));
         return Ok(());
     }
+    let force = request.value["forceQuit"] == true;
+    if force && (request.value["confirmed"] != true || !command.target.starts_with("system.kill:")) {
+        let _ = request.respond(json!({"ok":false,"error":"Force Quit needs a listed process and --confirm."}));
+        return Ok(());
+    }
     let budget = match action_budget(&command) {
         Ok(budget) => budget,
         Err(error) => {
@@ -1285,6 +1308,8 @@ pub(super) fn cli_execute(
     };
     let result = if state.system.cli.len() >= 8 {
         Err("System search is busy. Refresh to retry.".into())
+    } else if force {
+        state.system.service.force_quit(command.target.clone(), ticket, wake(state))
     } else if shortcut {
         state
             .system

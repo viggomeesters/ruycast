@@ -22,8 +22,10 @@ const TOOLING: [&str; 6] = [
     "rust-native/tests",
     "rust-native/scripts",
 ];
-const OUTPUT_DIRS: [&str; 4] = [
+const OUTPUT_DIRS: [&str; 5] = [
     ".build",
+    // Other branches checked out for work; each is checked in its own right.
+    ".claude/worktrees",
     ".dist",
     "rust/target",
     "rust-native/target",

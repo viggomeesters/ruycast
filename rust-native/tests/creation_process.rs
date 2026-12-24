@@ -57,7 +57,8 @@ fn empty_results_keep_all_three_creation_actions_available() {
     let before = fs::read(&h.config).unwrap();
     press(&h, 40, CMD, "k");
     let v = view(&h, |v| v["actionsVisible"] == true);
-    assert_eq!(v["selectedRow"], -1);
+    // The web search offered for the typed text is the selected row.
+    assert_eq!(v["selectedRow"], 0);
     for name in ["New Snippet…", "New Quicklink…", "New Script…"] {
         assert!(v["actionLabels"].as_array().unwrap().contains(&json!(name)));
     }

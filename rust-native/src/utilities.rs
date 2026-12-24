@@ -88,6 +88,9 @@ pub struct Utilities<S> {
     storage: S,
     selected: HashMap<String, (Kind, Entry)>,
 }
+pub(crate) fn valid_profile(bytes: &[u8]) -> bool {
+    serde_json::from_slice::<Profile>(bytes).is_ok()
+}
 impl<S: Storage> Utilities<S> {
     pub(crate) fn storage_mut(&mut self) -> &mut S {
         &mut self.storage

@@ -200,6 +200,13 @@ pub fn restart_host(headless: bool) -> Result<Value> {
         } else if unresponsive && !job.running {
             return Err("Ruycast is running but not responding to status; stop it before restarting.".into());
         }
+        // launchd kills the old host here, which is no crash. A host that hangs
+        // or already died is one, and keeps its marker.
+        let marker = profile.join(rustcast_core::RUN_MARKER);
+        let recorded = std::fs::read(&marker).ok().and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok()).and_then(|run| run["pid"].as_u64());
+        if old_pid.is_some() && job.pid == old_pid && recorded == old_pid {
+            let _ = std::fs::remove_file(&marker);
+        }
         return kickstart_host(&service, old_pid);
     }
     let headless = headless || previous.as_ref().is_some_and(|status| status["result"]["headless"] == true);

@@ -415,6 +415,12 @@ impl Storage for NativeStorage {
     }
 }
 
+pub fn profile_damaged(root: &Path) -> bool {
+    match read_owned(&root.join("utilities.json")) {
+        Ok(bytes) => bytes.is_some_and(|bytes| !crate::utilities::valid_profile(&bytes)),
+        Err(_) => true,
+    }
+}
 fn read_owned(path: &Path) -> Result<Option<Vec<u8>>> {
     let file = match OpenOptions::new()
         .read(true)

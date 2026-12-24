@@ -17,6 +17,8 @@ use std::{
         Arc, Mutex,
     },
 };
+#[path = "clipboard_restore.rs"]
+mod restore;
 type Result<T> = std::result::Result<T, String>;
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub enum Payload {
@@ -377,6 +379,10 @@ pub struct Store {
     pub paused: bool,
     pub revision: u64,
     pub cleanup_error: Option<String>,
+    /// Names unreadable histories kept beside the current one.
+    pub recovery: Option<String>,
+    /// This start set a history aside, or tried to.
+    pub set_aside_now: bool,
     /// An unreadable pause file never grants permission to capture.
     pub pause_error: Option<String>,
     pub warning: Option<String>,
@@ -398,12 +404,20 @@ impl Store {
             revision: 0,
             cleanup_error: None,
             pause_error: None,
+            recovery: None, set_aside_now: false,
             warning: None,
             publication: None,
             metadata_confirmed: false,
             retention_pending: pending,
         };
-        s.items = Arc::new(s.load()?.1);
+        s.items = Arc::new(match s.load() {
+            Ok((_, items)) => items,
+            Err(error) => {
+                s.set_aside_now = true;
+                s.cleanup_error = s.set_damaged_aside(&error).err();
+                vec![]
+            }
+        });
         match read(&root.join("paused.json"), 100).and_then(|bytes| {
             bytes
                 .map(|v| {
@@ -419,8 +433,34 @@ impl Store {
                 s.pause_error = Some(format!("Clipboard capture is paused: {error}"));
             }
         }
-        s.reconcile_settings(settings, false, || true)?;
+        if let Err(error) = s.reconcile_settings(settings, false, || true) {
+            // A full disk or an unreadable file must not stop the launcher.
+            // Later writes refuse too, so what is stored stays as it is.
+            s.cleanup_error.get_or_insert(error);
+        }
+        s.note_damaged();
+        s.revision = 0;
         Ok(s)
+    }
+    /// The images belong to the damaged list: they move along, out of reach of
+    /// the cleanup that removes images no current item uses.
+    fn set_damaged_aside(&self, error: &str) -> Result<()> {
+        const ASSETS: &str = "clipboard-assets";
+        (|| -> Result<String> {
+            let _lock = Lock::acquire(&self.root)?;
+            let stamp = crate::storage_recovery::stamp();
+            let assets = match fs::symlink_metadata(self.root.join(ASSETS)) {
+                Ok(_) => Some(crate::storage_recovery::set_aside(&self.root, ASSETS, &stamp)?),
+                Err(_) => None,
+            };
+            crate::storage_recovery::set_aside(&self.root, "clipboard.json", &stamp).inspect_err(|_| {
+                if let Some(assets) = assets {
+                    let _ = fs::rename(self.root.join(assets), self.root.join(ASSETS));
+                }
+            })
+        })()
+        .map(drop)
+        .map_err(|failure| format!("Clipboard history could not be read and is unavailable. The file is untouched. ({error} {failure})"))
     }
     /// One ephemeral writer-stage value; never adopted as the owner's model.
     /// The existing lock and current disk base remain the transaction authority.
@@ -432,7 +472,7 @@ impl Store {
     ) -> Result<SaveReceipt> {
         let mut stage = Self {
             root: root.into(), items: Arc::new(vec![]), paused: false, revision: 0,
-            cleanup_error: None, pause_error: None, warning: None,
+            cleanup_error: None, pause_error: None, recovery: None, set_aside_now: false, warning: None,
             publication: publication.map(|p|Arc::new(Publication::for_configuration(p))),
             metadata_confirmed: false,
             retention_pending: None,
@@ -896,6 +936,7 @@ pub fn preview_asset(root: &Path, path: &str) -> Result<Vec<u8>> {
         revision: 0,
         cleanup_error: None,
         pause_error: None,
+        recovery: None, set_aside_now: false,
         warning: None,
         publication: None,
         metadata_confirmed: false,

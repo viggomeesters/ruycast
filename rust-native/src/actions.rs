@@ -13,6 +13,8 @@ pub enum Mode {
     Alias,
     Hotkey,
     Remove,
+    /// Confirms ending a process; it never saves anything.
+    ForceQuit,
     Edit,
     Input,
 }
@@ -563,6 +565,13 @@ impl Editing {
         }
         Err("This input is no longer open.".into())
     }
+    /// The process the user confirms to force quit in this editor.
+    pub fn force_quit(&self, token: u64) -> Option<&Command> {
+        self.editor
+            .as_ref()
+            .filter(|d| d.view.token == token && d.view.mode == Mode::ForceQuit)
+            .map(|d| &d.base)
+    }
     /// A run draft never enters the configuration writer.
     pub fn input(&self, token: u64) -> Option<(&Command, &str, &std::path::Path)> {
         let draft = self
@@ -622,6 +631,9 @@ impl Editing {
             .as_mut()
             .filter(|d| d.view.token == token)
             .ok_or("This editor is no longer open.")?;
+        if draft.view.mode == Mode::ForceQuit {
+            return Err("A process cannot be saved as configuration.".into());
+        }
         if draft.view.mode == Mode::Input {
             return Err("Run input cannot be saved as configuration.".into());
         }
@@ -707,7 +719,7 @@ impl Editing {
                 })
                 .ok_or("Command was removed. Reopen it before editing.")?;
             match draft.view.mode {
-                Mode::Input => return Err("Run input cannot be saved as configuration.".into()),
+                Mode::Input | Mode::ForceQuit => return Err("This cannot be saved as configuration.".into()),
                 Mode::Alias => {
                     let edited: Vec<String> = if draft.view.aliases == draft.base.aliases.join(", ")
                     {
@@ -973,6 +985,13 @@ pub fn items(command: Option<&Command>, saved: bool) -> Vec<Item> {
                 shortcut: Some("return"),
             });
         }
+        if c.target.starts_with("system.kill:") {
+            items.push(Item {
+                id: "force-quit",
+                title: "Force Quit…".into(),
+                shortcut: Some("ctrl+x"),
+            });
+        }
         if ["snippet", "url", "path"].contains(&c.kind.as_str()) && crate::fallback::command_id(c).is_none() {
             items.push(Item {
                 id: "copy-template",
@@ -1038,8 +1057,9 @@ pub fn items(command: Option<&Command>, saved: bool) -> Vec<Item> {
     }
     // The menu is about the selected row only. App-wide actions (Settings and
     // creating new commands) appear only when nothing is selected; with a row they
-    // stay reachable as launcher commands and from Settings.
-    if command.is_some() {
+    // stay reachable as launcher commands and from Settings. A fallback stands in
+    // for a match, so creating a command stays on offer next to it.
+    if command.is_some_and(|c| crate::fallback::command_id(c).is_none()) {
         return items;
     }
     items.push(Item {

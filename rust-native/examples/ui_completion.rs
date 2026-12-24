@@ -1,5 +1,6 @@
 //! Owned native process checks. Never opens a window or a personal profile.
 use ruycast_native::layout_rules::{self, Frame};
+use ruycast_native::presentation::SCREEN_MARGIN;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::{
@@ -141,6 +142,8 @@ impl Host {
         }
         let mut config: Value =
             serde_json::from_str(include_str!("../../config/default.json")).unwrap();
+        // Queries without a match must give an empty list here.
+        config["fallbacks"] = json!([]);
         config["theme"] = json!(theme);
         config["commands"] = json!([
          {"id":"snippet.fixture","title":"Synthetic snippet — Unicode 日本語","kind":"snippet","target":"Original text","aliases":["fixture"],"keyword":";fixture","hotkey":"left-cmd+shift+f12"},
@@ -952,6 +955,8 @@ fn render_updates(root: &Path) {
     for theme in ["light", "dark"] {
         let h = Host::new(root, theme);
         let mut config: Value = serde_json::from_slice(&fs::read(h.profile.join("config.json")).unwrap()).unwrap();
+        // Without fallback rows an unmatched query shows the empty state.
+        config["fallbacks"] = json!([]);
         config["commands"] = json!([
             {"id":"render.finder","title":"Finder","kind":"app","target":"dev.fixture.finder","aliases":[]},
             {"id":"render.obsidian","title":"Obsidian","kind":"app","target":"dev.fixture.obsidian","aliases":[]},
@@ -1001,9 +1006,9 @@ fn render_updates(root: &Path) {
             (panel.center_x() - (panel.x + search.center_x()), panel.y + search.y)
         };
         let opened = launcher_layout();
-        let check_layout = || {
+        let check_layout = |shown: &[&str]| {
             let layout = launcher_layout();
-            layout_rules::check(&layout);
+            layout_rules::check(&layout, &[&["Search"], shown].concat());
             let (panel, first) = (Frame::of(&layout["frame"]), Frame::of(&opened["frame"]));
             assert!(panel.shares_top(first) && panel.shares_center(first), "The launcher moved: {layout}");
             assert_eq!(field(&layout), field(&opened), "Search field moved: {layout}");
@@ -1014,13 +1019,13 @@ fn render_updates(root: &Path) {
             assert!(button_first || footer.shares_left(search), "{layout}");
             layout
         };
-        let compact = height(&check_layout());
+        let compact = height(&check_layout(&[]));
         assert_eq!(initial["rows"], 0);
         assert!(initial["selectedId"].is_null());
         assert_eq!(initial["input"], "");
         for query in ["o", "ob", "obs", "obsidian"] { h.probe(false, "query", json!({"query":query})); }
         let filtered = frame(false, "filtered", &["Obsidian"], &["Finder", "Results"]);
-        let single_row = check_layout();
+        let single_row = check_layout(&["Obsidian", "Actions"]);
         assert!(height(&single_row) > compact, "{single_row}");
         assert_eq!(single_row["selectedRowVisible"], true);
         assert!(single_row["heading"].is_null());
@@ -1032,33 +1037,33 @@ fn render_updates(root: &Path) {
         assert!(filtered["accessibilityText"].as_array().unwrap().iter().any(|label| label == "Obsidian"));
         h.probe(false, "key-event", json!({"code":40,"flags":1u64<<20,"chars":"k"}));
         h.wait(|_| h.probe(false, "read", json!({}))["actionsVisible"] == true);
-        let full = height(&check_layout());
+        let full = height(&check_layout(&["Rename", "Obsidian"]));
         assert!(full > height(&single_row));
         h.probe(false, "key-event", json!({"code":53,"flags":0,"chars":""}));
         h.wait(|_| h.probe(false, "read", json!({}))["actionsVisible"] == false);
-        let closed = check_layout();
+        let closed = check_layout(&["Obsidian"]);
         assert_eq!(height(&closed), height(&single_row));
         assert_eq!(closed["selectedRowVisible"], true);
         h.probe(false, "query", json!({"query":"greeting"}));
         h.wait(|_| h.probe(false, "read", json!({}))["selectedId"] == "render.greeting");
-        assert_eq!(check_layout()["selectedRowVisible"], true);
+        assert_eq!(check_layout(&["Greeting"])["selectedRowVisible"], true);
         h.probe(false, "query", json!({"query":"missing zzxx"}));
         let empty = frame(false, "empty", &["No commands found"], &["Obsidian", "Results"]);
-        let no_results = check_layout();
+        let no_results = check_layout(&["No commands found"]);
         assert_eq!(no_results["accessibilitySelectedRows"], 0);
         assert!((compact..full).contains(&height(&no_results)), "{no_results}");
         assert_eq!(empty["rows"], 0);
         assert!(empty["selectedId"].is_null());
         h.rpc(json!({"op":"show","mode":"snippets","query":""}));
         frame(false, "snippets", &["Greeting"], &["Finder"]);
-        assert_eq!(height(&check_layout()), full);
+        assert_eq!(height(&check_layout(&["Greeting", "Actions"])), full);
         h.probe(false, "query", json!({"query":"greeting"}));
         h.wait(|_| {
             let view = h.probe(false, "read", json!({}));
             view["modelQuery"] == "greeting"
                 && view["screenText"].as_array().unwrap().iter().any(|label| label == "Snippets")
         });
-        check_layout();
+        check_layout(&["Greeting"]);
         h.rpc(json!({"op":"show","mode":"commands","query":""}));
         h.wait(|_| {
             let v = h.probe(false, "read", json!({}));
@@ -1071,14 +1076,14 @@ fn render_updates(root: &Path) {
         let empty_labels = restored_empty["screenText"].as_array().unwrap().iter().filter_map(Value::as_str).collect::<Vec<_>>();
         assert!(empty_labels.iter().all(|label| !label.contains("Finder") && !label.contains("Obsidian")));
         h.probe(false, "query", json!({"query":"r"}));
-        let restored = frame(false, "restored", &["Finder"], &["Results"]);
+        let restored = frame(false, "restored", &["Greeting"], &["Results"]);
         assert!(restored["rows"].as_u64().unwrap() > 8);
-        let long_layout = check_layout();
+        let long_layout = check_layout(&["Greeting"]);
         assert_eq!(height(&long_layout), full);
         let before_image = fs::read(h.out.join(format!("render-restored-{theme}.png"))).unwrap();
         h.probe(false, "key", json!({"key":"down"}));
         h.wait(|_| h.probe(false,"read",json!({}))["selectedRow"] != restored["selectedRow"]);
-        let moved = frame(false, "arrow-selection", &["Finder"], &[]);
+        let moved = frame(false, "arrow-selection", &["Greeting"], &[]);
         assert_ne!(moved["selectedId"], restored["selectedId"]);
         assert_ne!(fs::read(h.out.join(format!("render-arrow-selection-{theme}.png"))).unwrap(), before_image, "Actual arrow selection did not redraw");
         assert_eq!(launcher_layout()["accessibilitySelectedRows"], 1);
@@ -1090,7 +1095,7 @@ fn render_updates(root: &Path) {
             h.settled();
         }
         h.wait(|_| h.probe(false, "read", json!({}))["selectedRow"].as_i64().unwrap() >= 9);
-        let scrolled_layout = check_layout();
+        let scrolled_layout = check_layout(&[]);
         assert_eq!(height(&scrolled_layout), full);
         assert_eq!(scrolled_layout["selectedRowVisible"], true);
         h.rpc(json!({"op":"show","mode":"commands","query":"obsidian"}));
@@ -1119,7 +1124,7 @@ fn render_updates(root: &Path) {
         // A narrow screen keeps every launcher state on it and inside the rules.
         let on_screen = || {
             let layout = launcher_layout();
-            layout_rules::check(&layout);
+            layout_rules::check(&layout, &["Search"]);
             assert!(Frame::of(&layout["frame"]).inside(Frame::of(&screen)), "{layout}");
             layout
         };
@@ -1830,16 +1835,20 @@ fn snippet_hotkey(root:&Path) {
         let config:Value=serde_json::from_slice(&before).unwrap();
         let snippet=config["commands"].as_array().unwrap().iter().find(|c|c["id"]=="snippet.fixture").unwrap().clone();
         assert_eq!(footer["keyEquivalent"],"");
+        let mut widths=vec![];
         for visible in [648.,1440.] {
             let screen=json!([-20000.,-20000.,visible,900.]);
             let panel=Frame::of(&h.probe(false,"palette-geometry",json!({"visible":screen,"clipboard":false}))["frame"]);
-            assert!(panel.inside(Frame::of(&screen)));
+            assert!(panel.inside(Frame::of(&screen).inset(SCREEN_MARGIN)),"{panel:?} leaves the margin");
+            widths.push((panel.width,visible-2.*SCREEN_MARGIN));
             let current=h.probe(false,"snippet-hotkey",json!({}));
             assert_eq!(current["identity"],footer["identity"]);assert_eq!(current["hit"],true);
             assert!(Frame::of(&current["frame"]).inside(Frame{x:0.,y:0.,..panel}),"{current}");
-            layout_rules::check(&h.probe(false,"launcher-layout-read",json!({})));
+            layout_rules::check(&h.probe(false,"launcher-layout-read",json!({})),&["Search","Synthetic snippet","Set Hotkey…","Actions"]);
             h.capture(false,&format!("snippet-hotkey-footer-{theme}-{}",visible as u32));
         }
+        assert_eq!(widths[0].0,widths[0].1,"a narrow screen is used up to its margin");
+        assert!(widths[1].0>widths[0].0,"a wide screen gives a wider panel");
         h.probe(false,"snippet-hotkey",json!({"operation":"retain"}));
         h.probe(false,"snippet-hotkey",json!({"operation":"click"}));
         h.wait(|_| {let v=h.probe(false,"read",json!({}));v["editorId"]=="snippet.fixture" && v["recording"]==true});
@@ -1861,7 +1870,7 @@ fn snippet_hotkey(root:&Path) {
         h.wait(|status|status["nativeUI"]["selectedId"]=="snippet.fixture");h.settled();
         let global=h.probe(false,"snippet-hotkey",json!({}));
         assert_eq!(global["present"],true);assert_eq!(global["enabled"],true);assert_eq!(global["hit"],true);
-        let global_layout=h.probe(false,"launcher-layout-read",json!({}));layout_rules::check(&global_layout);
+        let global_layout=h.probe(false,"launcher-layout-read",json!({}));layout_rules::check(&global_layout,&["Search","Synthetic snippet"]);
         assert!(Frame::of(&global["frame"]).shares_left(Frame::of(&global_layout["search"])),"{global}");assert_ne!(global["identity"],scoped["identity"]);
         h.capture(false,&format!("snippet-hotkey-global-{theme}"));
         h.probe(false,"snippet-hotkey",json!({"operation":"stale"}));h.settled();
@@ -2569,7 +2578,8 @@ fn polish_bindings(root: &Path) {
                 "palette-geometry",
                 json!({"visible":[-20000.,-20000.,width as f64 + 48.,900.],"clipboard":false}),
             );
-            assert!(Frame::of(&geometry["frame"]).inside([-20000., -20000., width as f64 + 48., 900.].into()), "{geometry}");
+            let screen = Frame::from([-20000., -20000., width as f64 + 48., 900.]);
+            assert!(Frame::of(&geometry["frame"]).inside(screen.inset(SCREEN_MARGIN)), "{geometry}");
             h.settled();
             let view = h.probe(false, "read", json!({}));
             // Three snippets under one "Other Snippets" day heading.
@@ -2660,6 +2670,7 @@ fn polish_original(root: &Path) {
         let alias_marker=h.base.join("alias-runs.txt");
         let mut config:Value=serde_json::from_slice(&fs::read(h.profile.join("config.json")).unwrap()).unwrap();
         config["clipboard"]["enabled"]=json!(false);
+        config["fallbacks"]=json!([]);
         config["commands"]=json!([
             {"id":"app.fixture","title":"Synthetic app","kind":"app","target":"dev.fixture.synthetic","aliases":[]},
             {"id":"snippet.fixture","title":"Synthetic snippet","kind":"snippet","target":"Hello","aliases":[]},
@@ -2768,7 +2779,9 @@ fn polish_original(root: &Path) {
             h.rpc(json!({"op":"show","mode":"clipboard"}));h.wait(|s|s["clipboardCount"]==1);
             for (width,height,label) in [(1080,700,"large"),(600,400,"small")] {
                 let f=h.probe(false,"palette-geometry",json!({"visible":[-20000.,-20000.,width+48,height+48],"clipboard":true}));
-                assert!(Frame::of(&f["frame"]).inside([-20000.,-20000.,f64::from(width+48),f64::from(height+48)].into()),"{f}");
+                let screen=Frame::from([-20000.,-20000.,f64::from(width+48),f64::from(height+48)]);
+                assert!(Frame::of(&f["frame"]).inside(screen.inset(SCREEN_MARGIN)),"{f}");
+                if label=="small" {assert_eq!(Frame::of(&f["frame"]),screen.inset(SCREEN_MARGIN),"a small screen is used up to its margin");}
                 let preview=capture(false,&format!("polish-clipboard-{label}-{theme}"),&["Readable clipboard text"],&[]);captures+=1;
                 assert_eq!(preview["screenText"][0],long,"Clipboard preview pane did not show the full selected text");
             }

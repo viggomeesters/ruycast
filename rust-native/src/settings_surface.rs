@@ -44,6 +44,7 @@ pub struct ClipboardStatus {
     pub pause_error: Option<String>,
     pub cleanup_error: Option<String>,
     pub warning: Option<String>,
+    pub recovery: Option<String>,
 }
 impl ClipboardStatus {
     pub fn error(&self) -> Option<&str> {
@@ -51,6 +52,7 @@ impl ClipboardStatus {
             .as_deref()
             .or(self.cleanup_error.as_deref())
             .or(self.warning.as_deref())
+            .or(self.recovery.as_deref())
     }
 }
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

@@ -73,6 +73,8 @@ impl Request {
 pub struct Client {
     pub clipboard_capture: crate::clipboard_history::CapturePort,
     pub system: crate::system_search::main_bridge::Client,
+    /// Health of the services the main thread runs next to the launcher.
+    pub background: crate::background::Board,
     keyboard: Arc<Mutex<Option<crate::keyboard_service::Client>>>,
     sender: mpsc::SyncSender<Request>,
     wake: Arc<Mutex<Option<Wake>>>,
@@ -93,6 +95,7 @@ pub fn channel() -> (Client, Server) {
         Client {
             clipboard_capture: Default::default(),
             system: system_client,
+            background: Default::default(),
             keyboard: Arc::new(Mutex::new(None)),
             sender,
             wake: wake.clone(),

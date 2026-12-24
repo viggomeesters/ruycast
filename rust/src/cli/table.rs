@@ -47,6 +47,8 @@ pub enum View {
     Fields,
     /// Columns as (heading, dotted path in each row).
     Table(&'static [(&'static str, &'static str)]),
+    /// Fields, with what needs attention said first in sentences.
+    Status,
     /// Indented JSON, for documents people save or edit.
     Document,
     /// One sentence; the reply itself holds nothing more to say.
@@ -124,6 +126,8 @@ pub const GROUPS: &[(&str, &str)] = &[
     ("clipboard", "Search and manage clipboard history"),
     ("config", "Read and change the configuration"),
     ("utilities", "Import data for the built-in utilities"),
+    ("services", "Restart background services that stopped"),
+    ("recovery", "Handle files that were set aside because they were damaged"),
 ];
 
 pub const COMMANDS: &[Spec] = &[
@@ -133,7 +137,7 @@ pub const COMMANDS: &[Spec] = &[
         ..spec("help", "Explain a command", View::Fields)
     },
     spec("version", "Show the version of this command-line tool", View::Fields),
-    spec("status", "Show whether Ruycast runs and what needs attention", View::Fields),
+    spec("status", "Show whether Ruycast runs and what needs attention", View::Status),
     Spec {
         arguments: &[query("Words to find")],
         options: &[
@@ -155,10 +159,11 @@ pub const COMMANDS: &[Spec] = &[
         options: &[
             value("--input", "JSON_OR_TEXT", "Text for the input field, or a JSON object with named fields"),
             DRY_RUN,
-            switch("--confirm", "Accepted for older scripts; has no effect"),
+            switch("--force-quit", "End a listed process at once, without saving; needs --confirm"),
+            switch("--confirm", "Confirm --force-quit"),
             value("--foreground", "JSON", "Original app identity from a menu search"),
         ],
-        examples: &["ruycast run window.left-half", "ruycast run my.script --input 'coffee & tea'"],
+        examples: &["ruycast run window.left-half", "ruycast run my.script --input 'coffee & tea'", "ruycast run system.kill:ID --force-quit --confirm"],
         ..spec("run", "Run a command", View::Run)
     },
     Spec {
@@ -242,7 +247,11 @@ pub const COMMANDS: &[Spec] = &[
     Spec { arguments: &[required("ID", "Item ID")], ..spec("clipboard copy", "Copy an item again", View::Done("Copied.")) },
     Spec { arguments: &[required("ID", "Item ID")], ..spec("clipboard paste", "Paste an item in the frontmost app", View::Done("Pasted.")) },
     Spec { arguments: &[required("ID", "Item ID")], ..spec("clipboard delete", "Delete one item", View::Done("Deleted.")) },
-    spec("clipboard clear", "Delete the whole clipboard history", View::Done("Clipboard history cleared.")),
+    Spec {
+        options: &[switch("--with-damaged-copies", "Also delete unreadable older histories that were set aside")],
+        ..spec("clipboard clear", "Delete the whole clipboard history", View::Done("Clipboard history cleared."))
+    },
+    spec("clipboard restore", "Merge a repaired set-aside history back, with its images", View::Fields),
     spec("clipboard pause", "Stop recording the clipboard", View::Done("Clipboard history is paused.")),
     spec("clipboard resume", "Record the clipboard again", View::Done("Clipboard history is recording.")),
     spec("config path", "Show where the configuration file is", View::Fields),
@@ -344,6 +353,8 @@ pub const COMMANDS: &[Spec] = &[
     Spec { options: &[HEADLESS], ..spec("start", "Start Ruycast", View::Done("Ruycast is running.")) },
     Spec { options: &[HEADLESS], ..spec("restart", "Stop Ruycast and start it again", View::Done("Ruycast restarted.")) },
     spec("reload", "Read the configuration again without restarting", View::Done("Configuration reloaded.")),
+    spec("services restart", "Start background services that stopped after an error", View::Fields),
+    spec("recovery dismiss", "Stop reporting files that were set aside; the files stay", View::Fields),
     spec("quit", "Stop Ruycast", View::Done("Ruycast is stopping.")),
     Spec {
         arguments: &[of(required("SHELL", "Your shell"), Values::OneOf(&["zsh", "bash", "fish"]))],

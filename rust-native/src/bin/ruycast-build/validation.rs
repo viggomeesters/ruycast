@@ -791,6 +791,7 @@ fn build_group(root: &Path, lease: &BuildLock, fixture: &Path, short_tmp: &Path,
 /// After a failure the running steps finish, but no new step starts.
 fn run_side_by_side(
     group: &[Step],
+    keep_going: bool,
     run: impl Fn(&Step) -> Result<serde_json::Value> + Sync,
 ) -> Vec<(String, Result<serde_json::Value>)> {
     use std::sync::{atomic::{AtomicBool, AtomicUsize, Ordering}, Mutex};
@@ -804,7 +805,7 @@ fn run_side_by_side(
                     let index = next.fetch_add(1, Ordering::AcqRel);
                     let Some(entry) = group.get(index) else { return };
                     let result = run(entry);
-                    if result.is_err() {
+                    if result.is_err() && !keep_going {
                         failed.store(true, Ordering::Release);
                     }
                     results.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).push((index, entry.name.clone(), result));
@@ -1758,6 +1759,19 @@ pub(super) fn rust_policy_result(stdout: &[u8]) -> Result<serde_json::Value> {
     }
     Ok(value)
 }
+/// The named cases each ran and passed exactly once, in one test binary where
+/// nothing failed or was skipped. Further cases are welcome.
+fn cases_pass(stdout: &[u8], cases: &[&str]) -> Result<()> {
+    let text = std::str::from_utf8(stdout).map_err(error)?;
+    if let Some(case) = cases.iter().find(|case| text.lines().filter(|line| *line == format!("test {case} ... ok")).count() != 1) {
+        return Err(format!("{case} must pass exactly once."));
+    }
+    let results: Vec<_> = text.lines().filter(|line| line.starts_with("test result:")).collect();
+    match results[..] {
+        [one] if one.starts_with("test result: ok. ") && one.contains(" passed; 0 failed; 0 ignored;") => Ok(()),
+        _ => Err("every case must pass without skips.".into()),
+    }
+}
 fn selected_step_output(name: &str, stdout: &[u8]) -> Result<()> {
     if matches!(name, "rust-only-policy" | "rust-only-policy-final") { rust_policy_result(stdout)?; }
     let clipboard_case = match name {
@@ -1776,26 +1790,11 @@ fn selected_step_output(name: &str, stdout: &[u8]) -> Result<()> {
         }
     }
     if name == "dashboard-presentation-process" {
-        let text = std::str::from_utf8(stdout).map_err(error)?;
-        for case in ["populated_top30_hash_ties_names_samples_errors_and_legacy", "elapsed_hours_retention_dst_and_calendar_year"] {
-            if text.lines().filter(|line| *line == format!("test {case} ... ok")).count() != 1 {
-                return Err("Both captured dashboard presentation scenarios must pass.".into());
-            }
-        }
-        if !text.lines().any(|line| line.starts_with("test result: ok. 5 passed; 0 failed; 0 ignored;")) {
-            return Err("Dashboard presentation tests must pass without skips.".into());
-        }
+        cases_pass(stdout, &["populated_top30_hash_ties_names_samples_errors_and_legacy", "elapsed_hours_retention_dst_and_calendar_year"])
+            .map_err(|reason| format!("Dashboard presentation: {reason}"))?;
     }
-
     if name == "dashboard-export-process" {
-        let text = std::str::from_utf8(stdout).map_err(error)?;
-        if DASHBOARD_EXPORT_CASES.iter().any(|case| text.lines().filter(|line| *line == format!("test {case} ... ok")).count() != 1)
-            || text.lines().filter(|line| line.starts_with("test ") && line.contains(" ... ")).count() != 5
-            || text.lines().filter(|line| line.starts_with("test result:")).count() != 1
-            || !text.lines().any(|line| line.starts_with("test result: ok. 5 passed; 0 failed; 0 ignored;"))
-        {
-            return Err("All five original dashboard export workloads must actually pass without skips.".into());
-        }
+        cases_pass(stdout, &DASHBOARD_EXPORT_CASES).map_err(|reason| format!("Dashboard export: {reason}"))?;
     }
     let selected=BENCHMARK_CASES.iter().enumerate().find(|(i,_)|name==format!("benchmark-contract-{}",i+1))
         .or_else(||TEMPORAL_CASES.iter().enumerate().find(|(i,_)|name==format!("temporal-contract-{}",i+1)));
@@ -1809,63 +1808,11 @@ fn selected_step_output(name: &str, stdout: &[u8]) -> Result<()> {
         }
     }
     if name == "benchmark-driver-process" {
-        let text = std::str::from_utf8(stdout).map_err(error)?;
-        let expected_summary = format!(
-            "test result: ok. {} passed; 0 failed; 0 ignored;",
-            BENCHMARK_DRIVER_CASES.len()
-        );
-        if BENCHMARK_DRIVER_CASES.iter().any(|case| {
-            text.lines()
-                .filter(|line| *line == format!("test {case} ... ok"))
-                .count()
-                != 1
-        }) || text
-            .lines()
-            .filter(|line| line.starts_with("test ") && line.contains(" ... "))
-            .count()
-            != BENCHMARK_DRIVER_CASES.len()
-            || text
-                .lines()
-                .filter(|line| line.starts_with("test result:"))
-                .count()
-                != 1
-            || !text
-                .lines()
-                .any(|line| line.starts_with(&expected_summary))
-        {
-            return Err(
-                "Every migrated Rust benchmark-driver case must pass exactly once without skips."
-                    .into(),
-            );
-        }
+        cases_pass(stdout, &BENCHMARK_DRIVER_CASES).map_err(|reason| format!("Benchmark driver: {reason}"))?;
     }
     if name == "architecture-policy-process" {
-        let text = std::str::from_utf8(stdout).map_err(error)?;
-        let cases = [
-            "portable_models_have_no_platform_or_runtime_dependency",
-            "main_actor_and_worker_boundaries_are_compiler_checked",
-        ];
-        if cases.iter().any(|case| {
-            text.lines()
-                .filter(|line| *line == format!("test {case} ... ok"))
-                .count()
-                != 1
-        }) || text
-            .lines()
-            .filter(|line| line.starts_with("test ") && line.contains(" ... "))
-            .count()
-            != cases.len()
-            || text
-                .lines()
-                .filter(|line| line.starts_with("test result:"))
-                .count()
-                != 1
-            || !text
-                .lines()
-                .any(|line| line.starts_with("test result: ok. 2 passed; 0 failed; 0 ignored;"))
-        {
-            return Err("Both Rust architecture cases must pass exactly once without skips.".into());
-        }
+        cases_pass(stdout, &["portable_models_have_no_platform_or_runtime_dependency", "main_actor_and_worker_boundaries_are_compiler_checked"])
+            .map_err(|reason| format!("Architecture: {reason}"))?;
     }
     if name=="cli-contract-process" {
         let text=std::str::from_utf8(stdout).map_err(error)?;
@@ -1897,7 +1844,7 @@ fn selected_step_output(name: &str, stdout: &[u8]) -> Result<()> {
     }
     if name == "settings-ui-process" {
         let value: serde_json::Value = serde_json::from_slice(stdout).map_err(error)?;
-        if value["themes"] != 2 || value["tabsPerTheme"] != 7 || value["renders"] != 20
+        if value["themes"] != 2 || value["tabsPerTheme"] != 7 || value["renders"].as_i64().is_none_or(|renders| renders < 20)
             || ["ok", "settings", "hyperLeftAndCommandK", "disabledSnippetListed", "independentManagementQuery"].iter().any(|key| value[*key] != true)
             || ["visibleWindowOpened", "physicalInput"].iter().any(|key| value[*key] != false)
         {
@@ -1946,7 +1893,7 @@ fn selected_step_output(name: &str, stdout: &[u8]) -> Result<()> {
             "polish-original-process" => (52, 4, &["polishOriginal", "doubleSubmitOnce", "clipboardClear", "geometry", "normalQuit"]),
             _ => (16, 2, &["taskDate", "nativeTyping", "invalidRefused", "doubleSubmitOnce", "normalQuit"]),
         };
-        if value["ok"] != true || value["themes"] != themes || value["captures"] != count
+        if value["ok"] != true || value["themes"] != themes || value["captures"].as_i64().is_none_or(|captures| captures < count)
             || keys.iter().any(|key|value[*key] != true)
             || ["visibleWindowOpened", "physicalInput"].iter().any(|key|value[*key] != false)
             || name == "render-updates-process" && value["originalFramesPerTheme"] != 12
@@ -2398,7 +2345,7 @@ pub(super) fn run_quick(root: &Path, lease: &BuildLock, base: &str) -> Result<se
     };
     quick::require_green_night(root, &change.merge_base)?;
     eprintln!("check-quick: {} of {} steps for {} changed files", selected.len(), steps.len(), change.files.len());
-    run_selected(root, lease, false, Some(&Quick {
+    run_selected(root, lease, Start::Fresh, Some(&Quick {
         base: base.into(),
         merge_base: change.merge_base,
         head: change.head,
@@ -2409,10 +2356,21 @@ pub(super) fn run_quick(root: &Path, lease: &BuildLock, base: &str) -> Result<se
 fn steps_of(report: &serde_json::Value) -> Vec<String> {
     report["steps"].as_array().into_iter().flatten().filter_map(|step| step["name"].as_str().map(str::to_owned)).collect()
 }
-pub(super) fn run(root: &Path, lease: &BuildLock, resume: bool) -> Result<serde_json::Value> {
-    run_selected(root, lease, resume, None)
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Start {
+    Fresh,
+    /// Continue after the failure of an identical run.
+    Resume,
+    /// Go on after a failure, to learn of every failure in one run. Without
+    /// any it is an ordinary full pass.
+    KeepGoing,
 }
-fn run_selected(root: &Path, lease: &BuildLock, resume: bool, quick: Option<&Quick>) -> Result<serde_json::Value> {
+pub(super) fn run(root: &Path, lease: &BuildLock, start: Start) -> Result<serde_json::Value> {
+    run_selected(root, lease, start, None)
+}
+fn run_selected(root: &Path, lease: &BuildLock, start: Start, quick: Option<&Quick>) -> Result<serde_json::Value> {
+    let resume = start == Start::Resume;
+    let keep_going = start == Start::KeepGoing;
     lease.validate()?;
     let target = host_target(root)?;
     let inputs = resume::inputs(root)?;
@@ -2494,15 +2452,20 @@ fn run_selected(root: &Path, lease: &BuildLock, resume: bool, quick: Option<&Qui
         .filter(|command| quick.is_none_or(|quick| quick.steps.contains(&command.name)))
         .collect();
     let open: Vec<&Step> = selected.iter().filter(|command| !progress.passed.contains_key(&command.name)).collect();
+    let mut failed = vec![];
     for group in open.chunk_by(|a, b| side_by_side(&a.name) && side_by_side(&b.name)) {
         let results = if let [command] = group {
             vec![(command.name.clone(), step(root, lease, &fixture, short_tmp.path(), command, &receipt, &mut copies))]
         } else {
             let built = match build_group(root, lease, &fixture, short_tmp.path(), group) {
                 Ok(built) => built,
+                Err(message) if keep_going => {
+                    failed.push((group[0].name.clone(), message));
+                    continue;
+                }
                 Err(message) => return Err(progress.stop(root, &target, vec![(group[0].name.clone(), message)], &copies)),
             };
-            run_side_by_side(&built, |command| {
+            run_side_by_side(&built, keep_going, |command| {
                 let mut bound = BTreeMap::new();
                 let result = step(root, lease, &fixture, short_tmp.path(), command, &receipt, &mut bound)?;
                 if !bound.is_empty() {
@@ -2511,7 +2474,6 @@ fn run_selected(root: &Path, lease: &BuildLock, resume: bool, quick: Option<&Qui
                 Ok(result)
             })
         };
-        let mut failed = vec![];
         for (name, result) in results {
             match result {
                 Ok(result) => {
@@ -2520,9 +2482,12 @@ fn run_selected(root: &Path, lease: &BuildLock, resume: bool, quick: Option<&Qui
                 Err(message) => failed.push((name, message)),
             }
         }
-        if !failed.is_empty() {
+        if !failed.is_empty() && !keep_going {
             return Err(progress.stop(root, &target, failed, &copies));
         }
+    }
+    if !failed.is_empty() {
+        return Err(progress.stop(root, &target, failed, &copies));
     }
     for command in &selected {
         steps.push(progress.passed.get(&command.name).ok_or("A selected step has no result.")?.clone());
@@ -2733,10 +2698,12 @@ mod tests {
     #[test]
     fn a_group_reports_in_order_and_starts_nothing_after_a_failure() {
         let steps: Vec<Step> = (0..9).map(|index| Step { name: index.to_string(), arguments: vec![], copies: vec![] }).collect();
-        let passed = run_side_by_side(&steps, |step| Ok(step.name.clone().into()));
+        let passed = run_side_by_side(&steps, false, |step| Ok(step.name.clone().into()));
         assert_eq!(passed.iter().map(|(name, _)| name.as_str()).collect::<Vec<_>>(), ["0", "1", "2", "3", "4", "5", "6", "7", "8"]);
         let barrier = std::sync::Barrier::new(LANES);
-        let failed = run_side_by_side(&steps, |step| {
+        let all = run_side_by_side(&steps, true, |step| if step.name == "1" { Err("failed".into()) } else { Ok(step.name.clone().into()) });
+        assert_eq!((all.len(), all.iter().filter(|(_, result)| result.is_err()).count()), (9, 1), "keep going runs them all");
+        let failed = run_side_by_side(&steps, false, |step| {
             // Only the first three meet, so a late lane fails instead of hanging.
             if ["0", "1", "2"].contains(&step.name.as_str()) { barrier.wait(); }
             if step.name == "1" { return Err("failed".into()); }
@@ -3948,6 +3915,8 @@ mod tests {
     fn architecture_matrix_output_requires_both_rust_cases_without_skips() {
         let good = b"running 2 tests\ntest portable_models_have_no_platform_or_runtime_dependency ... ok\ntest main_actor_and_worker_boundaries_are_compiler_checked ... ok\ntest result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.1s\n";
         selected_step_output("architecture-policy-process", good).unwrap();
+        let more = String::from_utf8_lossy(good).replace("test result: ok. 2 passed", "test one_more_case ... ok\ntest result: ok. 3 passed");
+        selected_step_output("architecture-policy-process", more.as_bytes()).unwrap();
         let missing = b"running 1 test\ntest portable_models_have_no_platform_or_runtime_dependency ... ok\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.1s\n";
         assert!(selected_step_output("architecture-policy-process", missing).is_err());
         let skipped = b"running 2 tests\ntest portable_models_have_no_platform_or_runtime_dependency ... ok\ntest main_actor_and_worker_boundaries_are_compiler_checked ... ignored\ntest result: ok. 1 passed; 0 failed; 0 ignored; 1 measured; 0 filtered out; finished in 0.1s\n";

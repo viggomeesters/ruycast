@@ -250,6 +250,7 @@ fn only_real_known_build_outputs_are_skipped() {
     let fixture = Fixture::new();
     for output in [
         ".build",
+        ".claude/worktrees",
         ".dist",
         "rust/target",
         "rust-native/target",
@@ -258,6 +259,9 @@ fn only_real_known_build_outputs_are_skipped() {
     }
     fixture.write(".git", "gitdir: /worktree/.git/worktrees/fixture\n");
     assert_eq!(verify(&fixture.0)["ok"], true);
+    fixture.write(".claude/other.py", "not a worktree\n");
+    assert_refusal(&fixture.0, "non-Rust/unknown repository input: .claude/other.py");
+    fs::remove_file(fixture.0.join(".claude/other.py")).unwrap();
     fs::remove_dir_all(fixture.0.join(".dist")).unwrap();
     symlink(".build", fixture.0.join(".dist")).unwrap();
     assert_refusal(&fixture.0, "repository source symlink: .dist");

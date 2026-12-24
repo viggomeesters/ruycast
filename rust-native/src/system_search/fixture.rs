@@ -146,7 +146,12 @@ impl Fixture {
 impl Platform for Fixture {
     fn files(&self,query:&str,ticket:&Ticket)->Result<Vec<Command>,String>{self.read(ticket)?;let query=crate::file_search::query(query)?;if query.is_empty(){return Ok(vec![]);}let mut parser=crate::file_search::Parser::default();for path in self.file_paths.lock().unwrap().iter(){parser.feed(path.as_bytes());parser.feed(&[0]);}Ok(parser.commands().into_iter().filter(|c|super::matches(&c.title,&query)).collect())}
     fn processes(&self,ticket:&Ticket)->Result<Vec<crate::processes::Resource>,String>{self.read(ticket)?;crate::processes::table(&self.process_fixture,ticket)}
-    fn terminate(&self,identity:Identity,ticket:&Ticket)->Result<(),String>{self.read(ticket)?;crate::processes::terminate(&self.process_fixture,identity,ticket)?;self.effects.lock().unwrap().push("terminate-owned".into());Ok(())}
+    fn end_process(&self, identity: Identity, force: bool, ticket: &Ticket) -> Result<(), String> {
+        self.read(ticket)?;
+        crate::processes::end(&self.process_fixture, identity, force, ticket)?;
+        self.effects.lock().unwrap().push(if force { "force-quit-owned" } else { "quit-owned" }.into());
+        Ok(())
+    }
     fn frame(&self, node: Element, t: &Ticket) -> Result<rustcast_core::Frame, String> {
         self.read(t)?;
         self.nodes

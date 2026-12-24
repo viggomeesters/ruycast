@@ -168,3 +168,31 @@ fn main_actor_and_worker_boundaries_are_compiler_checked() {
         );
     }
 }
+
+/// The workspace's shared app array mutates on the main run loop; one reader
+/// with a main-thread marker keeps every other thread away from it.
+#[test]
+fn shared_running_apps_list_has_one_main_thread_reader() {
+    fn visit(directory: &std::path::Path, found: &mut Vec<String>) {
+        for entry in fs::read_dir(directory).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                visit(&path, found);
+            } else if path.extension().is_some_and(|extension| extension == "rs") {
+                let source = fs::read_to_string(&path).unwrap();
+                for (at, _) in source.match_indices("runningApplications()") {
+                    let start = source[..at].rfind("fn ").unwrap();
+                    found.push(source[start..].split('(').next().unwrap().into());
+                }
+            }
+        }
+    }
+    let root = repository().join("rust-native/src");
+    let mut found = vec![];
+    visit(&root, &mut found);
+    assert_eq!(found, ["fn running_applications"]);
+    let native = fs::read_to_string(root.join("system_search/native.rs")).unwrap();
+    assert!(native.contains(
+        "pub fn running_applications(\n    _main: objc2::MainThreadMarker,"
+    ));
+}

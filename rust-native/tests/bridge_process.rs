@@ -113,14 +113,14 @@ fn nested_native_run_loop_defers_source_reentry_without_losing_delivery() {
 #[test]
 fn failed_worker_start_releases_loop_and_profile() {
     let mut host = bridge(false);
-    fs::write(&host.config, "broken").unwrap();
+    host.env.insert("RUYCAST_NATIVE_TEST_FAIL_START".into(), "1".into());
     let output = runtime_host::run(
         host.command(&host.settings.host).arg("--native-hidden"),
         Duration::from_secs(4),
     );
     assert!(!output.status.success());
     assert!(!host.socket().exists());
-    fs::write(&host.config, serde_json::to_vec(&default_config()).unwrap()).unwrap();
+    host.env.remove(std::ffi::OsStr::new("RUYCAST_NATIVE_TEST_FAIL_START"));
     host.start();
     host.settled(|_| true);
 }
