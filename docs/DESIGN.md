@@ -21,7 +21,7 @@ A screen arranges components. It does not choose a font size, a corner or a colo
 6. **No waiting.** Opening, typing and moving the selection are not animated.
 7. **Every empty list helps.** It says why it is empty and has one button for the next step, which ⌘Return presses too. Plain Return does not: it may be held down or meant for rows that are still on their way. A list is empty only when every source has answered; until then it says Loading…. The words and actions are in `empty_states.rs`; a new list adds its case there.
 8. **Text never disappears.** It ends in an ellipsis or wraps; it does not overlap or get cut off. The subtitle gives way first.
-9. **Accessible by default.** Text has a contrast of at least 4.5 to 1, and 7 to 1 with Increase Contrast. Reduce Transparency gives solid grounds. Every control has a VoiceOver label.
+9. **Accessible by default.** Text has a contrast of at least 4.5 to 1, and 7 to 1 with Increase Contrast. That holds on every surface, also for a key cap on the selected row and with any desktop behind a floating window; `theme.rs` tests the colors and `layout_rules` measures the screens. Reduce Transparency gives solid grounds. Every control has a VoiceOver label.
 10. **Same words everywhere.** A button says what happens, in sentence case for text and title case for commands, and its result uses the same verb.
 
 ## Forms
@@ -47,5 +47,6 @@ cargo run --manifest-path rust-native/Cargo.toml --features test-tools --example
 
 - Add `layout_parts::read` to the window's test probe and name in the test what the screen must show in each state.
 - Only a view that is meant to cover others may overlap them: give the action menu, a submenu or an inline editor the identifier from `layout_rules::OVERLAYS`. The parts inside it are still checked against each other.
+- `tests/look_process.rs` visits every screen in each theme and with Increase Contrast. Add a new screen to it; with `RUYCAST_NATIVE_EVIDENCE_DIR` it also saves the pictures.
 - Text may end in an ellipsis. Text that is cut off without one fails.
 - Check positions as relations: the same left edge, the same line, taller than the empty state, inside `SCREEN_MARGIN`. Do not write down a number from the theme.

@@ -75,7 +75,7 @@ impl Options {
     }
     fn label(&self, i: usize) -> Option<&str> {
         match self {
-            Self::Template(f, field) => f.0[*field].options.get(i).map(String::as_str),
+            Self::Template(f, field) => f.0[*field].options.get(i).map(|value| if value.is_empty() { parts::NONE } else { value }),
             Self::Apps { choices, missing, .. } => {
                 if i == 0 {
                     return Some("Default app");

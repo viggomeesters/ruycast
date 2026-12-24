@@ -21,7 +21,8 @@ struct Canvas {
 impl Canvas {
     fn new(root: &NSView, ground: Option<[f64; 3]>) -> Self {
         let bounds = root.bounds();
-        let image = root.bitmapImageRepForCachingDisplayInRect(bounds);
+        // In sRGB, as the theme.
+        let image = root.bitmapImageRepForCachingDisplayInRect(bounds).and_then(|image| image.bitmapImageRepByRetaggingWithColorSpace(&NSColorSpace::sRGBColorSpace()));
         if let Some(image) = &image {
             root.cacheDisplayInRect_toBitmapImageRep(bounds, image);
         }
@@ -32,7 +33,6 @@ impl Canvas {
     fn behind(&self, frame: Frame) -> Option<[f64; 3]> {
         let image = self.image.as_ref()?;
         let scale = image.pixelsWide() as f64 / self.size.width;
-        let srgb = NSColorSpace::sRGBColorSpace();
         let mut seen: Vec<([u8; 3], u32)> = vec![];
         const COLUMNS: usize = 24;
         const LINES: usize = 7;
@@ -42,7 +42,8 @@ impl Canvas {
             let y = frame.y + frame.height * (line as f64 + 0.5) / LINES as f64;
             let from_top = if self.flipped { y } else { self.size.height - y };
             let Some(color) = image.colorAtX_y((x * scale) as isize, (from_top * scale) as isize) else { continue };
-            let color = color.colorUsingColorSpace(&srgb)?;
+            // AppKit labels these sRGB numbers as another color space, so a
+            // conversion would make dark colors lighter than they are.
             let shown = over([color.redComponent(), color.greenComponent(), color.blueComponent(), color.alphaComponent()], self.ground);
             let shown = shown.map(|channel| (channel * 255.).round() as u8);
             match seen.iter_mut().find(|(known, _)| *known == shown) {
@@ -76,7 +77,7 @@ fn resolve(view: &NSView, color: &NSColor) -> Option<[f64; 4]> {
 pub fn read(root: &NSView, ground: Option<[f64; 3]>) -> Value {
     let mut reader = Reader { root, canvas: Canvas::new(root, ground), parts: vec![], areas: 0 };
     reader.children(root, &Place::default());
-    json!({"window":list(root.bounds()),"parts":reader.parts})
+    json!({"window":list(root.bounds()),"moreContrast":crate::components::more_contrast(),"parts":reader.parts})
 }
 #[derive(Clone, Default)]
 struct Place {
@@ -95,6 +96,16 @@ impl Reader<'_> {
         for child in view.subviews().iter() {
             self.view(&child, place);
         }
+    }
+    /// How much of a view is left when the views around it are faded.
+    fn opacity(&self, view: &NSView) -> f64 {
+        let mut alpha = view.alphaValue();
+        let mut above = unsafe { view.superview() };
+        while let Some(next) = above.filter(|next| !std::ptr::eq(&**next, self.root)) {
+            alpha *= next.alphaValue();
+            above = unsafe { next.superview() };
+        }
+        alpha
     }
     fn frame(&self, view: &NSView, rect: NSRect) -> Frame {
         list(self.root.convertRect_fromView(rect, Some(view))).into()
@@ -125,9 +136,12 @@ impl Reader<'_> {
                 let ink = self.frame(view, ink);
                 let ratio = field.textColor().and_then(|color| {
                     let behind = self.canvas.behind(ink)?;
-                    Some(crate::layout_rules::contrast(over(resolve(view, &color)?, behind), behind))
+                    let mut color = resolve(view, &color)?;
+                    color[3] *= self.opacity(view);
+                    let shown = over(color, behind);
+                    Some((crate::layout_rules::contrast(shown, behind), [shown, behind].map(|color| color.map(|channel| (channel * 255.).round()))))
                 });
-                self.add("text", text, frame, ink, &place, json!({"clipped":fit == Fit::Cut,"shortened":fit == Fit::Shortened,"contrast":ratio}));
+                self.add("text", text, frame, ink, &place, json!({"clipped":fit == Fit::Cut,"shortened":fit == Fit::Shortened,"contrast":ratio.map(|(ratio, _)| ratio),"colors":ratio.map(|(_, colors)| colors)}));
             }
         } else {
             self.children(view, &place);

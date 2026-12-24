@@ -90,6 +90,51 @@ fn original_exact_alias_title_multiterm_and_uppercase_resolution() {
 }
 
 #[test]
+fn keys_typed_before_the_fields_are_on_screen_are_not_lost() {
+    let (_temp, mut state, _, _, _) = setup();
+    let mut config = serde_json::to_value(state.configuration.current()).unwrap();
+    config["commands"] = json!([{"id":"script.fixture","title":"Inline input","kind":"script","target":"/bin/echo","arguments":["{input}"],"inputPrompt":"Text","aliases":["own"]},{"id":"script.other","title":"Another","kind":"script","target":"/bin/echo","arguments":["{input}"],"inputPrompt":"Text","aliases":["other"]}]);
+    state.configuration.save(&config).unwrap();
+    let mut window = WindowRuntime::new(crate::session::Session::new(state.configuration.current().commands.clone()), Default::default(), &state);
+    let (tx, _rx) = mpsc::sync_channel(8);
+    let ui = Connection::new(tx, false);
+    window.show(Some(""), Instant::now(), &ui).unwrap();
+    let mut typed = |window: &mut WindowRuntime, text: &str| {
+        ui.query(text);
+        process_inputs(&mut state, window, &ui);
+        window.editing.token().map(|token| (token, window.editing.input(token).unwrap().1.to_owned()))
+    };
+    let (first, text) = typed(&mut window, "own a").unwrap();
+    assert_eq!(text, "a");
+    let (second, text) = typed(&mut window, "own abc").unwrap();
+    assert!(second != first && text == "abc");
+    assert!(typed(&mut window, "ow").is_none(), "a letter was taken away");
+    assert!(!window.typed_editor.as_ref().is_some_and(|typed| typed.from_start));
+    typed(&mut window, "own ").unwrap();
+    assert!(window.typed_editor.as_ref().unwrap().from_start);
+    typed(&mut window, "own r").unwrap();
+    assert!(window.typed_editor.as_ref().unwrap().from_start, "typed while the field was on its way");
+    typed(&mut window, "other r").unwrap();
+    assert!(!window.typed_editor.as_ref().unwrap().from_start, "another command");
+    typed(&mut window, "own r").unwrap();
+    assert!(!window.typed_editor.as_ref().unwrap().from_start);
+    let (third, _) = typed(&mut window, "own ready").unwrap();
+    // Return also belongs to the row that is not on screen yet.
+    ui.action(Action::Key("insertNewline:".into()));
+    process_inputs(&mut state, &mut window, &ui);
+    assert!(window.typed_editor.is_none(), "Return reached the editor {third}: {}", window.message);
+}
+#[test]
+fn text_typed_as_a_search_does_not_become_a_password() {
+    let (_temp, state, mut window, _, _) = setup();
+    let command = state.configuration.current().commands[0].clone();
+    let fields = || crate::template_form::Fields::new(vec![crate::templates::Field { id: "Token".into(), label: "Token".into(), secret: true, ..Default::default() }]);
+    let mut open = |tail: &str, from_start: bool| open_typed(&state, &mut window, &command, fields(), tail, from_start).map(|_| window.editing.view().unwrap().template_fields.unwrap().0[0].default_value.clone());
+    assert_eq!(open("visible", false).as_deref(), Some(""), "the row opens without it");
+    assert_eq!(open("", true).as_deref(), Some(""));
+    assert_eq!(open("k", true).as_deref(), Some("k"), "typed when the hidden field was on its way");
+}
+#[test]
 fn interactive_alias_capture_resets_hotkey_source() {
     let (_temp, mut state, _, _, _) = setup();
     let mut config = serde_json::to_value(state.configuration.current()).unwrap();

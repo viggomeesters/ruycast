@@ -1,7 +1,7 @@
 //! The building blocks of every screen, drawn only from `theme`. Colors follow
 //! the appearance by themselves: light, dark, graphite and Increase Contrast.
 //! Main thread only, as all of AppKit.
-use crate::theme::{radius, size, space, Colors, Look, Rgba, Type};
+use crate::theme::{radius, size, space, Colors, Look, Rgba, Type, GLASS};
 use block2::RcBlock;
 use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
@@ -37,9 +37,11 @@ pub enum Role {
     Raised,
     Ink,
     Muted,
+    Cap,
     Fill,
     Selected,
     Line,
+    Quiet,
     Accent,
     OnAccent,
     Success,
@@ -52,9 +54,11 @@ impl Role {
             Self::Raised => c.raised,
             Self::Ink => c.ink,
             Self::Muted => c.muted,
+            Self::Cap => c.cap,
             Self::Fill => c.fill,
             Self::Selected => c.selected,
             Self::Line => c.line,
+            Self::Quiet => c.quiet,
             Self::Accent => c.accent,
             Self::OnAccent => c.on_accent,
             Self::Success => c.success,
@@ -62,17 +66,21 @@ impl Role {
         }
     }
 }
-fn look(appearance: &NSAppearance) -> Look {
-    let name = appearance.name().to_string().to_lowercase();
-    let workspace = NSWorkspace::sharedWorkspace();
+/// Whether the viewer asked macOS to increase contrast.
+pub fn more_contrast() -> bool {
     #[cfg(any(test, feature = "test-tools"))]
     let asked = MORE_CONTRAST.load(Ordering::Relaxed);
     #[cfg(not(any(test, feature = "test-tools")))]
     let asked = false;
+    asked || NSWorkspace::sharedWorkspace().accessibilityDisplayShouldIncreaseContrast()
+}
+fn look(appearance: &NSAppearance) -> Look {
+    let name = appearance.name().to_string().to_lowercase();
+    let workspace = NSWorkspace::sharedWorkspace();
     Look {
         dark: name.contains("dark"),
         graphite: GRAPHITE.load(Ordering::Relaxed),
-        more_contrast: asked || workspace.accessibilityDisplayShouldIncreaseContrast(),
+        more_contrast: more_contrast(),
         less_transparency: workspace.accessibilityDisplayShouldReduceTransparency(),
     }
 }
@@ -221,8 +229,7 @@ define_class!(
                 paint.radius,
                 paint.radius,
             );
-            // Text keeps its contrast: only a little of the desktop shows.
-            let alpha = if look.less_transparency || look.more_contrast { 1. } else { 0.90 };
+            let alpha = if look.less_transparency || look.more_contrast { 1. } else { GLASS };
             solid(Rgba(ground.0, ground.1, ground.2, alpha)).setFill();
             path.fill();
             color(Role::Line).setStroke();
@@ -267,7 +274,7 @@ pub const KEY_CAPS: &str = "shortcut-keycaps";
 pub fn draw_key_caps(keys: &str, right: f64, height: f64) -> f64 {
     let mut x = right;
     for key in keys.split_whitespace().rev() {
-        let label = styled(key, Type::Caption, Role::Muted);
+        let label = styled(key, Type::Caption, Role::Cap);
         let own = label.size();
         let width = (own.width + 2. * space::XS).max(size::CAP).ceil();
         x -= width;
@@ -281,14 +288,17 @@ pub fn draw_key_caps(keys: &str, right: f64, height: f64) -> f64 {
 /// Key caps for a shortcut as `presentation::shortcut` writes it, with spaces
 /// between the keys. VoiceOver reads `spoken` once.
 pub fn key_caps(main: MainThreadMarker, keys: &str, spoken: &str) -> Retained<Shape> {
+    caps(main, keys, spoken, Paint { fill: Some(Role::Fill), line: None, radius: radius::CAP })
+}
+fn caps(main: MainThreadMarker, keys: &str, spoken: &str, look: Paint) -> Retained<Shape> {
     let group = Shape::group(main, rect(0., 0., 0., size::CAP));
     let mut x = 0.;
     for key in keys.split_whitespace() {
-        let label = text(main, key, Type::Caption, Role::Muted);
+        let label = text(main, key, Type::Caption, Role::Cap);
         label.setAccessibilityElement(false);
         let own = label.frame().size;
         let width = (own.width + 2. * space::XS).max(size::CAP).ceil();
-        let cap = Shape::new(main, rect(x, 0., width, size::CAP), Paint { fill: Some(Role::Fill), line: None, radius: radius::CAP });
+        let cap = Shape::new(main, rect(x, 0., width, size::CAP), look);
         cap.setAccessibilityElement(false);
         center(&label, ((width - own.width) / 2.).round(), size::CAP);
         cap.addSubview(&label);
@@ -470,7 +480,9 @@ pub fn button_width(title: &str, keys: &str) -> f64 {
 /// Draws any checkbox-type `NSButton` as a switch at its right edge. On is a
 /// full track: the accent stays with focus and the primary button.
 pub fn draw_switch(button: &NSButton) {
-    let bounds = button.bounds();
+    draw_switch_in(button, button.bounds());
+}
+pub fn draw_switch_in(button: &NSButton, bounds: NSRect) {
     let on = button.state() == NSControlStateValueOn;
     let (width, height) = (size::SWITCH.min(bounds.size.width), size::CAP.min(bounds.size.height));
     let track = rect(
@@ -958,13 +970,13 @@ pub fn list_row_titled(main: MainThreadMarker, row: &Row<'_>, width: f64, role: 
             Accessory::Note(note) => text(main, note, Type::Secondary, Role::Muted).into_super().into_super(),
             Accessory::Keys(keys, spoken) => key_caps(main, keys, spoken).into_super(),
             Accessory::IdleKeys(keys, spoken) => {
-                let caps = key_caps(main, keys, spoken);
-                caps.setAlphaValue(0.6);
+                // An outline: fading them would make them hard to read.
+                let caps = caps(main, keys, spoken, Paint { fill: None, line: Some(Role::Line), radius: radius::CAP });
                 caps.setToolTip(Some(&NSString::from_str(spoken)));
                 caps.into_super()
             }
             Accessory::Tag(tag) => {
-                let label = text(main, tag, Type::Caption, Role::Muted);
+                let label = text(main, tag, Type::Caption, Role::Cap);
                 let own = label.frame().size.width.min(140.).ceil();
                 label.setFrameSize(NSSize::new(own, label.frame().size.height));
                 let shape = Shape::new(main, rect(0., 0., own + 2. * space::S, size::CAP), Paint { fill: Some(Role::Fill), line: None, radius: radius::CAP });

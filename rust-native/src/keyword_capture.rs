@@ -1360,3 +1360,17 @@ pub fn fixture(request: &serde_json::Value) -> Result<serde_json::Value, String>
         .map_err(|e| e.to_string())
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn a_snippet_that_asks_for_a_password_has_no_keyword() {
+        let mut config = rustcast_core::validate(&rustcast_core::default_config()).unwrap();
+        config.commands = ["{argument name=\"Key\" type=\"password\" default=\"a\"}", "{argument name=\"Key\" default=\"a\"}"].iter().enumerate().map(|(index, target)| {
+            serde_json::from_value(serde_json::json!({"id":format!("own.{index}"),"title":"Own","kind":"snippet","keyword":format!(";own{index}"),"target":target})).unwrap()
+        }).collect();
+        let prepared = Prepared::new(&config).unwrap();
+        assert!(prepared.catalog.plan("own.0").is_none() && prepared.catalog.plan("own.1").is_some());
+    }
+}

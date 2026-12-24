@@ -320,7 +320,7 @@ impl Dashboard {
             let height = p.uses.map_or(0., |uses| (CHART * uses as f64 / top as f64).max(if uses > 0 { 2. } else { 0. }));
             let x = left + i as f64 * step + (step - bar_width) / 2.;
             // An empty day still is an element that VoiceOver can read.
-            let role = if i + recent >= points.len() { ui::Role::Ink } else { ui::Role::Muted };
+            let role = if i + recent >= points.len() { ui::Role::Ink } else { ui::Role::Quiet };
             let bar = ui::Shape::new(main, rect(x, floor - height.max(1.), bar_width, height.max(1.)), ui::Paint { fill: (height > 0.).then_some(role), line: None, radius: (bar_width / 4.).min(space::XS / 2.) });
             bar.setAccessibilityElement(true);
             bar.setAccessibilityRole(Some(unsafe { NSAccessibilityValueIndicatorRole }));

@@ -593,7 +593,7 @@ impl Window {
                 choice.setFocusRingType(NSFocusRingType::None);
                 let choice: Retained<NSPopUpButton> = choice.into_super().into_super();
                 for value in &field.options {
-                    choice.addItemWithTitle(&NSString::from_str(value));
+                    choice.addItemWithTitle(&NSString::from_str(if value.is_empty() { parts::NONE } else { value }));
                 }
                 choice.setTag(i as isize);
                 choice.setAccessibilityLabel(Some(&NSString::from_str(&field.label)));

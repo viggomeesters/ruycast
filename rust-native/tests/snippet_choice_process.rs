@@ -16,7 +16,7 @@ use std::{
     time::Duration,
 };
 const GOLDEN: &str = "rust-native/tests/snippet_choice_reference.json";
-const SHA256: &str = "c92b919a07cb680209092ddcea14d59e4c603520221d7574ceda21a7189fab40";
+const SHA256: &str = "92bcf0dbec4f0406c0dbdcbac5e165dc45bfde060d1109f3c458e6d8680f9c2b";
 const BATCHES: &[(&str, usize, usize)] = &[
     ("complete_command_equality_matches_actual_swift", 42, 42),
     ("defaults_canonical_options_labels_and_empty_values", 9, 9),

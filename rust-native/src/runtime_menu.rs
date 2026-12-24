@@ -48,7 +48,7 @@ pub(super) fn available(state: &SharedState, window: &WindowRuntime) -> Vec<Item
         saved: command.is_some_and(|command| saved(state, command)),
         favorite: command.and_then(|command| {
             let config = state.configuration.current();
-            crate::home::place(config.favorites.as_deref().unwrap_or_default(), command)
+            crate::home::place(&window.session.catalog, config.favorites.as_deref().unwrap_or_default(), command)
         }),
         undo: undo.as_ref().map(|(_, label)| label.as_str()),
     })
@@ -165,16 +165,31 @@ pub(super) fn open_with(state: &mut SharedState, window: &mut WindowRuntime, ui:
 /// Pins, unpins or moves the selected command.
 pub(super) fn favorite(state: &mut SharedState, window: &mut WindowRuntime, ui: &Arc<Connection>, deadline: Instant, name: &str) -> Result<(), String> {
     use rustcast_core::favorites::{change, Change};
+    enum Step {
+        Add,
+        Remove,
+        Past(String),
+    }
     let id = window.session.selected().ok_or("No item selected.")?.id.clone();
     let step = match name {
-        "add" => Change::Add,
-        "remove" => Change::Remove,
-        "up" => Change::Shift(-1),
-        _ => Change::Shift(1),
+        "add" => Step::Add,
+        "remove" => Step::Remove,
+        _ => {
+            let favorites = state.configuration.current().favorites.as_deref().unwrap_or_default();
+            // At the end there is nowhere to go.
+            let Some(other) = crate::home::neighbour(&window.session.catalog, favorites, &id, name == "up") else { return Ok(()) };
+            Step::Past(other)
+        }
     };
+    window.session.home_edit = Some(deadline);
     start_configuration_edit(state, window, ui, deadline, move |store, _, _, _| {
         store.reload_limited(Some(32_000_000))?;
         let mut config: Value = serde_json::from_slice(store.snapshot()).map_err(|_| "Configuration could not be read.")?;
+        let step = match &step {
+            Step::Add => Change::Add,
+            Step::Remove => Change::Remove,
+            Step::Past(other) => Change::Past(other),
+        };
         change(&mut config, &id, step)?;
         Ok((saved_warning(store.save(&config)?), ConfigAfter::None))
     })

@@ -119,14 +119,14 @@ pub fn update(
 #[cfg(test)]
 mod tests {
     use super::Palette;
-    use crate::layout_rules::{contrast, MIN_CONTRAST};
+    use crate::layout_rules::{contrast, min_contrast};
     #[test]
     fn every_theme_is_readable_on_its_own_background() {
         for (dark, graphite) in [(false, false), (true, false), (true, true)] {
             let palette = Palette::new(dark, graphite);
             assert!(contrast(palette.ink, palette.background) >= 7., "text, dark {dark}, graphite {graphite}");
             for (name, color) in [("muted", palette.muted), ("accent", palette.accent)] {
-                assert!(contrast(color, palette.background) >= MIN_CONTRAST, "{name}, dark {dark}, graphite {graphite}");
+                assert!(contrast(color, palette.background) >= min_contrast(false), "{name}, dark {dark}, graphite {graphite}");
             }
         }
     }

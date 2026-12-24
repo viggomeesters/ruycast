@@ -585,8 +585,11 @@ fn a_few_values_are_filled_in_beside_the_name_of_the_command() {
     view(&h, |v| v["arguments"]["focus"] == 2);
     key(&h, 48, 0, "\t", false);
     view(&h, |v| v["arguments"]["focus"] == 0);
+    let undo = |v: &Value| v["arguments"]["undo"].clone();
+    assert_eq!(undo(&probe(&h, "read")), true);
     type_argument(&h, 2, "own-secret-key");
     let read = probe(&h, "read");
+    assert_eq!(undo(&read), false, "a password stays out of the undo list");
     for text in ["screenText", "accessibilityText"] {
         assert!(!read[text].to_string().contains("own-secret-key"), "a password is not shown: {}", read[text]);
     }
@@ -634,6 +637,119 @@ fn a_name_and_a_space_start_filling_in_and_more_values_get_the_form() {
     key(&h, 36, 0, "\r", false);
     assert_eq!(template_fields(&h, |v| v["fields"] == 4)["values"], json!(["", "", "", ""]));
     assert_eq!(probe(&h, "read")["runInputInline"], false);
+}
+#[test]
+fn return_before_the_fields_are_ready_keeps_what_was_typed() {
+    let waiting = |target: &str| {
+        let h = host_with_width(command("url", target), false, false, None, (None, true), 760, None);
+        let gate = Release(h.base.join("template-fields-release"));
+        assert_eq!(h.rpc(&json!({"op":"show","query":"nativeopen one"}))["ok"], true);
+        h.settled(|s| s["nativeUI"]["visible"] == true);
+        wait_template_entered(&h);
+        key(&h, 36, 0, "\r", false);
+        fs::write(&gate.0, "release").unwrap();
+        h
+    };
+    let h = waiting("https://example.invalid/{a}/{b default=\"two\"}");
+    done(&h);
+    assert_eq!(opens(&h)[0]["url"], "https://example.invalid/one/two");
+    let h = waiting("https://example.invalid/{a}/{b}");
+    let shown = view(&h, |v| v["arguments"]["visible"] == true && v["arguments"]["enabled"] == true);
+    assert_eq!((&shown["arguments"]["values"], &shown["arguments"]["focus"]), (&json!(["one", ""]), &json!(1)));
+    assert!(shown["screenText"].as_array().unwrap().iter().any(|text| text == "Enter b."), "{}", shown["screenText"]);
+    assert!(opens(&h).is_empty());
+    let h = waiting("https://example.invalid/{a}/{b}/{c}/{d}");
+    assert_eq!(template_fields(&h, |v| v["fields"] == 4)["values"], json!(["one", "", "", ""]));
+    assert!(opens(&h).is_empty());
+}
+#[test]
+fn an_optional_value_with_a_default_can_be_left_out_in_the_row_and_the_form() {
+    let target = "https://example.invalid/{argument name=\"Tone\" options=\"warm,short\" default=\"warm\" optional}/{argument name=\"Note\" default=\"n\" optional}";
+    for form in [false, true] {
+        let h = host(command("url", target));
+        show(&h, "nativeopen");
+        key(&h, 36, 0, "\r", false);
+        assert_eq!(arguments(&h)["values"], json!(["warm", "n"]));
+        // A Return that is held down does not run it.
+        key(&h, 36, 0, "\r", true);
+        h.settled(|_| true);
+        type_argument(&h, 1, "");
+        key(&h, 36, 0, "\r", true);
+        key(&h, 48, 0, "\t", false);
+        view(&h, |v| v["arguments"]["focus"] == 0);
+        key(&h, 126, 0, "", false);
+        view(&h, |v| v["arguments"]["values"][0] == "");
+        assert!(opens(&h).is_empty());
+        if form {
+            key(&h, 36, CMD, "\r", false);
+            assert_eq!(template_fields(&h, |v| v["fields"] == 2)["values"], json!(["", ""]));
+        }
+        key(&h, 36, if form { CMD } else { 0 }, "\r", false);
+        done(&h);
+        assert_eq!(opens(&h)[0]["url"], "https://example.invalid//");
+    }
+}
+#[test]
+fn a_password_typed_as_a_search_goes_nowhere() {
+    let target = "https://example.invalid/?key={argument name=\"Token\" type=\"password\"}";
+    let h = host(command("url", target));
+    show(&h, "");
+    h.probe("query", json!({"query":"nativeopen s3cret"}));
+    let shown = arguments(&h);
+    assert_eq!((&shown["values"], &shown["secure"]), (&json!([""]), &json!([true])));
+    key(&h, 36, 0, "\r", false);
+    view(&h, |v| v["screenText"].as_array().unwrap().iter().any(|text| text == "Enter Token."));
+    key(&h, 53, 0, "", false);
+    let back = view(&h, |v| v["arguments"]["visible"] == false);
+    assert_eq!(back["input"], "nativeopen");
+    assert!(opens(&h).is_empty() && !back.to_string().contains("s3cret"), "{back}");
+}
+#[test]
+fn a_return_that_opened_the_form_does_not_also_run_it() {
+    let h = host(command("url", "https://example.invalid/{a default=\"1\"}/{b default=\"2\"}"));
+    show(&h, "nativeopen");
+    key(&h, 36, 0, "\r", false);
+    arguments(&h);
+    key(&h, 36, CMD, "\r", false);
+    template_fields(&h, |v| v["fields"] == 2);
+    for flags in [0, CMD] {
+        key(&h, 36, flags, "\r", true);
+    }
+    h.settled(|_| true);
+    std::thread::sleep(Duration::from_millis(200));
+    assert!(opens(&h).is_empty());
+    key(&h, 36, 0, "\r", false);
+    done(&h);
+}
+#[test]
+fn an_edit_from_the_row_asks_for_the_new_fields_and_keeps_what_still_fits() {
+    let h = host(command("url", "https://example.invalid/{a}/{b}?key={argument name=\"Token\" type=\"password\"}"));
+    let edit = |target: &str| {
+        key(&h, 14, CMD, "e", false);
+        view(&h, |v| v["formVisible"] == true);
+        h.settled(|_| true);
+        h.probe("command-input", json!({"key":"target","text":target}));
+        h.probe("save-editor", json!({}));
+        view(&h, |v| v["formVisible"] == false);
+    };
+    show(&h, "nativeopen");
+    key(&h, 36, 0, "\r", false);
+    arguments(&h);
+    for (index, text) in [(0, "one"), (1, "two"), (2, "own-secret-key")] {
+        type_argument(&h, index, text);
+    }
+    edit("https://example.invalid/{a}/{c}?key={argument name=\"Token\" type=\"password\"}");
+    let shown = arguments(&h);
+    assert_eq!((&shown["names"], &shown["values"]), (&json!(["a", "c", "Token"]), &json!(["one", "", "own-secret-key"])));
+    edit("https://example.invalid/only/{a}");
+    let single = view(&h, |v| v["runInputInline"] == true && v["arguments"]["visible"] == false);
+    assert_eq!(single["input"], "one");
+    edit("https://example.invalid/{a}/{d}");
+    assert_eq!(arguments(&h)["values"], json!(["one", ""]));
+    type_argument(&h, 1, "last");
+    key(&h, 36, 0, "\r", false);
+    done(&h);
+    assert_eq!(opens(&h)[0]["url"], "https://example.invalid/one/last");
 }
 fn command(kind: &str, target: &str) -> Value {
     json!({"id":"fixture.open","title":"Native Open Fixture","kind":kind,"target":target,"aliases":["nativeopen"]})

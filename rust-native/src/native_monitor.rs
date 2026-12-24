@@ -9,7 +9,7 @@ use objc2_foundation::{
     NSObjectProtocol, NSPoint, NSRect, NSSize, NSString,
 };
 use ruycast_native::components as ui;
-use ruycast_native::theme::{space, Type};
+use ruycast_native::theme::{size, space, Type};
 use ruycast_native::monitor::{Operation, Surface, Tab};
 use std::{
     cell::{Cell, RefCell},
@@ -21,11 +21,13 @@ fn rect(x: f64, y: f64, w: f64, h: f64) -> NSRect {
 struct GraphData {
     points: Vec<(f64, f64)>,
     disk: Option<f64>,
+    /// The top of the graph, when the whole is known.
+    whole: Option<f64>,
 }
 define_class!(#[unsafe(super=NSView)]#[thread_kind=MainThreadOnly]#[ivars=RefCell<GraphData>]struct Graph;
     impl Graph{#[unsafe(method(drawRect:))]fn draw(&self,_:NSRect){let data=self.ivars().borrow();let bounds=self.bounds();let path=NSBezierPath::bezierPath();ui::color(ui::Role::Ink).setStroke();path.setLineWidth(2.);
-        if let Some(value)=data.disk{let y=bounds.size.height/2.-3.;ui::color(ui::Role::Fill).setFill();NSRectFillUsingOperation(rect(0.,y,bounds.size.width,6.),NSCompositingOperation::SourceOver);ui::color(ui::Role::Ink).setFill();NSRectFill(rect(0.,y,bounds.size.width*value.clamp(0.,1.),6.));return;}
-        let Some(first)=data.points.first()else{return;};let min_x=first.0;let max_x=data.points.last().map(|p|p.0).unwrap_or(min_x);let max_y=data.points.iter().map(|p|p.1).fold(1f64,f64::max);
+        if let Some(value)=data.disk{let y=bounds.size.height/2.-3.;let bar=|width:f64,role|ui::paint(rect(0.,y,width,6.),ui::Paint{fill:Some(role),line:None,radius:3.});bar(bounds.size.width,ui::Role::Fill);bar(bounds.size.width*value.clamp(0.,1.),ui::Role::Ink);return;}
+        let Some(first)=data.points.first()else{return;};let min_x=first.0;let max_x=data.points.last().map(|p|p.0).unwrap_or(min_x);let max_y=data.points.iter().map(|p|p.1).fold(data.whole.unwrap_or(1.),f64::max);
         for (index,(time,value)) in data.points.iter().enumerate(){let x=if max_x>min_x{(time-min_x)/(max_x-min_x)*(bounds.size.width-4.)+2.}else{2.};let y=2.+value.max(0.)/max_y*(bounds.size.height-4.);if index==0{path.moveToPoint(NSPoint::new(x,y));}else{path.lineToPoint(NSPoint::new(x,y));}}path.stroke();}}
 );
 struct WindowState {
@@ -211,6 +213,7 @@ impl Monitor {
         let graph = Graph::alloc(main).set_ivars(RefCell::new(GraphData {
             points: vec![],
             disk: None,
+            whole: None,
         }));
         let graph: Retained<Graph> =
             unsafe { msg_send![super(graph),initWithFrame:rect(0.,0.,500.,150.)] };
@@ -279,7 +282,7 @@ impl Monitor {
         self.document.setNeedsDisplay(true);
         self.heading.setFrame(rect(20., 17., 300., 28.));
         self.heading.setTextColor(Some(&tone(false)));
-        self.time.setFrame(rect(width - 300., 23., 276., 18.));
+        self.time.setFrame(rect(width - space::GUTTER - 278., 23., 280., 18.));
         self.time.setAlignment(NSTextAlignment::Right);
         self.time.setTextColor(Some(&tone(true)));
         let time = surface
@@ -300,7 +303,10 @@ impl Monitor {
         self.footer.setTextColor(Some(&tone(true)));
         for (index, button) in self.buttons.iter().enumerate() {
             button.setFrame(if index == 6 {
-                rect(width - 215., height - 44., 195., 30.)
+                {
+                let own = ui::button_width(&button.title().to_string(), "");
+                rect(width - space::GUTTER - own, height - 44., own, size::CONTROL)
+            }
             } else {
                 rect(14., 81. + index as f64 * 44., 212., 35.)
             });
@@ -434,9 +440,11 @@ impl Monitor {
                     s.disk_total.saturating_sub(s.disk_available) as f64
                         / s.disk_total.max(1) as f64
                 });
+            let whole = surface.snapshot.as_ref().and_then(|s| ruycast_native::monitor::whole(s, surface.tab));
             *self.graph.ivars().borrow_mut() = GraphData {
                 points,
                 disk,
+                whole,
             };
             self.graph.setFrame(rect(
                 10.,
@@ -451,6 +459,8 @@ impl Monitor {
                 ))));
             self.graph.setNeedsDisplay(true);
             y += if surface.tab == Tab::Disk { 42. } else { 172. };
+        } else {
+            y += space::M;
         }
         for (key, value) in rows {
             let value_width = (document_width - 182.).max(100.);

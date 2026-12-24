@@ -375,6 +375,14 @@ pub fn metric(snapshot: &Snapshot, tab: Tab) -> Option<(String, &'static str)> {
         ),
     })
 }
+/// What the values of `graph` are a part of.
+pub fn whole(snapshot: &Snapshot, tab: Tab) -> Option<f64> {
+    match tab {
+        Tab::Cpu => Some(100.),
+        Tab::Memory => (snapshot.memory_total > 0).then_some(snapshot.memory_total as f64 / 1_073_741_824.),
+        _ => None,
+    }
+}
 pub fn graph(snapshot: &Snapshot, tab: Tab) -> Option<f64> {
     match tab {
         Tab::Cpu => snapshot.cpu_percent,

@@ -30,7 +30,7 @@ pub fn input(command: &Command, commands: &[Command]) -> Option<Input> {
             let command = rustcast_core::placeholder::nested(command, commands).ok()?;
             let plan = crate::templates::Plan::parse(&command, Default::default()).ok()?;
             match plan.fields() {
-                [field] if field.options.is_empty() => Some(Input::Field(field.id.clone())),
+                [field] if field.options.is_empty() && !field.secret => Some(Input::Field(field.id.clone())),
                 _ => None,
             }
         }
@@ -168,6 +168,11 @@ mod tests {
         assert_eq!(rest.iter().find(|c| c.id == WEB_SEARCH).unwrap().toggled, [WEB_SEARCH]);
         let full: Vec<_> = (0..MOST).map(|i| format!("gone{i}")).collect();
         assert!(choices(&config(Some(json!(full)))).1.is_empty());
+    }
+    #[test]
+    fn a_password_is_never_asked_from_the_search_text() {
+        let secret = Command { target: r#"https://a.test/{argument name="Token" type="password"}"#.into(), ..web_search() };
+        assert!(input(&secret, &[]).is_none() && input(&web_search(), &[]).is_some());
     }
     #[test]
     fn a_saved_quicklink_replaces_the_shipped_web_search() {

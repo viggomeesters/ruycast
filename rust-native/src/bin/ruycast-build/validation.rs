@@ -139,6 +139,7 @@ native-dashboard-dialog-process|c|test --manifest-path rust-native/Cargo.toml --
 dashboard-export-process|c|test --manifest-path rust-native/Cargo.toml --features test-tools --test dashboard_export_process --locked
 settings-preferences-process|c|test --manifest-path rust-native/Cargo.toml --features test-tools --test settings_preferences_process --locked
 welcome-process|c|test --manifest-path rust-native/Cargo.toml --features test-tools --test welcome_process --locked
+look-process|c|test --manifest-path rust-native/Cargo.toml --features test-tools --test look_process --locked
 native-keyboard-sdk-build|c|build --manifest-path rust-native/Cargo.toml --features test-tools --example keyboard-host --locked
 settings-keyboard-process|c|test --manifest-path rust-native/Cargo.toml --features test-tools --test settings_keyboard_process --locked
 clipboard-text-process|c|test --manifest-path rust-native/Cargo.toml --features test-tools --test clipboard_text_process --locked
@@ -2053,7 +2054,7 @@ const SNIPPET_EFFECTS_SOURCES: &[&str] = &[
     "rust-native/tests/fixtures/snippet_effects_sdk.rs",
     "rust-native/tests/fixtures/snippet_effects_fixture.rs",
     "rust-native/Cargo.toml", "rust-native/Cargo.lock", "rust/Cargo.toml", "rust/Cargo.lock",
-    "rust-toolchain.toml", "rust-native/src/runtime.rs",
+    "rust-toolchain.toml", "rust-native/src/runtime.rs", "rust-native/src/runtime_snippets.rs",
 ];
 fn check_snippet_effects_binding(root: &Path, value: &serde_json::Value) -> Result<()> {
     check_binding(root, value)?;
@@ -2090,6 +2091,7 @@ const CLIPBOARD_HISTORY_SOURCES: &[&str] = &[
     "rust/Cargo.lock",
     "rust-toolchain.toml",
     "rust-native/src/runtime.rs",
+    "rust-native/src/runtime_clipboard.rs",
     "config/default.json",
 ];
 fn check_clipboard_history_binding(root: &Path, value: &serde_json::Value) -> Result<()> {
@@ -3936,7 +3938,7 @@ mod tests {
         assert!(policy.arguments.windows(2).any(|pair|pair==["--test","rust_only_policy"]));
         assert!(!steps.iter().any(|step| step.arguments.iter().any(|arg| arg.ends_with("rust_only_policy.py"))));
         assert_eq!(steps.last().unwrap().name, "release-build");
-        assert_eq!(steps.len(), 176);
+        assert_eq!(steps.len(), 177);
         assert!(steps.iter().all(|step| matches!(
             step.arguments.first().map(String::as_str),
             Some("cargo") | Some(RUST_POLICY_ALIAS)

@@ -421,14 +421,6 @@ fn simple_hint(mode: Mode) -> &'static str {
         _ => "",
     }
 }
-fn button(main: MainThreadMarker, title: &str, frame: NSRect) -> Retained<NSButton> {
-    let b = NSButton::new(main);
-    b.setFrame(frame);
-    b.setTitle(&NSString::from_str(title));
-    b.setAccessibilityLabel(Some(&NSString::from_str(title)));
-    b.setFont(Some(&NSFont::systemFontOfSize(13.)));
-    b
-}
 impl Surface {
     pub(crate) fn set_alias_enabled(&self, enabled: bool) {
         // Disabling NSTextField ends its shared field-editor session and loses
@@ -492,10 +484,10 @@ impl Surface {
         let command = crate::native_editor::CommandFields::new(main, &form, width);
         command.scroll.setHidden(true);
         let actions_button = bar_button.unwrap_or_else(|| {
-            let button = button(main, "Actions ⌘K", rect(width - 144., 6., 124., 30.));
-            button.setBordered(false);
+            let button = ui::PushButton::new(main, "Actions", "⌘K", ui::Emphasis::Quiet);
+            button.setFrameSize(NSSize::new(button.fitting_width(), size::CONTROL));
             view.addSubview(&button);
-            button
+            button.into_super().into_super()
         });
         view.addSubview(&actions.view);
         view.addSubview(&arguments.view);
@@ -551,7 +543,9 @@ impl Surface {
         self.form.setFrame(rect(0., 0., width, form_height));
         self.place_form();
         if !self.launcher {
-            self.actions_button.setFrame(rect(width - 148., 12., 124., 26.));
+            // As in the launcher: its text ends at the gutter.
+            let own = self.actions_button.frame().size.width;
+            self.actions_button.setFrameOrigin(NSPoint::new(width - space::GUTTER + space::M - own, (size::ACTION_BAR - size::CONTROL) / 2.));
         }
     }
     /// The title on top, the bar at the bottom and the form between them.
@@ -899,7 +893,7 @@ impl Surface {
         if arguments.is_none() {
             let expands = data.editor.as_ref().map(|editor| editor.token);
             let waits = data.editor.as_ref().and_then(|editor| editor.suspended_input_token);
-            if data.visible && (self.arguments.keeps(waits) || self.arguments.keeps(expands)) {
+            if self.arguments.keeps(waits) || self.arguments.keeps(expands) {
                 self.arguments.hide();
             } else {
                 self.arguments.retire();

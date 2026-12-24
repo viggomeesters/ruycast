@@ -12,6 +12,12 @@ pub const FILE: &str = "argument-values.json";
 const MAX_VALUE: usize = 1000;
 const MAX_COMMANDS: usize = 500;
 
+pub enum Kept {
+    /// The command cannot be read now, so nothing is decided about it.
+    Unknown,
+    /// Empty for a command that is gone.
+    Names(HashSet<String>),
+}
 type Values = BTreeMap<String, BTreeMap<String, String>>;
 #[derive(Serialize, Deserialize)]
 struct Saved {
@@ -45,12 +51,15 @@ impl ArgumentValues {
         let mut commands = self.commands.clone();
         for field in fields.iter().filter(|field| field.remember && !field.secret) {
             let Some((_, value)) = values.iter().find(|(name, _)| *name == field.id) else { continue };
-            if value.trim().is_empty() || value.len() > MAX_VALUE {
+            let empty = !field.given(value);
+            // Left out on purpose, which is not the same as the default.
+            let value = if empty { "" } else { value };
+            if empty && !field.optional || value.len() > MAX_VALUE {
                 if let Some(own) = commands.get_mut(id) {
                     own.remove(&field.id);
                 }
             } else if commands.contains_key(id) || commands.len() < MAX_COMMANDS {
-                commands.entry(id.into()).or_default().insert(field.id.clone(), value.clone());
+                commands.entry(id.into()).or_default().insert(field.id.clone(), value.into());
             }
         }
         self.publish(commands)
@@ -65,13 +74,19 @@ impl ArgumentValues {
         let gone = self.commands.len() - commands.len();
         self.publish(commands).map(|()| gone)
     }
-    /// Forgets commands that are no longer in this configuration.
-    pub fn follow<'a>(&mut self, revision: u64, ids: impl Iterator<Item = &'a str>) {
+    /// Forgets what this configuration does not ask to remember any more.
+    /// `kept` gives the arguments of a command that still do.
+    pub fn follow(&mut self, revision: u64, kept: impl Fn(&str) -> Kept) {
         if self.commands.is_empty() || self.checked == Some(revision) {
             return;
         }
-        let known: HashSet<_> = ids.collect();
-        let commands = self.commands.iter().filter(|(id, _)| known.contains(id.as_str())).map(|(id, own)| (id.clone(), own.clone())).collect();
+        let mut commands = self.commands.clone();
+        for (id, own) in &mut commands {
+            match kept(id) {
+                Kept::Unknown => {}
+                Kept::Names(names) => own.retain(|name, _| names.contains(name)),
+            }
+        }
         if self.publish(commands).is_ok() {
             self.checked = Some(revision);
         }
@@ -144,9 +159,20 @@ mod tests {
         let mut other = [field("Tone", |field| field.options = vec!["warm".into()])];
         store.fill("one", &mut other);
         assert_eq!(other[0].default_value, "", "an option that is gone is not chosen");
-        store.follow(1, ["two"].into_iter());
+        store.follow(1, |id| if id == "two" { Kept::Unknown } else { Kept::Names(Default::default()) });
         assert_eq!(store.names().collect::<Vec<_>>(), [("two", vec!["Tone"])]);
+        store.follow(2, |_| Kept::Names(["Tone".into()].into()));
+        assert_eq!(store.names().count(), 1);
+        store.follow(3, |_| Kept::Names(["Other".into()].into()));
+        assert_eq!(store.names().count(), 0, "it is not remembered any more");
+        store.record("two", &choice, &given(&[("Tone", "warm")])).unwrap();
         store.record("two", &choice, &given(&[("Tone", " ")])).unwrap();
+        let optional = [Field { optional: true, default_value: "warm".into(), ..choice[0].clone() }.with_none()];
+        store.record("one", &optional, &given(&[("Tone", " ")])).unwrap();
+        let mut again = optional.to_vec();
+        ArgumentValues::open(&root.0).fill("one", &mut again);
+        assert_eq!(again[0].default_value, "", "None was chosen, so the default does not come back");
+        store.clear(Some("one")).unwrap();
         assert_eq!(store.names().count(), 0);
         store.record("two", &choice, &given(&[("Tone", "warm")])).unwrap();
         assert_eq!(store.clear(Some("one")), Ok(0));

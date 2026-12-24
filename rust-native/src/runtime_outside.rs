@@ -62,6 +62,7 @@ impl State {
 pub(super) fn tick(state: &mut SharedState, window: &mut WindowRuntime, ui: Option<&Arc<Connection>>) {
     let over = |pending: &mut Pending| pending.asked.elapsed() >= PATIENCE || matches!(&pending.origin, Origin::Request(request) if !request.context.is_live());
     let Some(pending) = state.outside.pending.take_if(over) else { return };
+    state.remembering.remove(&pending.command.id);
     let notice = if pending.asked.elapsed() >= PATIENCE { LATE } else { LEFT };
     if pending.reason == Reason::Link {
         state.outside.rest_until = Some(Instant::now() + REST);
@@ -139,10 +140,14 @@ fn show(state: &mut SharedState, question: Question, number: u64) -> Option<outs
 pub(super) fn admit_native(state: &mut SharedState, window: &mut WindowRuntime, command: &Command, values: &Value, input: Option<u64>, continues: bool) -> Result<bool, String> {
     let answered = std::mem::take(&mut state.outside.answered);
     let command = &state.configuration.bound_now(command);
+    // What a link filled in still needs the answer that the link itself needs.
+    let linked = !answered && input.is_some_and(|token| window.editing.is_from_link(token))
+        && !starts_unasked(command, Trust::load(&trust_file(state)).allows(Caller::Link, command, &state.configuration.current().commands));
     let reason = match reason(state, command)? {
         // A choice from a script's own list was confirmed with the first run.
         Some(Reason::Confirm) if continues || answered => None,
         Some(Reason::Approve) if continues => return Err(UNAPPROVED.into()),
+        None | Some(Reason::Confirm) if linked => Some(Reason::Link),
         reason => reason,
     };
     let Some(reason) = reason else { return Ok(true) };
@@ -174,7 +179,22 @@ pub(super) fn request(state: &mut SharedState, window: &WindowRuntime, ui: Optio
             None
         }
         Some("mcp.call") => call(state, ui, request),
-        Some("execute") if request.value["dryRun"] != true => {
+        Some("arguments.asked") => {
+            let asked = request.value["id"].as_str().ok_or("Missing command id.".to_owned())
+                .and_then(|id| resolve_command(state, window, id))
+                .and_then(|(command, _)| outside::inputs(&expanded(state, &command)?));
+            let _ = request.respond(asked.map_or_else(|error| json!({"ok":false,"error":error}), |inputs| json!({"ok":true,"result":inputs})));
+            None
+        }
+        Some("execute") if request.value["dryRun"] == true => match unread_password(state, window, &request.value) {
+            Err(error) => refuse(request, &error),
+            Ok(_) => Some(request),
+        },
+        Some("execute") => {
+            let mut request = request;
+            if let Err(error) = take_secrets(state, window, &mut request.value) {
+                return refuse(request, &error);
+            }
             let resolved = request.value["id"].as_str().and_then(|id| resolve_command(state, window, id).ok());
             let Some((command, _)) = resolved else { return Some(request) };
             let values = request.value["values"].clone();
@@ -201,6 +221,35 @@ pub(super) fn request(state: &mut SharedState, window: &WindowRuntime, ui: Optio
         _ => Some(request),
     }
 }
+/// The arguments of the command, when no password is among the open values.
+fn unread_password(state: &SharedState, window: &WindowRuntime, request: &Value) -> Result<Vec<rustcast_core::script_folder::Input>, String> {
+    let Some((command, _)) = request["id"].as_str().and_then(|id| resolve_command(state, window, id).ok()) else { return Ok(vec![]) };
+    let inputs = expanded(state, &command).and_then(|whole| outside::inputs(&whole)).unwrap_or_default();
+    match outside::given_secret(&inputs, &request["values"]) {
+        Some(name) => Err(format!("{name} is a password, and everything on the command line can be read by others. Use --secrets: it asks for it, or reads it from standard input.")),
+        None => Ok(inputs),
+    }
+}
+/// Passwords come beside the other values, so that the command line can refuse
+/// one that other processes and the shell history have already seen.
+fn take_secrets(state: &SharedState, window: &WindowRuntime, request: &mut Value) -> Result<(), String> {
+    let secrets = request.as_object_mut().and_then(|request| request.remove("secrets"));
+    let inputs = unread_password(state, window, request)?;
+    let secrets = secrets.as_ref().and_then(Value::as_object);
+    for input in inputs.iter().filter(|input| input.secret) {
+        match secrets.and_then(|secrets| secrets.get(&input.name)) {
+            Some(value) => {
+                if !request["values"].is_object() {
+                    request["values"] = json!({});
+                }
+                request["values"][&input.name] = value.clone();
+            }
+            None if input.required() => return Err(format!("{} is a password. Use --secrets: it asks for it, or reads it from standard input.", input.name)),
+            None => {}
+        }
+    }
+    Ok(())
+}
 fn hold(state: &mut SharedState, ui: Option<&Arc<Connection>>, request: crate::control::Envelope, command: Command, values: Value, reason: Reason) -> Option<crate::control::Envelope> {
     if ui.is_none() {
         return refuse(request, if reason == Reason::Approve { UNAPPROVED } else { "This command asks before it runs, and Ruycast has no screen here." });
@@ -225,7 +274,8 @@ fn tools(state: &SharedState) -> Value {
         .filter(|command| may_start(state, command).is_ok())
         .filter_map(|command| {
             let whole = expanded(state, &command).ok().filter(|whole| outside::refused(whole, Caller::Mcp).is_none())?;
-            Some(outside::tool(&command, &outside::inputs(&whole).ok()?))
+            let inputs = outside::inputs(&whole).ok()?;
+            (!outside::needs_password(&inputs)).then(|| outside::tool(&command, &inputs))
         })
         .collect();
     json!({"readTools":trust.read_tools(),"tools":tools})
@@ -349,6 +399,10 @@ pub(super) fn answer(state: &mut SharedState, window: &mut WindowRuntime, ui: Op
         attend(window, ui);
         window.notify(notice, false);
     }
+    let id = pending.command.id.clone();
+    if result.is_err() {
+        state.remembering.remove(&id);
+    }
     match (pending.origin, result) {
         (Origin::Request(request), Ok(())) => state.outside.ready.push_back(*request),
         (Origin::Request(request), Err(error)) => {
@@ -360,6 +414,7 @@ pub(super) fn answer(state: &mut SharedState, window: &mut WindowRuntime, ui: Op
             let result = result.and_then(|()| resume(state, window, ui, pending.command, &pending.values, true));
             // The person who cancelled knows; anything else is news.
             if let Err(error) = result {
+                state.remembering.remove(&id);
                 if allowed {
                     window.notify(error, false);
                 }
@@ -424,10 +479,12 @@ fn follow(state: &mut SharedState, window: &mut WindowRuntime, ui: &Arc<Connecti
         Link::Run { id, values } => {
             let (command, whole, allowed) = outside_command(state, &id, Caller::Link)?;
             let given = Value::Object(values.into_iter().map(|(name, value)| (name, Value::from(value))).collect());
-            let values = outside::values(&command, &outside::inputs(&whole)?, &given)?;
-            // A command that is marked to ask still does, and says who wants it.
-            let chooses = command.folder_script.as_ref().is_some_and(|script| script.output == Some(rustcast_core::script_folder::Output::Choices));
-            if allowed && command.confirm != Some(true) && !chooses {
+            let inputs = outside::inputs(&whole)?;
+            if outside::needs_password(&inputs) {
+                return fill_in(state, window, ui, &command, &whole, &inputs, &given, now);
+            }
+            let values = outside::values(&command, &inputs, &given)?;
+            if starts_unasked(&command, allowed) {
                 resume(state, window, ui, command, &values, false)?;
                 if window.session.visible {
                     // A view it opened takes the keyboard like any other link.
@@ -439,6 +496,32 @@ fn follow(state: &mut SharedState, window: &mut WindowRuntime, ui: &Arc<Connecti
             ask(state, command, values, Reason::Link, Origin::Native).map_err(|(error, _)| error)
         }
     }
+}
+/// Whether a link may start this without a question. A command that is marked
+/// to ask still does, and says who wants it.
+fn starts_unasked(command: &Command, allowed: bool) -> bool {
+    let chooses = command.folder_script.as_ref().is_some_and(|script| script.output == Some(rustcast_core::script_folder::Output::Choices));
+    allowed && command.confirm != Some(true) && !chooses
+}
+/// A link cannot give a password, so the launcher opens with the rest filled in.
+#[allow(clippy::too_many_arguments)]
+fn fill_in(state: &mut SharedState, window: &mut WindowRuntime, ui: &Arc<Connection>, command: &Command, whole: &Command, inputs: &[rustcast_core::script_folder::Input], given: &Value, now: Instant) -> Result<(), String> {
+    if outside::given_secret(inputs, given).is_some() {
+        outside::values(command, inputs, given)?;
+    }
+    let plain: Vec<_> = inputs.iter().filter(|input| !input.secret).cloned().collect();
+    let values = outside::values(command, &plain, given)?;
+    let mut fields = asked(&state.configuration.current().commands, whole)?;
+    for field in &mut fields {
+        if let Some(value) = values[&field.id].as_str() {
+            field.default_value = value.into();
+        }
+    }
+    window.show(Some(""), now, ui)?;
+    window.native_source = "launcher";
+    window.editing.open_template(&state.configuration, command, crate::template_form::Fields::new(fields));
+    window.editing.from_link();
+    Ok(())
 }
 #[cfg(feature = "test-tools")]
 fn fixture(state: &mut SharedState, request: &Value) -> Value {

@@ -32,12 +32,27 @@ pub struct Field {
 impl Field {
     /// The name as it is shown.
     pub fn title(&self) -> String {
-        if self.optional && self.default_value.is_empty() { format!("{} (optional)", self.label) } else { self.label.clone() }
+        if self.optional { format!("{} (optional)", self.label) } else { self.label.clone() }
+    }
+    /// An optional choice can also be left out, in every form that shows it.
+    pub fn with_none(mut self) -> Self {
+        if self.optional && !self.options.is_empty() && !self.options.iter().any(String::is_empty) {
+            self.options.insert(0, String::new());
+        }
+        self
+    }
+    /// Another definition for which a value that was typed still fits.
+    pub fn same_question(&self, other: &Self) -> bool {
+        self.id == other.id && self.options == other.options && self.secret == other.secret
+    }
+    pub fn given(&self, value: &str) -> bool {
+        !blank(value)
     }
     pub fn fits(&self, value: &str) -> bool {
-        self.optional || !value.trim().is_empty()
+        self.optional || self.given(value)
     }
 }
+pub use rustcast_core::script_folder::blank;
 /// Callers distinguish transport/fixture admission from application data.
 #[derive(Clone, Copy, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -426,7 +441,8 @@ impl Plan {
                         fields.push(Field {
                             id: id.into(),
                             label: id.into(),
-                            default_value: attribute("default", &token.value).unwrap_or("").into(),
+                            // Text for everyone to read is no password.
+                            default_value: attribute("default", &token.value).filter(|_| !traits.secret).unwrap_or("").into(),
                             options: if traits.secret { vec![] } else { options(attribute("options", &token.value).unwrap_or("")) },
                             secret: traits.secret,
                             optional: traits.optional,
@@ -441,11 +457,13 @@ impl Plan {
                             field.remember = (field.remember || traits.remember) && !field.secret;
                             if field.secret {
                                 field.options.clear();
+                                field.default_value.clear();
                             }
                         }
                     }
                 }
             }
+            let fields = fields.into_iter().map(Field::with_none).collect();
             Ok(Self {
                 source: command.target.clone(),
                 url: command.kind == "url",
@@ -454,6 +472,13 @@ impl Plan {
                 limits,
             })
         })
+    }
+    pub fn has_secret(&self) -> bool {
+        self.fields.iter().any(|field| field.secret)
+    }
+    fn is_secret(&self, id: &str) -> bool {
+        let key = canonical(id);
+        self.fields.iter().any(|field| field.secret && canonical(&field.id) == key)
     }
     fn may_be_empty(&self, id: &str) -> bool {
         let key = canonical(id);
@@ -562,9 +587,10 @@ impl Plan {
                         let value = data
                             .get(&canonical(field))
                             .copied()
-                            .or_else(|| attribute("default", t))
+                            .or_else(|| attribute("default", t).filter(|_| !self.is_secret(field)))
                             .unwrap_or("");
-                        if trim(value).is_empty() && !self.may_be_empty(field) {
+                        let value = if blank(value) { "" } else { value };
+                        if value.is_empty() && !self.may_be_empty(field) {
                             return Err(format!("Enter {field}."));
                         }
                         value.to_string()
@@ -647,6 +673,7 @@ mod tests {
         assert_eq!((a.title().as_str(), a.optional, b.secret), ("a (optional)", true, true));
         let given = |values: &[(&str, &str)]| plan.render(&values.iter().map(|(name, value)| ((*name).into(), (*value).into())).collect::<Vec<_>>(), &context()).map(|text| text.0);
         assert_eq!(given(&[("a", ""), ("b", "x")]).unwrap(), "-x-x");
+        assert_eq!(given(&[("a", " \n"), ("b", "x")]).unwrap(), "-x-x", "only spaces are nothing");
         assert_eq!(given(&[("a", "1"), ("b", " ")]).unwrap_err(), "Enter b.");
     }
     #[test]

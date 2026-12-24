@@ -302,7 +302,11 @@ impl Controller {
         .unwrap_or(false)
     }
     /// A Return that is held down must not also run what appears next.
-    fn repeats(&self) -> bool {
+    pub(crate) fn repeats(&self) -> bool {
+        #[cfg(feature = "test-tools")]
+        if self.ivars().key_event_repeats.get() {
+            return true;
+        }
         NSApplication::sharedApplication(self.mtm()).currentEvent().is_some_and(|event| event.r#type() == NSEventType::KeyDown && event.isARepeat())
     }
 
@@ -328,7 +332,7 @@ impl Controller {
         state.held.borrow_mut().get_or_insert_with(|| Held { page, events: vec![] });
         self.release_keys_after(MENU_WAIT);
     }
-    fn release_keys_after(&self, seconds: f64) {
+    pub(super) fn release_keys_after(&self, seconds: f64) {
         let owner = Weak::new(self);
         let timer = crate::main_loop::Timer::new_default(self.mtm(), seconds, move || {
             if let Some(owner) = owner.load() {
@@ -387,12 +391,14 @@ impl Controller {
     #[cfg(feature = "test-tools")]
     pub(super) fn deliver_hidden(&self, event: &NSEvent) {
         let state = self.ivars();
+        state.key_event_repeats.set(event.isARepeat());
         // A window that is never shown gets no events of its own.
         let handled: bool = unsafe { msg_send![&*state.panel, performKeyEquivalent: event] };
         state.key_event_handled.set(Some(handled));
         if let Some(responder) = state.panel.firstResponder().filter(|_| !handled) {
             unsafe { let _: () = msg_send![&*responder, keyDown: event]; }
         }
+        state.key_event_repeats.set(false);
     }
     /// The search field keeps the focus, so VoiceOver has to be told what is
     /// highlighted in the menu and what went wrong.
@@ -509,7 +515,9 @@ impl Controller {
         let state = self.ivars();
         let inline = state.session.borrow().run_inline();
         if inline {
-            state.session.borrow().input_menu(Some(item.name()), None);
+            let arguments = &state.surface.arguments;
+            let values = if arguments.visible() { arguments.capture() } else { vec![("input".into(), state.input.stringValue().to_string())] };
+            state.session.borrow().input_menu(Some(item.name()), None, values);
             return;
         }
         let result = state.session.borrow().script_result().map(|result| result.token);

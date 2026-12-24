@@ -140,7 +140,8 @@ fn attribute<'a>(name: &str, body: &'a str) -> Option<(&'a str, std::ops::Range<
 /// How a value for `{argument name="…"}` is asked for.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Traits {
-    /// `type="password"`: never shown, remembered or logged.
+    /// `type="password"`: never shown, remembered or logged. A type that is
+    /// not known is hidden too: it can be a slip of the finger in that word.
     pub secret: bool,
     /// `optional`: may stay empty.
     pub optional: bool,
@@ -152,9 +153,14 @@ pub fn traits(body: &str) -> Traits {
     if !body.starts_with("argument ") {
         return Traits::default();
     }
-    let secret = attribute("type", body).is_some_and(|(kind, _)| kind == "password");
+    let secret = attribute("type", body).is_some_and(|(kind, _)| kind != "text");
     let on = |name: &str| word(name, body) || attribute(name, body).is_some_and(|(value, _)| value == "true");
     Traits { secret, optional: on("optional"), remember: !secret && on("remember") }
+}
+/// Whether a password also asks for something that only fits text to read.
+pub fn overloaded_password(body: &str) -> bool {
+    let set = |name: &str| attribute(name, body).is_some();
+    traits(body).secret && (word("remember", body) || ["remember", "default", "options"].into_iter().any(set))
 }
 /// `name` as a word of its own, outside quotes.
 fn word(name: &str, body: &str) -> bool {
@@ -398,6 +404,8 @@ mod tests {
         let secret = Traits { secret: true, ..Default::default() };
         assert_eq!(traits(r#"argument name="Token" type="password""#), secret);
         assert_eq!(traits(r#"argument name="Token" type="password" remember"#), secret, "a password is never remembered");
+        assert_eq!(traits(r#"argument name="Token" type="pasword""#), secret);
+        assert_eq!(traits(r#"argument name="Name" type="text""#), Traits::default());
         assert_eq!(traits(r#"argument remember name="Project" optional=true"#), Traits { optional: true, remember: true, secret: false });
         assert_eq!(traits(r#"argument name="is optional" default="remember me""#), Traits::default());
         assert_eq!(traits("optional extra"), Traits::default());

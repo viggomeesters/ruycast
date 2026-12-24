@@ -210,6 +210,7 @@ fn configured_host(
             "rust/Cargo.lock",
             "rust-toolchain.toml",
             "rust-native/src/runtime.rs",
+            "rust-native/src/runtime_snippets.rs",
         ]
         .into_iter()
         .map(|path| {

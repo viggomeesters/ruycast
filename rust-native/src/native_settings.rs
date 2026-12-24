@@ -407,7 +407,7 @@ impl Settings {
         let open = self.action(owner, s, "open-config", "Open Configuration…");
         let choose = self.action(owner, s, "choose-folder", "Choose Folder…");
         let reload = self.action(owner, s, "reload", "Reload Configuration");
-        let access = self.action(owner, s, "accessibility", "Accessibility…");
+        let access = self.action(owner, s, "accessibility", "Open System Settings…");
         page.heading("Configuration");
         page.card(&[
             page.row("Configuration File", "Every setting and command, as a text file.", Some(&open)),

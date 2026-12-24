@@ -186,7 +186,7 @@ fn arguments_open_a_form_and_the_result_follows_the_header() {
     h.capture("script-folder-row");
     key(&h, 36, 0, "\r", false);
     let row = view(&h, |v| v["arguments"]["names"] == json!(["Who", "Tone"]) && v["arguments"]["enabled"] == true);
-    assert_eq!(row["arguments"]["values"], json!(["", "warm"]));
+    assert_eq!(row["arguments"]["values"], json!(["", ""]), "a choice that has to be made is not made for you");
     // ⌘Return gives the form.
     key(&h, 36, CMD, "\r", false);
     let form = view(&h, |v| v["formVisible"] == true);
@@ -521,8 +521,14 @@ fn a_password_argument_is_only_typed_in_ruycast_and_never_shown_in_the_question(
     let mut h = Bridge::new(Config::current(), false);
     h.start();
     h.settled(|_| true);
-    write(&h, "# ruycast: argument = Name; remember\n# ruycast: argument = Token; type=password\n");
-    listed(&h);
+    const READ: &str = "IFS= read -r token; printf 'stdin %s\\n' \"$token\" >> \"$(dirname \"$0\")/../../ran\"\n";
+    let header = |more: &str| format!("# ruycast: argument = Name; remember\n# ruycast: argument = Token; type=password\n{more}{READ}");
+    let script = |more: &str| {
+        let before = known(&h).map(|c| c["boundFiles"][0]["digest"].clone());
+        write(&h, &header(more));
+        until("the change was not seen", || known(&h).is_some_and(|c| Some(&c["boundFiles"][0]["digest"]) != before.as_ref()));
+    };
+    script("");
     let refused = h.cli(&["scripts", "check", "mark.sh"]);
     assert_eq!(refused["ok"], true, "{refused}");
     assert_eq!(h.cli(&["scripts", "approve", "mark.sh"])["ok"], true);
@@ -532,20 +538,67 @@ fn a_password_argument_is_only_typed_in_ruycast_and_never_shown_in_the_question(
     h.probe("argument-type", json!({"index":0,"text":"own name"}));
     h.probe("argument-type", json!({"index":1,"text":"own-secret-key"}));
     key(&h, 36, 0, "\r", false);
-    until("the script did not run", || ran(&h).len() == 1);
-    assert_eq!(ran(&h), ["own name own-secret-key"]);
+    until("the script did not run", || ran(&h).len() == 2);
+    assert_eq!(ran(&h), ["stdin own-secret-key", "own name"], "a password is no argument");
     quiet(&h);
+    // The command line refuses it as well, and takes it from a pipe.
+    for input in [r#"{"Name":"Ada","Token":"own-secret-key"}"#, r#"{"Name":"Ada"}"#] {
+        let error = h.rpc(&json!({"op":"execute","id":ID,"values":serde_json::from_str::<Value>(input).unwrap()}))["error"].to_string();
+        assert!(error.contains("Token is a password") && error.contains("--secrets") && !error.contains("own-secret-key"), "{error}");
+    }
+    let dry = h.rpc(&json!({"op":"execute","id":ID,"dryRun":true,"values":{"Token":"own-secret-key"}}));
+    assert!(dry["error"].as_str().unwrap().contains("--secrets"), "{dry}");
+    assert_eq!(h.rpc(&json!({"op":"execute","id":ID,"dryRun":true,"values":{}}))["ok"], true);
+    let mut run = h.command(&h.settings.cli).args(["run", ID, "--input", r#"{"Name":"Ada"}"#, "--secrets"]).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
+    run.stdin.take().unwrap().write_all(b"piped-secret\n").unwrap();
+    assert!(run.wait_with_output().unwrap().status.success());
+    assert_eq!(ran(&h)[2..], ["stdin piped-secret", "Ada"]);
+    // An assistant is not offered what it cannot run.
+    assert_eq!(h.cli(&["mcp", "allow", ID])["ok"], true);
+    assert_eq!(h.rpc(&json!({"op":"mcp.tools"}))["result"]["tools"], json!([]));
     // Changed: the question names the argument, not its value.
-    let digest = known(&h).unwrap()["boundFiles"][0]["digest"].clone();
-    write(&h, "# ruycast: argument = Name; remember\n# ruycast: argument = Token; type=password\n# ruycast: subtitle = Changed\n");
-    until("the change was not seen", || known(&h).is_some_and(|c| c["boundFiles"][0]["digest"] != digest));
+    script("# ruycast: subtitle = Changed\n");
     show(&h, "Mark it");
     key(&h, 36, 0, "\r", false);
     let shown = view(&h, |v| v["arguments"]["visible"] == true && v["arguments"]["enabled"] == true);
     assert_eq!(shown["arguments"]["values"], json!(["own name", ""]));
+    h.probe("argument-type", json!({"index":0,"text":"never run"}));
     h.probe("argument-type", json!({"index":1,"text":"own-secret-key"}));
     key(&h, 36, 0, "\r", false);
     let asked = question(&h)["detail"].as_str().unwrap().to_owned();
     assert!(asked.contains("Token: (hidden)") && !asked.contains("own-secret-key"), "{asked}");
     answer(&h, false);
+    quiet(&h);
+    assert_eq!(h.cli(&["scripts", "approve", "mark.sh"])["ok"], true);
+    // A link fills in the rest and the password is typed; then it still asks.
+    outside(&h, json!({"link":"ruycast://run/scripts/mark.sh?Name=Ada&Token=from-a-link"}));
+    quiet(&h);
+    assert!(outside(&h, json!({})).is_null() && probe(&h, "read")["arguments"]["visible"] == false);
+    show(&h, "Mark it");
+    key(&h, 36, 0, "\r", false);
+    let shown = view(&h, |v| v["arguments"]["visible"] == true && v["arguments"]["enabled"] == true);
+    assert_eq!(shown["arguments"]["values"], json!(["own name", ""]), "a run that was cancelled leaves no value");
+    key(&h, 53, 0, "", false);
+    view(&h, |v| v["arguments"]["visible"] == false);
+    outside(&h, json!({"link":"ruycast://run/scripts/mark.sh?Name=Ada"}));
+    let shown = view(&h, |v| v["arguments"]["visible"] == true && v["arguments"]["enabled"] == true);
+    assert_eq!((&shown["arguments"]["values"], &shown["arguments"]["focus"]), (&json!(["Ada", ""]), &json!(1)));
+    h.probe("argument-type", json!({"index":1,"text":"own-secret-key"}));
+    key(&h, 36, 0, "\r", false);
+    let asked = question(&h)["detail"].as_str().unwrap().to_owned();
+    assert!(asked.contains("outside Ruycast") && asked.contains("Name: \"Ada\"") && !asked.contains("own-secret-key"), "{asked}");
+    answer(&h, true);
+    until("the confirmed link did not run", || ran(&h).len() == 6);
+    quiet(&h);
+    // Values stay while the file cannot be used, and go with `remember`.
+    let stored = || h.cli(&["arguments", "list"])["result"].clone();
+    assert_eq!(stored(), json!([{"id":ID,"arguments":["Name"]}]));
+    let file = h.profile.join("scripts/mark.sh");
+    fs::set_permissions(&file, fs::Permissions::from_mode(0o777)).unwrap();
+    until("the file was still used", || known(&h).is_none());
+    assert_eq!(stored(), json!([{"id":ID,"arguments":["Name"]}]));
+    fs::set_permissions(&file, fs::Permissions::from_mode(0o700)).unwrap();
+    listed(&h);
+    write(&h, "# ruycast: argument = Name\n");
+    until("a value outlived its remember", || stored() == json!([]));
 }

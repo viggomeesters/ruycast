@@ -416,7 +416,7 @@ mod tests {
         assert!(test.contains("utility-process") && !test.contains("editor-process"));
         let module = pick(&["rust-native/src/utilities.rs"]);
         assert!(module.contains("lib-test-tools") && module.contains("utility-process"), "utility_process lists src/utilities.rs");
-        for host in ["runtime.rs", "runtime_system.rs", "session.rs", "native.rs", "native_settings.rs"] {
+        for host in ["runtime.rs", "runtime_requests.rs", "runtime_system.rs", "session.rs", "native.rs", "native_keys.rs", "native_settings.rs"] {
             let picked = pick(&[&format!("rust-native/src/{host}")]);
             for step in ["runtime-process", "bins-test-tools", "lib-test-tools"] {
                 assert!(picked.contains(step), "{host} misses {step}");

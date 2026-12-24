@@ -500,7 +500,7 @@ fn tab_leaves_an_argument_and_stays_in_the_link_form() {
     h.probe("form-focus", json!({"name":"Link text"}));
     for _ in 0..5 {
         let focus = h.probe("form-focus", json!({"back":false}));
-        assert!(["Link text", "Link URL", "Cancel", "Save link"].contains(&focus["focused"].as_str().unwrap()), "{focus}");
+        assert!(["Link text", "Link URL", "Cancel", "Save Link"].contains(&focus["focused"].as_str().unwrap()), "{focus}");
     }
     h.probe("snippet-link", json!({"command":"cancel"}));
 }
@@ -583,7 +583,7 @@ fn every_form_fits_at_each_width_and_theme() {
             shot("snippet-check", &["Did you mean {clipboard}?"]);
             h.probe("snippet-link", json!({"command":"open"}));
             h.probe("snippet-link", json!({"command":"fill","label":"Guide","url":"example"}));
-            shot("snippet-link", &["Link text", "Link URL", "Enter an http", "Save link"]);
+            shot("snippet-link", &["Link text", "Link URL", "Enter an http", "Save Link"]);
             h.probe("snippet-link", json!({"command":"cancel"}));
             field(&h, "keyword", "with space");
             p(&h, "save-editor");

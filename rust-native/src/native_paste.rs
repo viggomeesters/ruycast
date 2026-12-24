@@ -182,7 +182,7 @@ impl Service {
             );
         }
         if ticket.prepared.copy_only {
-            let item=if ticket.prepared.concealed {PreparedItem::concealed(self.main,&ticket.prepared.payload.text)}else if let Some(payload)=&ticket.prepared.clipboard{PreparedItem::history(self.main,payload)}else{PreparedItem::new(self.main,&ticket.prepared.payload)};
+            let item=if ticket.prepared.concealed {PreparedItem::concealed(self.main,&ticket.prepared.payload)}else if let Some(payload)=&ticket.prepared.clipboard{PreparedItem::history(self.main,payload)}else{PreparedItem::new(self.main,&ticket.prepared.payload)};
             let Some(item)=item else{return fail(ticket,"Clipboard item could not be prepared.")};
             if !ticket.request_grant(false){let outcome=ticket.authority.dispatch.retire();return Step::Finished(ticket,outcome)}
             return Step::Pending(Pending{ticket,app:None,item:Some(item),phase:Phase::Commit,copied:0,keys:Vec::new(),activity:None});
@@ -232,7 +232,7 @@ impl Service {
         let item = if ticket.prepared.typed {
             None
         } else {
-            let item=if ticket.prepared.concealed {PreparedItem::concealed(self.main,&ticket.prepared.payload.text)}else if let Some(payload)=&ticket.prepared.clipboard {PreparedItem::history(self.main,payload)}else{PreparedItem::new(self.main,&ticket.prepared.payload)};
+            let item=if ticket.prepared.concealed {PreparedItem::concealed(self.main,&ticket.prepared.payload)}else if let Some(payload)=&ticket.prepared.clipboard {PreparedItem::history(self.main,payload)}else{PreparedItem::new(self.main,&ticket.prepared.payload)};
             let Some(item) = item else {
                 return fail(ticket, "Could not copy text.");
             };

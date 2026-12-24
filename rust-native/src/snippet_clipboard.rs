@@ -46,8 +46,8 @@ pub enum Publish {
 impl PreparedItem {
     /// Password/Keychain and explicit private utility output. All types are
     /// staged before clearing; the shared history observer rejects this marker.
-    pub fn concealed(main:MainThreadMarker,text:&str)->Option<Self>{
-        let prepared=Self::new(main,&crate::snippet_output::Payload{text:text.into(),html:None,cursor:None})?;
+    pub fn concealed(main:MainThreadMarker,payload:&Payload)->Option<Self>{
+        let prepared=Self::new(main,payload)?;
         if !prepared.item.setString_forType(&NSString::from_str("1"),&NSString::from_str("org.nspasteboard.ConcealedType")){return None}
         Some(prepared)
     }

@@ -610,6 +610,7 @@ const SOURCES: &[&str] = &[
     "rust/Cargo.lock",
     "rust-toolchain.toml",
     "rust-native/src/runtime.rs",
+    "rust-native/src/runtime_clipboard.rs",
     "config/default.json",
 ];
 fn binding(h: &Bridge, original: &std::path::Path, private: &std::path::Path) {
@@ -694,7 +695,7 @@ fn test_native_text_image_empty_error_busy_light_dark_narrow_wide() {
             "Synthetic clipboard text\nOne deliberate second line."
         )));
         assert!(!screen.contains(&json!("Clipboard is empty")));
-        assert!(screen.contains(&json!("Search clipboard")));
+        assert!(screen.contains(&json!("Search clipboard…")));
         let hold = PreviewHold(h.profile.join("clipboard-preview-hold"));
         fs::write(&hold.0, "own fixture").unwrap();
         fixture_payload(&h, json!({"Image":png()}));

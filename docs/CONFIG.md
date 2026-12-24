@@ -278,11 +278,11 @@ Months and years keep the day of the month and end on the last day of a shorter 
 
 ## Favorites and suggestions
 
-Before you type, the launcher shows your favorites and below them the five commands you opened last. Someone new sees a few commands to begin with. The suggestions come from the choices that already rank search results on this Mac; nothing else is kept.
+Before you type, the launcher shows your favorites and below them the five commands you opened last. Someone new sees a few commands to begin with. The suggestions come from the times that already rank search results on this Mac; nothing else is kept. A snippet that was only edited is not a suggestion.
 
 **Add to Favorites** (⇧⌘F) in the actions menu pins the selected command, and the same keys take it away. ⌥⌘↑ and ⌥⌘↓ move it. ⌘1 to ⌘9 open the first nine rows. From the command line: `ruycast favorites list`, `add ID`, `remove ID` and `move ID PLACE`.
 
-The order is `favorites` in the configuration. An ID without a command is kept and not shown. **Settings → General → Favorites and Suggestions** turns the list off, so that the launcher is a search field until you type. After a link opened the launcher no row is selected.
+The order is `favorites` in the configuration. An ID without a command is kept and not shown; moving goes past the next favorite that you see. **Settings → General → Favorites and Suggestions** turns the list off, so that the launcher is a search field until you type. After a link opened the launcher no row is selected.
 
 ## Fallbacks
 
@@ -334,18 +334,20 @@ URL quicklinks support `{query}`, `{argument}`, named `{Place}` and `{argument n
 
 ### Arguments
 
-Quicklinks, snippets and [scripts in the script folder](OUTSIDE.md) ask for values in the same way. Up to three short ones are filled in after the name of the command in the search row: Tab goes to the next, Shift-Tab back, Return runs the command or goes to the first value that is still missing, Escape goes back. ⌘Return opens the form, which also comes by itself for more or longer values. A command name with a space behind it starts filling in at once.
+Quicklinks, snippets and [scripts in the script folder](OUTSIDE.md) ask for values in the same way. Up to three short ones are filled in after the name of the command in the search row: Tab goes to the next, Shift-Tab back, Return runs the command or goes to the first value that is still missing, Escape goes back. ⌘Return opens the form, which also comes by itself for more or longer values. A command name with a space behind it starts filling in at once. Text behind a command that asks for a password first is not used: the field starts empty, and nothing offers to search for that text.
 
 | In a quicklink or snippet | In a script header | Meaning |
 |---|---|---|
 | `{argument name="Name"}` | `argument = Name` | Text that has to be filled in |
 | `… options="One, Two"` | `…; type=choice; options=One, Two` | One of these: Up and Down, a first letter, or Space for the list |
 | `… default="One"` | `…; default=One` | Filled in beforehand |
-| `… optional` | `…; optional` | May stay empty |
-| `… remember` | `…; remember` | Starts with the value you gave last time |
-| `… type="password"` | `…; type=password` | Shown as dots; never remembered, logged or shown in a question |
+| `… optional` | `…; optional` | May stay empty, also when it has a default: choose None or clear the text |
+| `… remember` | `…; remember` | Starts with the value of the last run that succeeded |
+| `… type="password"` | `…; type=password` | Shown as dots; never remembered, logged or shown in a question. It cannot have options, a default or `remember` |
 
-The last values are in the private `argument-values.json` in the profile on this Mac, never in the configuration folder. `ruycast arguments list` names the commands that have them, `ruycast arguments clear [ID]` forgets them, and so does removing the command.
+The last values are in the private `argument-values.json` in the profile on this Mac, never in the configuration folder. `ruycast arguments list` names the commands that have them, `ruycast arguments clear [ID]` forgets them, and so does removing the command or its `remember`. While the script folder has a problem they are kept.
+
+A password goes into the address or text of a quicklink or snippet; a script [reads it from standard input](OUTSIDE.md#passwords). On the clipboard it is marked as confidential, so clipboard histories that respect that mark, such as the one in Ruycast, skip it. A snippet that asks for a password does not expand by its keyword. A type that Ruycast does not know is treated as a password.
 
 The snippet and quicklink editors offer the placeholders under **Insert Placeholder**. Below the text they show which values will be asked for, or what is wrong with a placeholder: an unknown name such as `{clipbord}`, an unknown modifier, a missing `}` or quote. It is a warning; the text can still be saved.
 
@@ -359,7 +361,7 @@ Add modifiers after a `|`, applied from left to right: `{clipboard | trim | uppe
 
 **With a keyword**, typing replaces the selection and history is not read, so snippets with `{selection}` or `{clipboard offset=1}` run from the launcher only. Selected and copied text is never logged.
 
-Script commands can declare `inputPrompt` and include exact `{input}` or `{uuid}` argument tokens. Tokens substitute whole argv elements, with no shell expansion. `ruycast run ID --input '123'` preserves literal text; a JSON object supplies named fields, e.g. `--input '{"Query":"coffee & tea"}'`. Missing required values fail before execution. `--dry-run` resolves the definition without executing it.
+Script commands can declare `inputPrompt` and include exact `{input}` or `{uuid}` argument tokens. Tokens substitute whole argv elements, with no shell expansion. `ruycast run ID --input '123'` preserves literal text; a JSON object supplies named fields, e.g. `--input '{"Query":"coffee & tea"}'`. Missing required values fail before execution. A password is refused in `--input`, because other processes and the shell history can read it; [`--secrets`](OUTSIDE.md#passwords) asks for it or reads it from standard input. `--dry-run` resolves the definition without executing it.
 
 Manage them from the command line with plain options or a complete JSON object:
 

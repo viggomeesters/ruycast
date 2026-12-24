@@ -130,6 +130,9 @@ fn token(token: &str, kind: &str) -> Result<Option<String>, String> {
         if let Some(kind) = kind.filter(|kind| !["text", "password"].contains(kind)) {
             return Err(format!("Unknown type “{}” in {whole}. Use text or password.", short(kind)));
         }
+        if placeholder::overloaded_password(body) {
+            return Err(format!("A password takes no default, options or remember in {whole}."));
+        }
     }
     let named = ["name=\"", "default=\"", "options=\""].iter().any(|part| body.contains(part));
     if !named {
@@ -212,6 +215,7 @@ mod tests {
             ("{clipboard | trim | uppercase} {date format=\"yyyyMMdd-HHmm\"} {datetime:HH:mm} {time -30m}", vec![]),
             ("https://example.com/{query}/{argument}", vec!["Query"]),
             ("{Place} {argument name=\"Name\" options=\"One,Two\"} {Place}", vec!["Place", "Name"]),
+            ("{argument name=\"What to remember, default=x\" type=\"password\"}", vec!["What to remember, default=x"]),
             ("{time zone} {data} {Name}", vec!["time zone", "data", "Name"]),
         ] {
             assert_eq!(check(source, "url"), Check::Asks(asked.into_iter().map(String::from).collect()), "{source}");
@@ -235,6 +239,8 @@ mod tests {
             ("Ends in {date", "snippet", ["{date", "Close"]),
             ("{clipboard and {uuid}", "snippet", ["{clipboard and", "Close"]),
             ("{argument name=\"Pin\" type=\"secret\"}", "snippet", ["“secret”", "password"]),
+            ("{argument name=\"Pin\" type=\"password\" default=\"1\"}", "url", ["password", "no default"]),
+            ("{argument remember name=\"Pin\" type=\"password\"}", "url", ["password", "remember"]),
             ("{\"a\": 1}", "snippet", ["{\"a\": 1}", "literal-brace"]),
             ("https://example.com/{cursor}", "url", ["{cursor}", "snippets only"]),
         ] {

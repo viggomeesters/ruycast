@@ -369,7 +369,7 @@ impl SnippetEditor {
         open.setFrameSize(NSSize::new(open.fitting_width(), size::CONTROL));
         open.setAccessibilityLabel(Some(ns_string!("Add or edit link")));
         parent.addSubview(&open);
-        let save = PushButton::new(main, "Save link", "↵", Emphasis::Primary);
+        let save = PushButton::new(main, "Save Link", "↵", Emphasis::Primary);
         let cancel = PushButton::new(main, "Cancel", "esc", Emphasis::Quiet);
         let text_label = parts::label(main, "Text");
         let url_label = parts::label(main, "URL");
@@ -531,7 +531,7 @@ impl SnippetEditor {
             s.url.stringValue().to_string(),
             s.error.stringValue().to_string(),
             "Cancel".into(),
-            "Save link".into(),
+            "Save Link".into(),
         ]
     }
     #[cfg(feature = "test-tools")]

@@ -856,7 +856,59 @@ pub(super) fn steps_covering(changed: &std::collections::BTreeSet<String>) -> st
 }
 /// The live sources behind each settings gate, by path only: this maps a
 /// changed file to the steps that cover it and never pins its content.
-fn settings_sources(id: &str) -> &'static [&'static str] {
+fn settings_sources(id: &str) -> Vec<&'static str> {
+    let listed = listed_sources(id);
+    let parts = SPLIT.iter().filter(|(whole, _)| listed.contains(whole)).flat_map(|(_, parts)| *parts);
+    listed.iter().chain(parts).copied().collect()
+}
+/// Files that are divided by concern. A gate that lists the first one is about
+/// what the others do as well.
+const SPLIT: &[(&str, &[&str])] = &[
+    ("rust-native/src/native.rs", &[
+        "rust-native/src/native_build.rs",
+        "rust-native/src/native_check.rs",
+        "rust-native/src/native_editing.rs",
+        "rust-native/src/native_keys.rs",
+        "rust-native/src/native_outside.rs",
+        "rust-native/src/native_pages.rs",
+        "rust-native/src/native_panel.rs",
+        "rust-native/src/native_probe.rs",
+        "rust-native/src/native_probe_forms.rs",
+        "rust-native/src/native_probe_keys.rs",
+        "rust-native/src/native_probe_pages.rs",
+        "rust-native/src/native_probe_recorder.rs",
+        "rust-native/src/native_probe_runs.rs",
+        "rust-native/src/native_reconcile.rs",
+        "rust-native/src/native_recording.rs",
+        "rust-native/src/native_view.rs",
+    ]),
+    ("rust-native/src/runtime.rs", &[
+        "rust-native/src/runtime_commands.rs",
+        "rust-native/src/runtime_completion.rs",
+        "rust-native/src/runtime_configuration.rs",
+        "rust-native/src/runtime_creation.rs",
+        "rust-native/src/runtime_fields.rs",
+        "rust-native/src/runtime_hotkeys.rs",
+        "rust-native/src/runtime_inputs.rs",
+        "rust-native/src/runtime_jobs.rs",
+        "rust-native/src/runtime_management.rs",
+        "rust-native/src/runtime_named.rs",
+        "rust-native/src/runtime_opens.rs",
+        "rust-native/src/runtime_records.rs",
+        "rust-native/src/runtime_requests.rs",
+        "rust-native/src/runtime_snippets.rs",
+        "rust-native/src/runtime_tests.rs",
+        "rust-native/src/runtime_window.rs",
+    ]),
+    ("rust-native/src/runtime_system.rs", &[
+        "rust-native/src/runtime_system_actions.rs",
+        "rust-native/src/runtime_system_cli.rs",
+        "rust-native/src/runtime_system_fixture.rs",
+        "rust-native/src/runtime_system_local.rs",
+        "rust-native/src/runtime_system_tests.rs",
+    ]),
+];
+fn listed_sources(id: &str) -> &'static [&'static str] {
     match id {
         "--check-polish" => &[
             "rust-native/tests/support/child_output.rs",
@@ -960,6 +1012,7 @@ fn settings_sources(id: &str) -> &'static [&'static str] {
             "rust-native/tests/library_lifecycle_process.rs",
             "rust-native/tests/settings_preferences_process.rs",
             "rust-native/tests/welcome_process.rs",
+            "rust-native/tests/look_process.rs",
             "rust-native/tests/utility_process.rs",
             "rust-native/tests/native_choice_host_process.rs",
             "rust-native/src/system_actions.rs",
@@ -1053,6 +1106,7 @@ fn settings_sources(id: &str) -> &'static [&'static str] {
             "rust-native/tests/library_lifecycle_process.rs",
             "rust-native/tests/settings_preferences_process.rs",
             "rust-native/tests/welcome_process.rs",
+            "rust-native/tests/look_process.rs",
             "rust-native/tests/utility_process.rs",
             "rust-native/tests/native_choice_host_process.rs",
             "rust-native/src/native_surface.rs",
@@ -1105,6 +1159,7 @@ fn settings_sources(id: &str) -> &'static [&'static str] {
             "rust-native/tests/library_lifecycle_process.rs",
             "rust-native/tests/settings_preferences_process.rs",
             "rust-native/tests/welcome_process.rs",
+            "rust-native/tests/look_process.rs",
             "rust-native/tests/utility_process.rs",
             "rust-native/tests/bridge_process.rs",
             "rust-native/tests/support/native_bridge.rs",
@@ -1589,6 +1644,7 @@ fn settings_sources(id: &str) -> &'static [&'static str] {
             "rust-native/tests/settings_keyboard_process.rs",
             "rust-native/tests/settings_preferences_process.rs",
             "rust-native/tests/welcome_process.rs",
+            "rust-native/tests/look_process.rs",
             "rust-native/tests/snippet_board_process.rs",
             "rust-native/tests/snippet_process.rs",
             "rust-native/tests/snippet_reference.json",
@@ -1810,7 +1866,7 @@ const FROZEN_REFERENCES: &[(&str, &str)] = &[
     ("rust-native/tests/fixtures/analytics_retention_reference.json", "ddaea60e8771a91a4a51332b14e2e1a0d58f3b361155759eaa6919da1397f7e6"),
     ("rust-native/tests/fixtures/dashboard_presentation_reference.json", "3e1bf1619960487cf831ad00001a7b575b1b434c89bb395522734e44a2cba283"),
     ("rust-native/tests/keyword_reference.json", "e97caacfc15356947d680e4da24c1ff8dc0087dcb1c7b73cd8041fcc90612368"),
-    ("rust-native/tests/snippet_reference.json", "22a6a260e43d2d238d5ea8f8ea4cdab8c434d92a1a353004ad5e4aeb4ca88b8b"),
+    ("rust-native/tests/snippet_reference.json", "e15320b44f9c75e68b495df088c2b020697dab4bcd9fb0a239aa3af7d8de967e"),
 ];
 fn source_root() -> &'static Path {
     Path::new(env!("CARGO_MANIFEST_DIR")).parent().expect("The build tool has a repository root.")
@@ -1822,7 +1878,7 @@ fn current_digests(paths: &[&'static str]) -> Result<BTreeMap<&'static str, Stri
 /// What a qualification reads: each live source with its digest at this
 /// moment, and the recorded digests of the retired Swift checks.
 fn settings_source_bindings(id: &str) -> Result<BTreeMap<&'static str, String>> {
-    let mut bindings = current_digests(settings_sources(id))?;
+    let mut bindings = current_digests(&settings_sources(id))?;
     let retired = settings_provenance_source(id);
     bindings.extend(
         retired.iter().chain(settings_additional_provenance_sources(id)).map(|(path, sha)| (*path, (*sha).to_owned())),
@@ -1951,14 +2007,14 @@ const SEARCH_CASES: &[(&str, &str, &str)] = &[
     ("Sources/RuycastApp/SearchChecks.swift::checkSearch.rankedDisabledItem", "rust-native/src/runtime_private_tests.rs", "runtime::inline_tests::prepared_local_catalog_reuses_index_and_separates_ranking_usage_and_projection"),
     ("Sources/RuycastApp/SearchChecks.swift::checkSearch.preparedCatalogReplacement", "rust-native/src/runtime_private_tests.rs", "runtime::inline_tests::prepared_local_catalog_reuses_index_and_separates_ranking_usage_and_projection"),
     ("Sources/RuycastApp/SearchChecks.swift::checkSearch.disabledTypoItem", "rust-native/src/runtime_private_tests.rs", "runtime::inline_tests::disabled_catalog_item_is_filtered_from_typo_fallback"),
-    ("Sources/RuycastApp/SearchChecks.swift::checkSearch.enabledTypoCliParity", "rust-native/src/runtime_system.rs", "runtime::system::shortcut_budget_tests::typo_fallback_matches_palette_and_local_cli_without_disabled_items"),
+    ("Sources/RuycastApp/SearchChecks.swift::checkSearch.enabledTypoCliParity", "rust-native/src/runtime_system_tests.rs", "runtime::system::shortcut_budget_tests::typo_fallback_matches_palette_and_local_cli_without_disabled_items"),
     ("Sources/RuycastApp/SearchChecks.swift::checkSearch.directTitleTypoPaletteOrder", "rust/src/lib.rs", "tests::direct_title_typo_outranks_weak_subsequence_with_higher_recency"),
-    ("Sources/RuycastApp/SearchChecks.swift::checkSearch.directTitleTypoCliOrder", "rust-native/src/runtime_system.rs", "runtime::system::shortcut_budget_tests::cli_direct_title_typo_outranks_higher_recency_subsequence"),
+    ("Sources/RuycastApp/SearchChecks.swift::checkSearch.directTitleTypoCliOrder", "rust-native/src/runtime_system_tests.rs", "runtime::system::shortcut_budget_tests::cli_direct_title_typo_outranks_higher_recency_subsequence"),
     ("Sources/RuycastApp/SearchChecks.swift::checkSearch.appearancePreservesCatalog", "rust-native/src/runtime_private_tests.rs", "runtime::inline_tests::prepared_palette_theme_does_not_reindex_reprepare_or_reevaluate"),
     ("Sources/RuycastApp/SearchChecks.swift::checkSearch.usageRankingRefreshes", "rust-native/src/runtime_private_tests.rs", "runtime::inline_tests::prepared_local_catalog_reuses_index_and_separates_ranking_usage_and_projection"),
     ("Sources/RuycastApp/SearchChecks.swift::checkSearch.cachedReads", "rust-native/src/session.rs", "session::tests::repeated_result_reads_preserve_prepared_rows_and_session_state"),
     ("Sources/RuycastApp/SearchChecks.swift::checkSearch.indexDispatchABIParity", "rust/src/lib.rs", "tests::original_256_command_ten_query_index_dispatch_and_abi_parity"),
-    ("Sources/RuycastApp/SearchChecks.swift::checkSearch.cliSearchLeavesPaletteUntouched", "rust-native/src/runtime_system.rs", "runtime::system::shortcut_budget_tests::browser_busy_main_cli_preserves_local_results_and_exactly_one_response"),
+    ("Sources/RuycastApp/SearchChecks.swift::checkSearch.cliSearchLeavesPaletteUntouched", "rust-native/src/runtime_system_tests.rs", "runtime::system::shortcut_budget_tests::browser_busy_main_cli_preserves_local_results_and_exactly_one_response"),
     ("Sources/RuycastApp/SearchChecks.swift::checkSearch.discoveredAppsRefresh", "rust-native/src/runtime_private_tests.rs", "runtime::inline_tests::discovered_application_refreshes_an_existing_palette_query"),
     ("Sources/RuycastApp/SearchChecks.swift::checkSearch.reloadDeduplicatesDiscoveredApp", "rust-native/src/runtime_private_tests.rs", "runtime::inline_tests::configuration_reload_deduplicates_discovered_app_in_active_palette"),
     ("Sources/RuycastApp/SearchChecks.swift::checkSearch.selectiveResultObservation", "rust-native/src/runtime_private_tests.rs", "runtime::inline_tests::palette_status_changes_preserve_rows_and_selection_updates_publish"),
@@ -1966,7 +2022,7 @@ const SEARCH_CASES: &[(&str, &str, &str)] = &[
 ];
 const SEARCH_SOURCES: &[&str] = &[
     "rust-native/src/runtime_private_tests.rs",
-    "rust-native/src/runtime_system.rs",
+    "rust-native/src/runtime_system_tests.rs",
     "rust/src/lib.rs",
     "rust-native/src/session.rs",
 ];
@@ -3296,7 +3352,7 @@ pub(super) fn inventory(kind: &str) -> Result<serde_json::Value> {
             "originalSourceSHA256": "30ed7b6fe358db743c16f8a17ed6fb574226834fbeeb19420694f0826cda0add",
             "status": "source-qualified-rust-case-crosswalk",
             "scope": "Only the Calendar typo-fallback assertion that compares active palette results with the real local CLI search response moves to the Rust runtime test; disabled-item exclusion remains asserted in the same case.",
-            "nativeSource": "rust-native/src/runtime_system.rs",
+            "nativeSource": "rust-native/src/runtime_system_tests.rs",
             "originalScenarios": ["with Calendar enabled and Finder disabled, the calender typo returns exactly typo.enabled in both active palette and CLI search"],
             "nativeCases": ["runtime::system::shortcut_budget_tests::typo_fallback_matches_palette_and_local_cli_without_disabled_items"]
         });
@@ -3312,7 +3368,7 @@ pub(super) fn inventory(kind: &str) -> Result<serde_json::Value> {
             "originalSourceSHA256": "30ed7b6fe358db743c16f8a17ed6fb574226834fbeeb19420694f0826cda0add",
             "status": "source-qualified-rust-case-crosswalk",
             "scope": "Only the CLI reply assertion that preserves direct title typo order over a higher-recency weak subsequence moves to the Rust local control-socket runtime test; palette ordering remains bound to its existing core test.",
-            "nativeSource": "rust-native/src/runtime_system.rs",
+            "nativeSource": "rust-native/src/runtime_system_tests.rs",
             "originalScenarios": ["with Find Reminders ranked higher, the fnider CLI reply orders direct Finder before the weak subsequence distractor"],
             "nativeCases": ["runtime::system::shortcut_budget_tests::cli_direct_title_typo_outranks_higher_recency_subsequence"]
         });
@@ -3352,7 +3408,7 @@ pub(super) fn inventory(kind: &str) -> Result<serde_json::Value> {
             "originalSourceSHA256": "c2c2962d6d5da6e9d2f17cd54eae21345ad402be9975f9c398b84141cc682920",
             "status": "source-qualified-rust-case-crosswalk",
             "scope": "The active Rust CLI socket route preserves the current query, complete rows, selection and results revision while returning one successful search response. The legacy Swift Observation callback assertion has no Rust primitive counterpart.",
-            "nativeSource": "rust-native/src/runtime_system.rs",
+            "nativeSource": "rust-native/src/runtime_system_tests.rs",
             "originalScenarios": ["while the optional Safari provider is busy, search Owned Local over the real control socket; preserve the active Owned palette query, full rows, selection and results revision; return one successful local match and no second response"],
             "retiredAssertions": ["Swift withObservationTracking callback-count check is a legacy wrapper detail; Rust invalidation is checked at query, rows, selection and results_revision"],
             "nativeCases": ["runtime::system::shortcut_budget_tests::browser_busy_main_cli_preserves_local_results_and_exactly_one_response"]
@@ -4990,12 +5046,12 @@ mod tests {
 
     #[test]
     fn search_direct_title_typo_cli_order_is_crosswalked_to_rust() {
-        let rust = include_str!("../../runtime_system.rs");
+        let rust = include_str!("../../runtime_system_tests.rs");
         let scenario = rust
             .split_once("fn cli_direct_title_typo_outranks_higher_recency_subsequence()")
             .unwrap()
             .1
-            .split_once("\n    #[test]")
+            .split_once("\n#[test]")
             .unwrap()
             .0;
         assert!(scenario.contains("case.state.ranking.record_success(\"typo.distractor\", 10_000.).unwrap();"));
@@ -5010,7 +5066,7 @@ mod tests {
             ["Sources/RuycastApp/SearchChecks.swift::checkSearch.directTitleTypoCliOrder"];
         assert_eq!(mapping["status"], "source-qualified-rust-case-crosswalk");
         assert_eq!(mapping["originalSourceSHA256"], "30ed7b6fe358db743c16f8a17ed6fb574226834fbeeb19420694f0826cda0add");
-        assert_eq!(mapping["nativeSource"], "rust-native/src/runtime_system.rs");
+        assert_eq!(mapping["nativeSource"], "rust-native/src/runtime_system_tests.rs");
         assert_eq!(mapping["nativeCases"], serde_json::json!(["runtime::system::shortcut_budget_tests::cli_direct_title_typo_outranks_higher_recency_subsequence"]));
         assert_eq!(inventory["productionAccepted"], false);
     }
@@ -5117,7 +5173,7 @@ mod tests {
 
     #[test]
     fn search_cli_palette_isolation_is_crosswalked_to_rust() {
-        let rust = include_str!("../../runtime_system.rs");
+        let rust = include_str!("../../runtime_system_tests.rs");
         assert!(rust.contains("fn browser_busy_main_cli_preserves_local_results_and_exactly_one_response()"));
         assert!(rust.contains("palette_query"));
         assert!(rust.contains("palette_rows"));
@@ -5134,7 +5190,7 @@ mod tests {
             ["Sources/RuycastApp/SearchChecks.swift::checkSearch.cliSearchLeavesPaletteUntouched"];
         assert_eq!(mapping["status"], "source-qualified-rust-case-crosswalk");
         assert_eq!(mapping["originalSourceSHA256"], "c2c2962d6d5da6e9d2f17cd54eae21345ad402be9975f9c398b84141cc682920");
-        assert_eq!(mapping["nativeSource"], "rust-native/src/runtime_system.rs");
+        assert_eq!(mapping["nativeSource"], "rust-native/src/runtime_system_tests.rs");
         assert_eq!(mapping["originalScenarios"].as_array().unwrap().len(), 1);
         assert_eq!(mapping["retiredAssertions"].as_array().unwrap().len(), 1);
         assert_eq!(mapping["nativeCases"], serde_json::json!(["runtime::system::shortcut_budget_tests::browser_busy_main_cli_preserves_local_results_and_exactly_one_response"]));
@@ -5269,12 +5325,12 @@ mod tests {
 
     #[test]
     fn search_enabled_typo_cli_parity_is_crosswalked_to_rust() {
-        let rust = include_str!("../../runtime_system.rs");
+        let rust = include_str!("../../runtime_system_tests.rs");
         let scenario = rust
             .split_once("fn typo_fallback_matches_palette_and_local_cli_without_disabled_items()")
             .unwrap()
             .1
-            .split_once("\n    #[test]")
+            .split_once("\n#[test]")
             .unwrap()
             .0;
         assert!(scenario.contains("case.state.system.main_tabs_enabled = false;"));
@@ -5290,7 +5346,7 @@ mod tests {
             ["Sources/RuycastApp/SearchChecks.swift::checkSearch.enabledTypoCliParity"];
         assert_eq!(mapping["status"], "source-qualified-rust-case-crosswalk");
         assert_eq!(mapping["originalSourceSHA256"], "30ed7b6fe358db743c16f8a17ed6fb574226834fbeeb19420694f0826cda0add");
-        assert_eq!(mapping["nativeSource"], "rust-native/src/runtime_system.rs");
+        assert_eq!(mapping["nativeSource"], "rust-native/src/runtime_system_tests.rs");
         assert_eq!(mapping["nativeCases"], serde_json::json!(["runtime::system::shortcut_budget_tests::typo_fallback_matches_palette_and_local_cli_without_disabled_items"]));
         assert_eq!(inventory["productionAccepted"], false);
     }
@@ -7413,9 +7469,12 @@ mod tests {
         for (source, steps) in [
             ("runtime.rs", &["unit", "render-updates-process", "input-process-rust", "clipboard-history-host-process"][..]),
             ("native.rs", &["render-updates-process", "actions-process", "library-process"]),
+            ("native_reconcile.rs", &["render-updates-process", "actions-process", "library-process"]),
             ("session.rs", &["unit", "render-updates-process", "system-search-cli-process"]),
             ("native_settings.rs", &["settings-ui-process", "settings-preferences-process"]),
             ("runtime_system.rs", &["system-search-sdk", "private-results-process"]),
+            ("runtime_requests.rs", &["unit", "render-updates-process", "input-process-rust", "clipboard-history-host-process"]),
+            ("runtime_system_cli.rs", &["system-search-sdk", "private-results-process"]),
             ("clipboard_history.rs", &["clipboard-history-host-process", "clipboard-rich-paste"]),
             ("theme.rs", &["render-updates-process"]),
         ] {

@@ -2,7 +2,7 @@
 use super::*;
 use serde_json::json;
 const APP: &str = "Sources/RuycastApp/AppState.swift";
-const NATIVE: &str = "rust-native/src/runtime.rs";
+const NATIVE: &str = "rust-native/src/runtime_requests.rs";
 
 // Match Python str.splitlines(), including its less common Unicode separators.
 fn lines(text: &str) -> Vec<&str> {

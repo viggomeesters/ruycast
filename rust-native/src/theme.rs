@@ -142,6 +142,10 @@ impl Rgba {
     }
 }
 
+/// How solid a floating window is. A little of the desktop shows, and text
+/// keeps its contrast whatever that is.
+pub const GLASS: f64 = 0.96;
+
 /// What the viewer's theme and accessibility settings ask for.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Look {
@@ -157,11 +161,15 @@ pub struct Colors {
     pub raised: Rgba,
     pub ink: Rgba,
     pub muted: Rgba,
+    /// Text in a key cap or tag, which may lie on the selected row.
+    pub cap: Rgba,
     /// Fill of fields, secondary buttons and key caps.
     pub fill: Rgba,
     /// The selected row, and a pressed control.
     pub selected: Rgba,
     pub line: Rgba,
+    /// A part of a chart that is not the one to look at.
+    pub quiet: Rgba,
     /// Only for where the user types or acts: caret, focus, primary button.
     pub accent: Rgba,
     /// Text on the accent.
@@ -172,48 +180,62 @@ pub struct Colors {
 impl Colors {
     pub fn new(look: Look) -> Self {
         let base = Palette::new(look.dark, look.graphite && look.dark);
-        let ink = Rgba::solid(base.ink);
         let strong = look.more_contrast;
+        let ink = if strong && look.dark { Rgba(1., 1., 1., 1.) } else { Rgba::solid(base.ink) };
         let pick = |normal: f64, contrast: f64| if strong { contrast } else { normal };
-        if look.dark {
+        let mut colors = if look.dark {
             Self {
                 window: Rgba::solid(base.background),
-                raised: if look.graphite { Rgba(0.20, 0.20, 0.20, 1.) } else { Rgba(0.145, 0.170, 0.235, 1.) },
+                raised: match (strong, look.graphite) {
+                    // Nearer to the window: the edges are clear lines then.
+                    (true, true) => Rgba(0.17, 0.17, 0.17, 1.),
+                    (false, true) => Rgba(0.185, 0.185, 0.185, 1.),
+                    (_, false) => Rgba(0.145, 0.170, 0.235, 1.),
+                },
                 ink,
                 muted: match (strong, look.graphite) {
-                    (true, _) => Rgba(0.84, 0.86, 0.90, 1.),
-                    (false, true) => Rgba(0.75, 0.75, 0.76, 1.),
-                    (false, false) => Rgba::solid(base.muted),
+                    (true, _) => Rgba(0.92, 0.93, 0.95, 1.),
+                    (false, true) => Rgba(0.80, 0.80, 0.80, 1.),
+                    (false, false) => Rgba(0.76, 0.78, 0.83, 1.),
                 },
-                fill: ink.alpha(pick(0.085, 0.12)),
-                selected: ink.alpha(pick(0.12, 0.16)),
+                cap: ink,
+                fill: ink.alpha(pick(0.07, 0.09)),
+                selected: ink.alpha(pick(0.10, 0.13)),
                 line: ink.alpha(pick(0.12, 0.45)),
+                quiet: ink.alpha(0.5),
                 accent: Rgba::solid(base.accent),
                 on_accent: Rgba(0.13, 0.09, 0.04, 1.),
-                success: Rgba(0.50, 0.85, 0.65, 1.),
-                danger: Rgba(1.00, 0.59, 0.56, 1.),
+                success: if strong { Rgba(0.74, 0.97, 0.83, 1.) } else { Rgba(0.50, 0.85, 0.65, 1.) },
+                danger: if strong { Rgba(1.00, 0.88, 0.86, 1.) } else { Rgba(1.00, 0.63, 0.60, 1.) },
             }
         } else {
             Self {
                 window: Rgba::solid(base.background),
                 raised: Rgba(1., 1., 0.99, 1.),
                 ink,
-                muted: if strong { Rgba(0.24, 0.26, 0.31, 1.) } else { Rgba(0.37, 0.39, 0.44, 1.) },
-                fill: ink.alpha(pick(0.065, 0.10)),
-                selected: ink.alpha(pick(0.095, 0.15)),
+                muted: if strong { Rgba(0.24, 0.26, 0.31, 1.) } else { Rgba(0.33, 0.35, 0.40, 1.) },
+                cap: ink,
+                fill: ink.alpha(pick(0.055, 0.10)),
+                selected: ink.alpha(pick(0.085, 0.15)),
                 line: ink.alpha(pick(0.14, 0.55)),
-                accent: Rgba::solid(base.accent),
+                quiet: ink.alpha(0.53),
+                accent: if strong { Rgba(0.52, 0.23, 0.05, 1.) } else { Rgba::solid(base.accent) },
                 on_accent: Rgba(1., 1., 1., 1.),
-                success: Rgba(0.06, 0.42, 0.24, 1.),
-                danger: Rgba(0.70, 0.13, 0.11, 1.),
+                success: if strong { Rgba(0.03, 0.29, 0.16, 1.) } else { Rgba(0.06, 0.42, 0.24, 1.) },
+                danger: if strong { Rgba(0.52, 0.06, 0.05, 1.) } else { Rgba(0.70, 0.13, 0.11, 1.) },
             }
+        };
+        if !strong {
+            colors.cap = colors.muted;
         }
+        colors
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::layout_rules::min_contrast;
     fn looks() -> Vec<Look> {
         let mut out = vec![];
         for dark in [false, true] {
@@ -229,21 +251,33 @@ mod tests {
     fn text_is_readable_on_every_surface_of_every_theme() {
         for look in looks() {
             let c = Colors::new(look);
-            let need = if look.more_contrast { 7. } else { 4.5 };
-            for ground in [c.window, c.raised] {
-                for surface in [ground, c.fill.over(ground), c.selected.over(ground)] {
-                    for (name, text) in [("ink", c.ink), ("muted", c.muted)] {
-                        let ratio = text.contrast(surface);
-                        let need = if name == "muted" && surface != ground { 4.5 } else { need };
-                        assert!(ratio >= need, "{name} {ratio:.2} < {need} {look:?}");
-                    }
+            let need = min_contrast(look.more_contrast);
+            // The desktop behind a floating window is anything from black to white.
+            let glass = |ground: Rgba| [0., 1.].map(|behind| ground.alpha(GLASS).over(Rgba(behind, behind, behind, 1.)));
+            let grounds = [c.window, c.raised];
+            let floating = grounds.into_iter().filter(|_| !look.more_contrast).flat_map(glass);
+            for ground in grounds.into_iter().chain(floating) {
+                let selected = c.selected.over(ground);
+                let on = [("ink", c.ink), ("muted", c.muted), ("success", c.success), ("danger", c.danger)].into_iter()
+                    .flat_map(|text| [ground, c.fill.over(ground), selected].map(|surface| (text, surface)));
+                for ((name, text), surface) in on.chain([(("cap", c.cap), c.fill.over(ground)), (("cap", c.cap), c.fill.over(selected))]) {
+                    let ratio = text.contrast(surface);
+                    assert!(ratio >= need, "{name} {ratio:.2} < {need} {look:?}");
                 }
-                for (name, text) in [("success", c.success), ("danger", c.danger)] {
-                    assert!(text.contrast(ground) >= 4.5, "{name} {:.2} {look:?}", text.contrast(ground));
-                }
+                // Never text: the caret, the focus ring and the shape of a button.
                 assert!(c.accent.contrast(ground) >= 3., "accent {look:?}");
             }
-            assert!(c.on_accent.contrast(c.accent) >= 4.5, "button text {look:?}");
+            for button in [c.accent, c.selected.over(c.accent)] {
+                assert!(c.on_accent.contrast(button) >= need, "button text {look:?}");
+            }
+        }
+    }
+    #[test]
+    fn a_quiet_part_of_a_chart_is_seen_and_still_stands_back() {
+        for look in looks() {
+            let c = Colors::new(look);
+            let quiet = c.quiet.over(c.raised);
+            assert!(quiet.contrast(c.raised) >= 3. && c.ink.contrast(quiet) >= 2., "{look:?} {:.2} {:.2}", quiet.contrast(c.raised), c.ink.contrast(quiet));
         }
     }
     #[test]

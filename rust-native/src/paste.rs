@@ -96,7 +96,7 @@ impl Prepared {
                 clipboard: None,
                 copy_only: false,
                 typed: false,
-                concealed: false,
+                concealed: plan.has_secret(),
             })
         })
     }
@@ -357,6 +357,16 @@ impl Client {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_snippet_with_a_password_is_marked_as_confidential() {
+        let render = |target: &str| {
+            let command = serde_json::from_value(serde_json::json!({"id":"own","title":"Own","kind":"snippet","target":target,"snippetOutput":"html"})).unwrap();
+            Prepared::render(&command, &serde_json::json!({"Key":"own"}), &Default::default()).unwrap()
+        };
+        let secret = render(r#"{argument name="Key" type="password"}"#);
+        assert!(secret.concealed && secret.payload.html.is_some());
+        assert!(!render(r#"{argument name="Key"}"#).concealed);
+    }
     #[test]
     fn typed_keys_send_return_tab_and_whole_characters() {
         let keys = typed_keys("a\r\nb\tü😀\n");

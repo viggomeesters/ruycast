@@ -37,6 +37,8 @@ impl LauncherScope {
 pub struct Extras {
     pub calculator: bool,
     pub fallbacks: Vec<Command>,
+    /// First words, as `command_key` writes them, with which nothing is offered.
+    pub passwords: std::collections::HashSet<String>,
     /// The favorites, when an empty search shows something at all.
     pub home: Option<Vec<String>>,
 }
@@ -44,6 +46,8 @@ pub struct Session {
     pub extras: Extras,
     /// Extras belong to the main search only, not to files, windows or menus.
     pub extras_allowed: bool,
+    /// Until when a change of the favorites is the one that was made here.
+    pub home_edit: Option<std::time::Instant>,
     answer: Option<Command>,
     /// The typed text is also the exact name of the first result, which then
     /// stays above the answer.
@@ -140,6 +144,7 @@ impl Session {
         let mut session = Self {
             extras: Extras::default(),
             extras_allowed: false,
+            home_edit: None,
             answer: None,
             named: false,
             offers: Vec::new(),
@@ -293,7 +298,8 @@ impl Session {
             self.named = self.answer.is_some()
                 && self.results.first().is_some_and(|&index| self.catalog.is_exact(&self.query, index));
         }
-        if self.answer.is_none() && !self.foreign_text() && self.catalog.matches_poorly(&self.query, &self.results) {
+        let private = self.query.split_whitespace().next().is_some_and(|name| self.extras.passwords.contains(&crate::runtime::command_key(name)));
+        if self.answer.is_none() && !private && !self.foreign_text() && self.catalog.matches_poorly(&self.query, &self.results) {
             self.offers = self.extras.fallbacks.iter().map(|c| crate::fallback::row(c, &self.query)).collect();
         }
     }
@@ -374,15 +380,17 @@ impl Session {
             }
         }
     }
-    /// Follows a change of the favorites. When the selected row went, the one
-    /// that took its place is selected.
+    /// Follows a change of the favorites. When the user removed the selected row
+    /// here, the one that took its place is selected; after a change from
+    /// elsewhere nothing is, so that Return does not run something else.
     pub fn refresh_home(&mut self) {
+        let own = self.home_edit.take().is_some_and(|until| std::time::Instant::now() < until);
         if !self.query.is_empty() || self.external.is_some() {
             return;
         }
         let place = self.selection;
         self.refresh_preserving_selection();
-        if self.selection.is_none() {
+        if own && self.selection.is_none() {
             self.selection = place.map(|at| at.min(self.row_count().saturating_sub(1))).filter(|_| self.row_count() > 0);
         }
     }
@@ -541,7 +549,7 @@ mod tests {
     fn text_from_a_link_waits_for_the_user_and_is_never_handed_on() {
         let (mut session, start) = (Session::new(fixture(8)), std::time::Instant::now());
         let at = |ms| start + std::time::Duration::from_millis(ms);
-        session.extras = Extras { calculator: false, fallbacks: vec![crate::fallback::web_search()], home: None };
+        session.extras = Extras { calculator: false, fallbacks: vec![crate::fallback::web_search()], ..Default::default() };
         session.extras_allowed = true;
         session.receive(Some("notes"), start);
         assert!(session.row_count() > 0 && session.selection.is_none() && session.waits());
@@ -570,6 +578,18 @@ mod tests {
         assert_eq!(session.selection, Some(0));
     }
     #[test]
+    fn text_behind_a_command_that_asks_for_a_password_is_offered_to_nobody() {
+        let mut session = Session::new(fixture(2));
+        session.extras_allowed = true;
+        session.extras = Extras { fallbacks: vec![crate::fallback::web_search()], passwords: ["own".into()].into(), ..Default::default() };
+        session.set_query("own s3cret");
+        assert_eq!(session.row_count(), 0);
+        session.set_query("Own s3cret");
+        assert_eq!(session.row_count(), 0);
+        session.set_query("other text");
+        assert_eq!(session.row_count(), 1);
+    }
+    #[test]
     fn an_empty_search_shows_favorites_and_suggestions_in_the_main_search_only() {
         let mut session = Session::new(fixture(8));
         session.extras = Extras { home: Some(vec!["fixture.3".into()]), ..Default::default() };
@@ -581,7 +601,15 @@ mod tests {
         session.extras.home = Some(vec!["fixture.5".into(), "fixture.3".into()]);
         session.refresh_home();
         assert_eq!((session.home(), session.selection), (Some(2), Some(1)), "the selection follows its row");
+        let before = session.extras.home.clone();
         session.extras.home = Some(vec!["fixture.5".into()]);
+        session.refresh_home();
+        assert_eq!(session.selection, None, "removed elsewhere");
+        session.extras.home = before;
+        session.refresh_home();
+        session.selection = Some(1);
+        session.extras.home = Some(vec!["fixture.5".into()]);
+        session.home_edit = Some(std::time::Instant::now() + std::time::Duration::from_secs(5));
         session.refresh_home();
         assert_eq!(session.selected().map(|c| c.id.as_str()), Some("fixture.5"));
         session.set_query("fixture");
@@ -596,7 +624,7 @@ mod tests {
     #[test]
     fn main_search_puts_the_answer_first_and_fallbacks_below_weak_matches() {
         let mut session = Session::new(fixture(8));
-        session.extras = Extras { calculator: true, fallbacks: vec![crate::fallback::web_search()], home: None };
+        session.extras = Extras { calculator: true, fallbacks: vec![crate::fallback::web_search()], ..Default::default() };
         let ids = |session: &Session| session.rows().map(|c| c.id.clone()).collect::<Vec<_>>();
         session.set_query("2 + 2");
         assert_eq!(session.row_count(), 0, "only the main search has extras");

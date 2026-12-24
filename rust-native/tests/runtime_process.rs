@@ -336,6 +336,8 @@ fn runtime_receipt(settings: &Config) {
         "rust-native/src/main.rs",
         "rust-native/src/native_services.rs",
         "rust-native/src/runtime.rs",
+        "rust-native/src/runtime_configuration.rs",
+        "rust-native/src/runtime_requests.rs",
         "rust-native/src/control.rs",
         "rust-native/src/configuration_jobs.rs",
         "rust-native/src/profile.rs",
