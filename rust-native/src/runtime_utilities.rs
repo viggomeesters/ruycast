@@ -6,6 +6,7 @@ use crate::{
     utility_jobs::{Jobs, Operation, Output, Store},
     utility_storage::{Authority, NativeStorage},
 };
+use rustcast_core::builtins::{History, Run, Utility};
 use std::{
     collections::HashMap,
     sync::{
@@ -99,17 +100,15 @@ impl Drop for Window {
     }
 }
 pub(super) fn kind(mode: &str) -> Option<&'static str> {
-    match mode.strip_prefix("utility-").unwrap_or(mode) {
-        "text-history" => Some("text"),
-        "password-history" => Some("password"),
-        "username-history" => Some("username"),
-        _ => None,
-    }
+    rustcast_core::builtins::history(mode).map(|history| match history {
+        History::Text => "text",
+        History::Password => "password",
+        History::Username => "username",
+    })
 }
 pub(super) fn recognizes(command: &rustcast_core::Command) -> bool {
-    command.kind == "builtin"
-        && (command.target.starts_with("utility-")
-            || command.target.starts_with("utility.history:"))
+    rustcast_core::builtins::of(command).is_some_and(|builtin| matches!(builtin.run, Run::Utility(_)))
+        || (command.kind == "builtin" && command.target.starts_with("utility.history:"))
 }
 pub(super) fn show(
     state: &mut SharedState,
@@ -119,12 +118,10 @@ pub(super) fn show(
     query: Option<&str>,
     received: Instant,
 ) -> Result<(), String> {
-    if kind(mode).is_none() {
-        return Err("Unknown Utility history.".into());
-    }
+    let history = rustcast_core::builtins::history(mode).ok_or("Unknown Utility history.")?;
     w.show(query.or(Some("")), received, ui)?;
     w.session.allow_extras(false);
-    w.utility.mode = Some(format!("utility-{}-history", kind(mode).unwrap()));
+    w.utility.mode = Some(rustcast_core::builtins::find(Run::Utility(Utility::History(history))).target.into());
     w.utility.stamp = None;
     refresh(state, w, ui);
     Ok(())

@@ -25,6 +25,20 @@ Native validation retains the full ordered leaf-validator matrix. Explicit-targe
 
 For current commands, use the [native build and validation routes](../rust-native/README.md#current-build-and-validation-routes) and the [source export guide](SOURCE-EXPORT.md). The historical helper paths below are not build prerequisites or runnable entrypoints in the current checkout.
 
+## Commands and actions
+
+`rust/src/builtins.rs` describes every command that Ruycast brings itself, once: ID, target, title, aliases, symbol, where it is offered, the text it asks for, its own shortcut, what it needs, whether it can be a fallback, whether a link or an assistant may start it, and what it runs. The catalogue, `ruycast commands --all`, the switches under More Commands in Settings, the check of a configuration, the icons, the rules for links and the window layouts read that table.
+
+To add a built-in:
+
+1. Add one row to `ROWS`, where it should stand in the lists, and raise `COUNT`. Take `Offer::Standard` for a command everyone gets, or `optional(…)` for one with a switch in Settings. `Offer::Configuration` also needs its entry in `config/default.json`, because that file is the user's from then on.
+2. Give it a `Run`. A new search, effect or utility is a new variant of that enum, and the compiler then names every place that needs a handler: `runtime_builtins.rs` for views, searches and effects, `utilities.rs` for utilities. A layout has its frame in `rust/src/lib.rs`.
+3. Name its target in the table of [built-in actions](CONFIG.md); a test looks for it.
+
+Leave `outside` off for anything that changes the configuration, reads private data or can quit an app. Tests check that names are unique, that the symbol exists and that no other source file names a target: elsewhere, ask `builtins::of(command)` what a command is, or `builtins::runs(command, …)`. The catalogue that people already have is recorded in `management_commands.rs`; new commands may be added between those lines, but the lines themselves stay.
+
+`rust-native/src/action_menu.rs` is the same for the actions on a selected row: ID, title, symbol, shortcut and group, also of the file actions. An `Item` can only be made there. `runtime.rs` runs them by ID.
+
 ## Historical hybrid architecture (0.8.x, removed from the checkout)
 
 The remaining sections describe the previous shipped Swift host and its measurements. They are preserved as migration contracts and test-oracle history, not the current production language, version or build authority. That split was selected on 24 October 2026 and later superseded by the complete Rust decision.

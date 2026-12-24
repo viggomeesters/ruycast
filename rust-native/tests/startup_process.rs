@@ -8,7 +8,6 @@ use std::{
     io::{BufRead, BufReader, Write},
     os::unix::{
         fs::{DirBuilderExt, PermissionsExt},
-        net::UnixStream,
     },
     path::{Path, PathBuf},
     process::{Child, Command, Output, Stdio},
@@ -56,7 +55,7 @@ impl Drop for Host {
     }
 }
 fn rpc(socket: &Path, request: Value) -> Value {
-    let mut stream = UnixStream::connect(socket).unwrap();
+    let mut stream = child_output::connect(socket);
     stream
         .set_read_timeout(Some(Duration::from_secs(3)))
         .unwrap();

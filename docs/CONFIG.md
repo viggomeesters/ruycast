@@ -123,6 +123,7 @@ Built-in actions, by target:
 | `open-config`, `reload-config`, `restart` | Open Configuration, Reload Configuration, Restart Ruycast |
 | `search-files`, `search-menu-items`, `switch-windows`, `search-safari-tabs`, `apple-shortcuts`, `kill-process` | Open that search |
 | `system-monitor`, `lock-screen`, `open-webcam` | System Monitor, lock the screen, webcam preview |
+| `save-window-arrangement` | Save where the open windows are, as a command that puts them back |
 | `utility-set-text`, `utility-paste-text`, `utility-text-history` | Keep a text, paste it, browse older texts |
 | `utility-generate-password`, `utility-password-history` | Generate a password, browse earlier ones |
 | `utility-generate-username`, `utility-username-history` | Generate a username, browse earlier ones |

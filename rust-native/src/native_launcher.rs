@@ -102,9 +102,9 @@ fn empty(model: &Model, data: &SurfaceData) -> Empty {
     } else if model.clipboard().is_some() {
         ("doc.on.clipboard", "clipboard items", "What you copy appears here.")
     } else if let Some(mode) = model.utility_scope() {
-        match mode.as_str() {
-            "utility-password-history" => ("key", "passwords", "Passwords you generate appear here."),
-            "utility-username-history" => ("person", "usernames", "Usernames you generate appear here."),
+        match rustcast_core::builtins::history(&mode) {
+            Some(rustcast_core::builtins::History::Password) => ("key", "passwords", "Passwords you generate appear here."),
+            Some(rustcast_core::builtins::History::Username) => ("person", "usernames", "Usernames you generate appear here."),
             _ => ("clock", "texts", "Text you save with Set Text appears here."),
         }
     } else {

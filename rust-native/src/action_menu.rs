@@ -1,7 +1,10 @@
 //! The actions for what the launcher shows: the one list behind the actions
 //! menu, its keyboard shortcuts and the check that an action is available.
 use crate::presentation::Icon;
-use rustcast_core::Command;
+use rustcast_core::{
+    builtins::{self, Run, Utility},
+    Command,
+};
 
 /// The parts of the menu from top to bottom.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -52,7 +55,7 @@ pub struct Item {
     pub value: Option<String>,
 }
 impl Item {
-    pub(crate) fn new(id: &'static str, title: impl Into<String>, shortcut: Option<&'static str>, group: Group) -> Self {
+    fn new(id: &'static str, title: impl Into<String>, shortcut: Option<&'static str>, group: Group) -> Self {
         Self { id, title: title.into(), shortcut, group, value: None }
     }
     /// The name that runs this action, with its value.
@@ -111,6 +114,12 @@ impl Item {
             _ => "circle",
         })
     }
+}
+/// Actions that make a new command.
+pub const CREATE: [&str; 3] = ["new-snippet", "new-quicklink", "new-script"];
+/// Whether this action is about the app and not about the selected row.
+pub fn global(id: &str) -> bool {
+    CREATE.contains(&id) || ["settings", "clipboard.settings", "refresh-system", "safari-access", "undo"].contains(&id)
 }
 /// Splits what `Item::name` wrote.
 pub fn split(name: &str) -> (&str, Option<&str>) {
@@ -273,6 +282,22 @@ fn bindings(enabled: bool) -> [Item; 3] {
         Item::new(id, title, Some("cmd+shift+d"), Group::Configure),
     ]
 }
+/// What can be done with a file or folder besides opening it.
+fn file_items(command: &Command) -> Vec<Item> {
+    use Group::*;
+    if command.kind != "path" || command.enabled == Some(false) {
+        return vec![];
+    }
+    let mut items = vec![
+        Item::new("file.reveal", "Show in Finder", Some("cmd+return"), Open),
+        Item::new("file.quick-look", "Quick Look", Some("cmd+y"), Open),
+        Item::new("file.copy", "Copy File", Some("cmd+alt+c"), Copy),
+    ];
+    if crate::file_actions::found(command) {
+        items.push(Item::new("file.trash", "Move to Trash", Some("ctrl+x"), Destructive));
+    }
+    items
+}
 fn command_items(context: &Context<'_>) -> Vec<Item> {
     use Group::*;
     let library = context.place == Place::Library;
@@ -313,10 +338,10 @@ fn command_items(context: &Context<'_>) -> Vec<Item> {
         items.push(Item::new("copy-template", title, Some("cmd+shift+c"), Copy));
     }
     if !utility {
-        items.extend(crate::file_actions::items(command));
+        items.extend(file_items(command));
     }
     // Paste Text pastes what Set Text saved: offer that from its menu.
-    if command.kind == "builtin" && command.target == "utility-paste-text" {
+    if builtins::runs(command, Run::Utility(Utility::PasteText)) {
         items.push(Item::new("set-text", "Set Text…", Some("cmd+t"), Open));
         if !library {
             // Text History opens in the launcher, not in the Library.
@@ -475,6 +500,30 @@ mod tests {
                 }
             }
         }
+    }
+    #[test]
+    fn an_action_stands_in_the_same_group_everywhere() {
+        use std::collections::HashMap;
+        let commands = ["snippet", "url", "path", "script", "app", "window", "builtin"].map(|kind| command("system.file.own", kind, "/own"));
+        let mut groups = HashMap::new();
+        for place in places() {
+            for command in commands.iter().map(Some).chain([None]) {
+                for item in available_actions(&Context { place, command, saved: true, undo: Some("Remove") }) {
+                    // Without a selected row Settings is what is left to open.
+                    if item.id != "settings" {
+                        assert_eq!(*groups.entry(item.id).or_insert(item.group), item.group, "{}", item.id);
+                    }
+                }
+            }
+        }
+        assert!(CREATE.iter().all(|id| groups.contains_key(id) && global(id)));
+    }
+    #[test]
+    fn only_found_files_can_go_to_the_trash() {
+        let ids = |command: &Command| file_items(command).iter().map(|item| item.id).collect::<Vec<_>>();
+        assert_eq!(ids(&command("system.file.1", "path", "/own/a")), ["file.reveal", "file.quick-look", "file.copy", "file.trash"]);
+        assert_eq!(ids(&command("path.documents", "path", "~/Documents")), ["file.reveal", "file.quick-look", "file.copy"]);
+        assert!(ids(&command("a", "url", "https://example.org")).is_empty());
     }
     #[test]
     fn open_with_is_for_links_files_and_folders_in_the_launcher() {

@@ -1,33 +1,35 @@
 //! Native and CLI builtin composition over the existing owner/effect lanes.
 use super::*;
-pub(crate) fn known(target: &str) -> bool {
-    matches!(
-        target,
-        "settings" | "open-config" | "reload-config" | "restart" | "system-monitor" | "lock-screen" | "open-webcam"
-            | "save-window-arrangement" | "clipboard" | "snippets" | "quicklinks" | "create-snippet" | "create-quicklink"
-    ) || builtin_scope(target).is_some()
+use rustcast_core::builtins::{self, Effect, Need, Run, View};
+
+fn run(command: &rustcast_core::Command) -> Option<Run> {
+    builtins::of(command).map(|builtin| builtin.run)
 }
-fn navigation_target(target: &str) -> bool {
-    matches!(target, "clipboard" | "snippets" | "quicklinks" | "create-snippet" | "create-quicklink")
+/// Runs here. The Dashboard, the utilities and the layouts have owners of their own.
+pub(crate) fn known(command: &rustcast_core::Command) -> bool {
+    match run(command) {
+        Some(Run::Open(_) | Run::Search(_) | Run::Settings | Run::Monitor | Run::Effect(_) | Run::SaveArrangement) => true,
+        Some(Run::Dashboard | Run::Utility(_) | Run::Layout) | None => false,
+    }
 }
-fn navigate(state: &SharedState, w: &mut WindowRuntime, ui: &Arc<Connection>, target: &str) -> Result<(), String> {
-    match target {
-        "clipboard" => show_clipboard(state, w, ui, Instant::now()),
-        "snippets" | "quicklinks" => show_launcher_scope(w, ui, target, None, Instant::now()),
-        "create-snippet" | "create-quicklink" => {
+fn navigate(state: &SharedState, w: &mut WindowRuntime, ui: &Arc<Connection>, view: View) -> Result<(), String> {
+    match view {
+        View::Clipboard => show_clipboard(state, w, ui, Instant::now()),
+        View::Snippets => show_launcher_scope(w, ui, "snippets", None, Instant::now()),
+        View::Quicklinks => show_launcher_scope(w, ui, "quicklinks", None, Instant::now()),
+        View::CreateSnippet | View::CreateQuicklink => {
             if !w.session.visible { w.show(Some(""), Instant::now(), ui)?; }
             w.session.actions_open = false;
             w.message.clear();
             w.retire_creation();
             w.editing.cancel_all();
-            w.editing.create(&state.configuration, if target == "create-snippet" { "snippet" } else { "url" }, None)?;
-            if target == "create-quicklink" {
+            w.editing.create(&state.configuration, if view == View::CreateSnippet { "snippet" } else { "url" }, None)?;
+            if view == View::CreateQuicklink {
                 start_creation(state, w, ui, None, ui.latest_dismissal(), Instant::now() + Duration::from_secs(5));
             }
             w.stamp = None;
             Ok(())
         }
-        _ => Err("Unknown navigation command.".into()),
     }
 }
 fn command(state: &SharedState, query: &str) -> Option<rustcast_core::Command> {
@@ -49,11 +51,10 @@ fn prepare(
 }
 fn effect(
     state: &SharedState,
-    c: &rustcast_core::Command,
+    effect: Effect,
     ticket: Ticket,
 ) -> Result<Pending<()>, String> {
     let root = state.configuration.paths.root.clone();
-    let target = c.target.clone();
     let file = state.configuration.file.clone();
     let services = state.services.as_ref().map(|s| s.system.clone());
     #[cfg(any(test, feature = "test-tools"))]
@@ -64,20 +65,13 @@ fn effect(
         .system
         .service
         .effect(ticket, wake(state), move |ticket| {
-            if target == "reload-config" {
-                return crate::builtin_effects::reload(&root, &ticket);
-            }
-            if target == "restart" {
-                return crate::builtin_effects::restart(&root, &ticket, fixture);
-            }
-            if target == "lock-screen" && !fixture && crate::system_actions::legacy_lock(&ticket)? {
-                return Ok(());
-            }
-            let value = match target.as_str() {
-                "open-config" => crate::system_actions::Effect::Configuration(file),
-                "lock-screen" => crate::system_actions::Effect::Lock,
-                "open-webcam" => crate::system_actions::Effect::Webcam,
-                _ => return Err("Unknown builtin effect.".into()),
+            let value = match effect {
+                Effect::ReloadConfiguration => return crate::builtin_effects::reload(&root, &ticket),
+                Effect::Restart => return crate::builtin_effects::restart(&root, &ticket, fixture),
+                Effect::LockScreen if !fixture && crate::system_actions::legacy_lock(&ticket)? => return Ok(()),
+                Effect::LockScreen => crate::system_actions::Effect::Lock,
+                Effect::OpenConfiguration => crate::system_actions::Effect::Configuration(file),
+                Effect::Webcam => crate::system_actions::Effect::Webcam,
             };
             services
                 .ok_or("Native system service unavailable.")?
@@ -97,36 +91,37 @@ pub(crate) fn native(
     if w.system.action.is_some() {
         return Err("A system action is already running.".into());
     }
-    if navigation_target(&command.target) {
+    let run = run(&command).ok_or("Selection changed. Try again.")?;
+    if let Run::Open(view) = run {
         let record = record_start(state, &command, w.native_source, values);
         if let Some(token) = input_token { w.editing.cancel(token); }
-        let result = navigate(state, w, ui, &command.target);
+        let result = navigate(state, w, ui, view);
         let mut response=match &result{Ok(())=>json!({"ok":true}),Err(error)=>json!({"ok":false,"error":error})};
         let accounting = record_finish(state, record, &mut response, true);
         return result.and_then(|_| accounting.map_err(|error| format!("Action completed, but usage could not be saved: {error}")));
     }
-    if command.target == "system-monitor" {
+    if run == Run::Monitor {
         if let Some(token) = input_token {
             w.editing.cancel(token);
         }
         return open_monitor(state, w, &command);
     }
-    if command.target == "settings" || builtin_scope(&command.target).is_some() {
+    if matches!(run, Run::Settings | Run::Search(_)) {
         let record = record_start(state, &command, w.native_source, values);
         let result = (|| -> Result<(), String> {
             if let Some(token) = input_token {
                 w.editing.cancel(token);
             }
-            if command.target == "settings" {
+            if let Run::Search(search) = run {
+                w.show(Some(""), Instant::now(), ui)?;
+                w.system.enter(Scope::of(search));
+                if builtins::of(&command).is_some_and(|builtin| builtin.needs(Need::Safari)) {
+                    consent(state, w, ui, ConsentOrigin::Explicit)?;
+                }
+            } else {
                 let peer = ui.peer().ok_or("Settings window is unavailable.")?;
                 peer.action(Action::Show);
                 w.session.visible = false;
-            } else {
-                w.show(Some(""), Instant::now(), ui)?;
-                w.system.enter(builtin_scope(&command.target).unwrap());
-                if command.target == "search-safari-tabs" {
-                    consent(state, w, ui, ConsentOrigin::Explicit)?;
-                }
             }
             Ok(())
         })();
@@ -134,13 +129,17 @@ pub(crate) fn native(
         let _ = record_finish(state, record, &mut response, true);
         return result;
     }
-    let captured = (command.target == "save-window-arrangement")
-        .then(|| (values["input"].as_str().unwrap_or("").to_owned(), Captured::default()));
+    let background = match run {
+        Run::Effect(effect) => Some(effect),
+        Run::SaveArrangement => None,
+        Run::Open(_) | Run::Search(_) | Run::Settings | Run::Monitor | Run::Dashboard | Run::Utility(_) | Run::Layout => return Err("This command runs somewhere else.".into()),
+    };
+    let captured = background.is_none().then(|| (values["input"].as_str().unwrap_or("").to_owned(), Captured::default()));
     let epoch = ui.latest_epoch();
     let intent = ui.latest_intent();
     let dismissal = ui.latest_dismissal();
     let revision = state.configuration.revision;
-    let allow_revision = command.target == "reload-config";
+    let allow_revision = run == Run::Effect(Effect::ReloadConfiguration);
     let config = state.system.pin(revision);
     let scope_live = w.system.scope_live.clone();
     let ticket_scope_live = scope_live.clone();
@@ -160,12 +159,13 @@ pub(crate) fn native(
         }),
     };
     let record = record_start(state, &command, w.native_source, values);
-    let started = match &captured {
-        Some((_, windows)) => {
+    let started = match (background, &captured) {
+        (None, Some((_, windows))) => {
             let foreground = state.services.as_ref().map(|s| s.system.clone());
             state.system.service.capture(windows.clone(), foreground, ticket, wake(state))
         }
-        None => effect(state, &command, ticket),
+        (Some(value), _) => effect(state, value, ticket),
+        (None, None) => Err("Unknown builtin effect.".into()),
     };
     let pending = match started {
         Ok(p) => p,
@@ -205,7 +205,7 @@ pub(crate) fn cli(
     request: crate::control::Envelope,
 ) -> Result<(), crate::control::Envelope> {
     let Some(command) = command(state, request.value["id"].as_str().unwrap_or(""))
-        .filter(|c| c.kind == "builtin" && known(&c.target))
+        .filter(known)
     else {
         return Err(request);
     };
@@ -226,24 +226,15 @@ pub(crate) fn cli(
         let _ = request.respond(json!({"ok":false,"error":error}));
         return Ok(());
     }
-    if command.target == "save-window-arrangement" {
+    let run = run(&command);
+    if run == Some(Run::SaveArrangement) {
         let _ = request.respond(json!({"ok":false,"error":"Save an arrangement from the launcher."}));
         return Ok(());
     }
-    if matches!(
-        command.target.as_str(),
-        "reload-config" | "restart" | "lock-screen" | "open-config" | "open-webcam"
-    ) {
-        if command.target == "open-config" && ui.is_none() {
-            let _ = request.respond(
-                json!({"ok":false,"error":"Open Configuration requires the app interface."}),
-            );
-            return Ok(());
-        }
-        if command.target == "open-webcam" && ui.is_none() {
-            let _ = request.respond(
-                json!({"ok":false,"error":"Open Webcam requires the app interface."}),
-            );
+    if let Some(Run::Effect(value)) = run {
+        if ui.is_none() && builtins::of(&command).is_some_and(|builtin| builtin.needs(Need::Interface)) {
+            let title = builtins::find(Run::Effect(value)).title;
+            let _ = request.respond(json!({"ok":false,"error":format!("{title} requires the app interface.")}));
             return Ok(());
         }
         if state.system.cli.len() >= 8 {
@@ -254,7 +245,7 @@ pub(crate) fn cli(
         let revision = state.configuration.revision;
         let config = state.system.pin(revision);
         let context = request.context.clone();
-        let allow_revision = command.target == "reload-config";
+        let allow_revision = value == Effect::ReloadConfiguration;
         let ticket = Ticket {
             deadline: context
                 .deadline()
@@ -263,14 +254,14 @@ pub(crate) fn cli(
                 context.is_live() && (allow_revision || config.load(Ordering::Acquire) == revision)
             }),
         };
-        let outcome = match command.target.as_str() {
-            "reload-config" => "reloaded",
-            "restart" => "restarting",
-            "open-config" | "open-webcam" => "opened",
-            _ => "dispatched",
+        let outcome = match value {
+            Effect::ReloadConfiguration => "reloaded",
+            Effect::Restart => "restarting",
+            Effect::OpenConfiguration | Effect::Webcam => "opened",
+            Effect::LockScreen => "dispatched",
         };
         let record = record_start(state, &command, "cli", &values);
-        match effect(state, &command, ticket) {
+        match effect(state, value, ticket) {
             Ok(pending) => state.system.cli.push(Cli {
                 request,
                 pending: CliPending::Builtin(pending, outcome),
@@ -289,27 +280,30 @@ pub(crate) fn cli(
     let record = record_start(state, &command, "cli", &values);
     let result = (|| -> Result<(), String> {
         let ui = ui.ok_or_else(|| {
-            if command.target == "system-monitor" {
+            if run == Some(Run::Monitor) {
                 "The monitor window is unavailable in headless mode. Use ruycast monitor for data."
             } else {
                 "The palette is unavailable in headless mode."
             }
         })?;
-        match command.target.as_str() {
-            target if navigation_target(target) => navigate(state, w, ui, target)?,
-            "system-monitor" => {
+        match run {
+            Some(Run::Open(view)) => navigate(state, w, ui, view)?,
+            Some(Run::Monitor) => {
                 state.system.monitor.open()?;
                 w.session.visible = false;
             }
-            "settings" => {
+            Some(Run::Settings) => {
                 ui.peer()
                     .ok_or("Settings window is unavailable.")?
                     .action(Action::Show);
                 w.session.visible = false;
             }
-            _ => {
+            Some(Run::Search(search)) => {
                 w.show(Some(""), Instant::now(), ui)?;
-                w.system.enter(builtin_scope(&command.target).unwrap());
+                w.system.enter(Scope::of(search));
+            }
+            Some(Run::Effect(_) | Run::SaveArrangement | Run::Dashboard | Run::Utility(_) | Run::Layout) | None => {
+                return Err("This command runs somewhere else.".into());
             }
         }
         Ok(())

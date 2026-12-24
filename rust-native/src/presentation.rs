@@ -59,7 +59,7 @@ pub fn icon(command: &Command) -> Icon {
             .unwrap_or(Icon::Symbol("link")),
         "snippet" => Icon::Symbol("text.quote"),
         "script" => Icon::Symbol("terminal"),
-        "builtin" => Icon::Symbol(crate::command_icons::symbol(&command.target)),
+        "builtin" => Icon::Symbol(rustcast_core::builtins::of(command).map_or("command", |builtin| builtin.symbol)),
         _ => Icon::Symbol("command"),
     }
 }

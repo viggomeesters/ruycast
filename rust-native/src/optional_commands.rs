@@ -1,54 +1,24 @@
 //! Built-in commands that are not in a new configuration. Settings adds them
 //! to the configuration and takes them out again.
+use rustcast_core::builtins::{self, Builtin};
 use serde_json::{json, Value};
 
-pub struct Optional {
-    pub target: &'static str,
-    pub title: &'static str,
-    pub help: &'static str,
-    aliases: &'static [&'static str],
+fn matches(builtin: &Builtin, command: &Value) -> bool {
+    command["kind"] == builtin.kind && command["target"] == builtin.target
 }
-const fn optional(target: &'static str, title: &'static str, help: &'static str, aliases: &'static [&'static str]) -> Optional {
-    Optional { target, title, help, aliases }
-}
-pub const ALL: [Optional; 11] = [
-    optional("search-files", "Search Files", "Find a file by its name and open it.", &["files"]),
-    optional("kill-process", "Quit Process", "See what is running, and quit or force quit it.", &["kill", "processes"]),
-    optional("lock-screen", "Lock Screen", "Lock this Mac.", &["lock"]),
-    optional("utility-set-text", "Set Text", "Keep a text to insert with Paste Text.", &["set-text"]),
-    optional("utility-paste-text", "Paste Text", "Insert the text you kept with Set Text.", &["paste-text"]),
-    optional("utility-text-history", "Text History", "Go back to a text you kept earlier.", &["text-history"]),
-    optional("utility-generate-password", "Generate Password", "Four words and two digits, easy to read and type.", &["password"]),
-    optional("utility-generate-username", "Generate Username", "Letters and digits only.", &["username"]),
-    optional("utility-generate-credentials", "Generate Username and Password", "Both at once, on two lines.", &["credentials"]),
-    optional("utility-password-history", "Password History", "Passwords you generated, from your Keychain.", &["password-history"]),
-    optional("utility-username-history", "Username History", "Usernames you generated.", &["username-history"]),
-];
-impl Optional {
-    fn command(&self) -> Value {
-        let mut command = json!({"id":format!("builtin.{}", self.target),"title":self.title,"kind":"builtin","target":self.target,"aliases":self.aliases});
-        if self.target == "utility-set-text" {
-            command["inputPrompt"] = json!("Text");
-        }
-        command
-    }
-    fn matches(&self, command: &Value) -> bool {
-        command["kind"] == "builtin" && command["target"] == self.target
-    }
-    pub fn enabled(&self, configuration: &Value) -> bool {
-        configuration["commands"].as_array().into_iter().flatten().any(|c| self.matches(c) && c["enabled"] != false)
-    }
+pub fn enabled(builtin: &Builtin, configuration: &Value) -> bool {
+    configuration["commands"].as_array().into_iter().flatten().any(|c| matches(builtin, c) && c["enabled"] != false)
 }
 /// Adds or removes one command. Only a command that is exactly what this adds
 /// is removed; any other is turned off, so that turning it on brings it back.
 pub fn set(configuration: &mut Value, target: &str, on: bool) -> Result<(), String> {
-    let optional = ALL.iter().find(|item| item.target == target).ok_or("Unknown command.")?;
+    let optional = builtins::switches().find(|item| item.target == target).ok_or("Unknown command.")?;
     let commands = configuration["commands"].as_array_mut().ok_or("Invalid command configuration.")?;
     if on {
-        if commands.iter().any(|c| optional.matches(c)) {
+        if commands.iter().any(|c| matches(optional, c)) {
             // One is enough: a second one that is off was turned off on purpose.
-            let on = commands.iter().any(|c| optional.matches(c) && c["enabled"] != false);
-            if let Some(first) = commands.iter_mut().find(|c| !on && optional.matches(c)) {
+            let on = commands.iter().any(|c| matches(optional, c) && c["enabled"] != false);
+            if let Some(first) = commands.iter_mut().find(|c| !on && matches(optional, c)) {
                 first.as_object_mut().ok_or("Invalid command configuration.")?.remove("enabled");
             }
             return Ok(());
@@ -58,17 +28,17 @@ pub fn set(configuration: &mut Value, target: &str, on: bool) -> Result<(), Stri
             .flat_map(|c| std::iter::once(&c["id"]).chain(c["aliases"].as_array().into_iter().flatten()))
             .filter_map(|name| name.as_str().map(str::to_lowercase))
             .collect();
-        let mut command = optional.command();
+        let mut command = optional.saved();
         if taken.iter().any(|name| command["id"] == name.as_str()) {
-            return Err(format!("Another command already uses the ID builtin.{target}. Change it in Commands first."));
+            return Err(format!("Another command already uses the ID {}. Change it in Commands first.", optional.id));
         }
         command["aliases"].as_array_mut().expect("aliases").retain(|alias| !taken.iter().any(|name| alias == name.as_str()));
         commands.push(command);
         return Ok(());
     }
-    let added = optional.command();
+    let added = optional.saved();
     commands.retain_mut(|command| {
-        if !optional.matches(command) {
+        if !matches(optional, command) {
             return true;
         }
         let plain = *command == added;
@@ -90,13 +60,13 @@ mod tests {
     fn every_optional_command_can_be_added_and_leaves_no_trace_when_removed() {
         let original = rustcast_core::default_config();
         let mut configuration = original.clone();
-        for item in &ALL {
-            assert!(!item.enabled(&configuration), "{} is already a default", item.target);
+        for item in builtins::switches() {
+            assert!(!enabled(item, &configuration), "{} is already a default", item.target);
             set(&mut configuration, item.target, true).unwrap();
-            assert!(item.enabled(&configuration));
+            assert!(enabled(item, &configuration));
         }
         valid(&configuration);
-        for item in &ALL {
+        for item in builtins::switches() {
             set(&mut configuration, item.target, false).unwrap();
         }
         assert_eq!(configuration, original);
@@ -110,7 +80,7 @@ mod tests {
         configuration["commands"][last]["hotkey"] = json!("cmd+shift+l");
         let own = configuration.clone();
         set(&mut configuration, "lock-screen", false).unwrap();
-        assert!(!ALL[2].enabled(&configuration));
+        assert!(!enabled(builtins::get("lock-screen").unwrap(), &configuration));
         valid(&configuration);
         set(&mut configuration, "lock-screen", true).unwrap();
         assert_eq!(configuration, own);

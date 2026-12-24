@@ -1,7 +1,10 @@
 //! Utilities domain. The serialized host owns this value; native effects and
 //! Keychain access are injected so tests never inspect a personal pasteboard or
 //! password entry. Password values never enter command metadata.
-use rustcast_core::Command;
+use rustcast_core::{
+    builtins::{History, Run, Utility},
+    Command,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -75,12 +78,11 @@ impl Kind {
         }
     }
     fn mode(mode: &str) -> Option<Self> {
-        match mode.strip_prefix("utility-").unwrap_or(mode) {
-            "text-history" => Some(Self::Text),
-            "password-history" => Some(Self::Password),
-            "username-history" => Some(Self::Username),
-            _ => None,
-        }
+        rustcast_core::builtins::history(mode).map(|history| match history {
+            History::Text => Self::Text,
+            History::Password => Self::Password,
+            History::Username => Self::Username,
+        })
     }
 }
 
@@ -220,8 +222,12 @@ impl<S: Storage> Utilities<S> {
         )
     }
     pub fn execute(&mut self, target: &str, input: Option<&str>) -> Result<Effect> {
-        match target {
-            "utility-set-text" => {
+        let utility = rustcast_core::builtins::get(target).and_then(|builtin| match builtin.run {
+            Run::Utility(utility) => Some(utility),
+            _ => None,
+        });
+        match utility {
+            Some(Utility::SetText) => {
                 let input = input.ok_or("Enter the text to save.")?;
                 if input.len() > 100_000 {
                     return Err("Saved text must be smaller than 100 KB.".into());
@@ -240,7 +246,7 @@ impl<S: Storage> Utilities<S> {
                 self.save(&profile)?;
                 Ok(Effect::Saved("Text saved"))
             }
-            "utility-paste-text" => {
+            Some(Utility::PasteText) => {
                 let text = self
                     .profile()?
                     .saved_text
@@ -248,7 +254,7 @@ impl<S: Storage> Utilities<S> {
                     .ok_or("Save text first with Set Text… (⌘T).")?;
                 Ok(Effect::Paste(text))
             }
-            "utility-password" => {
+            Some(Utility::Password) => {
                 let bytes = self.storage.random(24)?;
                 if bytes.len() != 24 {
                     return Err("Could not generate a password.".into());
@@ -266,22 +272,22 @@ impl<S: Storage> Utilities<S> {
                 self.storage.save_passwords(&data)?;
                 Ok(Effect::Copy { text, secret: true })
             }
-            "utility-generate-username"
-            | "utility-generate-password"
-            | "utility-generate-password-characters"
-            | "utility-generate-credentials" => {
+            Some(Utility::GenerateUsername)
+            | Some(Utility::GeneratePassword)
+            | Some(Utility::GenerateCharacters)
+            | Some(Utility::GenerateCredentials) => {
                 let mut draw = Draw { storage: &mut self.storage, bytes: vec![] };
-                let username = match target {
-                    "utility-generate-username" | "utility-generate-credentials" => {
+                let username = match utility {
+                    Some(Utility::GenerateUsername) | Some(Utility::GenerateCredentials) => {
                         Some(readable_username(&mut draw)?)
                     }
                     _ => None,
                 };
-                let password = match target {
-                    "utility-generate-password" | "utility-generate-credentials" => {
+                let password = match utility {
+                    Some(Utility::GeneratePassword) | Some(Utility::GenerateCredentials) => {
                         Some(word_password(&mut draw)?)
                     }
-                    "utility-generate-password-characters" => Some(character_password(&mut draw)?),
+                    Some(Utility::GenerateCharacters) => Some(character_password(&mut draw)?),
                     _ => None,
                 };
                 // One operation may write once (Authority): the username
@@ -324,7 +330,7 @@ impl<S: Storage> Utilities<S> {
                 let text = [username, password].into_iter().flatten().collect::<Vec<_>>().join("\n");
                 Ok(Effect::Copy { text, secret })
             }
-            "utility-username" => {
+            Some(Utility::Username) => {
                 let bytes = self.storage.random(4)?;
                 if bytes.len() != 4 {
                     return Err("Could not generate a username.".into());
@@ -355,7 +361,8 @@ impl<S: Storage> Utilities<S> {
                     secret: false,
                 })
             }
-            _ => {
+            // One text of a history.
+            Some(Utility::History(_)) | None => {
                 let token = target
                     .strip_prefix("utility.history:")
                     .ok_or("This history item expired. Search again.")?;

@@ -214,7 +214,7 @@ impl Host {
         host
     }
     fn rpc(&self, value: Value) -> Value {
-        let mut stream = UnixStream::connect(self.home.join("p/control.sock")).unwrap();
+        let mut stream = child_output::connect(&self.home.join("p/control.sock"));
         stream
             .set_read_timeout(Some(Duration::from_secs(6)))
             .unwrap();

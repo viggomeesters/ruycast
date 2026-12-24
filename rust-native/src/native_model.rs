@@ -417,9 +417,9 @@ impl Model {
             return Some(scope.title().into());
         }
         if let Some(mode) = &view.utility_scope {
-            return Some(match mode.as_str() {
-                "utility-password-history" => "Passwords",
-                "utility-username-history" => "Usernames",
+            return Some(match rustcast_core::builtins::history(mode) {
+                Some(rustcast_core::builtins::History::Password) => "Passwords",
+                Some(rustcast_core::builtins::History::Username) => "Usernames",
                 _ => "Text History",
             }.into());
         }
@@ -438,7 +438,7 @@ impl Model {
             return;
         }
         if let Self::Live { view, connection } = self {
-            let global = ruycast_native::actions::global(name) || name.starts_with("result.");
+            let global = ruycast_native::action_menu::global(name) || name.starts_with("result.");
             let target = if global {
                 None
             } else if menu {

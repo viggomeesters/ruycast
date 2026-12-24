@@ -1449,18 +1449,6 @@ pub(super) fn ephemeral(c: &rustcast_core::Command) -> bool {
         .any(|p| c.target.starts_with(p))
 }
 
-pub(super) fn builtin_scope(target: &str) -> Option<Scope> {
-    Some(match target {
-        "search-menu-items" => Scope::Menus,
-        "switch-windows" => Scope::Windows,
-        "search-safari-tabs" => Scope::Tabs,
-        "apple-shortcuts" => Scope::Shortcuts,
-        "search-files"=>Scope::Files,
-        "kill-process"=>Scope::Processes,
-        _ => return None,
-    })
-}
-
 pub(super) fn subtitles(results: &Results) -> HashMap<String, String> {
     let mut map = HashMap::new();
     for (id, m) in &results.metadata {
