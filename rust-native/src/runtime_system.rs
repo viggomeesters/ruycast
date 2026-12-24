@@ -405,6 +405,17 @@ fn with_local<T>(state: &SharedState, query: &str, limit: usize, use_rows: impl 
     }
     use_rows(&prepared.catalog, prepared.catalog.search(query, limit))
 }
+/// The configured commands; `all` adds the standard commands, discovered
+/// applications and System Settings panes, which `run` also accepts.
+pub(super) fn cli_commands(state: &SharedState, all: bool) -> Vec<rustcast_core::Command> {
+    let configured = &state.configuration.current().commands;
+    let mut commands = configured.clone();
+    if all {
+        let ids: std::collections::HashSet<_> = configured.iter().map(|c| command_key(&c.id)).collect();
+        commands.extend(base(state).into_iter().filter(|c| !ids.contains(&command_key(&c.id))));
+    }
+    commands
+}
 pub(super) fn cli_local_search(
     state: &SharedState,
     request: &serde_json::Value,
@@ -428,8 +439,7 @@ pub(super) fn cli_local_search(
     local(state, query, 0)
         .into_iter()
         .filter(|command| match mode {
-            "snippets" => command.kind == "snippet",
-            "quicklinks" => command.kind == "url" || command.kind == "path",
+            "quicklinks" => crate::session::LauncherScope::Quicklinks.matches(command),
             _ => true,
         })
         .take(if limit <= 0 { usize::MAX } else { limit as usize })
@@ -1997,6 +2007,35 @@ mod shortcut_budget_tests {
         );
         assert_eq!(matching.len(), 12);
         assert!(matching.iter().all(|command| command.title.contains("Needle")));
+    }
+    #[test]
+    fn cli_quicklinks_and_the_full_catalogue_are_complete_without_mixing_them() {
+        let mut case = BrowserCase::new();
+        let mut config = serde_json::to_value(case.state.configuration.current()).unwrap();
+        let mut commands: Vec<_> = (0..140)
+            .map(|index| json!({"id":format!("fixture.url.{index}"),"title":format!("Link {index}"),"kind":"url","target":format!("https://example.invalid/{index}")}))
+            .collect();
+        commands.push(json!({"id":"fixture.path","title":"Folder","kind":"path","target":"/"}));
+        commands.push(json!({"id":"fixture.off","title":"Off","kind":"script","target":"/usr/bin/true","enabled":false}));
+        config["commands"] = json!(commands);
+        std::fs::write(&case.state.configuration.file, serde_json::to_vec(&config).unwrap()).unwrap();
+        assert!(case.state.configuration.reload().unwrap());
+        case.state.applications = serde_json::from_value(json!([
+            {"id":"discovered.dev.fixture.app","title":"Found","kind":"app","target":"dev.fixture.app"},
+            {"id":"settings.com.apple.fixture","title":"Pane","kind":"url","target":"x-apple.systempreferences:com.apple.fixture"}
+        ])).unwrap();
+        case.state.applications_revision += 1;
+
+        let quicklinks = cli_local_search(&case.state, &json!({"op":"search","query":"","mode":"quicklinks","limit":0}));
+        assert_eq!(quicklinks.len(), 141, "every quicklink, no System Settings pane");
+        assert_eq!(cli_local_search(&case.state, &json!({"mode":"quicklinks","limit":3})).len(), 3);
+
+        let ids = |all| cli_commands(&case.state, all).into_iter().map(|c| c.id).collect::<Vec<_>>();
+        assert_eq!(ids(false).len(), commands.len(), "the default stays the configured commands");
+        let all = ids(true);
+        for id in ["fixture.off", "builtin.restart", "discovered.dev.fixture.app", "settings.com.apple.fixture"] {
+            assert_eq!(all.iter().filter(|found| *found == id).count(), 1, "{id}");
+        }
     }
     #[test]
     fn system_action_error_log_retains_worker_message_and_response_trace() {

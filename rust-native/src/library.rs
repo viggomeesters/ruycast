@@ -63,7 +63,7 @@ pub fn group(c: &Command) -> &'static str {
             } else if c.kind == "builtin" {
                 "Ruycast"
             } else {
-                "Scripts & Actions"
+                "Scripts"
             }
         }
     }

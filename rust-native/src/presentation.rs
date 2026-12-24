@@ -136,6 +136,7 @@ pub fn kind_label(kind: &str) -> &'static str {
         "url" => "Quicklink",
         "path" => "File or Folder",
         "window" => "Window",
+        "script" => "Script",
         _ => "Command",
     }
 }

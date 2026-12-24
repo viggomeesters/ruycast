@@ -28,7 +28,7 @@ The shipped version-1 example is `config/default.json`. Unknown fields, invalid 
 | `clipboard.maxTextBytes` | Per-item UTF-8 limit, 1–1000000; default 100000 |
 | `clipboard.retentionDays` | 1–365 days; default 30 |
 | `clipboard.excludedApps` | Bundle IDs excluded while in the foreground; concealed/transient items and uncertain app-switch intervals are also skipped |
-| `commands` | Ordered command array; usage ranks the empty query, exact aliases rank first for typed searches |
+| `commands` | Ordered command array; exact aliases rank first for typed searches, and usage ranks `ruycast search` without a query |
 
 ### Auto Quit preferences
 
@@ -90,8 +90,10 @@ Only the main app process has qualified positive Core Audio observations; camera
 screen recording and helper-process activity are not comprehensively detected.
 An enabled preference without acknowledgement does not quit the app. No force
 kill or automatic save-prompt confirmation is used. A normal request may be
-refused or remain pending in a save prompt; the same timer interval requests
-only once. Foreground use or disabling/re-enabling starts a fresh opportunity.
+refused or remain pending in a save prompt. When the app keeps running, Ruycast
+asks again after 1, 5 and then every 15 minutes, at most five times per idle
+interval, and only while the app is known to show no dialog. Foreground use or
+disabling/re-enabling starts a fresh interval.
 No RAM or compute saving has been measured.
 
 A command requires `id`, `title`, `kind` and `target`; optional `aliases`, `arguments`, `hotkey` and `timeout` customize it.
@@ -103,7 +105,29 @@ A command requires `id`, `title`, `kind` and `target`; optional `aliases`, `argu
 | `path` | Absolute or `~/` file/folder path |
 | `script` | Absolute or `~/` executable; literal `arguments`, timeout 0.1–300 seconds (default 30) |
 | `window` | `left-half`, `right-half`, `first-third`, `center-third`, `last-third`, `first-two-thirds`, `last-two-thirds`, `maximize`, `restore`, `next-screen`, `previous-screen` |
-| `builtin` | `clipboard` |
+| `builtin` | One of the built-in actions below |
+
+Built-in actions, by target:
+
+| Target | Action |
+|---|---|
+| `clipboard`, `snippets`, `quicklinks` | Open that view |
+| `create-snippet`, `create-quicklink` | Open a new, empty editor |
+| `settings`, `analytics` | Ruycast Settings, Ruycast Dashboard |
+| `open-config`, `reload-config`, `restart` | Open Configuration, Reload Configuration, Restart Ruycast |
+| `search-files`, `search-menu-items`, `switch-windows`, `search-safari-tabs`, `apple-shortcuts`, `kill-process` | Open that search |
+| `system-monitor`, `lock-screen`, `open-webcam` | System Monitor, lock the screen, webcam preview |
+| `utility-set-text`, `utility-paste-text`, `utility-text-history` | Keep a text, paste it, browse older texts |
+| `utility-generate-password`, `utility-password-history` | Generate a password, browse earlier ones |
+| `utility-generate-username`, `utility-username-history` | Generate a username, browse earlier ones |
+| `utility-generate-credentials` | Generate a username and a password together |
+
+Ruycast offers Settings, Dashboard, the three configuration actions, System
+Monitor, Open Webcam and the window, menu, Safari tab and Apple Shortcuts
+searches without configuration; the others appear once you add a command for
+them. The earlier targets `utility-password`, `utility-username` and
+`utility-generate-password-characters` (a password without words) keep working
+for commands that already use them.
 
 Configured shortcuts are physical macOS keycodes (US key-position naming). An initial shortcut conflict is visible in `status.hotkeyWarnings`; choose another shortcut. A reload conflict keeps the existing bindings and reports an error.
 
@@ -150,15 +174,48 @@ that the running destination reports Accessibility access, release the old
 shortcuts, then apply with `--expect-sha256 SHA`. The destination keeps its
 other command settings.
 
-All successful commands return `{"ok":true,...}` and exit 0. Failures return `{"ok":false,"error":"..."}` and exit 1. `--help` lists supported forms. Config commands work with the host stopped; execution/history commands require it.
+### Output, help and exit codes
+
+In a terminal the CLI prints readable text and short tables, and errors on
+standard error. Bold headings are left out when `NO_COLOR` is set. In a pipe, a
+script or with `--json`, which may stand anywhere, it prints one line of JSON on
+standard output: `{"ok":true,...}` or `{"ok":false,"error":"..."}`.
+
+| Exit code | Meaning |
+|---|---|
+| 0 | Done |
+| 1 | The command failed, or Ruycast refused it |
+| 2 | Wrong usage: an unknown command or option, or a missing or invalid argument. Nothing was attempted |
+
+`ruycast help`, `ruycast help snippets add` and `ruycast snippets add --help`
+explain commands. Mistyped names get a suggestion. Write `--` before text that
+starts with two dashes, such as `ruycast search -- --json`. Commands that search
+for words read `-h` as such a word; use `--help` there.
+
+A reply that cannot be written, for example because the disk is full, exits 1.
+In a terminal `config get` prints the hash for `--expect-sha256` on standard
+error, so standard output stays valid JSON.
+
+Shell completion:
+
+```sh
+source <(ruycast completion zsh)    # in ~/.zshrc, after compinit
+eval "$(ruycast completion bash)"    # in ~/.bashrc; also for the bash 3.2 of macOS
+ruycast completion fish > ~/.config/fish/completions/ruycast.fish
+```
+
+### Commands
+
+Config commands work with the host stopped; execution/history commands require it.
 
 - `status`: process/profile/version, commands/discovered apps, clip count and state, Accessibility, config and hotkey errors. No clipboard bodies.
-- `commands`, `search QUERY`: action catalog and ranked matches.
+- `commands [--all]`: the configured commands. `--all` adds the standard commands, discovered applications and System Settings panes, which `run` also accepts.
+- `search [QUERY] [--mode MODE] [--limit N]`: ranked matches over that same catalogue, or over another source with `--mode`. Without `--limit` the command catalogue gives at most 100 results; `--limit 0` gives all. Other sources keep their own bounds.
 - `run ID_OR_ALIAS [--dry-run]`: execute or inspect; dry run neither executes nor increments usage.
 - `window LAYOUT`: execute the configured `window.LAYOUT` action.
-- `show [--clipboard]`: explicit UI open; `reload` validates and applies config in the background.
+- `show [MODE]`: explicit UI open, such as `show clipboard`; `reload` validates and applies config in the background.
 - `clipboard list [QUERY]`, `copy ID`, `paste ID`, `delete ID`, `clear`, `pause`, `resume`.
-- `usage`: successful action counts collected since Rustcast started recording them; historical Raycast evidence is separate.
+- `usage`: successful action counts collected since Ruycast started recording them; historical Raycast evidence is separate.
 - `config directory [ABSOLUTE_PATH]`: inspect or change the portable configuration folder.
 - `config path|get|init|validate [PATH]|reload|set KEY JSON|add JSON|remove ID`.
 - `start [--headless]`, `quit`: explicit lifecycle. Headless mode uses an isolated profile in tests, registers no hotkeys and captures no clipboard.
@@ -174,19 +231,28 @@ Do not start a second profile casually: each non-headless profile registers its 
 
 ## Snippets, inputs and quicklinks (0.2)
 
-`kind: "snippet"` uses `target` for its text and an optional `keyword` for automatic expansion. Keywords are unique, case-sensitive, at most 64 characters, without whitespace. Names and keywords are searchable. Snippet text is excluded from the normalized search haystack. `snippetExpansionEnabled` defaults to false; only this explicit flag enables a keystroke tap. Rustcast suspends expansion while Raycast runs, in secure entry, recognized password fields, excluded apps, or while its palette is visible. It requires Accessibility and possibly Input Monitoring. The Snippets tab shows the precise activation reason and a settings button. It never grants permission or quits Raycast automatically.
+`kind: "snippet"` uses `target` for its text and an optional `keyword` for automatic expansion. Keywords are unique, case-sensitive, at most 64 characters, without whitespace. Names and keywords are searchable. Snippet text is excluded from the normalized search haystack. `snippetExpansionEnabled` defaults to false; only this explicit flag enables a keystroke tap. Ruycast suspends expansion while Raycast runs, in secure entry, recognized password fields, excluded apps, or while its palette is visible. It requires Accessibility and possibly Input Monitoring. The Snippets tab shows the precise activation reason and a settings button. It never grants permission or quits Raycast automatically.
 
 URL quicklinks support `{query}`, `{argument}`, named `{Place}` and `{argument name="Name" options="One,Two" default="One"}` inputs. Values are percent-encoded individually. Snippets support named arguments, `{clipboard}`, `{cursor}`, `{date}`, `{time}`, `{day}`, `{datetime}` and `{date format="yyyyMMdd-HHmm"}`. `{datetime}` renders the current local date and time as `25 October 2025 19:35`, with the month in your system language. Use `{datetime:yyyy-MM-dd HH:mm}` for the previous numeric format. The existing imported token forms are covered. Automatic expansion uses defaults for argument fields; snippets needing a human value remain available in the launcher and prompt there.
 
 Script commands can declare `inputPrompt` and include exact `{input}` or `{uuid}` argument tokens. Tokens substitute whole argv elements, with no shell expansion. `ruycast run ID --input '123'` preserves literal text; a JSON object supplies named fields, e.g. `--input '{"Query":"coffee & tea"}'`. Missing required values fail before execution. `--dry-run` resolves the definition without executing it.
 
-Use `ruycast snippets list [query]`, `ruycast quicklinks list [query]`, `... add JSON`, `... remove ID`, and the existing SHA-guarded `config` commands. List commands return the complete filtered library. GUI editors use the same locked CLI with an expected SHA; conflicts preserve external edits.
+Manage them from the command line with plain options or a complete JSON object:
+
+```sh
+ruycast snippets add --name 'Best regards' --keyword ';br' --text 'Best regards,'
+pbpaste | ruycast snippets add --name 'Meeting notes'
+ruycast quicklinks add --name 'Search maps' --url 'https://example.com/maps?q={query}' --alias maps
+ruycast snippets add '{"id":"snippet.hi","title":"Hi","kind":"snippet","target":"Hi {cursor}"}'
+```
+
+Without `--text`, the text comes from standard input; the newline that ends it is dropped. Without `--id`, the ID is made from the name and returned as `id`. `snippets list [QUERY]` and `quicklinks list [QUERY]` return every enabled match, without a result limit; System Settings panes are not quicklinks. `show ID` and `remove ID` refuse an item of another kind; `config remove ID` removes any command. The SHA-guarded `config` commands remain available. GUI editors use the same locked CLI with an expected SHA; conflicts preserve external edits.
 
 ## Appearance and launcher input
 
 Settings → General offers System, Light, Dark and Graphite themes and a Menu Bar Icon toggle. CLI equivalents are `ruycast config set theme '"graphite"'` and `ruycast config set menuBarVisible false`. Old configurations default to the system theme and a visible icon.
 
-Search Settings, Open Configuration, Reload Configuration, Reload Ruycast, System Monitor or Open Webcam in the launcher. Open Webcam (aliases `webcam`, `camera`, `open-webcam`) shows a live, mirrored preview of the default camera in a floating window that stays on top; Escape or closing the window stops the camera. The first run asks macOS for camera access and opens the window once it is granted; when access is off or declined, a dialog explains it and offers to open System Settings → Privacy & Security → Camera; a camera that cannot start is named in the window's title bar, and without a camera it reports that none was found. It needs the app interface, so a headless profile refuses it. Reload Ruycast (aliases `restart`, `reload-ruycast`, `herstart`) runs `ruycast restart` for the running profile in a detached helper that logs to the profile's `launcher.log` and restarts the same host binary, so the restart completes after the launcher itself stops; Reload Configuration only re-reads `config.json`. Settings also appears in the Commands library, where Alias & Shortcut assigns a hotkey. The menu bar contains only Open Launcher, Settings and Quit; its orange icon indicates a reported runtime problem.
+Search Settings, Open Configuration, Reload Configuration, Restart Ruycast, System Monitor or Open Webcam in the launcher. Open Webcam (aliases `webcam`, `camera`, `open-webcam`) shows a live, mirrored preview of the default camera in a floating window that stays on top; Escape or closing the window stops the camera. The first run asks macOS for camera access and opens the window once it is granted; when access is off or declined, a dialog explains it and offers to open System Settings → Privacy & Security → Camera; a camera that cannot start is named in the window's title bar, and without a camera it reports that none was found. It needs the app interface, so a headless profile refuses it. Restart Ruycast (aliases `restart`, `reload-ruycast`, `herstart`) runs `ruycast restart` for the running profile in a detached helper that logs to the profile's `launcher.log` and restarts the same host binary, so the restart completes after the launcher itself stops; Reload Configuration only re-reads `config.json`. Settings also appears in the Commands library, where Alias & Shortcut assigns a hotkey. The menu bar contains only Open Launcher, Settings and Quit; its orange icon indicates a reported runtime problem.
 
 Commands with one free-text input stay in the launcher: select one and press Return or Tab, or type its exact alias followed by a space and input. Return runs it; Escape returns to search. Shift–Return or Actions → Expand Input opens the larger editor and preserves the text. Commands with multiple fields or options retain their forms. Technical script fields are under Advanced when editing a command.
 
@@ -232,23 +298,25 @@ The choice is tied to the original app. Switching apps, clicking outside or typi
 
 ### Natural dates for script inputs
 
-Script commands whose `inputPrompt` includes the existing `YYYY-MM-DD` hint accept natural dates in the launcher. The launcher previews the date in English and passes its corresponding ISO value to the script on Enter. Examples include `tomorrow`, `next month`, `in 3 days`, `Friday`, `5 November` and `2026-11-05`. Dutch date inputs are also accepted. `clear` or `wissen` removes a date. Partial or unrecognized dates keep the input open without running the command. Relative dates use the Europe/Amsterdam calendar; “next month” means the same day next month, clipped to the last day when needed. Weekdays select the next occurrence.
+Script commands whose `inputPrompt` includes the existing `YYYY-MM-DD` hint accept natural dates in the launcher. The launcher previews the date in English and passes its corresponding ISO value to the script on Enter. Examples include `tomorrow`, `next month`, `in 3 days`, `Friday`, `5 November` and `2026-11-05`. Dutch date inputs are also accepted. `clear` or `wissen` removes a date. Partial or unrecognized dates keep the input open without running the command. Relative dates use your Mac's time zone; “next month” means the same day next month, clipped to the last day when needed. Weekdays select the next occurrence.
 
 ### Interactive script choices
 
 A script adapter can return `{"ok":true,"choices":{"title":"Choose","placeholder":"Search…","items":[{"id":"one","title":"Example","subtitle":"Group","value":"pinned-value"}]}}`. Ruycast opens a searchable keyboard list. Enter runs the same command with the selected opaque value as `{input}`; Escape leaves without running a selection. Failed selections keep the list and offer Reload. Scripts own validation and must reject stale context before changing data. A failed response can include `detail` to retain its report alongside the error.
+
+This works for every script, without configuration. Two older conventions make the reading stricter and remain for saved configurations: a script with an argument ending in `personal_bridge.py` must return such an object, and a command whose ID starts with `capture.` must return a JSON object, where a `daily_error` text reports a saved item with a failed follow-up. `capture.quick-note` also opens the returned `note_path` in Obsidian.
 
 Interaction durations are available through `ruycast performance`; `performance reset --confirm` clears the bounded in-memory samples. These contain no command IDs, queries or clipboard contents and are not persisted.
 
 
 ### Search ranking
 
-Search supports title word starts (`mic tea` → Microsoft Teams), initials (`mt`) and ordered title subsequences (`mft`). Exact IDs, aliases and snippet keywords keep first priority, followed by exact titles. With no exact, prefix, word-start/initial or literal substring match, one alphanumeric query term of 4–64 Unicode scalars can recover a substituted, inserted, deleted or adjacent-transposed character in a title word. A corrected full single-word title precedes a corrected word inside a longer title; both precede weak ordered subsequences (`fnider` → Finder before Find Reminders). Any stronger existing match preserves the whole established result list. Queries containing punctuation or multiple terms, and shorter/longer tokens, keep ordinary matching. Execution IDs, aliases and argument text remain literal. Recent successful choices from the launcher break ties only within the same relevance tier. Existing empty-query usage ordering remains available.
+Search supports title word starts (`mic tea` → Microsoft Teams), initials (`mt`) and ordered title subsequences (`mft`). Exact IDs, aliases and snippet keywords keep first priority, followed by exact titles. With no exact, prefix, word-start/initial or literal substring match, one alphanumeric query term of 4–64 Unicode scalars can recover a substituted, inserted, deleted or adjacent-transposed character in a title word. A corrected full single-word title precedes a corrected word inside a longer title; both precede weak ordered subsequences (`fnider` → Finder before Find Reminders). Any stronger existing match preserves the whole established result list. Queries containing punctuation or multiple terms, and shorter/longer tokens, keep ordinary matching. Execution IDs, aliases and argument text remain literal. Recent successful choices from the launcher break ties only within the same relevance tier. `ruycast search` without a query keeps its usage ordering.
 
 `ruycast search-ranking` shows the local entry count and bounds; `ruycast search-ranking reset --confirm` clears these choice timestamps. This does not reset existing usage counters. At most 512 IDs/timestamps are stored in the runtime profile's private `search-ranking.json`; 90-day retention is applied at load/save. CLI/hotkey execution, dry runs and failed actions do not add entries. Query and argument text are never recorded here. The configuration file does not change.
 
 
-Interaction diagnostics use schema 2 from 0.7.16: `input.reconcile` ends when SwiftUI applies the binding to the same native field; `host.drawCallback` counts an optional hosting draw override that normal layer-backed display may skip. Neither is result rendering or physical screen latency. The old input.draw/native.draw stages are retired.
+Interaction diagnostics use schema 2 from 0.7.16: `input.reconcile` ends when the same native field shows the typed text; `host.drawCallback` counts an optional hosting draw override that normal layer-backed display may skip. Neither is result rendering or physical screen latency. The old input.draw/native.draw stages are retired.
 
 ### Set an item's alias or hotkey
 
@@ -275,11 +343,11 @@ Accessibility permission is required. Search considers up to 200 regular applica
 
 ### Safari tabs
 
-Opening the main launcher with your configured shortcut shows up to five open Safari tabs first, followed by the existing suggestions. Typing matches tab titles/addresses alongside apps and commands, with at most 50 matching tabs and 100 combined UI results. Local matches appear immediately; optional tab results arrive asynchronously. A navigated selection, Actions menu or editor is not retargeted by late tab or permission results. The first explicit launcher hotkey/menu entry can request Safari Automation permission; typing, background CLI search and generic CLI `show` do not request it.
+Your configured shortcut opens the launcher as an empty search bar; results appear once you type. Typing matches tab titles/addresses alongside apps and commands, with at most 50 matching tabs and 100 combined UI results. Local matches appear immediately; optional tab results arrive asynchronously. A navigated selection, Actions menu or editor is not retargeted by late tab or permission results. The first explicit launcher hotkey/menu entry can request Safari Automation permission; typing, background CLI search and generic CLI `show` do not request it.
 
 The main tab group has a separate worker/store and a one-second budget measured from request time, including queue delay. When that budget expires or Safari/access is unavailable, ordinary results remain usable. Data sends use the remaining native timeout; callback delivery depends on the main run loop and is not hard real-time. Failed provider requests are throttled for one second. Hiding the launcher or changing query/mode cancels stale discovery; no startup or idle polling is added. Permission requests still use one shared controller. The two short-lived stores together retain at most 1,024 tab snapshots and 4 MiB of title/address UTF-8 content; per-response allocation remains an OS responsibility.
 
-`ruycast search QUERY` through the normal running app uses the same tabs-first merge and `tab.url` metadata; existing `--limit` semantics remain. A `--headless` host keeps its existing local-only main search so isolated profiles/benchmarks do not read personal tabs implicitly. Explicit `ruycast search --mode tabs` remains available there. The dedicated search below retains its longer budget and useful recovery errors.
+`ruycast search QUERY` through the normal running app uses the same tabs-first merge and `tab.url` metadata; `--limit` applies to the combined list. A `--headless` host keeps its existing local-only main search so isolated profiles/benchmarks do not read personal tabs implicitly. Explicit `ruycast search --mode tabs` remains available there. The dedicated search below retains its longer budget and useful recovery errors.
 
 Run **Search Safari Tabs** (aliases `tabs`, `safari-tabs`, `tabbladen`) to search existing open tabs by title or address. Results show the address; Return switches to that tab. Refresh reloads Safari. Safari must already be running. The first interactive entry can request macOS Automation permission for Safari. Background/CLI data requests never prompt; if access is denied, allow Safari under Ruycast in System Settings → Privacy & Security → Automation and refresh.
 

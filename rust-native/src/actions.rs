@@ -456,7 +456,7 @@ impl Editing {
         };
         let title = match kind {
             "snippet" => "New Snippet",
-            "script" => "New Shell Command",
+            "script" => "New Script",
             _ => "New Quicklink",
         };
         let command = Command {
@@ -975,10 +975,10 @@ pub fn items(command: Option<&Command>, saved: bool) -> Vec<Item> {
         if ["snippet", "url", "path"].contains(&c.kind.as_str()) {
             items.push(Item {
                 id: "copy-template",
-                title: if c.kind == "snippet" {
-                    "Copy Template"
-                } else {
-                    "Copy Link"
+                title: match c.kind.as_str() {
+                    "snippet" => "Copy Template",
+                    "path" => "Copy Path",
+                    _ => "Copy Link",
                 }
                 .into(),
                 shortcut: Some("cmd+shift+c"),
@@ -1049,7 +1049,7 @@ pub fn items(command: Option<&Command>, saved: bool) -> Vec<Item> {
     for (id, title, shortcut) in [
         ("new-snippet", "New Snippet…", "cmd+n"),
         ("new-quicklink", "New Quicklink…", "cmd+shift+n"),
-        ("new-script", "New Shell Command…", "cmd+alt+n"),
+        ("new-script", "New Script…", "cmd+alt+n"),
     ] {
         items.push(Item {
             id,

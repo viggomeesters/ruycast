@@ -58,7 +58,7 @@ fn empty_results_keep_all_three_creation_actions_available() {
     press(&h, 40, CMD, "k");
     let v = view(&h, |v| v["actionsVisible"] == true);
     assert_eq!(v["selectedRow"], -1);
-    for name in ["New Snippet…", "New Quicklink…", "New Shell Command…"] {
+    for name in ["New Snippet…", "New Quicklink…", "New Script…"] {
         assert!(v["actionLabels"].as_array().unwrap().contains(&json!(name)));
     }
     h.capture("create-empty-menu");
@@ -74,7 +74,7 @@ fn selected_row_menu_leaves_out_settings_and_creation() {
     press(&h, 40, CMD, "k");
     let v = view(&h, |v| v["actionsVisible"] == true);
     let labels = v["actionLabels"].as_array().unwrap();
-    for name in ["Settings", "New Snippet…", "New Quicklink…", "New Shell Command…"] {
+    for name in ["Settings", "New Snippet…", "New Quicklink…", "New Script…"] {
         assert!(!labels.contains(&json!(name)), "{name} offered for a selected row: {labels:?}");
     }
     assert!(labels.iter().any(|l| l.as_str().unwrap().starts_with("Rename")));
@@ -151,7 +151,7 @@ fn shell_command_arguments_and_draft_hotkey_are_literal() {
     let h = host();
     show(&h, NO_MATCH);
     let before = fs::read(&h.config).unwrap();
-    let draft = new_command(&h, "New Shell Command");
+    let draft = new_command(&h, "New Script");
     probe(&h, "add-argument");
     h.probe(
         "command-argument",
@@ -172,14 +172,14 @@ fn shell_command_arguments_and_draft_hotkey_are_literal() {
 fn external_changes_survive_and_identity_collision_never_overwrites() {
     let h = host();
     show(&h, NO_MATCH);
-    new_command(&h, "New Shell Command");
+    new_command(&h, "New Script");
     let mut cfg = config(&h);
     cfg["clipboard"]["limit"] = json!(92);
     h.replace(&cfg, None);
     probe(&h, "save-editor");
     saved(&h);
     assert_eq!(config(&h)["clipboard"]["limit"], 92);
-    let draft = new_command(&h, "New Shell Command");
+    let draft = new_command(&h, "New Script");
     let mut cfg = config(&h);
     let mut external = draft;
     external["title"] = json!("External owner");

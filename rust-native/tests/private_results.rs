@@ -825,7 +825,8 @@ fn public_performance_cli_and_rpc_preserve_real_search_reset_schema_and_privacy(
         let value: Value = serde_json::from_slice(&result.stdout).unwrap();
         assert_eq!(
             result.status.code(),
-            Some(if value["ok"] == true { 0 } else { 1 }),
+            // Every refusal below is a wrong command line, not a failed action.
+            Some(if value["ok"] == true { 0 } else { 2 }),
             "owned CLI exit must match its JSON envelope: {value}"
         );
         (result.status.success(), value)

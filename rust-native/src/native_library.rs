@@ -49,7 +49,7 @@ impl Toolbar {
             rect(width - 146., height - 88., 122., 30.),
             true,
         );
-        for title in ["Add", "Snippet", "Quicklink", "Shell Command"] {
+        for title in ["Add", "Snippet", "Quicklink", "Script"] {
             add.addItemWithTitle(&NSString::from_str(title));
         }
         add.setAccessibilityLabel(Some(&NSString::from_str("Add command")));

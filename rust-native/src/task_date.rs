@@ -1,5 +1,5 @@
-//! Natural task dates use one explicit clock value and Amsterdam's Gregorian
-//! calendar. Only the validated ISO date (or clear token) reaches a script.
+//! Natural task dates use one explicit clock value and the Mac's own time zone
+//! in the Gregorian calendar. Only the validated ISO date (or clear token) reaches a script.
 use objc2::rc::{autoreleasepool, Retained};
 use objc2_foundation::{
     NSCalendar, NSCalendarIdentifierGregorian, NSCalendarOptions, NSCalendarUnit, NSDate,
@@ -114,6 +114,11 @@ fn weekday(text: &str) -> Option<isize> {
 /// `now` is a frozen Unix timestamp supplied by the editor owner. This function
 /// never reads a live clock, so submission can reuse the displayed value.
 pub fn resolve(input: &str, now: f64) -> Result<TaskDate, String> {
+    // Follow a time-zone change made while Ruycast runs.
+    NSTimeZone::resetSystemTimeZone();
+    resolve_in(input, now, &NSTimeZone::systemTimeZone())
+}
+fn resolve_in(input: &str, now: f64, zone: &NSTimeZone) -> Result<TaskDate, String> {
     if !now.is_finite() {
         return Err("Task date clock must be finite.".into());
     }
@@ -136,9 +141,7 @@ pub fn resolve(input: &str, now: f64) -> Result<TaskDate, String> {
         }
         let calendar = NSCalendar::calendarWithIdentifier(unsafe { NSCalendarIdentifierGregorian })
             .ok_or("Gregorian task date calendar is unavailable.")?;
-        let zone = NSTimeZone::timeZoneWithName(&NSString::from_str("Europe/Amsterdam"))
-            .ok_or("Amsterdam task date time zone is unavailable.")?;
-        calendar.setTimeZone(&zone);
+        calendar.setTimeZone(zone);
         let today = calendar.startOfDayForDate(&NSDate::dateWithTimeIntervalSince1970(now));
         let add = |unit, value, date: &NSDate| {
             calendar.dateByAddingUnit_value_toDate_options(
@@ -184,7 +187,7 @@ pub fn resolve(input: &str, now: f64) -> Result<TaskDate, String> {
                 } else {
                     format!("{format} yyyy")
                 };
-                let parser = formatter(&calendar, &zone, locale, &parse_format);
+                let parser = formatter(&calendar, zone, locale, &parse_format);
                 if let Some(parsed) = parser.dateFromString(&NSString::from_str(&candidate)) {
                     if parser.stringFromDate(&parsed).to_string().to_lowercase() == candidate {
                         date = if !includes_year
@@ -204,10 +207,10 @@ pub fn resolve(input: &str, now: f64) -> Result<TaskDate, String> {
         if !(1..=9999).contains(&calendar.component_fromDate(NSCalendarUnit::Year, &date)) {
             return Ok(result(None, "Date not recognized"));
         }
-        let iso = formatter(&calendar, &zone, "en_US_POSIX", "yyyy-MM-dd")
+        let iso = formatter(&calendar, zone, "en_US_POSIX", "yyyy-MM-dd")
             .stringFromDate(&date)
             .to_string();
-        let display = formatter(&calendar, &zone, "en_GB", "EEEE d MMMM yyyy")
+        let display = formatter(&calendar, zone, "en_GB", "EEEE d MMMM yyyy")
             .stringFromDate(&date)
             .to_string();
         Ok(result(Some(iso), &display))
@@ -217,6 +220,25 @@ pub fn resolve(input: &str, now: f64) -> Result<TaskDate, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// The original vectors are Amsterdam dates, whatever zone runs the test.
+    fn resolve(input: &str, now: f64) -> Result<TaskDate, String> {
+        resolve_in(input, now, &zone("Europe/Amsterdam"))
+    }
+    fn zone(name: &str) -> Retained<NSTimeZone> {
+        NSTimeZone::timeZoneWithName(&NSString::from_str(name)).unwrap()
+    }
+    #[test]
+    fn today_follows_the_given_time_zone() {
+        let now = instant("2026-12-31T23:30:00Z");
+        for (name, today) in [
+            ("Europe/Amsterdam", "2027-01-01"),
+            ("America/New_York", "2026-12-31"),
+            ("Asia/Tokyo", "2027-01-01"),
+        ] {
+            let date = resolve_in("today", now, &zone(name)).unwrap();
+            assert_eq!(date.value.as_deref(), Some(today), "{name}");
+        }
+    }
     fn instant(value: &str) -> f64 {
         objc2_foundation::NSISO8601DateFormatter::new()
             .dateFromString(&NSString::from_str(value))
