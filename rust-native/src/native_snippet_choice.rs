@@ -1204,7 +1204,8 @@ pub fn fixture(
             screen_text(&root, 0, &mut screen)?;
         }
         let events_snapshot = events.borrow().clone();
-        let result = serde_json::json!({"ok":true,"steps":steps,"events":events_snapshot,"screenText":screen,"controls":controls,"clipboardReads":reads.get(),"live":window.owner.ivars().live.get(),"failed":window.failed(),"insertEnabled":window.owner.ivars().insert.isEnabled(),"visible":panel.isVisible(),"width":panel.frame().size.width,"height":panel.frame().size.height,"canBecomeKey":panel.canBecomeKeyWindow(),"canBecomeMain":panel.canBecomeMainWindow(),"nonactivating":panel.styleMask().contains(NSWindowStyleMask::NonactivatingPanel),"prohibited":app.activationPolicy()==NSApplicationActivationPolicy::Prohibited,"generalBoardSubstitute":true});
+        let layout = panel.contentView().map(|root| crate::layout_parts::read(&root, None));
+        let result = serde_json::json!({"ok":true,"layout":layout,"steps":steps,"events":events_snapshot,"screenText":screen,"controls":controls,"clipboardReads":reads.get(),"live":window.owner.ivars().live.get(),"failed":window.failed(),"insertEnabled":window.owner.ivars().insert.isEnabled(),"visible":panel.isVisible(),"width":panel.frame().size.width,"height":panel.frame().size.height,"canBecomeKey":panel.canBecomeKeyWindow(),"canBecomeMain":panel.canBecomeMainWindow(),"nonactivating":panel.styleMask().contains(NSWindowStyleMask::NonactivatingPanel),"prohibited":app.activationPolicy()==NSApplicationActivationPolicy::Prohibited,"generalBoardSubstitute":true});
         let stale = window.owner.ivars().insert.clone();
         let weak = Weak::new(&*window.owner);
         drop(window);

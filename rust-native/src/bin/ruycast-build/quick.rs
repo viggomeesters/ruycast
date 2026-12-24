@@ -32,7 +32,6 @@ const FULL_ONLY_PREFIXES: &[&str] = &[
     "Tests/",
     ".cargo/",
 ];
-const ORACLES: &str = "rust-native/src/bin/ruycast-build/oracles.rs";
 /// The one example whose steps are selected by name; every other example is
 /// an SDK or probe loaded by other steps, so it needs the full gate.
 const UI_EXAMPLE: &str = "rust-native/examples/ui_completion.rs";
@@ -113,15 +112,6 @@ pub(super) fn change(root: &Path, base: &str) -> Result<Change> {
     Ok(Change { merge_base, head, files })
 }
 
-/// The oracle text with only its pinned digests masked.
-fn oracles_without_pins(text: &str) -> Option<String> {
-    let mut out = text.to_owned();
-    for (_, range) in crate::public_source::oracle_pins(text).ok()? {
-        out.replace_range(range, &"-".repeat(64));
-    }
-    Some(out)
-}
-
 /// Whether the public-source manifest only gained entries or new digests.
 fn manifest_only_grew(before: &str, after: &str) -> bool {
     let (Ok(before), Ok(after)) = (
@@ -148,16 +138,8 @@ fn manifest_only_grew(before: &str, after: &str) -> bool {
 }
 
 /// Why `path` needs the full gate, given its text before and after. The
-/// oracles may only change pinned digests (`pins --check` then proves each
-/// one matches its file); the manifest may only grow or change digests.
+/// manifest may only grow or change digests, which `pins --check` then proves.
 fn needs_full(path: &str, before: Option<&str>, after: Option<&str>) -> Option<String> {
-    if path == ORACLES {
-        let same = before
-            .zip(after)
-            .and_then(|(before, after)| Some(oracles_without_pins(before)? == oracles_without_pins(after)?))
-            .unwrap_or(false);
-        return (!same).then(|| format!("{path} changed beyond its pinned digests"));
-    }
     if path == "PUBLIC-SOURCE.json" {
         let grew = before
             .zip(after)
@@ -356,17 +338,6 @@ pub(super) fn require_green_night(root: &Path, merge_base: &str) -> Result<()> {
 mod tests {
     use super::*;
     #[test]
-    fn only_pinned_digests_may_change_in_the_oracles() {
-        let a = "a".repeat(64);
-        let b = "b".repeat(64);
-        let pin = |digest: &str| format!("const P: &[(&str, &[u8], &str)] = &[(\"config/default.json\", include_bytes!(\"../../../../config/default.json\"), \"{digest}\")];\n");
-        assert_eq!(needs_full(ORACLES, Some(&pin(&a)), Some(&pin(&b))), None);
-        let constant = |digest: &str| format!("{}const FEEDBACK_ORACLE_SHA256: &str = \"{digest}\";\n", pin(&a));
-        assert!(needs_full(ORACLES, Some(&constant(&a)), Some(&constant(&b))).is_some(), "provenance digests are not pins");
-        let grown = format!("{}{}", pin(&b), pin(&b));
-        assert!(needs_full(ORACLES, Some(&pin(&a)), Some(&grown)).is_some());
-    }
-    #[test]
     fn shared_inputs_need_the_full_gate() {
         for path in [
             "rust-native/Cargo.lock",
@@ -376,6 +347,7 @@ mod tests {
             "rust-native/src/main.rs",
             "rust-native/src/bin/rust_only_policy.rs",
             "rust-native/src/bin/ruycast-build/validation.rs",
+            "rust-native/src/bin/ruycast-build/oracles.rs",
             "rust-native/src/bin/ruycast-install/tests.rs",
             "rust-native/tests/fixtures/snippet_effects_fixture.rs",
             "rust-native/examples/snippet_effects_probe.rs",

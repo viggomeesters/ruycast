@@ -11,22 +11,6 @@ use std::time::Instant;
 const LIMIT: usize = 16;
 type Wake = Arc<dyn Fn() + Send + Sync>;
 
-#[cfg(feature = "test-tools")]
-struct OwnedPending(Arc<std::sync::atomic::AtomicUsize>);
-#[cfg(feature = "test-tools")]
-impl OwnedPending {
-    fn reserve(count: &Arc<std::sync::atomic::AtomicUsize>) -> Result<Self,String> {
-        count.fetch_update(Ordering::AcqRel,Ordering::Acquire,|n|n.checked_add(1))
-            .map_err(|_|"Main-thread service observation capacity exhausted.")?;
-        Ok(Self(count.clone()))
-    }
-}
-#[cfg(feature = "test-tools")]
-impl Drop for OwnedPending {
-    fn drop(&mut self) {
-        let _=self.0.fetch_update(Ordering::AcqRel,Ordering::Acquire,|n|n.checked_sub(1));
-    }
-}
 
 /// The state owner retains this guard until delivery/retirement. Queued
 /// requests lose authority when that owner drops the execution context.
@@ -67,8 +51,6 @@ enum Reply {
     Hidden(crate::connected::HideKey),
 }
 struct Request {
-    #[cfg(feature = "test-tools")]
-    _owned_pending: OwnedPending,
     operation: Operation,
     deadline: Option<Instant>,
     live: Live,
@@ -89,8 +71,6 @@ impl Request {
 }
 #[derive(Clone)]
 pub struct Client {
-    #[cfg(feature = "test-tools")]
-    owned_pending: Arc<std::sync::atomic::AtomicUsize>,
     pub clipboard_capture: crate::clipboard_history::CapturePort,
     pub system: crate::system_search::main_bridge::Client,
     keyboard: Arc<Mutex<Option<crate::keyboard_service::Client>>>,
@@ -99,24 +79,18 @@ pub struct Client {
     paste: crate::paste::Client,
 }
 pub struct Server {
-    #[cfg(feature = "test-tools")]
-    owned_pending: Arc<std::sync::atomic::AtomicUsize>,
     pub system: crate::system_search::main_bridge::Main,
     receiver: mpsc::Receiver<Request>,
     wake: Arc<Mutex<Option<Wake>>>,
     paste: crate::paste::Server,
 }
 pub fn channel() -> (Client, Server) {
-    #[cfg(feature = "test-tools")]
-    let owned_pending=Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let (system_client, system_main) = crate::system_search::main_bridge::channel();
     let (sender, receiver) = mpsc::sync_channel(LIMIT);
     let wake = Arc::new(Mutex::new(None));
     let (paste_client, paste_server) = crate::paste::channel(wake.clone());
     (
         Client {
-            #[cfg(feature = "test-tools")]
-            owned_pending: owned_pending.clone(),
             clipboard_capture: Default::default(),
             system: system_client,
             keyboard: Arc::new(Mutex::new(None)),
@@ -125,8 +99,6 @@ pub fn channel() -> (Client, Server) {
             paste: paste_client,
         },
         Server {
-            #[cfg(feature = "test-tools")]
-            owned_pending,
             system: system_main,
             receiver,
             wake,
@@ -175,8 +147,6 @@ impl Client {
     ) -> Result<Prefill, String> {
         let (reply, receive) = mpsc::sync_channel(1);
         let request = Request {
-            #[cfg(feature = "test-tools")]
-            _owned_pending: OwnedPending::reserve(&self.owned_pending)?,
             operation: Operation::CreationPrefill,
             deadline: Some(deadline),
             live,
@@ -270,8 +240,6 @@ impl Client {
         let (reply, receive) = mpsc::sync_channel(1);
         let dispatch = Arc::new(dispatch);
         let request = Request {
-            #[cfg(feature = "test-tools")]
-            _owned_pending: OwnedPending::reserve(&self.owned_pending)?,
             operation,
             deadline,
             live: live.clone(),
@@ -315,12 +283,6 @@ impl Client {
     }
 }
 impl Server {
-    /// Queued plus currently executing requests, including requests whose
-    /// caller has cancelled but which the real owner has not yet retired.
-    #[cfg(feature = "test-tools")]
-    pub fn owned_pending(&self) -> usize {
-        self.owned_pending.load(Ordering::Acquire)
-    }
     pub fn take_pastes(&self) -> Vec<crate::paste::Ticket> {
         self.paste.take()
     }
@@ -408,43 +370,6 @@ mod tests {
         assert_eq!(reads_before_submit, 0);
         assert_eq!(reads_after_submit, 1);
         assert!(!attachment_looked_like_work, "An attachment wake was mistaken for queued clipboard work");
-    }
-    #[cfg(feature = "test-tools")]
-    #[test]
-    fn owned_pending_tracks_queue_failure_cancel_reply_and_owner_drop() {
-        let (client,server)=channel();
-        let mut retained=Vec::new();
-        let mut permits=Vec::new();
-        for _ in 0..LIMIT {
-            let permit=Permit::default();
-            retained.push(client.begin_prefill(Instant::now()+Duration::from_secs(5),Arc::new(||true),permit.live(),Arc::new(||{})).unwrap());
-            permits.push(permit);
-        }
-        assert_eq!(server.owned_pending(),LIMIT);
-        let overflow=Permit::default();
-        assert!(client.begin_prefill(Instant::now()+Duration::from_secs(5),Arc::new(||true),overflow.live(),Arc::new(||{})).is_err());
-        assert_eq!(server.owned_pending(),LIMIT);
-        drop(permits); drop(retained);
-        // Cancelled callers do not erase queued owner work prematurely.
-        assert_eq!(server.owned_pending(),LIMIT);
-        server.drain(||panic!("Cancelled requests must not read."));
-        assert_eq!(server.owned_pending(),0);
-        let permit=Permit::default();
-        let reply=client.begin_prefill(Instant::now()+Duration::from_secs(5),Arc::new(||true),permit.live(),Arc::new(||{})).unwrap();
-        server.drain_with_prefill(||Ok(None),|_|unreachable!(),||{
-            assert_eq!(server.owned_pending(),1);
-            Ok(Some("owned reply".into()))
-        });
-        assert_eq!(reply.take().unwrap().unwrap(),Some("owned reply".into()));
-        assert_eq!(server.owned_pending(),0);
-        let _queued=client.begin_prefill(Instant::now()+Duration::from_secs(5),Arc::new(||true),permit.live(),Arc::new(||{})).unwrap();
-        let counter=client.owned_pending.clone();
-        assert_eq!(counter.load(Ordering::Acquire),1);
-        drop(server);
-        assert_eq!(counter.load(Ordering::Acquire),0);
-        counter.store(usize::MAX,Ordering::Release);
-        assert!(OwnedPending::reserve(&counter).is_err());
-        assert_eq!(counter.load(Ordering::Acquire),usize::MAX);
     }
     #[test]
     fn snippet_dispatch_retirement_blocks_queued_read_while_context_permit_is_still_live() {

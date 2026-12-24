@@ -284,12 +284,12 @@ fn run_qualified_pipeline_consumers(root: &Path, kind: &str, lease: &BuildLock) 
 fn build_receipt(root: &Path, mut args: Vec<String>) -> Result<serde_json::Value> {
     if args.is_empty() {
         return Err(
-            "Expected build, verify, fingerprint, record, check, settings or performance.".into(),
+            "Expected build, verify, fingerprint, record, check or settings.".into(),
         );
     }
     let action = args.remove(0);
     if matches!(action.as_str(), "--help" | "-h") || args == ["--help"] || args == ["-h"] {
-        return Ok(serde_json::Value::String("ruycast-build compat build-receipt --repo ABSOLUTE_ROOT -- build [--configuration debug|release]\nruycast-build compat build-receipt --repo ABSOLUTE_ROOT -- fingerprint|record --before SHA|verify\nruycast-build compat build-receipt --repo ABSOLUTE_ROOT -- check|settings|verify-check|verify-settings\nruycast-build compat build-receipt --repo ABSOLUTE_ROOT -- performance --runner PATH --runner-sha SHA --authority PATH --authority-sha SHA --dataset PATH --out NEW_REPORT\nruycast-build compat build-receipt --repo ABSOLUTE_ROOT -- verify-performance".into()));
+        return Ok(serde_json::Value::String("ruycast-build compat build-receipt --repo ABSOLUTE_ROOT -- build [--configuration debug|release]\nruycast-build compat build-receipt --repo ABSOLUTE_ROOT -- fingerprint|record --before SHA|verify\nruycast-build compat build-receipt --repo ABSOLUTE_ROOT -- check|settings|verify-check|verify-settings".into()));
     }
     if matches!(action.as_str(), "check" | "settings" | "verify-check" | "verify-settings") {
         oracles::require_compiled_source_root(root)?;
@@ -336,197 +336,8 @@ fn build_receipt(root: &Path, mut args: Vec<String>) -> Result<serde_json::Value
                 &lease,
             )
         }
-        "performance" => performance(root, args),
-        "verify-performance" => {
-            no_args(&args)?;
-            verify_performance(root)
-        }
         _ => Err("Unknown build receipt action.".into()),
     }
-}
-#[derive(Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct PerformanceReceipt {
-    schema: String,
-    arguments: Vec<String>,
-    sources: BTreeMap<String, String>,
-    build_receipt_sha256: String,
-    result: serde_json::Value,
-    production_accepted: bool,
-}
-fn performance(root: &Path, args: Vec<String>) -> Result<serde_json::Value> {
-    // Argument validation (including the no-authority failure) happens before
-    // any build, lookup of a user profile or artifact mutation.
-    if args.is_empty() {
-        return Err("Performance requires a reviewed full F1 runner, its pinned --runner-sha, --authority, independently pinned --authority-sha, preserved --dataset and exclusive --out. No raw Swift or installed-app fallback exists.".into());
-    }
-    with_pipeline_lease(root,|lease| {
-    verify_under_lease(root, "release", lease)?;
-    let before = verification_sources(root)?;
-    let result = evaluate_performance(root, args.clone(), lease)?;
-    if verification_sources(root)? != before {
-        return Err("Sources changed during full F1 verification.".into());
-    }
-    verify_under_lease(root, "release", lease)?;
-    let receipt = PerformanceReceipt {
-        schema: "ruycast.performance-verification.v2".into(),
-        arguments: args,
-        sources: before,
-        build_receipt_sha256: digest(&root.join(OUTPUT).join("development-build.json"))?,
-        result: result.clone(),
-        production_accepted: false,
-    };
-    let path = root.join(".build/receipts/performance.json");
-    ruycast_native::private_storage::write(
-        &path,
-        &serde_json::to_vec_pretty(&receipt).map_err(error)?,
-        true,
-    )?;
-    Ok(result)
-    })
-}
-fn verify_performance(root: &Path) -> Result<serde_json::Value> {
-    let lease = BuildLock::acquire(root)?;
-    let receipt: PerformanceReceipt = serde_json::from_slice(&regular_bytes(
-        &root.join(".build/receipts/performance.json"),
-    )?)
-    .map_err(error)?;
-    if receipt.schema != "ruycast.performance-verification.v2"
-        || receipt.production_accepted
-        || receipt.sources != verification_sources(root)?
-        || receipt.build_receipt_sha256
-            != digest(&root.join(OUTPUT).join("development-build.json"))?
-    {
-        return Err("Full F1 verification receipt is invalid or stale.".into());
-    }
-    verify_under_lease(root, "release", &lease)?;
-    let report = receipt.result["report"]
-        .as_str()
-        .ok_or("Missing retained F1 report.")?;
-    if receipt.result["ok"] != true
-        || receipt.result["reportSHA256"].as_str() != Some(digest(Path::new(report))?.as_str())
-    {
-        return Err("Retained F1 report changed.".into());
-    }
-    let mut arguments = receipt.arguments;
-    let old_output = option(&mut arguments, &["--out"])?.ok_or("Missing original F1 output.")?;
-    if old_output != report {
-        return Err("F1 receipt output binding changed.".into());
-    }
-    let stage = preparation::Stage::new(root, "verify-f1")?;
-    arguments.extend([
-        "--out".into(),
-        stage
-            .path()
-            .join("comparison.json")
-            .to_str()
-            .ok_or("Invalid owned F1 stage.")?
-            .into(),
-    ]);
-    evaluate_performance(root, arguments, &lease)?;
-    if receipt.sources != verification_sources(root)? {
-        return Err("Sources changed while revalidating full F1 evidence.".into());
-    }
-    lease.validate()?;
-    Ok(
-        serde_json::json!({"ok":true,"report":report,"reportSHA256":receipt.result["reportSHA256"],"revalidatedFullDataset":true,"productionAccepted":false}),
-    )
-}
-fn evaluate_performance(
-    root: &Path,
-    mut args: Vec<String>,
-    lease: &BuildLock,
-) -> Result<serde_json::Value> {
-    let runner = option(&mut args, &["--runner"])?.ok_or("Performance requires a reviewed full F1 runner, its pinned --runner-sha, --authority, independently pinned --authority-sha, preserved --dataset and exclusive --out. No raw Swift or installed-app fallback exists.")?;
-    let runner_sha = option(&mut args, &["--runner-sha"])?.ok_or("Missing reviewed runner SHA.")?;
-    let authority = option(&mut args, &["--authority"])?.ok_or("Missing reviewed F1 authority.")?;
-    let authority_sha = option(&mut args, &["--authority-sha"])?
-        .ok_or("Missing independently reviewed authority SHA.")?;
-    let dataset =
-        option(&mut args, &["--dataset"])?.ok_or("Missing preserved complete F1 dataset.")?;
-    let destination =
-        option(&mut args, &["--out"])?.ok_or("Missing exclusive F1 report output.")?;
-    no_args(&args)?;
-    for hash in [&runner_sha, &authority_sha] {
-        if hash.len() != 64 || !hash.bytes().all(|byte| byte.is_ascii_hexdigit()) {
-            return Err("Expected an independently pinned SHA256.".into());
-        }
-    }
-    for path in [&runner, &authority, &dataset, &destination] {
-        if !Path::new(path).is_absolute() {
-            return Err("F1 evidence paths must be absolute.".into());
-        }
-    }
-    if fs::symlink_metadata(&destination).is_ok() {
-        return Err("F1 output already exists; refusing overwrite.".into());
-    }
-    if digest(Path::new(&runner))? != runner_sha || digest(Path::new(&authority))? != authority_sha
-    {
-        return Err("F1 runner or independently reviewed authority changed.".into());
-    }
-    let dataset_sha = digest(Path::new(&dataset))?;
-    for (index, arguments) in [
-        vec!["validate-authority", &authority, &authority_sha],
-        vec![
-            "compare",
-            &authority,
-            &authority_sha,
-            &dataset,
-            &destination,
-        ],
-    ]
-    .into_iter()
-    .enumerate()
-    {
-        let mut command = Command::new(&runner);
-        command.args(&arguments).current_dir(root);
-        lease.apply_to_child(&mut command)?;
-        let captured = process::capture(
-            command,
-            std::time::Duration::from_secs(180),
-            8 * 1024 * 1024,
-        )?;
-        if !captured.status.success() {
-            return Err(format!(
-                "Full F1 validator failed: {}",
-                String::from_utf8_lossy(&captured.stderr)
-            ));
-        }
-        if captured.stdout.last() != Some(&b'\n')
-            || captured
-                .stdout
-                .iter()
-                .filter(|byte| **byte == b'\n')
-                .count()
-                != 1
-        {
-            return Err("F1 runner must emit precisely one UTF-8 JSON line.".into());
-        }
-        let value: serde_json::Value = serde_json::from_slice(&captured.stdout).map_err(error)?;
-        let expected = if index == 0 {
-            serde_json::json!({"ok":true,"schema":"ruycast.f1.complete.v1","operation":"validate-authority","authority_sha256":authority_sha,"status":"authority-valid; no product executed"})
-        } else {
-            serde_json::json!({"ok":true,"schema":"ruycast.f1.complete.v1","operation":"compare","authority_sha256":authority_sha,"dataset_sha256":dataset_sha,"report_path":destination,"report_sha256":digest(Path::new(&destination))?})
-        };
-        if value != expected {
-            return Err("F1 runner success fields do not match the reviewed authority, dataset and actual report.".into());
-        }
-        if digest(Path::new(&runner))? != runner_sha
-            || digest(Path::new(&authority))? != authority_sha
-            || digest(Path::new(&dataset))? != dataset_sha
-        {
-            return Err("F1 evidence changed during validation.".into());
-        }
-    }
-    lease.validate()?;
-    let report: serde_json::Value =
-        serde_json::from_slice(&regular_bytes(Path::new(&destination))?).map_err(error)?;
-    if report["ok"] != true || report["source_dataset_sha256"] != dataset_sha {
-        return Err("F1 report does not bind the validated complete source dataset.".into());
-    }
-    Ok(
-        serde_json::json!({"ok":true,"report":destination,"reportSHA256":digest(Path::new(&destination))?,"runnerSHA256":runner_sha,"authoritySHA256":authority_sha,"datasetSHA256":dataset_sha,"productionAccepted":false}),
-    )
 }
 pub(super) fn run(mut args: Vec<String>) -> Result<serde_json::Value> {
     if args.len() < 5 || args[0] != "compat" || args[2] != "--repo" || args[4] != "--" {
@@ -540,7 +351,7 @@ pub(super) fn run(mut args: Vec<String>) -> Result<serde_json::Value> {
     let root = root.canonicalize().map_err(error)?;
     let tail = args.split_off(5);
     if tail == ["--help"] || tail == ["-h"] {
-        let usage=match entry.as_str(){"package"=>"ruycast-build compat package --repo ABSOLUTE_ROOT -- --out NEW_DIRECTORY --build-number POSITIVE_NUMBER | --verify DIRECTORY","version"=>"ruycast-build compat version --repo ABSOLUTE_ROOT","prepare-release"=>"ruycast-build compat prepare-release --repo ABSOLUTE_ROOT -- [--recover]","native-check"=>"native-check (complete native matrix; prepared v4 release required)","build-receipt"=>"ruycast-build compat build-receipt --repo ABSOLUTE_ROOT -- build|verify|fingerprint|record|check|settings|performance|verify-check|verify-settings|verify-performance",_=>return Err("Unknown Rust compatibility entrypoint.".into())};
+        let usage=match entry.as_str(){"package"=>"ruycast-build compat package --repo ABSOLUTE_ROOT -- --out NEW_DIRECTORY --build-number POSITIVE_NUMBER | --verify DIRECTORY","version"=>"ruycast-build compat version --repo ABSOLUTE_ROOT","prepare-release"=>"ruycast-build compat prepare-release --repo ABSOLUTE_ROOT -- [--recover]","native-check"=>"native-check (complete native matrix; prepared v4 release required)","build-receipt"=>"ruycast-build compat build-receipt --repo ABSOLUTE_ROOT -- build|verify|fingerprint|record|check|settings|verify-check|verify-settings",_=>return Err("Unknown Rust compatibility entrypoint.".into())};
         return Ok(serde_json::Value::String(usage.into()));
     }
     match entry.as_str() {
@@ -844,7 +655,7 @@ mod tests {
         let source = directory.join("cargo-recorder.rs");
         // Observe the production pipeline's real Cargo invocation, then always
         // delegate to the actual compiler. A later build/consumer is witnessed;
-        // the recorder never fabricates successful compiler or F1 output.
+        // the recorder never fabricates successful compiler output.
         fs::write(&source, format!(r#"
 use std::io::Write;
 fn main() {{
@@ -1002,40 +813,6 @@ fn main() {{
         assert!(verify_pipeline(&fixture.0, kind, &lease).is_err());
     }
     #[test]
-    #[ignore = "Explicit reviewed F1 runner integration entry; requires pinned owned reviewer arguments"]
-    fn reviewed_f1_rejection_entry() {
-        let fixture = super::super::tests::Fixture::new();
-        let runner = std::env::var("RUYCAST_REVIEWED_F1_RUNNER").unwrap();
-        let runner_sha = std::env::var("RUYCAST_REVIEWED_F1_RUNNER_SHA256").unwrap();
-        let authority = fixture.0.join("owned-invalid-authority.json");
-        fs::write(&authority, b"{}\n").unwrap();
-        let dataset = fixture.0.join("owned-not-collected-dataset.json");
-        fs::write(&dataset, b"{}\n").unwrap();
-        let report = fixture.0.join("must-not-exist.json");
-        let lease = BuildLock::acquire_from_environment(&fixture.0, &BTreeMap::new()).unwrap();
-        let error = evaluate_performance(
-            &fixture.0,
-            vec![
-                "--runner".into(),
-                runner,
-                "--runner-sha".into(),
-                runner_sha,
-                "--authority".into(),
-                authority.to_str().unwrap().into(),
-                "--authority-sha".into(),
-                digest(&authority).unwrap(),
-                "--dataset".into(),
-                dataset.to_str().unwrap().into(),
-                "--out".into(),
-                report.to_str().unwrap().into(),
-            ],
-            &lease,
-        )
-        .unwrap_err();
-        assert!(error.contains("Full F1 validator failed"), "{error}");
-        assert!(!report.exists());
-    }
-    #[test]
     fn retired_check_settings_shell_entries_are_absent() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
         assert!(!root.join("scripts/prepare_release.py").exists());
@@ -1075,7 +852,7 @@ fn main() {{
         assert!(run(invalid).unwrap_err().contains("Duplicate"));
     }
     #[test]
-    fn legacy_argument_contract_rejects_duplicates_unknowns_and_unreviewed_performance() {
+    fn legacy_argument_contract_rejects_duplicates_and_unknowns() {
         assert_eq!(positive_build("68").unwrap(), 68);
         for value in [
             "0",
@@ -1091,10 +868,9 @@ fn main() {{
             assert!(positive_build(value).is_err());
         }
         let fixture = super::super::tests::Fixture::new();
-        assert!(build_receipt(&fixture.0, vec!["performance".into()])
-            .err()
-            .unwrap()
-            .contains("reviewed full F1 runner"));
+        for retired in ["performance", "verify-performance"] {
+            assert!(build_receipt(&fixture.0, vec![retired.into()]).err().unwrap().contains("Unknown build receipt action"));
+        }
         assert!(build_receipt(
             &fixture.0,
             vec![
@@ -1236,18 +1012,16 @@ mod temporal_contract_tests {
             event(&root,"consumer-finished",b"final child completed while leased");
             return;
         }
-        if matches!(mode.as_str(),"contender"|"performance-contender") {
+        if mode=="contender" {
             event(&root,"contender-requested",b"requested");
             let lease=BuildLock::acquire_from_environment(&root,&BTreeMap::new()).unwrap();
-            if mode=="performance-contender" {
-                assert!(root.join("consumer-finished").is_file() && root.join("authority-validation-refused").is_file());
-            } else {assert!(root.join("pipeline-finished").is_file());}
+            assert!(root.join("pipeline-finished").is_file());
             lease.validate().unwrap();
-            event(&root,"contender-acquired",b"after actual publication/refusal");return;
+            event(&root,"contender-acquired",b"after actual publication");return;
         }
-        if mode=="performance-success" {
-            // Same lexical lease owner used by BOTH public pipelines. This
-            // disposable operation returns (), never F1 JSON or a receipt.
+        if mode=="lease-tail" {
+            // The lease owner of the public pipelines. This disposable
+            // operation returns (), never a receipt.
             with_pipeline_lease(&root,|lease| {
                 lease.validate()?;
                 event(&root,"pipeline-capability.json",&serde_json::to_vec_pretty(&lease.environment()?).unwrap());
@@ -1259,7 +1033,7 @@ mod temporal_contract_tests {
                 assert!(result.status.success(),"{}",String::from_utf8_lossy(&result.stderr));
                 verify_value(&root,&receipt)?;
                 assert_eq!(verification_sources(&root)?,before);
-                event(&root,"successful-consumer-returned",b"actual disposable child exited zero; no F1 result");
+                event(&root,"successful-consumer-returned",b"actual disposable child exited zero");
                 wait(&root,"release-final-return");
                 verify_value(&root,&receipt)?;
                 assert_eq!(verification_sources(&root)?,before);
@@ -1267,27 +1041,6 @@ mod temporal_contract_tests {
                 event(&root,"pipeline-finished",b"successful disposable operation returns while production boundary is leased");
                 Ok(())
             }).unwrap();
-            return;
-        }
-        if mode=="performance" {
-            // Enter the actual public performance lock/verification path. The
-            // disposable runner holds its inherited lease, then REFUSES; it
-            // cannot manufacture authority-valid JSON or a benchmark pass.
-            let receipt:Receipt=serde_json::from_slice(&fs::read(root.join(OUTPUT).join("development-build.json")).unwrap()).unwrap();
-            let runner=root.join(artifact_paths_for(&receipt.target,"release").unwrap()[0].0.clone());
-            let authority=root.join("owned-unreviewed-authority.json");
-            let dataset=root.join("owned-uncollected-dataset.json");
-            let output=root.join("must-not-publish-performance.json");
-            let error=performance(&root,vec![
-                "--runner".into(),runner.to_str().unwrap().into(),"--runner-sha".into(),digest(&runner).unwrap(),
-                "--authority".into(),authority.to_str().unwrap().into(),"--authority-sha".into(),digest(&authority).unwrap(),
-                "--dataset".into(),dataset.to_str().unwrap().into(),"--out".into(),output.to_str().unwrap().into(),
-            ]).unwrap_err();
-            assert!(error.contains("Full F1 validator failed:") && error.contains("owned disposable authority validation refused"),"{error}");
-            assert!(root.join("consumer-finished").is_file());
-            assert!(!output.exists() && !root.join(".build/receipts/performance.json").exists());
-            event(&root,"actual-refusal.txt",error.as_bytes());
-            event(&root,"pipeline-finished",b"actual performance authority validation refused while leased");
             return;
         }
         assert!(matches!(mode.as_str(),"none"|"source"|"artifact"|"settings"));
@@ -1352,68 +1105,24 @@ mod temporal_contract_tests {
             event(&own,&format!("{label}.status"),format!("{:?}",result.status).as_bytes());
             assert!(result.status.success(),"{}",String::from_utf8_lossy(&result.stderr));
         });
-        Running{root:retained,worker:Some(worker),release_final:mode=="performance-success"}
-    }
-    fn performance_consumer(root:&Path) {
-        // A real tiny Rust executable, compiled by compiler_pair's ordinary
-        // producer. --version remains the actual fixture component contract.
-        // The only other operation deliberately refuses authority validation.
-        let version=serde_json::json!({"ok":true,"result":{"implementation":"rust","component":"host","version":rustcast_core::product_version::CURRENT}}).to_string();
-        fs::write(root.join("rust-native/src/main.rs"),format!(r#"
-use std::io::Write;
-fn record(root:&std::path::Path,name:&str,bytes:&[u8]) {{
-    std::fs::OpenOptions::new().write(true).create_new(true).open(root.join(name)).unwrap().write_all(bytes).unwrap();
-}}
-fn main() {{
-    let args:Vec<_>=std::env::args().skip(1).collect();
-    if args==["--version"] {{println!("{{}}",{version:?});return;}}
-    let root=std::path::Path::new({root:?});
-    assert_eq!(args.len(),3);assert_eq!(args[0],"validate-authority");
-    assert_eq!(args[1],root.join("owned-unreviewed-authority.json").to_str().unwrap());
-    let mut capability=String::new();
-    for field in ["DEV","INO","UID","ROOT"] {{
-        let key=format!("RUYCAST_ARTIFACT_LEASE_{{field}}");
-        capability.push_str(&format!("{{key}}={{}}\n",std::env::var(&key).unwrap()));
-    }}
-    record(root,"pipeline-capability.txt",capability.as_bytes());
-    let result=std::process::Command::new({entry:?})
-        .args(["--ignored","--exact","compat::temporal_contract_tests::owned_temporal_process_entry","--test-threads=1","--nocapture"])
-        .env("RUYCAST_OWNED_TEMPORAL_MODE","consumer").output().unwrap();
-    record(root,"consumer.stdout",&result.stdout);record(root,"consumer.stderr",&result.stderr);
-    record(root,"consumer.status",format!("{{:?}}",result.status).as_bytes());
-    assert!(result.status.success());
-    record(root,"authority-validation-refused",b"owned validator refuses without a benchmark result");
-    eprintln!("owned disposable authority validation refused");
-    std::process::exit(17);
-}}
-"#,root=root.to_str().unwrap(),entry=std::env::current_exe().unwrap().to_str().unwrap())).unwrap();
-        fs::write(root.join("owned-unreviewed-authority.json"),b"{}\n").unwrap();
-        fs::write(root.join("owned-uncollected-dataset.json"),b"{}\n").unwrap();
-        // performance() verifies a real existing release; it must not be
-        // handed a fabricated producer receipt or bypass verify_under_lease.
-        // This disposable repository owns its own lease; do not borrow the
-        // enclosing native validation pipeline's different repository lease.
-        let lease=BuildLock::acquire_from_environment(root,&BTreeMap::new()).unwrap();
-        build_under_lease(root,"release",&lease).unwrap();
-        lease.validate().unwrap();
+        Running{root:retained,worker:Some(worker),release_final:mode=="lease-tail"}
     }
     fn temporal_case(mode:&str) {
         // Existing fixture compiles two actual tiny Rust programs. No fake
-        // compiler output, validation report, F1 data or product gate is used.
+        // compiler output, validation report or product gate is used.
         let fixture=std::mem::ManuallyDrop::new(super::super::tests::Fixture::compiler_pair());
         let root=&fixture.0;fs::set_permissions(root,fs::Permissions::from_mode(0o700)).unwrap();
         for directory in ["Tests","scripts","docs"] {fs::create_dir(root.join(directory)).unwrap();}
         for name in ["README.md","CONTRIBUTING.md"] {fs::write(root.join(name),b"owned verification input\n").unwrap();}
         event(root,".temporal-owned",b"disposable-temporal-v1");
         let receipts=root.join(".build/receipts");fs::create_dir_all(&receipts).unwrap();
-        let kind=match mode {"settings"=>"settings","performance"|"performance-success"=>"performance",_=>"check"};
+        let kind=match mode {"settings"=>"settings","lease-tail"=>"lease-tail",_=>"check"};
         let pass=receipts.join(format!("{kind}.json"));
-        if !matches!(mode,"performance"|"performance-success") {fs::write(&pass,b"previous passed fixture receipt").unwrap();}
-        else if mode=="performance" {performance_consumer(root);}
+        if mode!="lease-tail" {fs::write(&pass,b"previous passed fixture receipt").unwrap();}
         let report=root.join("rust-native/target/verification/report.json");fs::create_dir_all(report.parent().unwrap()).unwrap();
         // Plain owned Hold result, explicitly not a native matrix report. Its
         // bytes are bound by the real production receipt writer below.
-        fs::write(&report,b"owned disposable final-consumer report; no native/F1 acceptance\n").unwrap();
+        fs::write(&report,b"owned disposable final-consumer report; no native acceptance\n").unwrap();
         let pipeline=spawn(root,mode);wait(root,"consumer-entered");
         assert!(!pass.exists(),"no old or fabricated pass may survive into the held consumer");
         let build_path=root.join(".build/full-rust-release/development-build.json");
@@ -1423,7 +1132,7 @@ fn main() {{
         let cli=root.join(artifact_paths_for(&build.target,"release").unwrap()[1].0.clone());
         let before_source=fs::read(&source).unwrap();let before_cli=fs::read(&cli).unwrap();
         event(root,"source-before.rs",&before_source);event(root,"artifact-before.bin",&before_cli);
-        let contender=spawn(root,if mode=="performance" {"performance-contender"} else {"contender"});wait(root,"contender-requested");
+        let contender=spawn(root,"contender");wait(root,"contender-requested");
         std::thread::sleep(Duration::from_millis(80));
         assert!(!root.join("contender-acquired").exists());
         // An independent nonblocking flock is the original test's direct
@@ -1434,10 +1143,7 @@ fn main() {{
             .open(root.join(".build/artifacts.lock")).unwrap();
         let lock_meta=lock.metadata().unwrap();
         assert!(lock_meta.is_file() && lock_meta.nlink()==1 && lock_meta.uid()==unsafe{libc::geteuid()});
-        let pipeline_cap:BTreeMap<String,String>=if mode=="performance" {
-            fs::read_to_string(root.join("pipeline-capability.txt")).unwrap().lines()
-                .map(|line|{let (key,value)=line.split_once('=').unwrap();(key.to_owned(),value.to_owned())}).collect()
-        } else {serde_json::from_slice(&fs::read(root.join("pipeline-capability.json")).unwrap()).unwrap()};
+        let pipeline_cap:BTreeMap<String,String>=serde_json::from_slice(&fs::read(root.join("pipeline-capability.json")).unwrap()).unwrap();
         let consumer_cap:BTreeMap<String,String>=serde_json::from_slice(&fs::read(root.join("consumer-capability.json")).unwrap()).unwrap();
         for field in ["DEV","INO","UID","ROOT"] {
             let key=format!("RUYCAST_ARTIFACT_LEASE_{field}");
@@ -1453,14 +1159,14 @@ fn main() {{
         event(root,"held-lock-probe.json",&serde_json::to_vec_pretty(&serde_json::json!({"dev":lock_meta.dev(),"ino":lock_meta.ino(),"uid":lock_meta.uid(),"consumerPID":consumer_pid,"flockResult":probed,"errno":errno})).unwrap());
         assert_eq!(fs::read(&source).unwrap(),before_source);assert_eq!(fs::read(&cli).unwrap(),before_cli);
         match mode {
-            "none"|"settings"|"performance"|"performance-success"=>(),
+            "none"|"settings"|"lease-tail"=>(),
             "source"=>{let mut altered=before_source.clone();altered.extend_from_slice(b"\n// edit during actual held consumer\n");fs::write(&source,altered).unwrap();},
             "artifact"=>{let mut altered=before_cli.clone();altered.extend_from_slice(b"\nchanged during held consumer\n");fs::write(&cli,altered).unwrap();},
             _=>unreachable!(),
         }
         event(root,"source-during.rs",&fs::read(&source).unwrap());event(root,"artifact-during.bin",&fs::read(&cli).unwrap());
         event(root,"release-consumer",b"release controlled final child");
-        if mode=="performance-success" {
+        if mode=="lease-tail" {
             wait(root,"successful-consumer-returned");
             // Child exited successfully and released its inherited descriptor.
             // The common production boundary must STILL hold the lock until
@@ -1481,20 +1187,15 @@ fn main() {{
         assert_eq!(pass.exists(),matches!(mode,"none"|"settings"));
         // The positive control proves this exact real writer is reachable; the
         // two absent receipts are not a never-called-writer/vacuous assertion.
-        if mode=="performance-success" {
+        if mode=="lease-tail" {
             assert!(root.join("post-consumer-flock-held").is_file());
-            assert!(!receipts.join("performance.json").exists());
-            println!("shared production lease successful disposable operation only; no F1 comparison: {}",root.display());
-        } else if mode=="performance" {
-            assert!(root.join("actual-refusal.txt").is_file());
-            assert!(!root.join("must-not-publish-performance.json").exists());
-            println!("disposable performance authority-validation/refusal lease only: {}",root.display());
+            println!("shared production lease successful disposable operation only: {}",root.display());
         } else {println!("disposable temporal source/artifact/receipt contract: {}",root.display());}
         // Preserve exclusively owned bytes/primaries, including altered files,
         // for review. Root cleans only this fixture after evidence retention.
     }
     #[test]
-    #[ignore="Explicit disposable pipeline temporal contract; not a complete check/native/F1 pass"]
+    #[ignore="Explicit disposable pipeline temporal contract; not a complete check/native pass"]
     fn final_consumer_keeps_artifacts_leased_through_actual_receipt_publication(){temporal_case("none")}
     #[test]
     #[ignore="Explicit disposable pipeline source-mutation/no-pass contract"]
@@ -1503,11 +1204,9 @@ fn main() {{
     #[ignore="Explicit disposable pipeline artifact-mutation/no-pass contract"]
     fn artifact_mutation_during_final_consumer_cannot_publish_pipeline_pass(){temporal_case("artifact")}
     #[test]
-    #[ignore="Disposable settings writer and actual performance authority-refusal lease only; not successful F1 comparison"]
-    fn settings_writer_and_performance_authority_refusal_keep_the_pipeline_lease(){
-        temporal_case("settings");temporal_case("performance");
-    }
+    #[ignore="Disposable settings writer lease only"]
+    fn settings_writer_keeps_the_pipeline_lease(){temporal_case("settings")}
     #[test]
-    #[ignore="Successful disposable consumer and post-child tail of the real shared lease boundary; no F1 result"]
-    fn shared_pipeline_lease_survives_successful_consumer_and_final_return(){temporal_case("performance-success")}
+    #[ignore="Successful disposable consumer and post-child tail of the real shared lease boundary"]
+    fn shared_pipeline_lease_survives_successful_consumer_and_final_return(){temporal_case("lease-tail")}
 }

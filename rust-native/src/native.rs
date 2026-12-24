@@ -3323,40 +3323,6 @@ fn accessibility_text(controller: &Controller) -> Vec<String> {
     result
 }
 
-/// Native development runtime: one worker HostState/session, immutable main
-/// view snapshots and a source-driven AppKit loop. Startup never opens a panel.
-#[cfg(feature = "test-tools")]
-pub fn run_owned(
-    host: ruycast_native::owned_host_entry::QualifiedOwnedHost,
-) -> Result<serde_json::Value, String> {
-    // Admission comes from the independently pinned constructor. Keep the
-    // production graph: hidden mode changes services and permission handling.
-    let paths = host.paths().clone();
-    let fixture_epoch = host.fixture_epoch_unix_seconds()?;
-    let (fixture, authority, sdk) = host.ready_facts();
-    let bindings = crate::native_f1::ReadyBindings {
-        fixture_sha256: fixture.into(), authority_sha256: authority.into(),
-        sdk_guard_sha256: sdk.into(), clock_resolution_ns: owned_f1_clock_resolution()?,
-    };
-    run_graph(paths, false, Some(OwnedMode { host, bindings, fixture_epoch }))
-}
-
-pub fn run(
-    paths: ruycast_native::profile::ProfilePaths,
-    hidden: bool,
-) -> Result<serde_json::Value, String> {
-    run_graph(paths, hidden, None)
-}
-
-#[cfg(feature = "test-tools")]
-struct OwnedMode {
-    host: ruycast_native::owned_host_entry::QualifiedOwnedHost,
-    bindings: crate::native_f1::ReadyBindings,
-    fixture_epoch: u64,
-}
-#[cfg(not(feature = "test-tools"))]
-type OwnedMode = ();
-
 fn refresh_icon_rows(current: &Controller, changes: &crate::native_rows::Changes) {
     let state = current.ivars();
     let session = state.session.borrow();
@@ -3381,13 +3347,12 @@ fn refresh_icon_rows(current: &Controller, changes: &crate::native_rows::Changes
     }
 }
 
-fn run_graph(
+/// Native runtime: one worker HostState/session, immutable main view
+/// snapshots and a source-driven AppKit loop. Startup never opens a panel.
+pub fn run(
     paths: ruycast_native::profile::ProfilePaths,
     hidden: bool,
-    owned: Option<OwnedMode>,
 ) -> Result<serde_json::Value, String> {
-    #[cfg(not(feature = "test-tools"))]
-    let _ = owned;
     if hidden && !cfg!(feature = "test-tools") {
         return Err("Hidden native runtime requires the test-tools feature.".into());
     }
@@ -3422,23 +3387,6 @@ fn run_graph(
         );
         let hide_trace = hidden.then(|| paths.root.join("native-hide.jsonl"));
         let connection = Connection::new(tx.clone(), hidden);
-        #[cfg(feature = "test-tools")]
-        let owned = owned.map(|mode| {
-            let (runtime, inspection) = ruycast_native::runtime::owned_channel(mode.host, tx.clone());
-            (runtime, inspection, mode.bindings, mode.fixture_epoch)
-        });
-        #[cfg(feature = "test-tools")]
-        let (f1_requests, f1_receiver) = mpsc::sync_channel(1);
-        #[cfg(feature = "test-tools")]
-        let f1_owner = std::rc::Rc::new(RefCell::new(OwnedCoordinator { requests: f1_receiver, pending: None }));
-        #[cfg(feature = "test-tools")]
-        let source_f1_owner = f1_owner.clone();
-        #[cfg(feature = "test-tools")]
-        let endpoint_cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-        #[cfg(feature = "test-tools")]
-        let source_endpoint_cancel = endpoint_cancel.clone();
-        #[cfg(feature = "test-tools")]
-        let failed_endpoint_cancel = endpoint_cancel.clone();
         let management_connection = Connection::new_management(tx.clone(), hidden);
         Connection::link_windows(&connection, &management_connection);
         #[cfg(not(feature = "test-tools"))]
@@ -3576,8 +3524,6 @@ fn run_graph(
                     || keyboard_failed
                     || keyboard_stopped
                 {
-                    #[cfg(feature = "test-tools")]
-                    source_endpoint_cancel.store(true, std::sync::atomic::Ordering::Release);
                     if keyboard_failed && !windows[0].1.stop_requested() {
                         windows[0].0.ivars().failed.set(true);
                     }
@@ -3625,8 +3571,6 @@ fn run_graph(
                 if crate::native_auto_quit::take_countdown_changed(){windows[0].0.refresh_kind_column();}
                 let icons_changed=crate::native_rows::poll();
                 windows[0].0.ivars().menu_bar.pump(&windows[0].0);
-                #[cfg(feature = "test-tools")]
-                source_f1_owner.borrow_mut().pump(&windows[0].0, &windows[0].1, false,services.owned_pending());
                 for (current, connected) in &windows {
                     refresh_icon_rows(current, &icons_changed);
                     let view = connected.view();
@@ -3788,16 +3732,12 @@ fn run_graph(
                 if let Some(keyboard) = keyboard_owner.as_mut() {
                     keyboard.pump();
                 }
-                #[cfg(feature = "test-tools")]
-                source_f1_owner.borrow_mut().pump(&windows[0].0, &windows[0].1, true,services.owned_pending());
                 for (current, _) in &windows {
                     current.ivars().surface.record.finish_pending();
                     for r in &current.ivars().settings.records {r.finish_pending();}
                 }
             },
             move || {
-                #[cfg(feature = "test-tools")]
-                failed_endpoint_cancel.store(true, std::sync::atomic::Ordering::Release);
                 revoke_and_hide(&[&fail_windows[0], &fail_windows[1]]);
                 let retired = recovery_keyboard
                     .borrow_mut()
@@ -3809,8 +3749,6 @@ fn run_graph(
             },
         )?;
         let signal = source.signal();
-        #[cfg(feature = "test-tools")]
-        let f1_signal = signal.clone();
         let wake: std::sync::Arc<dyn Fn() + Send + Sync> =
             std::sync::Arc::new(move || signal.wake());
         connection.attach_wake(wake.clone());
@@ -3825,26 +3763,10 @@ fn run_graph(
         if let Some(monitor)=auto_quit_monitor.borrow_mut().as_mut(){monitor.start(wake.clone())?;}
         clipboard_monitor.borrow_mut().start(wake)?;
         let worker_connection = connection.clone();
-        #[cfg(feature = "test-tools")]
-        let (owned_runtime, f1_endpoint) = match owned {
-            Some((runtime, inspection, bindings, fixture_epoch)) => (Some(runtime), Some(NativeEndpoint {
-                requests: f1_requests, signal: f1_signal, connection: connection.clone(),
-                inspection, bindings, fixture_epoch, root: paths.root.clone(),
-                cancel: endpoint_cancel.clone(),
-                admitted: std::collections::BTreeSet::new(),
-                reload: None,
-                process_prepared: None,
-            })),
-            None => (None, None),
-        };
         let worker = std::thread::Builder::new()
             .name("ruycast-runtime".into())
             .spawn(move || {
                 let result = catch_unwind(AssertUnwindSafe(|| {
-                    #[cfg(feature = "test-tools")]
-                    if let Some(runtime) = owned_runtime {
-                        return runtime.run(tx, rx, worker_connection.clone(), services_client);
-                    }
                     ruycast_native::runtime::run_with_services(
                         paths,
                         tx,
@@ -3858,27 +3780,10 @@ fn run_graph(
                 worker_connection.finish(result);
             })
             .map_err(|e| e.to_string())?;
-        #[cfg(feature = "test-tools")]
-        let endpoint_worker = f1_endpoint.map(|mut endpoint| {
-            std::thread::Builder::new().name("ruycast-f1-endpoint".into()).spawn(move || {
-                let result = catch_unwind(AssertUnwindSafe(|| {
-                    use std::os::fd::AsFd;
-                    let input=std::io::stdin(); let output=std::io::stdout();
-                    let reader=crate::native_f1::borrowed_stdio::Reader::new(input.as_fd(),endpoint.cancel.clone()).map_err(|e|e.to_string())?;
-                    let writer=crate::native_f1::borrowed_stdio::Writer::new(output.as_fd(),endpoint.cancel.clone()).map_err(|e|e.to_string())?;
-                    let mut frames = crate::native_f1::Frames::new(reader,writer);
-                    crate::native_f1::serve(&mut endpoint, &mut frames)
-                })).unwrap_or_else(|_| Err("Owned endpoint panicked.".into()));
-                endpoint.connection.request_stop();
-                result
-            }).map_err(|e|e.to_string())
-        }).transpose()?;
         if !hidden {
             controller.schedule_resident_launcher();
         }
         app.run();
-        #[cfg(feature = "test-tools")]
-        endpoint_cancel.store(true, std::sync::atomic::Ordering::Release);
         crate::native_rows::stop();
         // Never wait for a wire acknowledgement or join workers in a callback.
         // The normal exit wakes this loop only after runtime teardown finishes.
@@ -3888,10 +3793,6 @@ fn run_graph(
         worker
             .join()
             .map_err(|_| "Rust runtime worker failed.".to_string())?;
-        #[cfg(feature = "test-tools")]
-        if let Some(endpoint) = endpoint_worker {
-            endpoint.join().map_err(|_| "Owned endpoint worker failed.".to_string())??;
-        }
         if source.failed()
             || [&*controller, &*management].iter().any(|c| {
                 c.ivars().failed.get()
@@ -3906,551 +3807,10 @@ fn run_graph(
             .unwrap_or_else(|| Err("Missing runtime outcome.".into()))
     })
 }
-#[cfg(feature = "test-tools")]
-fn owned_f1_clock_resolution() -> Result<u64, String> {
-    let mut resolution = libc::timespec { tv_sec: 0, tv_nsec: 0 };
-    // SAFETY: one initialized timespec output; no platform object or data read.
-    if unsafe { libc::clock_getres(libc::CLOCK_MONOTONIC, &mut resolution) } != 0 {
-        return Err("Could not observe the endpoint clock resolution.".into());
-    }
-    u64::try_from(resolution.tv_sec).ok().and_then(|s|s.checked_mul(1_000_000_000))
-        .and_then(|s|u64::try_from(resolution.tv_nsec).ok().and_then(|n|s.checked_add(n)))
-        .filter(|n|*n>0).ok_or_else(||"Invalid endpoint clock resolution.".into())
-}
 
-#[cfg(feature = "test-tools")]
-enum OwnedOperation {
-    Query(crate::native_f1::QueryStage, String),
-    Action(crate::native_f1::UiAction),
-    Hide,
-    Snapshot,
-}
-#[cfg(feature = "test-tools")]
-struct OwnedRequest {
-    operation: OwnedOperation,
-    deadline: std::time::Instant,
-    reply: std::sync::mpsc::SyncSender<Result<serde_json::Value,String>>,
-}
-#[cfg(feature = "test-tools")]
-struct OwnedQuery {
-    request: OwnedRequest,
-    epoch: u64,
-    catalog_revision: u64,
-    selected_id: Option<String>,
-}
-#[cfg(feature = "test-tools")]
-struct OwnedCoordinator {
-    requests: std::sync::mpsc::Receiver<OwnedRequest>,
-    pending: Option<OwnedQuery>,
-}
-#[cfg(feature = "test-tools")]
-impl OwnedCoordinator {
-    /// Called before and after the ordinary apply_view pass. Search observes
-    /// publication; reconciliation/input additionally require the actual ack.
-    /// This callback never waits for the runtime or performs a wire request.
-    fn pump(&mut self, owner: &Controller, connection: &ruycast_native::connected::Connection, applied: bool, main_services_pending:usize) {
-        if self.pending.as_ref().is_some_and(|p|std::time::Instant::now()>=p.request.deadline) {
-            let pending=self.pending.take().expect("Expired UI request exists.");
-            let _=pending.request.reply.try_send(Err("Owned UI request expired.".into()));
-        }
-        if self.pending.is_none() {
-            if let Ok(request) = self.requests.try_recv() {
-                if std::time::Instant::now() >= request.deadline || connection.stop_requested() {
-                    let _=request.reply.try_send(Err("Owned UI request expired or stopped.".into()));
-                } else {
-                    match &request.operation {
-                        OwnedOperation::Query(stage, query) => {
-                            if *stage == crate::native_f1::QueryStage::Input {
-                                let Some(editor)=owner.ivars().input.currentEditor() else {
-                                    let _=request.reply.try_send(Err("The production search field has no active input client.".into()));
-                                    return;
-                                };
-                                owner.ivars().input.setStringValue(&NSString::from_str(query));
-                                editor.setString(&NSString::from_str(query));
-                                let note = unsafe { NSNotification::notificationWithName_object(
-                                    ns_string!("NSControlTextDidChangeNotification"), Some(&*owner.ivars().input)) };
-                                unsafe { let _:()=msg_send![owner,controlTextDidChange:&*note]; }
-                            } else { connection.query(query); }
-                            self.pending=Some(OwnedQuery{epoch:connection.latest_epoch(),catalog_revision:0,selected_id:None,request});
-                        }
-                        OwnedOperation::Action(action) => {
-                            let view=connection.view();
-                            if !view.visible||view.editor.is_some()||view.script_result.is_some(){
-                                let _=request.reply.try_send(Err("The production palette cannot accept this action.".into()));
-                                return;
-                            }
-                            let selected_id=match action {
-                                crate::native_f1::UiAction::Select{index}=>{
-                                    let Some(row)=view.rows.get(*index).filter(|r|!r.is_group) else {
-                                        let _=request.reply.try_send(Err("The production selection is unavailable.".into()));return;
-                                    };
-                                    owner.ivars().session.borrow_mut().select_row(Some(*index));
-                                    Some(row.id.clone())
-                                }
-                                crate::native_f1::UiAction::Actions{open}=>{
-                                    if view.actions_open!=*open {owner.ivars().session.borrow_mut().toggle_actions();}
-                                    None
-                                }
-                            };
-                            self.pending=Some(OwnedQuery{epoch:view.epoch,catalog_revision:view.catalog_revision,selected_id,request});
-                        }
-                        OwnedOperation::Hide => {
-                            owner.stop_outside_monitors();
-                            owner.ivars().inline_autosave_allowed.set(false);
-                            owner.ivars().session.borrow_mut().hide_palette();
-                            owner.ivars().surface.stop();
-                            owner.ivars().panel.orderOut(None);
-                            owner.reconcile();
-                            self.pending=Some(OwnedQuery{epoch:connection.latest_epoch(),catalog_revision:0,selected_id:None,request});
-                        }
-                        OwnedOperation::Snapshot => {
-                            let view=connection.view();
-                            let rows=view.rows.iter().map(|r|serde_json::json!({
-                                "id":r.id,"title":r.title,"kind":r.kind,"keyword":r.keyword,
-                                "aliases":r.aliases,"hotkey":r.hotkey,"enabled":r.enabled,
-                                "action":r.action,"is_group":r.is_group,"detail":r.detail
-                            })).collect::<Vec<_>>();
-                            let actions=view.action_items.iter().map(|a|serde_json::json!({
-                                "id":a.id,"title":a.title,"shortcut":a.shortcut
-                            })).collect::<Vec<_>>();
-                            let _=request.reply.try_send(Ok(serde_json::json!({
-                                "display_rows":rows,"selection":view.selection,
-                                "actions":actions,"actionsOpen":view.actions_open,
-                                "query":view.query,"message":view.message,
-                                "paletteVisible":owner.ivars().panel.isVisible(),
-                                "modelVisible":view.visible,"nativeInput":owner.ivars().input.stringValue().to_string(),
-                                "revision":view.revision,"appliedRevision":connection.applied_revision(),
-                                "epoch":view.epoch,"configRevision":view.config_revision,
-                                "catalogRevision":view.catalog_revision,"executionBusy":view.execution_running,
-                                "clipboard":view.clipboard.as_ref().map(|c|serde_json::json!({
-                                    "revision":c.revision,"selected_id":c.selected_id,"text":c.text,
-                                    "source":c.source,"date":c.date,"kind":c.kind,"files":c.files,
-                                    "paused":c.paused,"loading":c.loading,"error":c.error
-                                })),"inputOwners":connection.pending_owned_inputs(),"mainServicesPending":main_services_pending
-                            })));
-                        }
-                    }
-                }
-            }
-        }
-        if let Some(pending)=self.pending.as_ref() {
-            let expired=std::time::Instant::now()>=pending.request.deadline;
-            let stopped=connection.stop_requested()||owner.ivars().failed.get();
-            let view=connection.view();
-            let reconciled=applied&&connection.applied_revision()==view.revision;
-            let ready=view.epoch==pending.epoch&&match &pending.request.operation {
-                OwnedOperation::Hide=>!view.visible&&!owner.ivars().panel.isVisible()&&reconciled,
-                OwnedOperation::Query(stage,query)=>view.visible&&view.query==*query&&!view.clipboard.as_ref().is_some_and(|c|c.searching)&&(*stage==crate::native_f1::QueryStage::Search||reconciled),
-                OwnedOperation::Action(action)=>view.visible&&reconciled&&view.catalog_revision==pending.catalog_revision&&match action {
-                    crate::native_f1::UiAction::Select{index}=>view.selection==Some(*index)&&view.rows.get(*index).map(|r|r.id.as_str())==pending.selected_id.as_deref(),
-                    crate::native_f1::UiAction::Actions{open}=>view.actions_open==*open,
-                },
-                OwnedOperation::Snapshot=>unreachable!(),
-            };
-            if expired||stopped||ready {
-                let pending=self.pending.take().expect("Pending UI request exists.");
-                let result=if expired||stopped {Err("Owned UI request expired or stopped.".into())}
-                    else {Ok(serde_json::json!({"revision":view.revision,"epoch":view.epoch}))};
-                let _=pending.request.reply.try_send(result);
-            }
-        }
-    }
-}
 
-// The fixed reload lane measures the ordinary serialized request. Preparation
-// and full semantic/privacy observations are deliberately outside its timer.
-#[cfg(feature = "test-tools")]
-struct ReloadWitness {
-    configuration: serde_json::Value,
-    revision: u64,
-    usage: serde_json::Value,
-    recency: serde_json::Value,
-}
-#[cfg(feature = "test-tools")]
-impl ReloadWitness {
-    fn capture(state: &serde_json::Value) -> Result<Self, String> {
-        for key in ["configuration_writer", "configuration_reply", "configuration_dirty"] {
-            if state["owners"][key].as_u64() != Some(0) {
-                return Err("Reload configuration ownership is not settled.".into());
-            }
-        }
-        if state["keyboardActivationPending"].as_bool() != Some(false)
-            || state.get("configurationWarning").is_none_or(|v| !v.is_null())
-        {
-            return Err("Reload configuration activation remains unresolved.".into());
-        }
-        let configuration = state.get("configuration")
-            .filter(|v| v.is_object() && v["commands"].is_array())
-            .ok_or("Reload preparation has no complete configuration.")?.clone();
-        let revision = state["configuration_revision"].as_u64()
-            .ok_or("Reload preparation has no configuration revision.")?;
-        let usage = state.get("usage").filter(|v| v.is_object())
-            .ok_or("Reload preparation has no usage observation.")?.clone();
-        let recency = state.get("recency").filter(|v| v.is_object())
-            .ok_or("Reload preparation has no ranking observation.")?.clone();
-        if state["palette"]["config"] != configuration {
-            return Err("Reload configuration has not reached the palette owner.".into());
-        }
-        Ok(Self { configuration, revision, usage, recency })
-    }
-    fn acknowledge(&self, response: &serde_json::Value) -> Result<serde_json::Value, String> {
-        // AppState.handle("reload") returns exactly ok + result(commands,
-        // hotkeyWarnings). Native's additional publication dispositions must
-        // all be checked before this closed, source-bound schema projection.
-        let keys = ["ok", "result", "configurationWrite", "keyboardActivationPending",
-            "configurationWarning", "configurationReconciliationRequired",
-            "clipboardWarning", "clipboardCleanupError"];
-        if !response.as_object().is_some_and(|o| o.len() == keys.len() && keys.iter().all(|k| o.contains_key(*k)))
-            || response["ok"].as_bool() != Some(true)
-            || response["configurationWrite"].as_object().is_none_or(|o| o.len() != 2)
-            || response["configurationWrite"]["published"].as_bool() != Some(false)
-            || response["configurationWrite"]["outcomeUncertain"].as_bool() != Some(false)
-            || response["keyboardActivationPending"].as_bool() != Some(false)
-            || response["configurationReconciliationRequired"].as_bool() != Some(false)
-            || ["configurationWarning", "clipboardWarning", "clipboardCleanupError"].iter().any(|k| !response[*k].is_null())
-        {
-            return Err("Reload did not return a complete, settled production acknowledgement.".into());
-        }
-        let result = &response["result"];
-        let count = self.configuration["commands"].as_array().expect("Validated configuration commands").len();
-        if !result.as_object().is_some_and(|o| o.len() == 2 && o.contains_key("commands") && o.contains_key("hotkeyWarnings"))
-            || result["commands"].as_u64() != u64::try_from(count).ok()
-            || !result["hotkeyWarnings"].as_array().is_some_and(|a| a.is_empty())
-        {
-            return Err("Reload acknowledgement differs from the prepared configuration or has shortcut warnings.".into());
-        }
-        Ok(serde_json::json!({"ok":true,"result":result}))
-    }
-    fn complete(&self, state: &serde_json::Value, native: &serde_json::Value) -> Result<(), String> {
-        let after = Self::capture(state)?;
-        if after.configuration != self.configuration || after.revision != self.revision
-            || after.usage != self.usage || after.recency != self.recency
-        {
-            return Err("Reload changed the fixed configuration or usage/ranking privacy state.".into());
-        }
-        let revision = native["revision"].as_u64().ok_or("Reload has no native publication revision.")?;
-        if native["configRevision"].as_u64() != Some(after.revision)
-            || native["appliedRevision"].as_u64() != Some(revision)
-        {
-            return Err("Reload has not reached the actual native owner acknowledgement.".into());
-        }
-        Ok(())
-    }
-}
-#[cfg(feature = "test-tools")]
-enum ReloadProgress {
-    Prepared(ReloadWitness),
-    Acknowledged(ReloadWitness),
-}
 
-#[cfg(feature = "test-tools")]
-struct NativeEndpoint {
-    requests: std::sync::mpsc::SyncSender<OwnedRequest>,
-    signal: std::sync::Arc<crate::main_loop::Signal>,
-    connection: std::sync::Arc<ruycast_native::connected::Connection>,
-    inspection: ruycast_native::runtime::OwnedClient,
-    root: std::path::PathBuf,
-    bindings: crate::native_f1::ReadyBindings,
-    // Read only from the independently pinned fixture while Host admission
-    // still owns it; this value never comes from an endpoint request or env.
-    fixture_epoch: u64,
-    // Populating implementation methods is not independent route admission.
-    admitted: std::collections::BTreeSet<String>,
-    reload: Option<ReloadProgress>,
-    process_prepared: Option<(u64,u64)>,
-    cancel: std::sync::Arc<std::sync::atomic::AtomicBool>,
-}
-#[cfg(feature = "test-tools")]
-impl NativeEndpoint {
-    fn owner_call(&self, operation: OwnedOperation, deadline: std::time::Instant)->Result<serde_json::Value,String> {
-        let remaining=deadline.checked_duration_since(std::time::Instant::now()).ok_or("Owned request expired.")?;
-        let (reply,response)=std::sync::mpsc::sync_channel(1);
-        self.requests.try_send(OwnedRequest{operation,deadline,reply}).map_err(|_|"Owned coordinator is busy or stopped.")?;
-        self.signal.wake();
-        match response.recv_timeout(remaining) {
-            Ok(result)=>result,
-            Err(_)=>{self.signal.wake();Err("Owned coordinator expired or stopped.".into())}
-        }
-    }
-    fn unqualified<T>(&self, route: &str)->Result<T,String> {
-        Err(format!("Native production route is not yet source-qualified: {route}; no completion."))
-    }
-    fn process_preparation_witness(&self,state:&serde_json::Value)->Result<(u64,u64),String>{
-        let revision=state["configuration_revision"].as_u64().ok_or("Process fixture configuration revision absent.")?;
-        let ranking=state["ranking_revision"].as_u64().ok_or("Process fixture ranking revision absent.")?;
-        let entries=serde_json::from_value::<std::collections::HashMap<String,f64>>(state["recency"].clone()).map_err(|e|e.to_string())?;
-        let epoch=i64::try_from(self.fixture_epoch).map_err(|_|"Process fixture epoch overflow.")?;
-        let expected=serde_json::from_value::<std::collections::HashMap<String,f64>>(
-            crate::native_f1::fixture::recency(epoch)["entries"].clone()).map_err(|e|e.to_string())?;
-        if state["configuration"]["commands"]!=serde_json::json!(crate::native_f1::fixture::catalog(10000)?)
-            || entries!=expected||state["palette"]["mode"]!="processes"||state["palette"]["paletteVisible"]!=false {
-            return Err("The prepared process fixture changed; no automatic reset.".into());
-        }
-        Ok((revision,ranking))
-    }
-}
-#[cfg(feature = "test-tools")]
-impl crate::native_f1::Host for NativeEndpoint {
-    fn verify_live(&mut self)->Result<(),String> {
-        if self.cancel.load(std::sync::atomic::Ordering::Acquire)||self.connection.stop_requested()||self.connection.stopped(){Err("Owned host stopped.".into())}else{Ok(())}
-    }
-    fn bindings(&self)->&crate::native_f1::ReadyBindings{&self.bindings}
-    fn admitted_routes(&self)->&std::collections::BTreeSet<String>{&self.admitted}
-    fn stage_catalog(&mut self,size:usize,deadline:std::time::Instant)->Result<(),String>{
-        // An explicit new catalog starts a different workload preparation.
-        self.process_prepared=None;
-        let committed=loop {
-            let response=self.inspection.perform(ruycast_native::runtime::OwnedOperation::StageCatalog(size),deadline)?;
-            if response["busy"]!=true {break response;}
-            let remaining=deadline.checked_duration_since(std::time::Instant::now()).ok_or("Catalog staging remained busy until its deadline.")?;
-            std::thread::park_timeout(remaining.min(std::time::Duration::from_millis(2)));
-        };
-        if committed["ok"]!=true{return Err("The production owner did not confirm durable catalog staging.".into());}
-        let observed=loop {
-            let observed=self.inspection.inspect(deadline)?;
-            let pending=observed.get("keyboardActivationPending").and_then(serde_json::Value::as_bool)
-                .ok_or("The production owner did not report catalog activation state.")?;
-            let warning=observed.get("configurationWarning")
-                .ok_or("The production owner did not report catalog warning state.")?;
-            if pending||!warning.is_null(){return Err("Catalog activation or configuration remains unresolved; no catalog measurement.".into());}
-            if ["configuration_writer","configuration_reply","configuration_dirty"].iter().all(|key|observed["owners"][*key]==0){break observed;}
-            let remaining=deadline.checked_duration_since(std::time::Instant::now()).ok_or("Catalog adoption remained pending until its deadline.")?;
-            std::thread::park_timeout(remaining.min(std::time::Duration::from_millis(2)));
-        };
-        if observed["configuration"]["commands"]!=serde_json::json!(crate::native_f1::fixture::catalog(size)?){
-            return Err("The production configuration owner has a different complete catalog fixture.".into());
-        }
-        let response=self.wire_call(serde_json::json!({"op":"show","query":""}),deadline)?;
-        if response["ok"]!=true{return Err("The production owner refused to open the catalog.".into());}
-        self.query(crate::native_f1::QueryStage::Reconciliation,"",deadline)
-    }
-    fn query(&mut self,stage:crate::native_f1::QueryStage,query:&str,deadline:std::time::Instant)->Result<(),String>{
-        self.owner_call(OwnedOperation::Query(stage,query.into()),deadline).map(|_|())
-    }
-    fn native_action(&mut self,action:crate::native_f1::UiAction,deadline:std::time::Instant)->Result<serde_json::Value,String>{
-        self.owner_call(OwnedOperation::Action(action),deadline)
-    }
-    fn snapshot(&mut self,deadline:std::time::Instant)->Result<serde_json::Value,String>{
-        let state=self.inspection.inspect(deadline)?;
-        let display=self.owner_call(OwnedOperation::Snapshot,deadline)?;
-        if state["configuration_revision"]!=display["configRevision"]||state["palette_epoch"]!=display["epoch"] {
-            return Err("Configuration changed across the production snapshot.".into());
-        }
-        if let Some(progress) = self.reload.take() {
-            match progress {
-                ReloadProgress::Acknowledged(witness) => witness.complete(&state, &display)?,
-                ReloadProgress::Prepared(_) => return Err("Reload has no production acknowledgement.".into()),
-            }
-        }
-        // Preserve all owner facts while the full cross-host semantic schema
-        // (including non-configuration rows) remains separately unqualified.
-        Ok(state["palette"].clone())
-    }
-    fn wire_call(&mut self,request:serde_json::Value,deadline:std::time::Instant)->Result<serde_json::Value,String>{
-        use std::io::{Read,Write};
-        use std::os::unix::net::UnixStream;
-        let reload = if request["op"] == "reload" {
-            if request != serde_json::json!({"op":"reload"}) {
-                return Err("The fixed reload lane accepts only its source-bound request.".into());
-            }
-            match self.reload.take() {
-                Some(ReloadProgress::Prepared(witness)) => Some(witness),
-                _ => return Err("Reload was not prepared on this production endpoint.".into()),
-            }
-        } else { None };
-        let remaining=deadline.checked_duration_since(std::time::Instant::now()).ok_or("Owned wire request expired.")?;
-        let mut stream=UnixStream::connect(self.root.join("control.sock")).map_err(|e|e.to_string())?;
-        stream.set_read_timeout(Some(remaining)).map_err(|e|e.to_string())?;
-        stream.set_write_timeout(Some(remaining)).map_err(|e|e.to_string())?;
-        let mut bytes=serde_json::to_vec(&request).map_err(|e|e.to_string())?;
-        if bytes.len()>1_048_576{return Err("Owned wire request exceeds the production limit.".into());}
-        bytes.push(b'\n'); stream.write_all(&bytes).map_err(|e|e.to_string())?;
-        let mut response=Vec::new(); let mut chunk=[0;16384];
-        loop{
-            let remaining=deadline.checked_duration_since(std::time::Instant::now()).ok_or("Owned wire response expired; outcome may be unknown.")?;
-            stream.set_read_timeout(Some(remaining)).map_err(|e|e.to_string())?;
-            let n=match stream.read(&mut chunk){Ok(n)=>n,Err(e) if e.kind()==std::io::ErrorKind::Interrupted=>continue,Err(e)=>return Err(e.to_string())};
-            if n==0{return Err("Production wire response closed.".into());}
-            response.extend_from_slice(&chunk[..n]);
-            if response.len()>crate::native_f1::MAX_FRAME_BYTES{return Err("Owned wire response exceeds64MiB.".into());}
-            if let Some(end)=response.iter().position(|b|*b==b'\n') {
-                let parsed: serde_json::Value = serde_json::from_slice(&response[..end]).map_err(|e|e.to_string())?;
-                if let Some(witness) = reload {
-                    self.verify_live()?;
-                    let result = witness.acknowledge(&parsed)?;
-                    self.reload = Some(ReloadProgress::Acknowledged(witness));
-                    return Ok(result);
-                }
-                return Ok(parsed);
-            }
-        }
-    }
-    fn prepare_functional(&mut self,lane:crate::native_f1::Functional,deadline:std::time::Instant)->Result<(),String>{
-        self.reload = None;
-        match lane {
-            crate::native_f1::Functional::CachedSearch=>{
-                // The original four catalogs each advance 10+1000 times;
-                // query[4040 % 10] is m. Preparation stays outside the timer.
-                self.stage_catalog(10000,deadline)?;
-                self.query(crate::native_f1::QueryStage::Search,"m",deadline)
-            }
-            crate::native_f1::Functional::CachedProcesses1000|crate::native_f1::Functional::ProcessSort1000=>{
-                self.verify_live()?;
-                if let Some(witness)=self.process_prepared {
-                    let current=self.inspection.inspect(deadline)?;
-                    if self.process_preparation_witness(&current)?!=witness {
-                        return Err("Process preparation ownership changed; no automatic reset.".into());
-                    }
-                    // The real owner validates all resources/order/ID96 and
-                    // preserves its current CPU/Memory sort and selection.
-                    let checked=self.inspection.perform(ruycast_native::runtime::OwnedOperation::ValidateProcesses1000,deadline)?;
-                    if self.process_preparation_witness(&checked)?!=witness {
-                        return Err("Process preparation changed during validation.".into());
-                    }
-                    return Ok(());
-                }
-                // PerformanceChecks reaches processes after the final 10k
-                // catalog and query m. Keep actual catalog publication,
-                // owner query and native hide acknowledgement outside timing.
-                self.stage_catalog(10000,deadline)?;
-                self.query(crate::native_f1::QueryStage::Search,"m",deadline)?;
-                self.owner_call(OwnedOperation::Hide,deadline)?;
-                self.inspection.perform(ruycast_native::runtime::OwnedOperation::StageProcessRecency(self.fixture_epoch),deadline)?;
-                let prepared=self.inspection.perform(ruycast_native::runtime::OwnedOperation::StageProcesses1000,deadline)?;
-                self.process_prepared=Some(self.process_preparation_witness(&prepared)?);
-                Ok(())
-            }
-            crate::native_f1::Functional::ConfigReload=>{
-                self.verify_live()?;
-                let observed = self.inspection.inspect(deadline)?;
-                self.reload = Some(ReloadProgress::Prepared(ReloadWitness::capture(&observed)?));
-                Ok(())
-            }
-            crate::native_f1::Functional::AnalyticsTiming|crate::native_f1::Functional::ConfigRead=>{
-                self.inspection.inspect(deadline).map(|_|())
-            }
-            _=>self.unqualified("functional fixture preparation"),
-        }
-    }
-    fn functional(&mut self,lane:crate::native_f1::Functional,deadline:std::time::Instant)->Result<crate::native_f1::Completed,String>{
-        let operation=match lane {
-            crate::native_f1::Functional::CachedSearch=>ruycast_native::runtime::OwnedOperation::CachedResultRead,
-            crate::native_f1::Functional::CachedProcesses1000=>ruycast_native::runtime::OwnedOperation::CachedProcesses1000,
-            crate::native_f1::Functional::ProcessSort1000=>ruycast_native::runtime::OwnedOperation::ProcessSort1000,
-            crate::native_f1::Functional::AnalyticsTiming=>ruycast_native::runtime::OwnedOperation::AnalyticsTiming,
-            crate::native_f1::Functional::ConfigRead=>ruycast_native::runtime::OwnedOperation::ConfigRawRead,
-            _=>return self.unqualified("functional completion"),
-        };
-        let measured=self.inspection.perform(operation,deadline)?;
-        let elapsed_ns=measured["measured"]["elapsed_ns"].as_u64().ok_or("The production owner did not return a measured operation.")?;
-        let state=self.snapshot(deadline)?;
-        let diagnostics=self.drain(deadline)?;
-        Ok(crate::native_f1::Completed{elapsed_ns,output:serde_json::json!({"result":measured["measured"]["result"],"state":state}),diagnostics})
-    }
-    fn startup(&mut self,_:crate::native_f1::Startup,_:std::time::Instant)->Result<crate::native_f1::Completed,String>{self.unqualified("startup")}
-    fn lifecycle_10000(&mut self,_:crate::native_f1::Phase,_:std::time::Instant)->Result<crate::native_f1::Completed,String>{self.unqualified("10000 lifecycle transitions")}
-    fn idle_60seconds(&mut self,_:std::time::Instant)->Result<crate::native_f1::Completed,String>{self.unqualified("60 second idle ownership")}
-    fn copies_allocations_input(&mut self,_:std::time::Instant)->Result<crate::native_f1::Completed,String>{self.unqualified("input allocation counters")}
-    fn artifact(&mut self,_:crate::native_f1::Artifact,_:std::time::Instant)->Result<crate::native_f1::Completed,String>{self.unqualified("artifact provenance")}
-    fn build(&mut self,_:crate::native_f1::Build,_:std::time::Instant)->Result<crate::native_f1::Completed,String>{self.unqualified("build completion")}
-    fn drain(&mut self,deadline:std::time::Instant)->Result<serde_json::Value,String>{
-        let observed=self.inspection.inspect(deadline)?;
-        let native=self.owner_call(OwnedOperation::Snapshot,deadline)?;
-        match native["mainServicesPending"].as_u64() {
-            Some(0)=>{},
-            Some(count)=>return Err(format!("The real main-services owner still retains {count} requests.")),
-            None=>return Err("The main-services owner did not return a pending-request observation.".into()),
-        }
-        if observed["owner_coverage_complete"]!=true{return Err(format!("Production drain coverage is incomplete: {}",observed["unobserved_owners"]));}
-        self.unqualified("SDK effect and fixture coverage")
-    }
-    fn shutdown(&mut self,_:std::time::Instant)->Result<(),String>{
-        // A pre-stop observation cannot prove post-teardown drain. In
-        // particular, normal retirement must not cancel the ACK writer first.
-        self.unqualified("post-teardown owner drain and shutdown acknowledgement")
-    }
-}
 
-#[cfg(all(test, feature = "test-tools"))]
-mod reload_endpoint_tests {
-    use super::ReloadWitness;
-    use serde_json::{json, Value};
-    fn state() -> Value {
-        let configuration = json!({"version":1,"commands":[{"id":"fixture.reload","title":"Reload fixture"}]});
-        json!({"configuration":configuration,"configuration_revision":7,
-            "palette":{"config":configuration},"usage":{"fixture.persisted":7},"recency":{"fixture.persisted":42.0},
-            "owners":{"configuration_writer":0,"configuration_reply":0,"configuration_dirty":0},
-            "keyboardActivationPending":false,"configurationWarning":null})
-    }
-    fn response() -> Value {
-        json!({"ok":true,"result":{"commands":1,"hotkeyWarnings":[]},
-            "configurationWrite":{"published":false,"outcomeUncertain":false},
-            "keyboardActivationPending":false,"configurationWarning":null,
-            "configurationReconciliationRequired":false,"clipboardWarning":null,"clipboardCleanupError":null})
-    }
-    #[test]
-    fn reload_preparation_and_complete_publication_preserve_config_and_privacy() {
-        let before = state();
-        let witness = ReloadWitness::capture(&before).unwrap();
-        assert_eq!(witness.acknowledge(&response()).unwrap(),json!({"ok":true,"result":{"commands":1,"hotkeyWarnings":[]}}));
-        let native = json!({"configRevision":7,"revision":13,"appliedRevision":13});
-        witness.complete(&before,&native).unwrap();
-        for path in ["configuration_writer","configuration_reply","configuration_dirty"] {
-            let mut busy = before.clone(); busy["owners"][path] = json!(1);
-            assert!(ReloadWitness::capture(&busy).is_err());
-            busy["owners"].as_object_mut().unwrap().remove(path);
-            assert!(ReloadWitness::capture(&busy).is_err());
-        }
-        for key in ["configuration","configuration_revision","usage","recency","keyboardActivationPending","configurationWarning"] {
-            let mut missing = before.clone(); missing.as_object_mut().unwrap().remove(key);
-            assert!(ReloadWitness::capture(&missing).is_err(),"missing {key}");
-        }
-        let mut unadopted=before.clone();unadopted["palette"]["config"]=json!({});
-        assert!(ReloadWitness::capture(&unadopted).is_err());
-    }
-    #[test]
-    fn reload_ack_refuses_partial_warning_uncertain_and_wrong_count_responses() {
-        let witness=ReloadWitness::capture(&state()).unwrap();
-        for key in response().as_object().unwrap().keys() {
-            let mut missing=response(); missing.as_object_mut().unwrap().remove(key);
-            assert!(witness.acknowledge(&missing).is_err(),"missing {key}");
-        }
-        for (path,value) in [
-            ("/ok",json!(false)),("/configurationWrite/published",json!(true)),
-            ("/configurationWrite/outcomeUncertain",json!(true)),
-            ("/keyboardActivationPending",json!(true)),("/configurationReconciliationRequired",json!(true)),
-            ("/configurationWarning",json!("own warning")),("/clipboardWarning",json!("own warning")),
-            ("/clipboardCleanupError",json!("own cleanup error")),("/result/commands",json!(2)),
-            ("/result/hotkeyWarnings",json!(["own shortcut warning"])),
-        ] {
-            let mut wrong=response();*wrong.pointer_mut(path).unwrap()=value;
-            assert!(witness.acknowledge(&wrong).is_err(),"{path}");
-        }
-        let mut extra=response();extra["unexpected"]=json!("unqualified disposition");
-        assert!(witness.acknowledge(&extra).is_err());
-        let mut extra_result=response();extra_result["result"]["detail"]=json!("not a reload result");
-        assert!(witness.acknowledge(&extra_result).is_err());
-    }
-    #[test]
-    fn reload_completion_refuses_changed_config_usage_ranking_or_stale_native_ack() {
-        let before=state();let witness=ReloadWitness::capture(&before).unwrap();
-        let native=json!({"configRevision":7,"revision":13,"appliedRevision":13});
-        for (path,value) in [
-            ("/configuration_revision",json!(8)),("/usage/fixture.persisted",json!(8)),
-            ("/recency/fixture.persisted",json!(43.0)),
-        ] {
-            let mut changed=before.clone();*changed.pointer_mut(path).unwrap()=value;
-            assert!(witness.complete(&changed,&native).is_err(),"{path}");
-        }
-        let mut changed=before.clone();changed["configuration"]["commands"][0]["title"]=json!("changed");
-        changed["palette"]["config"]=changed["configuration"].clone();
-        assert!(witness.complete(&changed,&native).is_err());
-        for (key,value) in [("configRevision",json!(6)),("appliedRevision",json!(12)),("revision",Value::Null)] {
-            let mut stale=native.clone();stale[key]=value;
-            assert!(witness.complete(&before,&stale).is_err(),"{key}");
-        }
-    }
-}
 
 // Preserve the production apply/notice ordering; the owned probe frontdoor
 // also uses this exact guarded adoption before it injects a native input.
@@ -7468,7 +6828,8 @@ fn native_probe(
                     row.origin.y >= viewport.origin.y
                         && row.origin.y + row.size.height <= viewport.origin.y + viewport.size.height
                 };
-                return Ok(serde_json::json!({"ok":true,"result":{
+                let in_window = |r: NSRect| [r.origin.x, r.origin.y, r.size.width, r.size.height];
+                let mut layout = serde_json::json!({
                     "retainedOpeningFrame": state.last_opening_geometry.get().map(|(retained, _)| retained),
                     "openingResultLayouts": state.last_opening_geometry.get().map(|(_, count)| count),
                     "resultLayouts": state.result_panel.layout_calls.get(),
@@ -7478,8 +6839,19 @@ fn native_probe(
                     "searchToResultsGap": input.origin.y - (results.origin.y + results.size.height),
                     "heading": (!state.heading.isHidden()).then(|| state.heading.stringValue().to_string()),
                     "accessibilitySelectedRows": NSAccessibility::accessibilitySelectedRows(&**state.table).map_or(0, |rows| rows.len()),
-                    "selectedRowVisible": row_visible
-                }}));
+                    "selectedRowVisible": row_visible,
+                    "frame": in_window(frame),
+                    "search": in_window(input),
+                    "results": in_window(results),
+                    "headingFrame": in_window(state.heading.frame()),
+                    "footer": in_window(state.footer.frame())
+                });
+                if let Some(content) = state.panel.contentView() {
+                    let background = crate::native_settings::palette(&content, controller.management_graphite()).background;
+                    let parts = ruycast_native::layout_parts::read(&content, Some(background));
+                    layout.as_object_mut().expect("Layout object").extend(parts.as_object().expect("Parts object").clone());
+                }
+                return Ok(serde_json::json!({"ok":true,"result":layout}));
             }
             Some("dashboard-read") => return Ok(serde_json::json!({"ok":true,"result":state.dashboard.probe()})),
             Some("process-sort")=>state.process_controls.choose(request["index"].as_i64().unwrap_or(0) as isize),

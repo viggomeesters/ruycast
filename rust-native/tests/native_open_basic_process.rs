@@ -10,6 +10,7 @@ use actions::{
     },
     *,
 };
+use ruycast_native::layout_rules;
 use serde_json::{json, Value};
 use std::{
     fs,
@@ -33,21 +34,21 @@ fn offscreen_search_measures_field_focus_without_counting_visible_opening() {
 #[test]
 fn launcher_opens_at_its_final_frame_with_one_result_layout() {
     let h = host(command("url", "ruycast-fixture://example"));
-    let mut empty_origin = Value::Null;
+    let mut empty = Value::Null;
     for query in ["", "nativeopen", ""] {
         show(&h, query);
         let geometry = probe(&h, "launcher-layout-read");
         assert_eq!(geometry["retainedOpeningFrame"], true, "{geometry}");
         assert_eq!(geometry["openingResultLayouts"], 1, "{geometry}");
+        layout_rules::check(&geometry);
         if query.is_empty() {
-            assert_eq!(geometry["height"], 72.);
-            if !empty_origin.is_null() {
-                assert_eq!(geometry["searchOrigin"], empty_origin);
+            if !empty.is_null() {
+                assert_eq!(geometry["searchOrigin"], empty["searchOrigin"]);
+                assert_eq!(geometry["height"], empty["height"]);
             }
-            empty_origin = geometry["searchOrigin"].clone();
+            empty = geometry;
         } else {
-            let height = geometry["height"].as_f64().unwrap();
-            assert!(height > 72. && height < 490., "{geometry}");
+            assert!(geometry["height"].as_f64() > empty["height"].as_f64(), "{geometry}");
         }
         key(&h, 53, 0, "\u{1b}", false);
         h.settled(|s| s["nativeUI"]["visible"] == false);
@@ -77,7 +78,7 @@ fn typing_keeps_fixed_result_geometry_and_rebuilds_the_reopened_menu() {
         let geometry = probe(&h, "launcher-layout-read");
         assert!(geometry["resultLayouts"].as_u64().unwrap() > layouts);
         if query.is_empty() {
-            assert_eq!(geometry["height"], 72.);
+            assert!(geometry["height"].as_f64() < initial["height"].as_f64(), "{geometry}");
         } else {
             assert_eq!(geometry["height"], initial["height"]);
         }

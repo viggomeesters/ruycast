@@ -1,4 +1,5 @@
 //! Owned native process checks. Never opens a window or a personal profile.
+use ruycast_native::layout_rules::{self, Frame};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::{
@@ -505,10 +506,11 @@ fn main() {
                     .iter()
                     .find(|f| f["text"] == "Shortcut")
                     .unwrap();
-                assert_eq!(
-                    record["frame"][1].as_f64().unwrap(),
-                    label["frame"][1].as_f64().unwrap() + 24.
-                );
+                // The document is flipped: the recorder sits directly under its label.
+                let (control, caption) = (Frame::of(&record["frame"]), Frame::of(&label["frame"]));
+                assert!(!control.overlaps(caption), "{control:?} covers {caption:?}");
+                assert!(control.shares_left(caption), "{control:?} does not line up with {caption:?}");
+                assert!((0. ..control.height).contains(&(control.y - caption.top())), "{control:?} is not under {caption:?}");
                 assert_eq!(record["inDocument"], true);
                 h.probe(
                     true,
@@ -991,28 +993,36 @@ fn render_updates(root: &Path) {
         h.rpc(json!({"op":"show","mode":"commands","query":""}));
         let launcher_layout = || h.probe(false, "launcher-layout-read", json!({}));
         let initial = frame(false, "initial", &[], &["Finder", "Obsidian"]);
+        // Every launcher state follows the layout rules and, since #1993, keeps
+        // its search field: the panel keeps its top edge and horizontal center.
+        let height = |layout: &Value| layout["height"].as_f64().unwrap();
+        let field = |layout: &Value| {
+            let (panel, search) = (Frame::of(&layout["frame"]), Frame::of(&layout["search"]));
+            (panel.center_x() - (panel.x + search.center_x()), panel.y + search.y)
+        };
         let opened = launcher_layout();
-        let search_origin = opened["searchOrigin"].as_array().unwrap().iter().map(|v| v.as_f64().unwrap()).collect::<Vec<_>>();
-        let opened_width = opened["width"].as_f64().unwrap();
-        // Since #1993 every launcher state keeps the top edge and resizes
-        // around its horizontal center, so the field shifts by half the width
-        // change and never moves vertically.
-        let check_layout = |height: f64| {
+        let check_layout = || {
             let layout = launcher_layout();
-            assert_eq!(layout["height"], height, "{layout}");
-            let expected = json!([search_origin[0] + (opened_width - layout["width"].as_f64().unwrap()) / 2., search_origin[1]]);
-            assert_eq!(layout["searchOrigin"], expected, "Search field moved: {layout}");
+            layout_rules::check(&layout);
+            let (panel, first) = (Frame::of(&layout["frame"]), Frame::of(&opened["frame"]));
+            assert!(panel.shares_top(first) && panel.shares_center(first), "The launcher moved: {layout}");
+            assert_eq!(field(&layout), field(&opened), "Search field moved: {layout}");
+            // The footer text starts at the search field's edge, unless a button comes first.
+            let (search, footer) = (Frame::of(&layout["search"]), Frame::of(&layout["footer"]));
+            let button_first = layout["parts"].as_array().unwrap().iter().map(|part| Frame::of(&part["frame"]))
+                .any(|part| part.shares_line(footer) && part.right() <= footer.x);
+            assert!(button_first || footer.shares_left(search), "{layout}");
             layout
         };
-        check_layout(72.);
+        let compact = height(&check_layout());
         assert_eq!(initial["rows"], 0);
         assert!(initial["selectedId"].is_null());
         assert_eq!(initial["input"], "");
         for query in ["o", "ob", "obs", "obsidian"] { h.probe(false, "query", json!({"query":query})); }
         let filtered = frame(false, "filtered", &["Obsidian"], &["Finder", "Results"]);
-        let single_row = check_layout(179.);
+        let single_row = check_layout();
+        assert!(height(&single_row) > compact, "{single_row}");
         assert_eq!(single_row["selectedRowVisible"], true);
-        assert_eq!(single_row["searchToResultsGap"], 12.);
         assert!(single_row["heading"].is_null());
         assert_eq!(single_row["accessibilitySelectedRows"], 1);
         assert!(filtered["accessibilityText"].as_array().unwrap().iter().any(|label| label == "Results"));
@@ -1022,28 +1032,33 @@ fn render_updates(root: &Path) {
         assert!(filtered["accessibilityText"].as_array().unwrap().iter().any(|label| label == "Obsidian"));
         h.probe(false, "key-event", json!({"code":40,"flags":1u64<<20,"chars":"k"}));
         h.wait(|_| h.probe(false, "read", json!({}))["actionsVisible"] == true);
-        check_layout(490.);
+        let full = height(&check_layout());
+        assert!(full > height(&single_row));
         h.probe(false, "key-event", json!({"code":53,"flags":0,"chars":""}));
         h.wait(|_| h.probe(false, "read", json!({}))["actionsVisible"] == false);
-        assert_eq!(check_layout(179.)["selectedRowVisible"], true);
+        let closed = check_layout();
+        assert_eq!(height(&closed), height(&single_row));
+        assert_eq!(closed["selectedRowVisible"], true);
         h.probe(false, "query", json!({"query":"greeting"}));
         h.wait(|_| h.probe(false, "read", json!({}))["selectedId"] == "render.greeting");
-        assert_eq!(check_layout(198.)["selectedRowVisible"], true);
+        assert_eq!(check_layout()["selectedRowVisible"], true);
         h.probe(false, "query", json!({"query":"missing zzxx"}));
         let empty = frame(false, "empty", &["No commands found"], &["Obsidian", "Results"]);
-        assert_eq!(check_layout(160.)["accessibilitySelectedRows"], 0);
+        let no_results = check_layout();
+        assert_eq!(no_results["accessibilitySelectedRows"], 0);
+        assert!((compact..full).contains(&height(&no_results)), "{no_results}");
         assert_eq!(empty["rows"], 0);
         assert!(empty["selectedId"].is_null());
         h.rpc(json!({"op":"show","mode":"snippets","query":""}));
         frame(false, "snippets", &["Greeting"], &["Finder"]);
-        assert_eq!(launcher_layout()["height"], 490.);
+        assert_eq!(height(&check_layout()), full);
         h.probe(false, "query", json!({"query":"greeting"}));
         h.wait(|_| {
             let view = h.probe(false, "read", json!({}));
             view["modelQuery"] == "greeting"
                 && view["screenText"].as_array().unwrap().iter().any(|label| label == "Snippets")
         });
-        assert_eq!(launcher_layout()["searchToResultsGap"], 48.);
+        check_layout();
         h.rpc(json!({"op":"show","mode":"commands","query":""}));
         h.wait(|_| {
             let v = h.probe(false, "read", json!({}));
@@ -1058,9 +1073,8 @@ fn render_updates(root: &Path) {
         h.probe(false, "query", json!({"query":"r"}));
         let restored = frame(false, "restored", &["Finder"], &["Results"]);
         assert!(restored["rows"].as_u64().unwrap() > 8);
-        let long_layout = launcher_layout();
-        assert_eq!(long_layout["height"], 490.);
-        assert_eq!(long_layout["searchToResultsGap"], 12.);
+        let long_layout = check_layout();
+        assert_eq!(height(&long_layout), full);
         let before_image = fs::read(h.out.join(format!("render-restored-{theme}.png"))).unwrap();
         h.probe(false, "key", json!({"key":"down"}));
         h.wait(|_| h.probe(false,"read",json!({}))["selectedRow"] != restored["selectedRow"]);
@@ -1076,9 +1090,8 @@ fn render_updates(root: &Path) {
             h.settled();
         }
         h.wait(|_| h.probe(false, "read", json!({}))["selectedRow"].as_i64().unwrap() >= 9);
-        let scrolled_layout = launcher_layout();
-        assert_eq!(scrolled_layout["height"], 490.);
-        assert_eq!(scrolled_layout["searchOrigin"], long_layout["searchOrigin"]);
+        let scrolled_layout = check_layout();
+        assert_eq!(height(&scrolled_layout), full);
         assert_eq!(scrolled_layout["selectedRowVisible"], true);
         h.rpc(json!({"op":"show","mode":"commands","query":"obsidian"}));
         h.settled();
@@ -1101,27 +1114,38 @@ fn render_updates(root: &Path) {
         let management = frame(true, "settings-light-small", &["Greeting"], &["Finder"]);
         assert!(!management["appearance"].as_str().unwrap().contains("DarkAqua"));
         watch(&mut config, theme);
-        let geometry = h.probe(false, "palette-geometry", json!({"visible":[-20000.,-20000.,688.,448.],"clipboard":false}));
-        assert_eq!(geometry["frame"][2], 640.);
-        assert_eq!(geometry["frame"][3], 179.);
+        let screen = json!([-20000., -20000., 688., 448.]);
+        let geometry = h.probe(false, "palette-geometry", json!({"visible":screen,"clipboard":false}));
+        // A narrow screen keeps every launcher state on it and inside the rules.
+        let on_screen = || {
+            let layout = launcher_layout();
+            layout_rules::check(&layout);
+            assert!(Frame::of(&layout["frame"]).inside(Frame::of(&screen)), "{layout}");
+            layout
+        };
+        let small_panel = Frame::of(&geometry["frame"]);
+        assert_eq!(small_panel, Frame::of(&on_screen()["frame"]));
         let small = frame(false, "launcher-small", &["Obsidian"], &["Finder", "Results"]);
         assert_eq!(small["appearance"].as_str().unwrap().contains("DarkAqua"), theme == "dark");
         let png = fs::read(h.out.join(format!("render-launcher-small-{theme}.png"))).unwrap();
         assert_eq!(&png[..8], b"\x89PNG\r\n\x1a\n");
-        let width = u32::from_be_bytes(png[16..20].try_into().unwrap());
-        let height = u32::from_be_bytes(png[20..24].try_into().unwrap());
+        let pixels = |at: usize| f64::from(u32::from_be_bytes(png[at..at + 4].try_into().unwrap()));
         // NSPanel sizes are points; the cached bitmap uses the display's backing scale.
-        assert!(width >= 640 && height >= 179);
-        assert_eq!(u64::from(width) * 179, u64::from(height) * 640);
+        let scale = pixels(16) / small_panel.width;
+        assert!(scale >= 1., "The capture is smaller than the panel");
+        assert_eq!(pixels(20), small_panel.height * scale);
         let narrow_origin = launcher_layout()["searchOrigin"].clone();
+        let settled_height = |expected: &dyn Fn(f64) -> bool| {
+            h.wait(|_| expected(launcher_layout()["height"].as_f64().unwrap()));
+            on_screen()
+        };
         h.probe(false, "query", json!({"query":"r"}));
-        h.wait(|_| launcher_layout()["height"] == 400.);
-        let narrow_long = launcher_layout();
-        assert_eq!(narrow_long["width"], 640.);
+        let narrow_long = settled_height(&|height| height > small_panel.height);
+        assert_eq!(narrow_long["width"].as_f64(), Some(small_panel.width));
         assert_eq!(narrow_long["searchOrigin"], narrow_origin);
 
         h.probe(false, "query", json!({"query":"missing zzxx"}));
-        h.wait(|_| launcher_layout()["height"] == 160.);
+        settled_height(&|height| height < small_panel.height);
         h.probe(false, "palette-geometry", json!({
             "visible":[-20000.,-20000.,688.,448.],
             "clipboard":false,
@@ -1129,19 +1153,18 @@ fn render_updates(root: &Path) {
         }));
         let low_origin = launcher_layout()["searchOrigin"].clone();
         h.probe(false, "query", json!({"query":"obsidian"}));
-        h.wait(|_| launcher_layout()["height"] == 179.);
-        let short_at_bottom = launcher_layout();
+        let short_at_bottom = settled_height(&|height| height == small_panel.height);
         assert!(short_at_bottom["searchOrigin"][1].as_f64().unwrap() > low_origin[1].as_f64().unwrap());
         assert_eq!(short_at_bottom["selectedRowVisible"], true);
         h.probe(false, "key-event", json!({"code":40,"flags":1u64<<20,"chars":"k"}));
         h.wait(|_| h.probe(false, "read", json!({}))["actionsVisible"] == true);
-        assert_eq!(launcher_layout()["height"], 400.);
+        assert_eq!(launcher_layout()["height"], narrow_long["height"]);
         let menu = h.probe(false, "read", json!({}));
         let controls = menu["menuControls"].as_array().unwrap();
         assert!(!controls.is_empty());
         assert!(controls.iter().all(|button| button["inside"] == true && button["hit"] == true));
         h.probe(false, "key-event", json!({"code":53,"flags":0,"chars":""}));
-        h.wait(|_| launcher_layout()["height"] == 179.);
+        settled_height(&|height| height == small_panel.height);
         captures += 12;
 
         // Genuine watcher publication, without an explicit reload or appearance setter.
@@ -1807,13 +1830,15 @@ fn snippet_hotkey(root:&Path) {
         let config:Value=serde_json::from_slice(&before).unwrap();
         let snippet=config["commands"].as_array().unwrap().iter().find(|c|c["id"]=="snippet.fixture").unwrap().clone();
         assert_eq!(footer["keyEquivalent"],"");
-        for (visible,width) in [(648.,600.),(1440.,760.)] {
-            let frame=h.probe(false,"palette-geometry",json!({"visible":[-20000.,-20000.,visible,900.],"clipboard":false}));
-            assert_eq!(frame["frame"][2],width);
+        for visible in [648.,1440.] {
+            let screen=json!([-20000.,-20000.,visible,900.]);
+            let panel=Frame::of(&h.probe(false,"palette-geometry",json!({"visible":screen,"clipboard":false}))["frame"]);
+            assert!(panel.inside(Frame::of(&screen)));
             let current=h.probe(false,"snippet-hotkey",json!({}));
             assert_eq!(current["identity"],footer["identity"]);assert_eq!(current["hit"],true);
-            assert!(current["frame"][0].as_f64().unwrap()+current["frame"][2].as_f64().unwrap()<width);
-            h.capture(false,&format!("snippet-hotkey-footer-{theme}-{}",width as u32));
+            assert!(Frame::of(&current["frame"]).inside(Frame{x:0.,y:0.,..panel}),"{current}");
+            layout_rules::check(&h.probe(false,"launcher-layout-read",json!({})));
+            h.capture(false,&format!("snippet-hotkey-footer-{theme}-{}",visible as u32));
         }
         h.probe(false,"snippet-hotkey",json!({"operation":"retain"}));
         h.probe(false,"snippet-hotkey",json!({"operation":"click"}));
@@ -1836,7 +1861,8 @@ fn snippet_hotkey(root:&Path) {
         h.wait(|status|status["nativeUI"]["selectedId"]=="snippet.fixture");h.settled();
         let global=h.probe(false,"snippet-hotkey",json!({}));
         assert_eq!(global["present"],true);assert_eq!(global["enabled"],true);assert_eq!(global["hit"],true);
-        assert_eq!(global["frame"][0],24.);assert_ne!(global["identity"],scoped["identity"]);
+        let global_layout=h.probe(false,"launcher-layout-read",json!({}));layout_rules::check(&global_layout);
+        assert!(Frame::of(&global["frame"]).shares_left(Frame::of(&global_layout["search"])),"{global}");assert_ne!(global["identity"],scoped["identity"]);
         h.capture(false,&format!("snippet-hotkey-global-{theme}"));
         h.probe(false,"snippet-hotkey",json!({"operation":"stale"}));h.settled();
         assert_eq!(h.probe(false,"read",json!({}))["formVisible"],false);
@@ -2543,7 +2569,7 @@ fn polish_bindings(root: &Path) {
                 "palette-geometry",
                 json!({"visible":[-20000.,-20000.,width as f64 + 48.,900.],"clipboard":false}),
             );
-            assert_eq!(geometry["frame"][2], width as f64);
+            assert!(Frame::of(&geometry["frame"]).inside([-20000., -20000., width as f64 + 48., 900.].into()), "{geometry}");
             h.settled();
             let view = h.probe(false, "read", json!({}));
             // Three snippets under one "Other Snippets" day heading.
@@ -2742,7 +2768,7 @@ fn polish_original(root: &Path) {
             h.rpc(json!({"op":"show","mode":"clipboard"}));h.wait(|s|s["clipboardCount"]==1);
             for (width,height,label) in [(1080,700,"large"),(600,400,"small")] {
                 let f=h.probe(false,"palette-geometry",json!({"visible":[-20000.,-20000.,width+48,height+48],"clipboard":true}));
-                assert_eq!(f["frame"][2].as_f64().unwrap(),f64::from(width));assert_eq!(f["frame"][3].as_f64().unwrap(),f64::from(height));
+                assert!(Frame::of(&f["frame"]).inside([-20000.,-20000.,f64::from(width+48),f64::from(height+48)].into()),"{f}");
                 let preview=capture(false,&format!("polish-clipboard-{label}-{theme}"),&["Readable clipboard text"],&[]);captures+=1;
                 assert_eq!(preview["screenText"][0],long,"Clipboard preview pane did not show the full selected text");
             }

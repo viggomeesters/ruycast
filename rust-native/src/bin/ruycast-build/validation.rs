@@ -216,7 +216,7 @@ benchmark-driver-process|c|test --manifest-path rust-native/Cargo.toml --feature
 temporal-contract-1|c|test --manifest-path rust-native/Cargo.toml --bin ruycast-build --locked compat::temporal_contract_tests::final_consumer_keeps_artifacts_leased_through_actual_receipt_publication -- --ignored --exact
 temporal-contract-2|c|test --manifest-path rust-native/Cargo.toml --bin ruycast-build --locked compat::temporal_contract_tests::source_mutation_during_final_consumer_cannot_publish_pipeline_pass -- --ignored --exact
 temporal-contract-3|c|test --manifest-path rust-native/Cargo.toml --bin ruycast-build --locked compat::temporal_contract_tests::artifact_mutation_during_final_consumer_cannot_publish_pipeline_pass -- --ignored --exact
-temporal-contract-4|c|test --manifest-path rust-native/Cargo.toml --bin ruycast-build --locked compat::temporal_contract_tests::settings_writer_and_performance_authority_refusal_keep_the_pipeline_lease -- --ignored --exact
+temporal-contract-4|c|test --manifest-path rust-native/Cargo.toml --bin ruycast-build --locked compat::temporal_contract_tests::settings_writer_keeps_the_pipeline_lease -- --ignored --exact
 temporal-contract-5|c|test --manifest-path rust-native/Cargo.toml --bin ruycast-build --locked compat::temporal_contract_tests::shared_pipeline_lease_survives_successful_consumer_and_final_return -- --ignored --exact
 lib-test-tools|c|test --manifest-path rust-native/Cargo.toml --features test-tools --lib --locked
 bins-test-tools|c|test --manifest-path rust-native/Cargo.toml --features test-tools --bin analytics-probe --bin benchmark-host-fixture --bin caps-probe --bin foundation-probe --bin hid-probe --bin hid-state-probe --bin keyboard-probe --bin keyword-capture-probe --bin keyword-native-probe --bin keyword-probe --bin macos-effects-probe --bin manager-probe --bin native-snippet-choice-probe --bin parity-ast --bin perf-probe --bin private-results-fixture --bin rust-only-policy --bin ruycast-native --bin ruycast-source --bin script-probe --bin snippet-choice-probe --bin snippet-probe --bin supervision-io-fixture --bin supervision-probe --bin system-search-probe --bin template-probe --bin work-failure-fixture --bin workspace-probe --locked
@@ -1021,7 +1021,7 @@ const TEMPORAL_CASES: [&str;5] = [
     "compat::temporal_contract_tests::final_consumer_keeps_artifacts_leased_through_actual_receipt_publication",
     "compat::temporal_contract_tests::source_mutation_during_final_consumer_cannot_publish_pipeline_pass",
     "compat::temporal_contract_tests::artifact_mutation_during_final_consumer_cannot_publish_pipeline_pass",
-    "compat::temporal_contract_tests::settings_writer_and_performance_authority_refusal_keep_the_pipeline_lease",
+    "compat::temporal_contract_tests::settings_writer_keeps_the_pipeline_lease",
     "compat::temporal_contract_tests::shared_pipeline_lease_survives_successful_consumer_and_final_return",
 ];
 fn benchmark_environment(

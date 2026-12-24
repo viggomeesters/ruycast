@@ -171,8 +171,9 @@ impl Service {
             std::fs::write(path, unsafe { data.as_bytes_unchecked() })
                 .map_err(|e| e.to_string())?;
         }
+        let layout = panel.contentView().map(|view| ruycast_native::layout_parts::read(&view, None));
         Ok(
-            serde_json::json!({"present":true,"success":self.success,"text":self.label.as_ref().map(|l|l.stringValue().to_string()),"serial":self.seen,"windowShown":panel.isVisible(),"appearance":panel.effectiveAppearance().name().to_string(),"canBecomeKey":panel.canBecomeKeyWindow(),"nonactivating":panel.styleMask().contains(NSWindowStyleMask::NonactivatingPanel),"ignoresMouse":panel.ignoresMouseEvents(),"height":panel.contentView().map(|v|v.bounds().size.height),"level":panel.level(),"timer":self.timer.as_ref().is_some_and(Timer::valid)}),
+            serde_json::json!({"present":true,"layout":layout,"success":self.success,"text":self.label.as_ref().map(|l|l.stringValue().to_string()),"serial":self.seen,"windowShown":panel.isVisible(),"appearance":panel.effectiveAppearance().name().to_string(),"canBecomeKey":panel.canBecomeKeyWindow(),"nonactivating":panel.styleMask().contains(NSWindowStyleMask::NonactivatingPanel),"ignoresMouse":panel.ignoresMouseEvents(),"height":panel.contentView().map(|v|v.bounds().size.height),"level":panel.level(),"timer":self.timer.as_ref().is_some_and(Timer::valid)}),
         )
     }
 }

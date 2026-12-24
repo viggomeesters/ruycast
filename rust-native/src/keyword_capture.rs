@@ -151,29 +151,11 @@ pub(crate) struct Callback {
     notify: Rc<dyn Fn()>,
     effect_possible: Cell<bool>,
     completed: Cell<u64>,
-    #[cfg(feature = "test-tools")]
-    source_ticket: Cell<Option<crate::owned_host_entry::NativeInputSourceTicket>>,
-    #[cfg(feature = "test-tools")]
-    source_uncertain: Cell<bool>,
     partial: Cell<u64>,
     unsupported: Cell<u64>,
     choice_activation: RefCell<Option<crate::workspace_activation::Sink>>,
 }
 impl Callback {
-    #[cfg(feature = "test-tools")]
-    fn publish_source_ticket(owner: Rc<Self>) -> Result<(), &'static str> {
-        let (owner, ticket) = crate::owned_host_entry::NativeInputSourceTicket::for_keyword(owner);
-        match ticket {
-            Ok(ticket) => { owner.source_ticket.set(ticket); Ok(()) }
-            Err(_) => { owner.source_uncertain.set(true); Err("Keyword cleanup pending") }
-        }
-    }
-    #[cfg(feature = "test-tools")]
-    fn revoke_source_ticket(&self) -> bool {
-        if self.source_uncertain.get() { return false; }
-        let Some(mut ticket) = self.source_ticket.take() else { return true; };
-        if ticket.revoke().is_ok() { true } else { self.source_ticket.set(Some(ticket)); false }
-    }
     fn analytics_span(&self, id: &str) -> Option<crate::analytics::Span> {
         let get = self.analytics.borrow().clone();
         get().and_then(|client| crate::analytics::Span::new(client, id, "snippet"))
@@ -495,11 +477,6 @@ impl Callback {
         outcome.consume_trigger()
     }
 }
-/// Actual typed filter entry for Input5's same-build compiler/source join.
-#[cfg(feature = "test-tools")]
-pub const fn callback_entrypoints() -> crate::keyword_io::TapCallback {
-    filter
-}
 unsafe extern "C" fn filter(_proxy: Ptr, kind: u32, event: Ptr, context: Ptr) -> Ptr {
     if context.is_null() || MainThreadMarker::new().is_none() {
         return event;
@@ -674,10 +651,6 @@ impl Service {
                 notify,
                 effect_possible: Cell::new(false),
                 completed: Cell::new(0),
-                #[cfg(feature = "test-tools")]
-                source_ticket: Cell::new(None),
-                #[cfg(feature = "test-tools")]
-                source_uncertain: Cell::new(false),
                 partial: Cell::new(0),
                 unsupported: Cell::new(0),
                 choice_activation: RefCell::new(None),
@@ -919,11 +892,7 @@ impl Service {
                 }
             }
         }
-        #[cfg(feature = "test-tools")]
-        let source = callback.revoke_source_ticket();
-        #[cfg(not(feature = "test-tools"))]
-        let source = true;
-        resources.empty() && !callback.processing.get() && callback.choice_lives.get() == 0 && source
+        resources.empty() && !callback.processing.get() && callback.choice_lives.get() == 0
     }
     pub fn stop(&self) -> bool {
         self.callback.interrupt();
@@ -1051,10 +1020,6 @@ impl Service {
             if !ready() {
                 return Err("Keyword setup interrupted");
             }
-            #[cfg(feature = "test-tools")]
-            Callback::publish_source_ticket(callback.clone())?;
-            #[cfg(feature = "test-tools")]
-            if !ready() { return Err("Keyword setup interrupted"); }
             unsafe {
                 loan.runloop = (api.runloop)();
                 loan.mode = (api.common)();
