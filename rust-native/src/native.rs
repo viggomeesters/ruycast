@@ -693,6 +693,14 @@ define_class!(
     }
     unsafe impl NSTextFieldDelegate for Controller {}
     unsafe impl NSApplicationDelegate for Controller{
+        #[unsafe(method(application:openURLs:))]
+        fn open_links(&self, _: &NSApplication, urls: &objc2_foundation::NSArray<objc2_foundation::NSURL>) { self.guard_callback(|| {
+            let connection = self.ivars().session.borrow().os_connection();
+            // One address at a time; the runtime reads and refuses it.
+            if let (Some(connection), Some(address)) = (connection, urls.firstObject().and_then(|url| url.absoluteString())) {
+                connection.link(address.to_string());
+            }
+        }); }
         #[unsafe(method(applicationDidBecomeActive:))]
         fn app_became_active(&self,_:&NSNotification){self.guard_callback(||{self.ivars().menu_bar.refresh(self, ruycast_native::performance_trace::MenuHealthTrigger::Activation);self.reconcile();});}
         #[unsafe(method(applicationDidResignActive:))]
@@ -781,7 +789,7 @@ define_class!(
                     "aliases"=>command.aliases.join(", "),
                     "enabled"=>if command.enabled{"Enabled".into()}else{"Disabled".into()},
                     "shortcut" => command.app_shortcut.map(|s|s.keys.join(" ")).or_else(||command.hotkey.map(presentation::shortcut).map(|v|v.0)).unwrap_or_default(),
-                    "kind" => if let Some(countdown)=command.app.filter(|_|!command.system&&!session.management()).and_then(crate::native_auto_quit::countdown) {countdown} else {if command.system {if command.id.starts_with("system.tab:"){"Safari Tab"}else if command.id.starts_with("system.window:"){"Window"}else if command.id.starts_with("system.menu:"){"Menu Action"}else if command.id.starts_with("system.kill:"){"Process"}else{"Shortcut"}}else{command.subtitle.unwrap_or_else(||presentation::row_kind_label(command.id,command.kind))}.into()},
+                    "kind" => if let Some(countdown)=command.app.filter(|_|!command.system&&!session.management()).and_then(crate::native_auto_quit::countdown) {countdown} else {if command.system {if command.id.starts_with("system.tab:"){"Safari Tab"}else if command.id.starts_with("system.window:"){"Window"}else if command.id.starts_with("system.menu:"){"Menu Action"}else if command.id.starts_with("system.kill:"){"Process"}else if command.id.starts_with(rustcast_core::script_folder::ID_PREFIX){"Script"}else{"Shortcut"}}else{command.subtitle.unwrap_or_else(||presentation::row_kind_label(command.id,command.kind))}.into()},
                     _ => command.title.to_string(),
                 };
                 if name == "kind" {

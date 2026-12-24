@@ -18,6 +18,8 @@ mod private;
 mod answers;
 #[path = "runtime_clipboard.rs"]
 mod clipboard;
+#[path = "runtime_outside.rs"]
+mod outside;
 use std::{
     sync::{mpsc, Arc},
     time::{Duration, Instant},
@@ -118,6 +120,7 @@ impl ExecutionContext {
 struct SharedState {
     /// What this start set aside, for status.
     recovered_files: Vec<String>,
+    outside: outside::State,
     permissions:crate::permissions::Source,
     clipboard: Option<crate::clipboard_history::Store>,
     reader: crate::clipboard_text::Reader,
@@ -834,7 +837,9 @@ impl WindowRuntime {
                 .map(|error| format!("Config: {error}"))
                 .or_else(|| state.problem())
                 .unwrap_or_else(|| {
-                    if executing {
+                    if self.session.waits() {
+                        "Opened by a link. Type or choose a row to go on.".into()
+                    } else if executing {
                         "Running…".into()
                     } else {
                         String::new()
@@ -911,6 +916,7 @@ impl WindowRuntime {
         view.system_busy = self.system.busy();
         view.system_metadata = self.system.snapshot.metadata.clone();
         view.system_subtitles = system::subtitles(&self.system.snapshot);
+        if self.session.library.is_none() { view.system_subtitles.extend(crate::outside::subtitles(self.session.rows())); }
         view.completion_intent = self.execution_effect.map(|e| e.0);
         view.visible = self.session.visible;
         view.epoch = self.epoch;
@@ -1018,6 +1024,13 @@ impl WindowRuntime {
         self.last_view = Some(view.clone());
         ui.publish(view);
     }
+    /// Fills in what a link asked for, in the view that is open now.
+    fn receive(&mut self, query: &str, now: Instant, ui: &Connection) {
+        self.session.extras_allowed = self.session.launcher_scope.is_none() && self.system.scope == crate::system_search::Scope::MainTabs;
+        self.session.receive(Some(query), now);
+        ui.adopt_query(query, self.epoch);
+        self.stamp = None;
+    }
     fn show(
         &mut self,
         query: Option<&str>,
@@ -1040,6 +1053,7 @@ impl WindowRuntime {
         self.visibility_intent = Some(received);
         let accepted_query = query.filter(|_| self.query_intent.is_none_or(|last| received >= last));
         self.session.extras_allowed = !ui.is_management;
+        self.session.receive(None, received);
         if let Some(query) = accepted_query {
             self.session.set_query(query);
             self.query_intent = Some(received);
@@ -1145,6 +1159,7 @@ pub fn run_with_services(
     }
     let mut state = SharedState {
         recovered_files,
+        outside: Default::default(),
         permissions:crate::permissions::Source::new(fixture),
         clipboard,
         reader: crate::clipboard_text::Reader::open(&paths.root),
@@ -1302,7 +1317,10 @@ pub fn run_with_services(
             )
             .chain(Some(discovery_checked + Duration::from_secs(3)))
             .min();
-        let event = if let Some(wake) = wake {
+        let wake = [wake, state.outside.wake()].into_iter().flatten().min();
+        let event = if let Some(event) = state.outside.next() {
+            event
+        } else if let Some(wake) = wake {
             match rx.recv_timeout(wake.saturating_duration_since(Instant::now())) {
                 Ok(event) => event,
                 Err(mpsc::RecvTimeoutError::Timeout) => HostEvent::UiWake,
@@ -1311,6 +1329,7 @@ pub fn run_with_services(
         } else {
             rx.recv().map_err(|e| e.to_string())?
         };
+        outside::tick(&mut state, &mut palette, ui.as_ref());
         utilities::poll(&mut state,&mut palette,ui.as_ref());
         if let Some(services) = &state.services { services.background.retry_due(Instant::now()); }
         let failures = state.background_failures();
@@ -1464,6 +1483,10 @@ pub fn run_with_services(
             management.sync(&state);
         }
         if let Some(store)=&state.clipboard {if let Some(services)=&state.services {services.clipboard_capture.publish(&state.configuration.current().clipboard,store.paused);}}
+        let (event, admitted) = match event {
+            HostEvent::Admitted(request) => (HostEvent::Request(request), true),
+            event => (event, false),
+        };
         match event {
             HostEvent::ClipboardCaptureError(error)=>{palette.message=format!("Clipboard could not be saved: {error}");palette.stamp=None;}
             HostEvent::ClipboardCapture(capture)=>{
@@ -1500,6 +1523,7 @@ pub fn run_with_services(
                 handle_paste_grant(&mut state, &mut palette, commit, 1)
             }
             HostEvent::PasteHide(commit) => handle_paste_grant(&mut state, &mut palette, commit, 2),
+            HostEvent::Admitted(_) => unreachable!("handled as a request above"),
             HostEvent::ServerStopped => break,
             HostEvent::UiWake => {}
             HostEvent::Hotkey(event) => {
@@ -1507,6 +1531,10 @@ pub fn run_with_services(
                     handle_hotkey(&mut state, &mut palette, ui, event);
                 }
             }
+            HostEvent::Link(link) => {
+                if let Some(ui) = &ui { outside::link(&mut state, &mut palette, ui, &link); }
+            }
+            HostEvent::Answer { question, allowed } => outside::answer(&mut state, &mut palette, ui.as_ref(), question, allowed),
             HostEvent::ConfigurationChanged => {
                 observer.acknowledge();
                 state.configuration_changed();
@@ -1688,6 +1716,7 @@ pub fn run_with_services(
                     system::cli_search(&mut state,request);
                     continue;
                 }
+                let request = if admitted { request } else { match outside::request(&mut state, &palette, ui.as_ref(), request) { Some(request) => request, None => continue } };
                 let request = if request.value["op"] == "execute" {match system::cli_open_builtin(&mut state,&mut palette,ui.as_ref(),request){Ok(())=>continue,Err(r)=>r}}else{request};
                 let request = if request.value["op"] == "execute" { match system::cli_execute(&mut state,request) {Ok(())=>continue,Err(r)=>r} }else{request};
                 if request.value["op"] == "execute" && request.value["dryRun"] != true {
@@ -2343,6 +2372,8 @@ fn execution_identity(a: &rustcast_core::Command, b: &rustcast_core::Command) ->
         && a.timeout == b.timeout
         && a.input_prompt == b.input_prompt
         && a.application_id == b.application_id
+        && a.folder_script == b.folder_script
+        && a.bound_files == b.bound_files
         && b.enabled != Some(false)
 }
 fn origin_valid_parts(
@@ -2900,6 +2931,7 @@ fn start_native_copy_text(
         enabled: None,
         snippet_output: None,
         windows: vec![],
+        ..Default::default()
     };
     start_native_snippet_from(state, window, ui, dismissal, copy, json!({}), None, Some(original))
 }
@@ -3267,6 +3299,14 @@ fn start_execution(
     deadline: Option<Instant>,
     initial_result: Option<u64>,
 ) -> Result<(), String> {
+    // What runs is judged with its real arguments and the files of this moment.
+    let prepared = state.configuration.bound_now(&prepared);
+    if let Err(error) = outside::may_start(state, &prepared) {
+        if let ExecutionDestination::Cli(request) = destination {
+            let _ = request.respond(json!({"ok":false,"error":error}));
+        }
+        return Err(error);
+    }
     let trace = uuid();
     let logged_id =
         crate::activity::Activity::log_id(&command.id, values, &state.configuration.paths.home);
@@ -3892,17 +3932,18 @@ fn admit_native_command(
         let command = command.clone();
         return request_fields(state, window, ui, &command, false);
     }
-    if command.input_prompt.is_some() {
+    let form = crate::outside::form(&command);
+    if command.input_prompt.is_some() || form.is_some() {
         if window.native_source == "hotkey" && !window.session.visible {
             window.show(Some(""), Instant::now(), ui)?;
             window.native_source = "hotkey";
         }
-        window
-            .editing
-            .open(&state.configuration, &command, crate::actions::Mode::Input);
-        window
-            .editing
-            .set_run_inline(window.editing.token().expect("input opened"), true);
+        if let Some(fields) = form {
+            window.editing.open_template(&state.configuration, &command, fields);
+        } else {
+            window.editing.open(&state.configuration, &command, crate::actions::Mode::Input);
+            window.editing.set_run_inline(window.editing.token().expect("input opened"), true);
+        }
         window.editing.capture_input(window.editing.token().expect("input opened"));
         window.session.actions_open = false;
         window.message.clear();
@@ -3936,6 +3977,9 @@ fn begin_native_job(
         || input_token.is_some_and(|t| ui.editor_cancelled(t))
     {
         return Err("Request expired or was cancelled.".into());
+    }
+    if !outside::admit_native(state, window, &command, values, input_token, result_origin.is_some())? {
+        return Ok(());
     }
     if crate::management_commands::dashboard(&command) {
         crate::management_commands::validate_input(&command,values)?;
@@ -4105,13 +4149,14 @@ fn submit_template(
         .into_iter()
         .find(|c| execution_identity(base, c))
         .ok_or("Command changed. Reopen it before running.")?;
+    let prepared = if command.kind == "script" { crate::execution::prepare(&command, &values)? } else { command.clone() };
     begin_native_job(
         state,
         window,
         ui,
         dismissal,
-        command.clone(),
         command,
+        prepared,
         &values,
         Some(token),
         None,
@@ -4662,6 +4707,7 @@ fn finish_executions(
                     if response["ok"] == true && unchanged {
                         window.session.visible = false;
                         window.message.clear();
+                        if let Some(notice) = response["notice"].as_str() { window.notify(notice.into(), true); }
                     } else {
                         window.session.visible = true;
                         window.message = response["error"].as_str().unwrap_or("Action completed, but its configuration changed or is unavailable. Check its outcome before running again.").into();
@@ -4669,7 +4715,9 @@ fn finish_executions(
                 } else if response["ok"] == true {
                     window.session.visible = false;
                     window.message.clear();
-                    if source == "hotkey" {
+                    if let Some(notice) = response["notice"].as_str() {
+                        window.notify(notice.into(), true);
+                    } else if source == "hotkey" {
                         window.notify("Done".into(), true);
                     }
                 } else {
@@ -4955,9 +5003,9 @@ fn process_inputs(
             else {
                 window.session.extras_allowed = !ui.is_management && window.utility.mode.is_none()
                     && window.system.scope == crate::system_search::Scope::MainTabs;
-                window.session.set_query(&query);
+                window.session.typed(&query, received);
             }
-            if !marked && !window.session.clipboard_mode {
+            if !marked && !window.session.clipboard_mode && !window.session.foreign_text() {
                 capture_inline_query(state, window, ui);
             }
             window.message.clear();
@@ -5505,6 +5553,14 @@ fn process_inputs(
                 else { window.message = "Busy. Try again.".into(); }
                 continue;
             }
+        }
+        if window.session.waits() {
+            // A link opened this view. Only a choice of the user goes on.
+            let choice = matches!(&input.action, Action::Key(key) if ["moveDown:", "moveUp:"].contains(&key.as_str()))
+                || matches!(&input.action, Action::Select { id: Some(_), .. } | Action::LauncherBack(_));
+            if !choice { window.session.ignore(input.received); }
+            if !choice || !window.session.join(input.received) { continue; }
+            window.stamp = None;
         }
         if window.session.clipboard_mode && clipboard_input(state,window,ui,&input) {continue;}
         if let Action::LauncherBack(scope) = &input.action {
@@ -6294,6 +6350,12 @@ fn perform_named(
             start_native_copy(state, window, ui, dismissal, command)?;
             Ok(None)
         }
+        "copy-ruycast-link" => {
+            let command = command.ok_or("No command selected")?;
+            let link = rustcast_core::link::run(&command.id);
+            start_native_copy_text(state, window, ui, dismissal, command, link)?;
+            Ok(None)
+        }
         "text-history" => {
             if window.session.library.is_some() {
                 return Err("Open Paste Text from the launcher to type from history.".into());
@@ -6362,7 +6424,7 @@ fn clipboard_command(c:&rustcast_core::Clip)->rustcast_core::Command {
         let name=files.first().and_then(|raw|objc2_foundation::NSURL::URLWithString(&objc2_foundation::NSString::from_str(raw))).and_then(|url|url.lastPathComponent()).map(|s|s.to_string()).unwrap_or_else(||c.text.clone());
         format!("{name}{}",if files.len()>1{format!(" +{}",files.len()-1)}else{String::new()})
     }else{c.text.chars().take(240).map(|ch| if ch == '\n' || ch == '\r' { ' ' } else { ch }).collect::<String>()};
-    rustcast_core::Command { id: format!("clipboard:{}",c.id), title, kind: "snippet".into(), target: crate::clipboard_items::searchable(c).into_owned(), aliases: vec![], arguments: vec![], hotkey: None, imported_hotkey: None, timeout: None, input_prompt: None, keyword: None, application_id: None, enabled: None, snippet_output: None, windows: vec![] }
+    rustcast_core::Command { id: format!("clipboard:{}",c.id), title, kind: "snippet".into(), target: crate::clipboard_items::searchable(c).into_owned(), aliases: vec![], arguments: vec![], hotkey: None, imported_hotkey: None, timeout: None, input_prompt: None, keyword: None, application_id: None, enabled: None, snippet_output: None, windows: vec![], ..Default::default() }
 }
 fn show_launcher_scope(window: &mut WindowRuntime, ui: &Connection, mode: &str, query: Option<&str>, received: Instant) -> Result<(), String> {
     let scope = crate::session::LauncherScope::parse(mode).ok_or("Unknown launcher mode.")?;
@@ -6699,6 +6761,7 @@ mod inline_tests {
         let activity = crate::activity::Activity::open(&configuration.paths.root).unwrap();
         let mut shared = SharedState {
             recovered_files: vec![],
+            outside: Default::default(),
             permissions:crate::permissions::Source::new(true),
             clipboard: None,
             reader: Default::default(),

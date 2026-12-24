@@ -1,0 +1,389 @@
+//! What may be started from outside Ruycast, and the question on screen.
+//! Policy only: `runtime_outside` applies it. See docs/OUTSIDE.md.
+use crate::templates::{Context, Limits, Plan};
+pub use rustcast_core::trust::Caller;
+use rustcast_core::{
+    script_folder::{self, visible, Input},
+    Command,
+};
+use serde_json::{json, Value};
+use std::{
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc,
+    },
+    time::{Duration, Instant},
+};
+
+/// A question longer than this cannot be read, so it is not asked.
+const READABLE: usize = 2000;
+/// Built-ins that only open a view. Every other one changes the configuration,
+/// reads the clipboard or passwords, or can quit an app.
+const VIEWS: &[&str] = &["settings", "snippets", "quicklinks", "search-files", "switch-windows", "search-menu-items", "system-monitor", "analytics", "lock-screen"];
+
+/// Why this command never runs for this caller, whatever the user allowed.
+pub fn refused(command: &Command, caller: Caller) -> Option<&'static str> {
+    let reads = || crate::templates::needs(&command.target);
+    let private = |needs: crate::templates::Needs| needs.clipboard || needs.history || needs.selection;
+    match command.kind.as_str() {
+        "app" | "window" | "script" => None,
+        // Opening a script can run it, for example in Terminal.
+        "path" if !command.bound_files.is_empty() => Some("This command opens a file in the script folder, so it only runs in Ruycast itself."),
+        "path" if !command.target.starts_with("system.") => None,
+        "builtin" if VIEWS.contains(&command.target.as_str()) => None,
+        "builtin" => Some("This built-in command can only be used in Ruycast itself."),
+        "url" if command.target.trim_start().to_lowercase().starts_with("ruycast:") => Some("A link cannot start another Ruycast link."),
+        "url" if private(reads()) => Some("This quicklink reads the clipboard or the selection, so it only runs in Ruycast itself."),
+        "url" => None,
+        "snippet" if caller == Caller::Link => Some("Links cannot type snippets."),
+        "snippet" if private(reads()) => Some("This snippet reads the clipboard or the selection, so it only runs in Ruycast itself."),
+        "snippet" => None,
+        _ => Some("This command can only be used in Ruycast itself."),
+    }
+}
+/// The arguments of any command that can start from outside. `command` has its
+/// nested snippets in place.
+pub fn inputs(command: &Command) -> Result<Vec<Input>, String> {
+    if let Some(script) = &command.folder_script {
+        return Ok(script.inputs.clone());
+    }
+    if command.input_prompt.is_some() {
+        // `input` is the name these commands know their text by.
+        return Ok(vec![Input { name: "input".into(), ..Default::default() }]);
+    }
+    if !matches!(command.kind.as_str(), "url" | "snippet") {
+        return Ok(vec![]);
+    }
+    Ok(Plan::parse(command, Limits::application())?
+        .fields()
+        .iter()
+        .map(|field| Input {
+            name: field.id.clone(),
+            options: field.options.clone(),
+            optional: false,
+            default: Some(field.default_value.clone()).filter(|text| !text.is_empty()),
+            ..Default::default()
+        })
+        .collect())
+}
+/// Every argument with its value, defaults included. Text for a script must
+/// not turn into an option of it.
+pub fn values(command: &Command, inputs: &[Input], given: &Value) -> Result<Value, String> {
+    let filled = script_folder::fill(inputs, given)?;
+    if command.kind == "script" {
+        if let Some((input, _)) = inputs.iter().zip(&filled).find(|(input, value)| value.starts_with('-') && !input.dash && input.options.is_empty() && input.default.as_ref() != Some(*value)) {
+            return Err(format!("{} may not start with a dash when it comes from outside.", input.name));
+        }
+    }
+    Ok(Value::Object(inputs.iter().map(|input| input.name.clone()).zip(filled.into_iter().map(Value::from)).collect()))
+}
+/// The text of a snippet for a caller that asked for it, without pasting.
+pub fn snippet_text(command: &Command, values: &Value) -> Result<String, String> {
+    let values: Vec<_> = values.as_object().into_iter().flatten().map(|(name, value)| (name.clone(), value.as_str().unwrap_or_default().to_owned())).collect();
+    Ok(Plan::parse(command, Limits::application())?.render(&values, &Context::current(None))?.0)
+}
+/// One allowed command, as `ruycast mcp` offers it. Never its target.
+pub fn tool(command: &Command, inputs: &[Input]) -> Value {
+    json!({
+        "id":command.id,"title":rustcast_core::clean_title(&command.title),"kind":command.kind,"inputs":inputs,"asks":asks(command),
+        "subtitle":command.folder_script.as_ref().map_or("", |script| script.subtitle.as_str()),
+    })
+}
+/// Commands an assistant only runs after a question on screen.
+pub fn asks(command: &Command) -> bool {
+    command.confirm == Some(true) || command.kind == "builtin"
+}
+/// Subtitles that scripts give themselves, by row.
+pub fn subtitles<'a>(rows: impl Iterator<Item = &'a Command> + 'a) -> impl Iterator<Item = (String, String)> + 'a {
+    rows.filter_map(|command| {
+        let subtitle = &command.folder_script.as_ref()?.subtitle;
+        (!subtitle.is_empty()).then(|| (command.id.clone(), subtitle.clone()))
+    })
+}
+/// The launcher's form for a script with more than one plain argument.
+pub fn form(command: &Command) -> Option<crate::template_form::Fields> {
+    let script = command.folder_script.as_ref().filter(|script| !script.inputs.is_empty() && command.input_prompt.is_none())?;
+    Some(crate::template_form::Fields::new(
+        script
+            .inputs
+            .iter()
+            .map(|input| {
+                let mut options = input.options.clone();
+                if input.optional && !options.is_empty() && input.default.is_none() {
+                    options.insert(0, String::new());
+                }
+                crate::templates::Field {
+                    id: input.name.clone(),
+                    label: if input.optional { format!("{} (optional)", input.name) } else { input.name.clone() },
+                    default_value: input.default.clone().or_else(|| options.first().cloned()).unwrap_or_default(),
+                    options,
+                }
+            })
+            .collect(),
+    ))
+}
+
+/// Who wants the command to run, for the words of the question.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Reason {
+    /// A script that is new or changed, started by the user.
+    Approve,
+    /// A command that is marked to ask, started by the user.
+    Confirm,
+    Link,
+    Mcp,
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Question {
+    pub title: String,
+    pub detail: String,
+    pub button: &'static str,
+}
+/// Values are shown whole: what cannot be seen cannot be agreed to. `None`
+/// when that is too much to read. Only what the user typed here is shortened.
+pub fn question(command: &Command, values: &Value, reason: Reason) -> Option<Question> {
+    let outside = matches!(reason, Reason::Link | Reason::Mcp);
+    let quoted = |text: &str| {
+        let length = text.chars().count();
+        if !outside && length > 200 {
+            let start: String = text.chars().take(160).collect();
+            format!("\"{}…\" ({length} characters)", visible(&start))
+        } else {
+            format!("\"{}\"", visible(text))
+        }
+    };
+    let title = visible(&command.title);
+    let mut detail = vec![match reason {
+        Reason::Approve => "This script is new or was changed. Once allowed, it can do anything you can do, until the file changes again.".to_owned(),
+        Reason::Confirm => "This command is set to ask before it runs.".to_owned(),
+        Reason::Link => "A link from outside Ruycast wants to run this command. If you did not just open a link you trust, choose Cancel.".to_owned(),
+        Reason::Mcp => "An assistant connected to Ruycast wants to run this command.".to_owned(),
+    }];
+    if command.folder_script.is_none() {
+        let does = match command.kind.as_str() {
+            "script" => "Runs",
+            "window" => "Moves the front window",
+            "builtin" => "Ruycast command",
+            "snippet" => "Text",
+            _ => "Opens",
+        };
+        let mut runs = format!("{does}: {}", quoted(&command.target));
+        if let Some(application) = &command.application_id {
+            runs += &format!("\nWith the app: {}", quoted(application));
+        }
+        if command.kind == "script" && !command.arguments.is_empty() {
+            runs += &format!("\nWith: {}", command.arguments.iter().map(|argument| quoted(argument)).collect::<Vec<_>>().join(" "));
+        }
+        detail.push(runs);
+    }
+    detail.extend(command.bound_files.iter().map(|file| format!("File: {}\nFingerprint: {}", quoted(&file.path), file.digest.get(..16).unwrap_or("not readable")) + &file.unchecked().map_or_else(String::new, |note| format!("\n{note}"))));
+    let given: Vec<_> = values.as_object().into_iter().flatten()
+        .filter_map(|(name, value)| Some(format!("{}: {}", visible(name), quoted(value.as_str()?))))
+        .collect();
+    if !given.is_empty() {
+        detail.push(given.join("\n"));
+    }
+    let question = Question {
+        title: if reason == Reason::Approve { format!("Allow “{title}” to run?") } else { format!("Run “{title}”?") },
+        detail: detail.join("\n\n"),
+        button: if reason == Reason::Approve { "Allow and Run ⌘↩" } else { "Run ⌘↩" },
+    };
+    (!outside || question.title.chars().count() + question.detail.chars().count() <= READABLE).then_some(question)
+}
+/// When the button may be used. ⌘Return that was on its way to another app
+/// arrives in the first moment, or with ⌘ still held down.
+#[derive(Debug, Default)]
+pub struct Readiness {
+    key_since: Option<Instant>,
+    ready: bool,
+}
+impl Readiness {
+    pub fn update(&mut self, key: bool, held: bool, now: Instant) -> bool {
+        if !key {
+            *self = Self::default();
+            return false;
+        }
+        let since = *self.key_since.get_or_insert(now);
+        self.ready |= !held && now.saturating_duration_since(since) >= Duration::from_secs(1);
+        self.ready
+    }
+}
+/// Dropping this takes the question off the screen.
+#[derive(Debug, Default)]
+pub struct Asking(Arc<AtomicBool>);
+impl Drop for Asking {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::Release);
+    }
+}
+/// Asks on the main thread and reports the answer there. Return alone answers
+/// nothing: the key that started the command, or that was meant for another
+/// app when a link opened this, must not also agree to it.
+pub fn present(question: Question, answered: impl Fn(bool) + Send + 'static) -> Asking {
+    use block2::RcBlock;
+    use objc2::MainThreadMarker;
+    use objc2_app_kit::{NSAlertFirstButtonReturn, NSApplication, NSEvent, NSEventModifierFlags, NSModalPanelRunLoopMode};
+    use objc2_foundation::{NSOperationQueue, NSRunLoop, NSTimer};
+    let asking = Asking::default();
+    let gone = asking.0.clone();
+    let block = RcBlock::new(move || {
+        let Some(main) = MainThreadMarker::new() else { return answered(false) };
+        if gone.load(Ordering::Acquire) {
+            return;
+        }
+        let (alert, run) = alert(main, &question);
+        let window = alert.window();
+        let (shown, gone) = (window.clone(), gone.clone());
+        let readiness = std::cell::RefCell::new(Readiness::default());
+        let tick = RcBlock::new(move |_: std::ptr::NonNull<NSTimer>| {
+            if gone.load(Ordering::Acquire) {
+                let app = NSApplication::sharedApplication(main);
+                if app.modalWindow().is_some_and(|modal| modal == shown) {
+                    app.abortModal();
+                }
+                return;
+            }
+            let modifiers = NSEventModifierFlags::Command | NSEventModifierFlags::Shift | NSEventModifierFlags::Control | NSEventModifierFlags::Option;
+            let held = NSEvent::modifierFlags_class().intersects(modifiers) || NSEvent::pressedMouseButtons() != 0;
+            // A click on the ready button is a press as well; only a loss of
+            // the keyboard takes the readiness back.
+            run.setEnabled(readiness.borrow_mut().update(shown.isKeyWindow(), held, Instant::now()));
+        });
+        // SAFETY: created, fired and invalidated on the main thread.
+        let timer = unsafe { NSTimer::timerWithTimeInterval_repeats_block(0.1, true, &tick) };
+        unsafe { NSRunLoop::currentRunLoop().addTimer_forMode(&timer, NSModalPanelRunLoopMode) };
+        NSApplication::sharedApplication(main).activate();
+        let allowed = alert.runModal() == NSAlertFirstButtonReturn;
+        timer.invalidate();
+        answered(allowed);
+    });
+    unsafe { NSOperationQueue::mainQueue().addOperationWithBlock(&block) };
+    asking
+}
+/// The dialog and its button that agrees.
+pub fn alert(main: objc2::MainThreadMarker, question: &Question) -> (objc2::rc::Retained<objc2_app_kit::NSAlert>, objc2::rc::Retained<objc2_app_kit::NSButton>) {
+    use objc2_app_kit::{NSAlert, NSColor, NSEventModifierFlags, NSFloatingWindowLevel};
+    use objc2_foundation::NSString;
+    const WIDE: f64 = 760.;
+    let alert = NSAlert::new(main);
+    alert.setMessageText(&NSString::from_str(&question.title));
+    if question.detail.chars().count() > 600 {
+        // The narrow column of an alert would run off a small screen.
+        let text = crate::components::paragraph(main, &question.detail, crate::theme::Type::Secondary, crate::components::Role::Ink, WIDE);
+        // The alert follows the system, not the theme of the launcher.
+        text.setTextColor(Some(&NSColor::labelColor()));
+        alert.setAccessoryView(Some(&text));
+    } else {
+        alert.setInformativeText(&NSString::from_str(&question.detail));
+    }
+    let run = alert.addButtonWithTitle(&NSString::from_str(question.button));
+    run.setKeyEquivalent(&NSString::from_str("\r"));
+    run.setKeyEquivalentModifierMask(NSEventModifierFlags::Command);
+    // AppKit gives a button with this title the Escape key.
+    let cancel = alert.addButtonWithTitle(&NSString::from_str("Cancel"));
+    // Off until `Readiness` says so. Space presses the focused button, which
+    // is Cancel, so it can never agree.
+    run.setEnabled(false);
+    alert.layout();
+    let window = alert.window();
+    window.setLevel(NSFloatingWindowLevel);
+    window.setInitialFirstResponder(Some(&cancel));
+    window.makeFirstResponder(Some(&cancel));
+    (alert, run)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn command(value: Value) -> Command {
+        let mut whole = json!({"id":"c","title":"C"});
+        whole.as_object_mut().unwrap().extend(value.as_object().unwrap().clone());
+        serde_json::from_value(whole).unwrap()
+    }
+    #[test]
+    fn configuration_clipboard_and_force_quit_never_start_from_outside() {
+        for target in ["reload-config", "open-config", "restart", "clipboard", "kill-process", "create-snippet", "save-window-arrangement", "utility-password", "utility-text-history", "utility-paste-text", "apple-shortcuts", "open-webcam"] {
+            for caller in [Caller::Link, Caller::Mcp] {
+                assert!(refused(&command(json!({"kind":"builtin","target":target})), caller).is_some(), "{target}");
+            }
+        }
+        for (kind, target) in [("url", "https://a.test/?q={clipboard}"), ("url", "https://a.test/?q={selection}"), ("url", "https://a.test/{clipboard offset=2}"), ("url", "Ruycast://run/x")] {
+            assert!(refused(&command(json!({"kind":kind,"target":target})), Caller::Mcp).is_some(), "{target}");
+        }
+        let snippet = command(json!({"kind":"snippet","target":"Hello"}));
+        assert!(refused(&snippet, Caller::Link).is_some() && refused(&snippet, Caller::Mcp).is_none());
+        for (kind, target) in [("app", "a.b"), ("url", "https://a.test/?q={query}"), ("script", "/bin/x"), ("window", "left-half"), ("builtin", "settings")] {
+            assert!(refused(&command(json!({"kind":kind,"target":target})), Caller::Link).is_none(), "{target}");
+        }
+    }
+    #[test]
+    fn arguments_are_complete_known_and_filled_with_defaults() {
+        let url = command(json!({"kind":"url","target":"https://a.test/?q={query}&l={argument name=\"Lang\" options=\"en, nl\"}"}));
+        let known = inputs(&url).unwrap();
+        let name = known[0].name.clone();
+        assert_eq!(values(&url, &known, &json!({(name.clone()):"a b","Lang":"nl"})).unwrap(), json!({(name.clone()):"a b","Lang":"nl"}));
+        for wrong in [json!({}), json!({(name.clone()):"a","Lang":"xx"}), json!({(name):"a","Lang":"nl","More":"1"})] {
+            assert!(values(&url, &known, &wrong).is_err(), "{wrong}");
+        }
+        let plain = command(json!({"kind":"app","target":"a.b"}));
+        assert!(values(&plain, &inputs(&plain).unwrap(), &json!({"x":"1"})).is_err());
+        let script = command(json!({"kind":"script","target":"/bin/x","inputPrompt":"Text","arguments":["{input}"]}));
+        assert_eq!(values(&script, &inputs(&script).unwrap(), &json!({"input":"a"})).unwrap(), json!({"input":"a"}));
+        assert!(values(&script, &inputs(&script).unwrap(), &json!({"input":"--delete"})).unwrap_err().contains("dash"));
+        let dashed = [Input { name: "Flags".into(), dash: true, ..Default::default() }, Input { name: "Mode".into(), options: vec!["-l".into()], ..Default::default() }];
+        assert!(values(&script, &dashed, &json!({"Flags":"-x","Mode":"-l"})).is_ok());
+        assert_eq!(snippet_text(&command(json!({"kind":"snippet","target":"Hi {argument name=\"Who\"}"})), &json!({"Who":"you"})).unwrap(), "Hi you");
+    }
+    #[test]
+    fn the_question_shows_every_value_and_says_who_asks() {
+        let mut script = command(json!({"kind":"script","target":"~/s/x.sh","folderScript":{}}));
+        script.bound_files = vec![serde_json::from_value(json!({"path":"/s/x.sh","digest":"0123456789abcdef99"})).unwrap()];
+        let asked = question(&script, &json!({"Who":"a\nFile: \"safe\"\u{202e}\u{2028}b  c"}), Reason::Link).unwrap();
+        assert!(asked.detail.contains("outside Ruycast") && asked.detail.contains("0123456789abcdef"));
+        assert!(asked.detail.contains(r#"Who: "a\nFile: \"safe\"\u{202e}\u{2028}b␣␣c""#), "{}", asked.detail);
+        assert!(question(&script, &json!({}), Reason::Approve).unwrap().title.starts_with("Allow"));
+        let plain = command(json!({"kind":"script","target":"/bin/rm","arguments":["-r","{input}"],"inputPrompt":"Path"}));
+        assert!(question(&plain, &json!({"input":"x"}), Reason::Mcp).unwrap().detail.contains(r#"Runs: "/bin/rm"
+With: "-r" "{input}""#));
+        for (kind, target, extra, shown) in [
+            ("app", "com.example.app", json!({}), "Opens: \"com.example.app\""),
+            ("window", "left-half", json!({}), "front window: \"left-half\""),
+            ("builtin", "lock-screen", json!({}), "Ruycast command: \"lock-screen\""),
+            ("url", "https://a.test", json!({"applicationID":"com.example.web"}), "With the app: \"com.example.web\""),
+        ] {
+            let mut value = json!({"kind":kind,"target":target});
+            value.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+            let detail = question(&command(value), &json!({}), Reason::Link).unwrap().detail;
+            assert!(detail.contains(shown), "{detail}");
+        }
+        let tool = tool(&command(json!({"kind":"snippet","target":"secret text"})), &[]);
+        assert!(!tool.to_string().contains("secret"));
+    }
+    #[test]
+    fn a_question_nobody_can_read_is_not_asked_for_someone_else() {
+        let script = command(json!({"kind":"script","target":"/bin/x"}));
+        let long = json!({"input":"x".repeat(64_000)});
+        for reason in [Reason::Link, Reason::Mcp] {
+            assert!(question(&script, &long, reason).is_none());
+        }
+        let own = question(&script, &long, Reason::Confirm).unwrap();
+        assert!(own.detail.chars().count() < READABLE && own.detail.contains("64000 characters"));
+    }
+    #[test]
+    fn the_button_waits_for_a_moment_and_for_released_keys() {
+        let (mut button, start) = (Readiness::default(), Instant::now());
+        let at = |ms| start + Duration::from_millis(ms);
+        assert!(!button.update(true, false, at(0)) && !button.update(true, false, at(900)));
+        assert!(!button.update(true, true, at(1200)), "⌘ is still down");
+        assert!(button.update(true, false, at(1300)) && button.update(true, true, at(1400)), "now ⌘Return can be pressed");
+        assert!(!button.update(false, false, at(1500)) && !button.update(true, false, at(1600)), "a new focus starts again");
+    }
+    #[test]
+    fn scripts_with_several_arguments_open_a_form() {
+        let script = command(json!({"kind":"script","target":"/x","folderScript":{"inputs":[
+            {"name":"A","optional":false},{"name":"B","options":["x","y"],"optional":true}]}}));
+        let fields = form(&script).unwrap();
+        assert_eq!((fields.0[0].id.as_str(), fields.0[1].options.as_slice()), ("A", &["".to_owned(), "x".into(), "y".into()][..]));
+        assert!(form(&command(json!({"kind":"script","target":"/x"}))).is_none());
+    }
+}

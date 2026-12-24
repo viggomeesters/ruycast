@@ -654,11 +654,21 @@ pub fn eligible(command: &Command) -> Result<(), String> {
     Ok(())
 }
 pub fn prepare(command: &Command, values: &serde_json::Value) -> Result<Command, String> {
+    if let Some(script) = &command.folder_script {
+        eligible(command)?;
+        let arguments = rustcast_core::script_folder::fill(&script.inputs, values)?;
+        return Ok(Command { arguments, ..command.clone() });
+    }
     expand(command, values["input"].as_str().unwrap_or(""), true)
 }
 /// Result selection/reload already owns the interaction. Empty literal values
 /// and the empty reload input must not reopen the ordinary input prompt.
 pub(crate) fn prepare_result(command: &Command, input: Option<&str>) -> Result<Command, String> {
+    if command.folder_script.is_some() {
+        eligible(command)?;
+        // The script runs again with the chosen value as its only argument.
+        return Ok(Command { arguments: input.map(str::to_owned).into_iter().collect(), ..command.clone() });
+    }
     expand(command, input.unwrap_or(""), false)
 }
 const INVOCATION_MARKER: &str = "{invocation-provenance}";

@@ -14,7 +14,7 @@ For an explicit environment override, set `RUYCAST_CONFIG_DIR` to an absolute fo
 
 If you edit the machine-local selector directly, restart the host to apply that location. Prefer Settings or `config directory` for a live switch.
 
-Only `config.json` moves. Clipboard history, image assets, analytics, utility state, sockets, locks, logs and the directory selector stay in the local runtime profile. A custom synced folder may expose the scripts, snippets and URLs in your configuration to your sync provider and other synced devices. A new Mac still needs its own app installation, folder selection, permissions and any external scripts. Selecting a folder does not publish it or add it to the source repository.
+Only `config.json` moves; move a `scripts` folder yourself. Clipboard history, image assets, analytics, utility state, sockets, locks, logs and the directory selector stay in the local runtime profile. A custom synced folder may expose the scripts, snippets and URLs in your configuration to your sync provider and other synced devices. A new Mac still needs its own app installation, folder selection, permissions and any external scripts. Selecting a folder does not publish it or add it to the source repository.
 
 
 The shipped version-1 example is `config/default.json`. Unknown fields, invalid types, duplicate IDs/aliases and duplicate/invalid shortcuts fail validation. Configured IDs and aliases are case-insensitive. Commands are data, so an agent can add or remove them without rebuilding the app. Source is available for changing the UI or adding a new kind.
@@ -31,6 +31,7 @@ The shipped version-1 example is `config/default.json`. Unknown fields, invalid 
 | `clipboard.recognizeText` | Read the text in copied images so that you can search it; on unless `false`, and only while `clipboard.enabled` is on. It runs on this Mac with the Vision framework of macOS, one image at a time in a separate short-lived process, and uses no network. An image that cannot be read is not tried again. Text that was already found stays with its image until the image is deleted |
 | `calculator` | Answers to sums, units, dates and time zones in the launcher; on unless `false` |
 | `fallbacks` | At most 10 command IDs offered with the typed text when nothing matches well; see [Fallbacks](#fallbacks) |
+| `scriptFolder` | Folder whose scripts appear as commands; `scripts` next to `config.json` when absent. See [Scripts, links and assistants](OUTSIDE.md) |
 | `commands` | Ordered command array; exact aliases rank first for typed searches, and usage ranks `ruycast search` without a query |
 
 ### Auto Quit preferences
@@ -99,7 +100,7 @@ interval, and only while the app is known to show no dialog. Foreground use or
 disabling/re-enabling starts a fresh interval.
 No RAM or compute saving has been measured.
 
-A command requires `id`, `title`, `kind` and `target`; optional `aliases`, `arguments`, `hotkey` and `timeout` customize it.
+A command requires `id`, `title`, `kind` and `target`; optional `aliases`, `arguments`, `hotkey` and `timeout` customize it. `confirm` on a script asks before every run. Permission for [links and assistants](OUTSIDE.md) is not part of the configuration.
 
 | Kind | Target |
 |---|---|
@@ -215,10 +216,11 @@ Config commands work with the host stopped; execution/history commands require i
 - `services restart`: start background services (clipboard capture, Auto Quit) that stopped after an error. Ruycast tries twice by itself, after 10 seconds and after a minute.
 - `commands [--all]`: the configured commands. `--all` adds the standard commands, discovered applications and System Settings panes, which `run` also accepts.
 - `search [QUERY] [--mode MODE] [--limit N]`: ranked matches over that same catalogue, or over another source with `--mode`. Without `--limit` the command catalogue gives at most 100 results; `--limit 0` gives all. Other sources keep their own bounds.
-- `run ID_OR_ALIAS [--dry-run]`: execute or inspect; dry run neither executes nor increments usage. For an ID from `processes` this asks the process to quit; `--force-quit --confirm` ends it at once without saving.
+- `run ID_OR_ALIAS [--dry-run] [--confirm]`: execute or inspect; dry run neither executes nor increments usage. A script marked `confirm` asks on screen, unless you pass `--confirm`. A new or changed script from the folder always asks. For an ID from `processes`, `run` asks the process to quit; `--force-quit --confirm` ends it at once without saving.
 - `window LAYOUT`: execute the configured `window.LAYOUT` action.
 - `show [MODE]`: explicit UI open, such as `show clipboard`; `reload` validates and applies config in the background.
 - `clipboard list [QUERY]`, `copy ID`, `paste ID`, `delete ID`, `clear [--pinned]`, `pause`, `resume`. `clear` keeps pinned items unless you add `--pinned`, and reports how many it kept.
+- `scripts list|new|approve|check`, `links allow|deny ID`, `mcp` and `mcp allow|deny ID`: see [Scripts, links and assistants](OUTSIDE.md).
 - `usage`: successful action counts collected since Ruycast started recording them; historical Raycast evidence is separate.
 - `config directory [ABSOLUTE_PATH]`: inspect or change the portable configuration folder.
 - `config path|get|init|validate [PATH]|reload|set KEY JSON|add JSON|remove ID`.
@@ -231,7 +233,7 @@ For direct local integrations the profile contains `control.sock`. Send one JSON
 
 `config.json` is never replaced while it cannot be read or validated. Ruycast then runs on `config.last-good.json`, a private copy of the last configuration that worked, kept in the profile. Without that copy it runs on the defaults with clipboard history off; existing history is not trimmed. Changes from Settings and the CLI are refused until the file is fixed, and the fixed file loads without a restart; Auto Quit is paused until then. The same happens when `config.json` has disappeared: put it back, or run `ruycast config init` to start over with defaults. A new default file is only made when there is no last-good copy either. A `clipboard.json` that cannot be read at start becomes `clipboard.damaged-DATE.json`, with its images in `clipboard-assets.damaged-DATE`; Ruycast never deletes either by itself. The clipboard view and `status` keep naming them until you answer: repair the JSON and run `ruycast clipboard restore` to merge the entries and images back (the copies stay), or run `ruycast recovery dismiss` to stop the report. Do not move the images back by hand while Ruycast runs: images the current history does not use are cleaned up. `ruycast clipboard clear` names leftover copies and deletes them only with `--with-damaged-copies`. `usage.json`, `utilities.json`, `search-ranking.json` and `search-queries.json` with its key are set aside the same way. A damaged command log or `analytics.json` stays in place, unused, until you reset it.
 
-`config.json` in the selected directory owns settings; `clipboard.json` holds the clipboard history, with pins and the text found in images; `usage.json` holds action counts; `paused.json` holds the capture pause preference. `control.sock`, `instance.lock`, `config.lock` and `launcher.log` are runtime files. Keep runtime/history files outside configuration Git. `RUYCAST_HOME` selects a separate local runtime profile; the production LaunchAgent pins that profile explicitly.
+`config.json` in the selected directory owns settings; `clipboard.json` holds the clipboard history, with pins and the text found in images; `usage.json` holds action counts; `paused.json` holds the capture pause preference; approved scripts and allowed commands are kept outside the profile, in `~/Library/Application Support/Ruycast`. `control.sock`, `instance.lock`, `config.lock` and `launcher.log` are runtime files. Keep runtime/history files outside configuration Git. `RUYCAST_HOME` selects a separate local runtime profile; the production LaunchAgent pins that profile explicitly.
 
 Do not start a second profile casually: each non-headless profile registers its own hotkeys and observes the same system clipboard. The instance lock guarantees one host per profile, not a machine-wide singleton across deliberately separate profiles.
 

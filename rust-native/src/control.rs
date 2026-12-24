@@ -62,7 +62,13 @@ pub enum HostEvent {
     PasteCommit(crate::execution::CommitRequest),
     PasteHide(crate::execution::CommitRequest),
     Request(Envelope),
+    /// A request that was held back and has its answer. Only the app sends it.
+    Admitted(Envelope),
     ConfigurationChanged,
+    /// A ruycast:// address macOS handed to the app.
+    Link(String),
+    /// The answer to the question with this number.
+    Answer { question: u64, allowed: bool },
     ServerStopped,
     UiWake,
 }

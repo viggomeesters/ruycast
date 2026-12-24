@@ -67,9 +67,65 @@ pub struct Session {
     pub visible: bool,
     pub actions_open: bool,
     pub activated_id: Option<String>,
+    guest: Option<Guest>,
 }
+/// Text that a link put in the search field. Until the person at the keyboard
+/// takes part no row is chosen, because the next Return may be meant for the
+/// app that had the keyboard a moment ago.
+struct Guest {
+    since: std::time::Instant,
+    /// Someone typed, moved or clicked after the first moment.
+    joined: bool,
+    /// Text of the link is still in the field.
+    text: bool,
+}
+const GUEST_WAIT: std::time::Duration = std::time::Duration::from_secs(1);
 
 impl Session {
+    /// Shows what a link asked for; `None` when the user opens the launcher.
+    pub fn receive(&mut self, query: Option<&str>, now: std::time::Instant) {
+        self.guest = query.map(|query| Guest { since: now, joined: false, text: !query.is_empty() });
+        if let Some(query) = query {
+            self.set_query(query);
+        }
+    }
+    /// A sign of the user. False while it may still belong to another app.
+    pub fn join(&mut self, now: std::time::Instant) -> bool {
+        let Some(guest) = &mut self.guest else { return true };
+        if now.saturating_duration_since(guest.since) < GUEST_WAIT {
+            // Whoever is still typing for another app starts the wait again.
+            guest.since = now;
+            return false;
+        }
+        guest.joined = true;
+        true
+    }
+    /// Any other key while the field waits. An early one starts it again.
+    pub fn ignore(&mut self, now: std::time::Instant) {
+        if let Some(guest) = self.guest.as_mut().filter(|guest| now.saturating_duration_since(guest.since) < GUEST_WAIT) {
+            guest.since = now;
+        }
+    }
+    /// The field still waits for the user; nothing may start from it.
+    pub fn waits(&self) -> bool {
+        self.guest.as_ref().is_some_and(|guest| !guest.joined)
+    }
+    /// The query holds text of a link, so it is never handed to a command.
+    pub fn foreign_text(&self) -> bool {
+        self.guest.as_ref().is_some_and(|guest| guest.text)
+    }
+    /// A typed query. What stays of the old text at both ends is the link's;
+    /// one or two letters are what a replacement has in common by chance.
+    pub fn typed(&mut self, query: &str, now: std::time::Instant) {
+        self.join(now);
+        if let Some(guest) = &mut self.guest {
+            let (old, new): (Vec<_>, Vec<_>) = (self.query.chars().collect(), query.chars().collect());
+            let start = old.iter().zip(&new).take_while(|(a, b)| a == b).count();
+            let end = old[start..].iter().rev().zip(new[start..].iter().rev()).take_while(|(a, b)| a == b).count();
+            guest.text &= start + end > 2;
+        }
+        self.set_query(query);
+    }
     pub fn new(commands: Vec<Command>) -> Self {
         let mut session = Self {
             extras: Extras::default(),
@@ -95,6 +151,7 @@ impl Session {
             visible: false,
             actions_open: false,
             activated_id: None,
+            guest: None,
         };
         session.set_query("");
         session
@@ -217,13 +274,13 @@ impl Session {
             self.named = self.answer.is_some()
                 && self.results.first().is_some_and(|&index| self.catalog.is_exact(&self.query, index));
         }
-        if self.answer.is_none() && self.catalog.matches_poorly(&self.query, &self.results) {
+        if self.answer.is_none() && !self.foreign_text() && self.catalog.matches_poorly(&self.query, &self.results) {
             self.offers = self.extras.fallbacks.iter().map(|c| crate::fallback::row(c, &self.query)).collect();
         }
     }
     fn first_row(&self) -> Option<usize> {
         let waiting = !self.sources_done && self.answer.is_none() && self.found_count() == 0;
-        (self.row_count() > 0 && !waiting).then_some(0)
+        (self.row_count() > 0 && !waiting && !self.waits()).then_some(0)
     }
     /// Call when no source can add results to this query any more. True when
     /// that selects the fallback.
@@ -440,6 +497,7 @@ pub fn fixture(size: usize) -> Vec<Command> {
             enabled: None,
             snippet_output: None,
             windows: vec![],
+            ..Default::default()
         })
         .collect()
 }
@@ -448,6 +506,38 @@ pub fn fixture(size: usize) -> Vec<Command> {
 mod tests {
     use super::*;
     use rustcast_core::SearchIndex;
+    #[test]
+    fn text_from_a_link_waits_for_the_user_and_is_never_handed_on() {
+        let (mut session, start) = (Session::new(fixture(8)), std::time::Instant::now());
+        let at = |ms| start + std::time::Duration::from_millis(ms);
+        session.extras = Extras { calculator: false, fallbacks: vec![crate::fallback::web_search()] };
+        session.extras_allowed = true;
+        session.receive(Some("notes"), start);
+        assert!(session.row_count() > 0 && session.selection.is_none() && session.waits());
+        session.finish_sources();
+        session.set_external_results(fixture(2), false);
+        session.refresh_preserving_selection();
+        assert_eq!(session.selection, None, "no late result chooses a row");
+        // Typing that was on its way to the other app does not count.
+        session.typed("notesx", at(300));
+        assert!(session.waits() && session.selection.is_none());
+        // Each early key starts the second again.
+        session.ignore(at(1200));
+        session.typed("notes", at(2100));
+        assert!(session.waits());
+        session.ignore(at(3200));
+        session.typed("notes 1", at(3300));
+        assert!(!session.waits() && session.selection == Some(0) && session.foreign_text());
+        session.typed("notes unknown words", at(3400));
+        assert_eq!(session.row_count(), 0, "no fallback gets the link's text");
+        session.typed("n", at(3500));
+        assert!(!session.foreign_text(), "all replaced, though the first letter is the same");
+        session.typed("nothing I know", at(3600));
+        assert!(!session.foreign_text() && session.row_count() == 1);
+        session.receive(None, at(3700));
+        session.set_query("notes");
+        assert_eq!(session.selection, Some(0));
+    }
     #[test]
     fn main_search_puts_the_answer_first_and_fallbacks_below_weak_matches() {
         let mut session = Session::new(fixture(8));

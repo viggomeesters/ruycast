@@ -41,6 +41,7 @@ pub mod keyword_matcher;
 pub mod keyword_target;
 pub mod native_text;
 pub mod observe;
+pub mod outside;
 pub mod presentation;
 pub mod profile;
 pub mod permissions;

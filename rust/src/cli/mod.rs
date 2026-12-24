@@ -8,8 +8,10 @@ pub mod dispatch;
 pub mod help;
 pub mod host;
 pub mod library;
+pub mod mcp;
 pub mod render;
 pub mod script_runner;
+pub mod scripts;
 pub mod table;
 
 /// Exit codes are part of the CLI contract, see docs/CONFIG.md.

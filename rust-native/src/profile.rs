@@ -3,6 +3,7 @@
 use crate::private_storage::{self, Publication, WriteOutcome};
 use crate::storage_recovery::{self, ConfigRecovery, LAST_GOOD};
 use rustcast_core::{validate, Config};
+use rustcast_core::script_folder::{self, Listing};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{
@@ -265,6 +266,23 @@ fn parse(bytes: &[u8]) -> Result<Config> {
     let value: Value = serde_json::from_slice(bytes).map_err(|e| e.to_string())?;
     validate(&value)
 }
+fn shortcuts(config: &Config) -> Vec<(&str, &str)> {
+    config.commands.iter().filter(|c| c.enabled != Some(false)).filter_map(|c| Some((c.id.as_str(), c.hotkey.as_deref()?))).collect()
+}
+fn real_home(paths: &ProfilePaths) -> PathBuf {
+    fs::canonicalize(&paths.home).unwrap_or_else(|_| paths.home.clone())
+}
+type Effective = (Config, Listing, std::collections::HashSet<String>);
+/// The configuration as the app uses it. A script that cannot be used never
+/// makes the configuration invalid; `ruycast scripts check` names it.
+fn with_scripts(paths: &ProfilePaths, file: &Path, mut config: Config, previous: Option<&Listing>) -> Effective {
+    let folder = script_folder::location(config.script_folder.as_deref(), file, &paths.home);
+    // Paths of scripts are resolved, so the home folder they start with is too.
+    let home = real_home(paths);
+    let mut scripts = script_folder::scan(&folder, &home, previous);
+    let unsaved = script_folder::merge(&mut config, &mut scripts, &home);
+    (config, scripts, unsaved)
+}
 fn encode(value: &Value) -> Result<Vec<u8>> {
     serde_json::to_vec_pretty(value).map_err(|e| e.to_string())
 }
@@ -300,7 +318,10 @@ pub struct ConfigStore {
     pub paths: ProfilePaths,
     pub file: PathBuf,
     bytes: Vec<u8>,
+    /// The saved configuration with the script folder's commands added.
     current: Config,
+    scripts: Listing,
+    unsaved_scripts: std::collections::HashSet<String>,
     pub revision: u64,
     pub last_error: Option<String>,
     recovery: Option<ConfigRecovery>,
@@ -335,6 +356,8 @@ impl ConfigStore {
                 (encode(&value)?, config)
             }
         };
+        let file = paths.config_file().unwrap_or_else(|_| paths.root.join("config.json"));
+        let (current, scripts, unsaved_scripts) = with_scripts(&paths, &file, current, None);
         let mut store = Self {
             keyboard_generation: 0,
             publication: None,
@@ -343,12 +366,12 @@ impl ConfigStore {
             write_in_progress: false,
             effects: None,
             effects_pending: false,
-            file: paths
-                .config_file()
-                .unwrap_or_else(|_| paths.root.join("config.json")),
+            file,
             paths,
             bytes,
             current,
+            scripts,
+            unsaved_scripts,
             revision: 0,
             last_error: None,
             recovery: None,
@@ -361,7 +384,8 @@ impl ConfigStore {
                 Ok(config) => {
                     store.file = file.clone();
                     store.bytes = bytes.clone();
-                    store.current = config;
+                    let next = with_scripts(&store.paths, file, config, None);
+                    (store.current, store.scripts, store.unsaved_scripts) = next;
                     store.remember_good();
                     return Ok(store);
                 }
@@ -412,7 +436,7 @@ impl ConfigStore {
     }
     fn read_existing(paths: ProfilePaths, file: PathBuf) -> Result<Self> {
         let bytes = paths.read(&file, None)?;
-        let current = parse(&bytes)?;
+        let (current, scripts, unsaved_scripts) = with_scripts(&paths, &file, parse(&bytes)?, None);
         Ok(Self {
             keyboard_generation: 0,
             publication: None,
@@ -425,6 +449,8 @@ impl ConfigStore {
             file,
             bytes,
             current,
+            scripts,
+            unsaved_scripts,
             revision: 0,
             last_error: None,
             recovery: None,
@@ -451,6 +477,8 @@ impl ConfigStore {
             file: self.file.clone(),
             bytes: self.bytes.clone(),
             current: self.current.clone(),
+            scripts: self.scripts.clone(),
+            unsaved_scripts: self.unsaved_scripts.clone(),
             revision: self.revision,
             last_error: self.last_error.clone(),
             recovery: self.recovery.clone(),
@@ -512,7 +540,27 @@ impl ConfigStore {
             return Ok(self.disk(limit) == recovery.disk);
         }
         let file = self.paths.config_file()?;
-        Ok(file == self.file && self.paths.read(&file, limit)? == self.bytes)
+        Ok(file == self.file && self.paths.read(&file, limit)? == self.bytes && self.scripts_are_current())
+    }
+    fn scripts_are_current(&self) -> bool {
+        self.scripts.is_current(&script_folder::location(self.current.script_folder.as_deref(), &self.file, &self.paths.home))
+    }
+    /// The command with its files as they are now, also when a change was not
+    /// noticed yet. A script of the folder keeps what its description says.
+    pub fn bound_now(&self, command: &rustcast_core::Command) -> rustcast_core::Command {
+        let mut command = command.clone();
+        if command.kind == "script" && command.folder_script.is_none() {
+            command.bound_files = self.scripts.bind(&command, &real_home(&self.paths));
+        }
+        command
+    }
+    /// Whether the configuration file itself has this command.
+    pub fn saves(&self, id: &str) -> bool {
+        self.current.commands.iter().any(|c| c.id == id) && !self.unsaved_scripts.contains(id)
+    }
+    fn adopt(&mut self, next: Effective) {
+        (self.current, self.scripts, self.unsaved_scripts) = next;
+        self.revision = self.revision.wrapping_add(1);
     }
     pub fn snapshot(&self) -> &[u8] {
         &self.bytes
@@ -574,20 +622,20 @@ impl ConfigStore {
                     (file, bytes)
                 }
             };
-            if !recovering && file == self.file && bytes == self.bytes {
+            if !recovering && file == self.file && bytes == self.bytes && self.scripts_are_current() {
                 if self.effects_pending {
                     self.reconcile_effects()?;
                     activation_warning = self.last_error.clone();
                 }
                 return Ok(false);
             }
-            let next = parse(&bytes)?;
-            let changed = recovering || file != self.file || bytes != self.bytes;
-            if changed {
+            let next = with_scripts(&self.paths, &file, parse(&bytes)?, Some(&self.scripts));
+            // The configuration, its place or one of the scripts is different.
+            {
                 let mut stage = self
                     .effects
                     .as_ref()
-                    .map(|effect| effect(&next))
+                    .map(|effect| effect(&next.0))
                     .transpose()?;
                 // Native staging may yield to other processes; never adopt an
                 // overwritten candidate after that asynchronous service boundary.
@@ -612,9 +660,8 @@ impl ConfigStore {
                 }
                 self.file = file;
                 self.bytes = bytes;
-                self.current = next;
+                self.adopt(next);
                 self.recovery = None;
-                self.revision = self.revision.wrapping_add(1);
                 self.effects_pending = false;
                 if let Some(stage) = stage.as_mut() {
                     self.keyboard_generation = 0;
@@ -633,7 +680,7 @@ impl ConfigStore {
                     }
                 }
             }
-            Ok(changed)
+            Ok(true)
         })();
         self.last_error = result.as_ref().err().cloned().or(activation_warning);
         result
@@ -656,14 +703,20 @@ impl ConfigStore {
     /// and routes survive an unpublished failure; published warnings adopt both.
     pub fn save(&mut self, value: &Value) -> Result<SaveReceipt> {
         self.refuse_while_recovering()?;
-        let next = validate(value)?;
-        let bytes = encode(value)?;
+        let mut value = value.clone();
+        // An editor's copy of a command carries what the script folder adds.
+        for command in value["commands"].as_array_mut().into_iter().flatten().filter_map(Value::as_object_mut) {
+            command.remove("folderScript");
+            command.remove("boundFiles");
+        }
+        let next = with_scripts(&self.paths, &self.file, validate(&value)?, Some(&self.scripts));
+        let bytes = encode(&value)?;
         let _lock = ConfigLock::acquire(&self.paths)?;
         self.check_snapshot()?;
         let mut stage = self
             .effects
             .as_ref()
-            .map(|effect| effect(&next))
+            .map(|effect| effect(&next.0))
             .transpose()?;
         if stage.is_some() {
             self.check_snapshot()?;
@@ -692,8 +745,7 @@ impl ConfigStore {
         // Rename already happened even if directory fsync failed. Adopt the
         // published state and return its explicit durability warning.
         self.bytes = bytes;
-        self.current = next;
-        self.revision = self.revision.wrapping_add(1);
+        self.adopt(next);
         self.last_error = receipt.warning.clone();
         self.effects_pending = false;
         if let Some(stage) = stage.as_mut() {
@@ -794,9 +846,15 @@ impl ConfigStore {
                     // and copy for recovery; never remove an externally chosen target.
                     return Err("Configuration location or destination changed after publication. Reload and try again.".into());
                 }
-                let receipt = SaveReceipt::from_outcome(outcome);
+                let mut receipt = SaveReceipt::from_outcome(outcome);
                 self.file = target;
-                self.revision = self.revision.wrapping_add(1);
+                let next = with_scripts(&self.paths, &self.file, parse(&self.bytes)?, None);
+                // Scripts stay behind or appear, and their shortcuts with them.
+                let rebind = self.effects.is_some() && shortcuts(&self.current) != shortcuts(&next.0);
+                self.adopt(next);
+                self.effects_pending |= rebind;
+                let pending = if rebind { self.reconcile_effects().err().map(|error| format!("Folder changed; keyboard activation is pending: {error}")) } else { None };
+                receipt.warning = receipt.warning.or(pending);
                 self.last_error = receipt.warning.clone();
                 Ok(receipt)
             }
@@ -828,6 +886,54 @@ fn remove_owned_copy(path: &Path, bytes: &[u8], identity: Publication) {
 mod tests {
     use super::*;
     use std::sync::atomic::{AtomicU64, Ordering};
+    #[test]
+    fn folder_scripts_join_the_configuration_without_being_written_to_it() {
+        use std::os::unix::fs::PermissionsExt;
+        let temp = Temp::new();
+        let mut store = ConfigStore::open(temp.paths()).unwrap();
+        let folder = store.file.with_file_name("scripts");
+        fs::DirBuilder::new().mode(0o700).create(&folder).unwrap();
+        let script = folder.join("hello.sh");
+        fs::write(&script, "#!/bin/sh\n# ruycast: title = Hello\n").unwrap();
+        fs::set_permissions(&script, fs::Permissions::from_mode(0o700)).unwrap();
+        let find = |store: &ConfigStore| store.current().commands.iter().find(|c| c.id == "scripts/hello.sh").cloned();
+        assert_eq!(store.snapshot_is_current(None), Ok(false));
+        assert!(find(&store).is_none() && store.reload().unwrap() && !store.reload().unwrap());
+        let command = find(&store).unwrap();
+        assert!(!store.saves(&command.id));
+        let mut value: Value = serde_json::from_slice(store.snapshot()).unwrap();
+        let mut entry = serde_json::to_value(&command).unwrap();
+        entry["hotkey"] = "ctrl+alt+shift+f9".into();
+        value["commands"].as_array_mut().unwrap().push(entry);
+        store.save(&value).unwrap();
+        assert!(store.saves(&command.id) && !["folderScript", "boundFiles"].iter().any(|key| String::from_utf8_lossy(store.snapshot()).contains(key)));
+        let saved = find(&store).unwrap();
+        assert_eq!((saved.hotkey.as_deref(), &saved.folder_script), (Some("ctrl+alt+shift+f9"), &command.folder_script));
+        // Moving the folder leaves the scripts behind; their shortcuts must go.
+        struct Applied(std::sync::Arc<AtomicU64>);
+        impl crate::config_effects::Stage for Applied {
+            fn commit(&mut self) -> Result<crate::config_effects::Receipt> {
+                self.0.fetch_add(1, Ordering::SeqCst);
+                Ok(Default::default())
+            }
+        }
+        let mut moved = ConfigStore::open(temp.paths()).unwrap();
+        let (applied, bound) = (std::sync::Arc::new(AtomicU64::new(0)), std::sync::Arc::new(AtomicU64::new(9)));
+        let (commits, last) = (applied.clone(), bound.clone());
+        moved.attach_effects(std::sync::Arc::new(move |config: &Config| {
+            last.store(config.commands.iter().filter(|c| c.id == "scripts/hello.sh").count() as u64, Ordering::SeqCst);
+            Ok(Box::new(Applied(commits.clone())) as Box<dyn crate::config_effects::Stage>)
+        })).unwrap();
+        assert_eq!((applied.load(Ordering::SeqCst), bound.load(Ordering::SeqCst)), (1, 1));
+        moved.relocate(temp.0.join("elsewhere").to_str().unwrap()).unwrap();
+        assert_eq!((applied.load(Ordering::SeqCst), bound.load(Ordering::SeqCst), moved.needs_effects()), (2, 0, false));
+        store.reload().unwrap();
+        fs::remove_file(store.paths.root.join("config-location.json")).unwrap();
+        store.reload().unwrap();
+        // A file others can write is no command, and its saved entry runs nothing.
+        fs::set_permissions(&script, fs::Permissions::from_mode(0o722)).unwrap();
+        assert!(store.reload().unwrap() && find(&store).is_none());
+    }
     #[test]
     fn auto_quit_preferences_survive_save_reload_and_disabled_duration() {
         let temp = Temp::new();

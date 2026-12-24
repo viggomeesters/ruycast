@@ -117,6 +117,7 @@ const HOTKEY: Opt = value("--hotkey", "KEYS", "Global shortcut, such as ctrl+alt
 const ID: Opt = value("--id", "ID", "Command ID; made from the name when omitted");
 const JSON_COMMAND: Argument = of(optional("JSON_OR_@FILE", "A complete command object instead of options"), Values::AtFile);
 const COMMAND_ROWS: View = View::Table(&[("ID", "id"), ("TITLE", "title"), ("KIND", "kind"), ("TARGET", "target")]);
+const SCRIPT_ROWS: View = View::Table(&[("ID", "id"), ("TITLE", "title"), ("APPROVED", "approved"), ("PROBLEM", "problem")]);
 const LIBRARY_SAVED: View = View::Done("Removed.");
 
 /// Names that only group other commands, with their one-line help.
@@ -128,6 +129,8 @@ pub const GROUPS: &[(&str, &str)] = &[
     ("utilities", "Import data for the built-in utilities"),
     ("services", "Restart background services that stopped"),
     ("recovery", "Handle files that were set aside because they were damaged"),
+    ("scripts", "Add and approve scripts in the script folder"),
+    ("links", "Choose which commands ruycast:// links run without asking"),
 ];
 
 pub const COMMANDS: &[Spec] = &[
@@ -160,7 +163,7 @@ pub const COMMANDS: &[Spec] = &[
             value("--input", "JSON_OR_TEXT", "Text for the input field, or a JSON object with named fields"),
             DRY_RUN,
             switch("--force-quit", "End a listed process at once, without saving; needs --confirm"),
-            switch("--confirm", "Confirm --force-quit"),
+            switch("--confirm", "Confirm --force-quit, or answer yes for a script that asks before it runs"),
             value("--foreground", "JSON", "Original app identity from a menu search"),
         ],
         examples: &["ruycast run window.left-half", "ruycast run my.script --input 'coffee & tea'", "ruycast run system.kill:ID --force-quit --confirm"],
@@ -307,6 +310,45 @@ pub const COMMANDS: &[Spec] = &[
     Spec {
         arguments: &[of(required("JSON_OR_@FILE", "Utilities profile object"), Values::AtFile)],
         ..spec("utilities import", "Import text and username history", View::Fields)
+    },
+    Spec {
+        examples: &["ruycast scripts list"],
+        ..spec("scripts list", "List the scripts in the script folder", SCRIPT_ROWS)
+    },
+    Spec {
+        arguments: &[required("NAME", "Title of the new script")],
+        options: &[value("--interpreter", "NAME", "sh when omitted; a name such as python3, or an absolute path")],
+        examples: &["ruycast scripts new 'Say hello'", "ruycast scripts new Resize --interpreter python3"],
+        ..spec("scripts new", "Write a small script to start from", View::Fields)
+    },
+    Spec {
+        arguments: &[required("SCRIPT", "File name or ID of the script")],
+        options: &[value("--digest", "DIGEST", "Only approve the version with this digest (see scripts list --json)")],
+        ..spec("scripts approve", "Allow a new or changed script to run", View::Done("Approved."))
+    },
+    Spec {
+        arguments: &[optional("SCRIPT", "File name or ID; every script when omitted")],
+        ..spec("scripts check", "Find mistakes in script headers and permissions", SCRIPT_ROWS)
+    },
+    Spec {
+        examples: &["claude mcp add ruycast -- ruycast mcp"],
+        ..spec("mcp", "Offer allowed commands to an assistant (Model Context Protocol)", View::Fields)
+    },
+    Spec {
+        arguments: &[required("ID", "Command ID, or read-tools for searching names and status")],
+        ..spec("mcp allow", "Let assistants run a command", View::Done("Allowed."))
+    },
+    Spec {
+        arguments: &[required("ID", "Command ID, or read-tools for searching names and status")],
+        ..spec("mcp deny", "Stop letting assistants run a command", View::Done("Denied."))
+    },
+    Spec {
+        arguments: &[required("ID", "Command ID")],
+        ..spec("links allow", "Let links run a command without asking", View::Done("Allowed."))
+    },
+    Spec {
+        arguments: &[required("ID", "Command ID")],
+        ..spec("links deny", "Ask before a link runs a command", View::Done("Links ask first."))
     },
     Spec {
         options: &[

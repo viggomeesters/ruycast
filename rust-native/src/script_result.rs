@@ -1,6 +1,6 @@
 //! Bounded provider envelopes and worker-owned choice sessions. Native views
 //! receive labels/IDs only; executable bindings and literal values stay here.
-use rustcast_core::Command;
+use rustcast_core::{script_folder::Output, Command};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{collections::HashSet, path::PathBuf};
@@ -118,6 +118,9 @@ pub fn interpret_command(
     audience: Audience,
     capture: Option<&rustcast_core::script::Capture>,
 ) -> Interpreted {
+    if let Some(output) = command.folder_script.as_ref().and_then(|script| script.output).filter(|_| !required && audience == Audience::Native) {
+        return declared(output, process, capture);
+    }
     let contract = Contract::for_command(command);
     // Private application-level responses are authoritative in CLI as well as
     // native mode. Never accept complete-looking text from an incomplete pipe.
@@ -178,6 +181,30 @@ pub fn interpret_command(
     }
 }
 
+/// A folder script says itself where its output goes in the launcher.
+fn declared(output: Output, process: Value, capture: Option<&rustcast_core::script::Capture>) -> Interpreted {
+    let text = process["result"]["stdout"].as_str().unwrap_or_default().to_owned();
+    let mut plain = Interpreted { response: process, choices: None, detail: None, envelope: false };
+    match output {
+        Output::None => plain,
+        Output::Choices => interpret(plain.response, true, Audience::Native, capture),
+        Output::Notice => {
+            let line: String = text.lines().map(str::trim).find(|line| !line.is_empty()).unwrap_or_default()
+                .chars().filter(|c| !c.is_control()).take(200).collect();
+            if plain.response["ok"] == true && !line.is_empty() {
+                plain.response["notice"] = json!(line);
+            }
+            plain
+        }
+        Output::Detail => {
+            let mut shown = interpret(plain.response, false, Audience::Native, capture);
+            if !shown.envelope && shown.response["ok"] == true && !text.trim().is_empty() {
+                shown.detail = Some(text);
+            }
+            shown
+        }
+    }
+}
 fn failed_private(mut process: Value, error: &str) -> Interpreted {
     if process["ok"] == true {
         let code = process["result"]
@@ -318,6 +345,23 @@ mod private_contract_tests {
             assert_eq!(invalid.response["error"], INVALID_RESPONSE);
             assert_eq!(invalid.response["actionCompleted"], true);
         }
+    }
+    #[test]
+    fn a_folder_script_chooses_where_its_output_goes_in_the_launcher_only() {
+        let result = |output: &str, stdout: &str, audience| {
+            let mut command = command("scripts/x", false);
+            command.folder_script = Some(serde_json::from_value(json!({"output":output})).unwrap());
+            let process = json!({"ok":true,"result":{"stdout":stdout,"stderr":"","exitCode":0}});
+            interpret_command(&command, process, false, audience, Some(&capture()))
+        };
+        let native = |output, stdout| result(output, stdout, Audience::Native);
+        assert_eq!(native("detail", "Report\n").detail.as_deref(), Some("Report\n"));
+        assert_eq!(native("notice", "\n Saved \nmore").response["notice"], "Saved");
+        assert!(native("notice", "").response.get("notice").is_none());
+        let silent = native("none", r#"{"ok":true,"detail":"x"}"#);
+        assert!(silent.detail.is_none() && silent.response["ok"] == true);
+        assert_eq!(native("choices", "not json").response["ok"], false);
+        assert_eq!(result("notice", "Saved", Audience::Cli).response["result"]["stdout"], "Saved");
     }
     fn raw(value: Value, ok: bool) -> Value {
         if ok {

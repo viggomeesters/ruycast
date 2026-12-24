@@ -205,6 +205,7 @@ capture-process|c|test --manifest-path rust-native/Cargo.toml --features test-to
 capture-bytes-process|c|test --manifest-path rust-native/Cargo.toml --features test-tools --test capture_bytes_process --locked
 capture-cli-process|c|test --manifest-path rust-native/Cargo.toml --features test-tools --test capture_cli_process --locked
 rich-process-rust|c|test --manifest-path rust-native/Cargo.toml --features test-tools --test rich_process --locked
+outside-process|c|test --manifest-path rust-native/Cargo.toml --features test-tools --test outside_process --locked
 clipboard-import-text-identity|c|test --manifest-path rust-native/Cargo.toml --lib --locked clipboard_import::tests::text_stable_identity_dedup_and_date -- --exact
 clipboard-import-file-references|c|test --manifest-path rust-native/Cargo.toml --lib --locked clipboard_import::tests::files_are_references_and_missing_images_explicit -- --exact
 clipboard-import-invalid-input|c|test --manifest-path rust-native/Cargo.toml --lib --locked clipboard_import::tests::malformed_oversize_and_unsupported -- --exact
@@ -3934,7 +3935,7 @@ mod tests {
         assert!(policy.arguments.windows(2).any(|pair|pair==["--test","rust_only_policy"]));
         assert!(!steps.iter().any(|step| step.arguments.iter().any(|arg| arg.ends_with("rust_only_policy.py"))));
         assert_eq!(steps.last().unwrap().name, "release-build");
-        assert_eq!(steps.len(), 174);
+        assert_eq!(steps.len(), 175);
         assert!(steps.iter().all(|step| matches!(
             step.arguments.first().map(String::as_str),
             Some("cargo") | Some(RUST_POLICY_ALIAS)

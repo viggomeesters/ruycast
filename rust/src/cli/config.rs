@@ -287,6 +287,9 @@ pub fn edit(parsed: &Parsed) -> std::result::Result<Value, Failure> {
             {
                 target[key] = json!(false);
             }
+            if key == "scriptFolder" && target.get(key).is_none() {
+                target[key] = json!("");
+            }
             if key == "theme" && target.get(key).is_none() {
                 target[key] = json!("system");
             }

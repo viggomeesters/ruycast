@@ -2,6 +2,9 @@
 pub mod calculator;
 pub mod placeholder;
 pub mod script;
+pub mod script_folder;
+pub mod link;
+pub mod trust;
 pub mod product_version;
 use chrono::DateTime;
 use serde::{Deserialize, Serialize};
@@ -55,7 +58,7 @@ pub struct ArrangedWindow {
     #[serde(default, skip_serializing_if = "Option::is_none", rename = "displayID")]
     pub display_id: Option<String>,
 }
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Command {
     pub id: String,
@@ -96,6 +99,16 @@ pub struct Command {
     pub snippet_output: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub windows: Vec<ArrangedWindow>,
+    /// Ask on screen before this script runs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub confirm: Option<bool>,
+    /// Files in the script folder that this command runs. Their exact bytes
+    /// need approval. The app fills this in; it is never in config.json.
+    #[serde(default, skip_serializing_if = "Vec::is_empty", rename = "boundFiles")]
+    pub bound_files: Vec<script_folder::Bound>,
+    /// Present on commands from the script folder; never in config.json.
+    #[serde(default, skip_serializing_if = "Option::is_none", rename = "folderScript")]
+    pub folder_script: Option<Box<script_folder::FolderScript>>,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -151,6 +164,10 @@ pub struct Config {
     /// Absent means the default web search, an empty list turns it off.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fallbacks: Option<Vec<String>>,
+    /// Folder whose scripts appear as commands; `scripts` next to config.json
+    /// when absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub script_folder: Option<String>,
     pub commands: Vec<Command>,
 }
 /// A title without invisible direction and format marks. Some apps put a
@@ -298,6 +315,9 @@ pub fn validate(value: &Value) -> Result<Config, String> {
             return Err("Fallbacks must be at most 10 different command IDs.".into());
         }
     }
+    if c.script_folder.as_ref().is_some_and(|folder| script_folder::expand(folder, std::path::Path::new("/")).is_none()) {
+        return Err("The script folder must be an absolute path or start with ~/, without '..'.".into());
+    }
     let mut keys = HashSet::new();
     let mut names = HashSet::new();
     let mut keywords = HashSet::new();
@@ -333,6 +353,12 @@ pub fn validate(value: &Value) -> Result<Config, String> {
         }
         if let Some(k) = &cmd.imported_hotkey {
             shortcut(k)?;
+        }
+        if cmd.folder_script.is_some() || !cmd.bound_files.is_empty() {
+            return Err("folderScript and boundFiles belong to the script folder and cannot be configured.".into());
+        }
+        if cmd.confirm.is_some() && (cmd.kind != "script" || cmd.id.starts_with("apple-shortcut.")) {
+            return Err(format!("confirm works on scripts only, not on {}.", cmd.id));
         }
         if !cmd.windows.is_empty() && (cmd.kind != "window" || cmd.target != ARRANGEMENT) {
             return Err("Only a window arrangement can hold saved windows.".into());

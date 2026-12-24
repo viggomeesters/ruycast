@@ -814,6 +814,7 @@ pub fn height(row: &RowRef<'_>, library: bool) -> f64 {
     }
 }
 fn icon_image(row: &RowRef<'_>, hidden: bool) -> Option<Retained<NSImage>> {
+    let symbol_image = |name: &str| NSImage::imageWithSystemSymbolName_accessibilityDescription(&NSString::from_str(name), None);
     let (image, symbol) = match &row.icon {
         Icon::Application(id) => (application(id, hidden).0, "app"),
         Icon::Path(path) => {
@@ -821,6 +822,7 @@ fn icon_image(row: &RowRef<'_>, hidden: bool) -> Option<Retained<NSImage>> {
             (image, "folder")
         }
         Icon::Symbol(symbol) => (None, *symbol),
+        Icon::Named(name) => (symbol_image(name), "terminal"),
         Icon::Website {
             origin,
             application: app,
@@ -846,12 +848,7 @@ fn icon_image(row: &RowRef<'_>, hidden: bool) -> Option<Retained<NSImage>> {
         }
         Icon::Window(_) => (None, "macwindow"),
     };
-    image.or_else(|| {
-        NSImage::imageWithSystemSymbolName_accessibilityDescription(
-            &NSString::from_str(symbol),
-            None,
-        )
-    })
+    image.or_else(|| symbol_image(symbol))
 }
 /// The heading of a group in the settings lists, close to its own rows.
 const LIBRARY_GROUP: f64 = size::SECTION + space::S;

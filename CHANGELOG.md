@@ -14,6 +14,14 @@
 
 - Undo a removal. Removing a command, clipboard items or a file shows Undo for a moment, and ⌘Z in the launcher brings the last one back within a minute.
 
+- Put a script in the `scripts` folder next to your configuration and it is a command. A few comment lines at its top give the title, icon, aliases, arguments and how to show the output. New and changed scripts ask once before they run. Try `ruycast scripts new 'Say hello'`. An existing command that uses a file in this folder keeps its registration and asks once as well; IDs that start with `scripts/` now belong to this folder.
+
+- Open Ruycast, search or run a command from a `ruycast://` link. A link asks before it runs anything, unless you allow links for that command. After a link opened the launcher, Return does nothing until you type or choose a row. ⌘K has Copy Ruycast Link.
+
+- Let an assistant use commands you choose. `ruycast mcp allow ID` allows one, and `claude mcp add ruycast -- ruycast mcp` connects Claude Code. Nothing is offered by default. See [Scripts, links and assistants](docs/OUTSIDE.md).
+
+- `ruycast run --confirm` now answers yes for a script that is set to ask before it runs.
+
 - Read the command line without JSON. In a terminal `ruycast` prints readable text and short tables; pipes, scripts and `--json` get the same single JSON line as before. `ruycast help COMMAND` and `--help` explain each command, `ruycast completion zsh|bash|fish` prints a completion script, and mistyped names get a suggestion. Write `--` before text that starts with two dashes, such as `ruycast search -- --json`. Wrong usage, including unknown options that used to be ignored, now exits with code 2; other failures keep code 1.
 
 - Add snippets and quicklinks with plain options, such as `ruycast snippets add --name 'Best regards' --keyword ';br' --text 'Best regards,'`, or pipe the text in. `snippets show ID` and `quicklinks show ID` print one item. `add` and `remove` refuse an item of another kind.

@@ -743,6 +743,10 @@ impl Connection {
     fn notify(&self) {
         let _ = self.sender.try_send(HostEvent::UiWake);
     }
+    /// A ruycast:// address from macOS; dropped when the app is too busy.
+    pub fn link(&self, address: String) {
+        let _ = self.sender.try_send(HostEvent::Link(address));
+    }
     pub(crate) fn requeue_clipboard_actions(&self, mut actions: VecDeque<Input>) {
         if actions.is_empty() { return; }
         let mut inputs = self.inputs.lock().unwrap_or_else(|p| p.into_inner());
