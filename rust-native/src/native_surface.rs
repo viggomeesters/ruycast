@@ -702,8 +702,11 @@ impl Surface {
             })
         }
         if let Some(name) = request["name"].as_str() {
-            let view = find(&self.form, name).ok_or("No such control in the form")?;
+            let view = find(&self.form, name).ok_or_else(|| format!("No control {name} in the form"))?;
             panel.makeFirstResponder(Some(&view));
+        }
+        if request["nowhere"] == true {
+            panel.makeFirstResponder(None);
         }
         if let Some(back) = request["back"].as_bool() {
             let text = panel.firstResponder().and_then(|first| first.downcast::<NSTextView>().ok());
@@ -1077,7 +1080,6 @@ impl Surface {
             } else if [Mode::Edit, Mode::Input].contains(&editor.mode)
                 && !pending
                 && (acknowledged || save_finished || (editor.mode == Mode::Input && input_finished))
-                && (panel.isKeyWindow() || data.allow_hidden)
             {
                 if editor.template_fields.is_some() {
                     self.template.restore_focus();

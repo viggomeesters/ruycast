@@ -122,6 +122,7 @@ fn script_arguments_are_independent_literal_multiline_values() {
     edit(&h);
     h.probe("command-scroll", json!({"y":440}));
     h.capture("edit-script-arguments");
+    h.probe("editor-layout", json!({"advanced":"toggle"}));
     p(&h, "add-argument");
     h.probe("command-argument", json!({"index":3,"text":"extra\nline"}));
     h.probe("remove-argument", json!({"index":1}));
@@ -450,6 +451,7 @@ fn an_old_refusal_does_not_return_and_a_new_one_does() {
     let h = host();
     fixture(&h, json!({"id":"script.fixture","title":"Script","kind":"script","target":"/usr/bin/printf","arguments":["one"],"aliases":[],"hotkey":"ctrl+alt+m"}));
     edit(&h);
+    h.probe("editor-layout", json!({"advanced":"toggle"}));
     field(&h, "aliases", "safari");
     let refused = |expected: bool| view(&h, |v| text_contains(v, "Duplicate alias") == expected && text_contains(v, "Check the marked field") == expected);
     p(&h, "save-editor");
@@ -460,6 +462,7 @@ fn an_old_refusal_does_not_return_and_a_new_one_does() {
     p(&h, "add-argument");
     refused(true);
     field(&h, "aliases", "own");
+    h.probe("form-focus", json!({"name":"Name"}));
     h.probe("command-type", json!({"text":"Script two"}));
     refused(false);
     p(&h, "add-argument");
@@ -469,6 +472,7 @@ fn an_old_refusal_does_not_return_and_a_new_one_does() {
     p(&h, "save-editor");
     view(&h, |v| text_contains(v, "Timeout must be a number"));
     field(&h, "timeout", "12");
+    h.probe("form-focus", json!({"name":"Name"}));
     h.probe("command-type", json!({"text":"Script three"}));
     view(&h, |v| !text_contains(v, "Timeout must be") && !text_contains(v, "Duplicate alias"));
     p(&h, "save-editor");
@@ -490,6 +494,54 @@ fn an_old_refusal_does_not_return_and_a_new_one_does() {
     assert!(focus["help"].as_str().unwrap().contains("Duplicate hotkey"), "{focus}");
     record(45, "n");
     view(&h, |v| !text_contains(v, "Duplicate hotkey") && !text_contains(v, "Check the marked field"));
+}
+#[test]
+fn the_keyboard_never_ends_up_nowhere() {
+    let h = host();
+    fixture(&h, json!({"id":"script.fixture","title":"Script","kind":"script","target":"/usr/bin/printf","arguments":["one"],"aliases":[],"hotkey":"ctrl+alt+m"}));
+    edit(&h);
+    h.probe("editor-layout", json!({"advanced":"toggle"}));
+    // Also after the window had time to lay itself out.
+    let stays = |name: &str| {
+        for _ in 0..4 {
+            assert_eq!(h.probe("form-focus", json!({}))["focused"], name);
+            std::thread::sleep(std::time::Duration::from_millis(60));
+            h.settled(|_| true);
+        }
+    };
+    let arguments = || p(&h, "command-read")["value"]["arguments"].clone();
+    p(&h, "add-argument");
+    stays("Argument 2");
+    press(&h, 0, 0, "x");
+    assert_eq!(arguments(), json!(["one", "x"]));
+    // A refused save gives the keyboard back to what had it.
+    field(&h, "aliases", "safari");
+    let save = || {
+        p(&h, "save-editor");
+        view(&h, |v| text_contains(v, "Check the marked field") && v["editorSaving"] == false && v["editorRequestPending"] == false);
+    };
+    for name in ["Argument 2", "Name", "Aliases", "Target", "Remove argument 1", "Add Argument", "Advanced", "Save"] {
+        h.probe("form-focus", json!({"name":name}));
+        stays(name);
+        save();
+        stays(name);
+    }
+    h.probe("form-focus", json!({"name":"Argument 2"}));
+    save();
+    press(&h, 0, 0, "y");
+    assert_eq!(arguments(), json!(["one", "xy"]));
+    // Nothing had it: then it belongs where the repair is.
+    field(&h, "aliases", "finder");
+    h.probe("form-focus", json!({"nowhere":true}));
+    save();
+    stays("Aliases");
+    // Removing goes on with what took the place, or with the way to add.
+    p(&h, "add-argument");
+    for (index, next) in [(0, "Argument 1"), (1, "Argument 1"), (0, "Add Argument")] {
+        h.probe("remove-argument", json!({"index":index}));
+        stays(next);
+    }
+    assert_eq!(arguments(), json!([]));
 }
 #[test]
 fn tab_leaves_an_argument_and_stays_in_the_link_form() {

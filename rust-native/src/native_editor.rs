@@ -16,15 +16,6 @@ use rustcast_core::placeholder_check::{check, check_arguments, Check};
 use serde_json::{json, Value};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
-#[derive(Clone, Copy)]
-enum Focus {
-    Application,
-    AutoQuit,
-    AutoQuitRisk,
-    Field(usize),
-    Text,
-    Argument(usize),
-}
 pub(crate) struct AppButtonState {
     pub owner: RefCell<Option<Weak<Controller>>>,
     pub token: Cell<u64>,
@@ -196,7 +187,8 @@ pub struct CommandFields {
     /// A fixture reads no icons of installed apps.
     hidden: Cell<bool>,
     owner: RefCell<Option<Weak<Controller>>>,
-    focus: Cell<Option<Focus>>,
+    /// What had the keyboard when saving began.
+    focus: RefCell<Option<Weak<NSView>>>,
 }
 /// The width of the button that records a shortcut.
 const RECORDER: f64 = 200.;
@@ -418,6 +410,7 @@ impl CommandFields {
                 }
             }
             self.annotate();
+            self.focus_if_lost(key);
             self.page.reveal(key);
             parts::announce(&self.scroll, &text);
         } else if before != self.marked() {
@@ -629,7 +622,6 @@ impl CommandFields {
     pub fn focus_app(&self) {
         let button = self.application.borrow().clone();
         if let Some(b) = button {
-            self.focus.set(Some(Focus::Application));
             self.document.scrollRectToVisible(b.frame());
             if let Some(w) = b.window() {
                 w.makeFirstResponder(Some(&b));
@@ -707,63 +699,32 @@ impl CommandFields {
             base: RefCell::new(Value::Null),
             size: Cell::new(NSSize::new(0., 0.)),
             owner: RefCell::new(None),
-            focus: Cell::new(None),
+            focus: RefCell::new(None),
         }
     }
+    /// Saving disables the page, and a disabled control loses the keyboard.
     pub fn remember_focus(&self, panel: &NSWindow) {
-        let Some(responder) = panel.firstResponder() else {
-            return;
-        };
-        let same = |object: &objc2::runtime::AnyObject| {
-            std::ptr::eq(object, &*responder as &objc2::runtime::AnyObject)
-        };
-        if self.application.borrow().as_ref().is_some_and(|b| same(b)) {
-            self.focus.set(Some(Focus::Application));
-            return;
-        }
-        if same(&self.auto_quit) {
-            self.focus.set(Some(Focus::AutoQuit));
-            return;
-        }
-        if same(&self.auto_quit_risk) { self.focus.set(Some(Focus::AutoQuitRisk)); return; }
-        for (i, f) in self.fields.borrow().iter().enumerate() {
-            if f.input.currentEditor().is_some_and(|e| same(&e)) {
-                self.focus.set(Some(Focus::Field(i)));
-                return;
-            }
-        }
-        if same(&self.text) {
-            self.focus.set(Some(Focus::Text));
-            return;
-        }
-        for (i, arg) in self.arguments.borrow().iter().enumerate() {
-            if same(arg) {
-                self.focus.set(Some(Focus::Argument(i)));
-                return;
-            }
-        }
+        let first = panel.firstResponder();
+        // A one-line field is edited by the shared text view of the window.
+        let field = first.as_ref().and_then(|first| first.downcast_ref::<NSTextView>()).filter(|text| text.isFieldEditor()).and_then(|text| {
+            let owner: Option<Retained<objc2::runtime::AnyObject>> = unsafe { msg_send![text, delegate] };
+            owner?.downcast::<NSView>().ok()
+        });
+        let view = field.or_else(|| first?.downcast::<NSView>().ok());
+        *self.focus.borrow_mut() = view.map(|view| Weak::new(&*view));
     }
     pub fn restore_focus(&self, panel: &NSWindow) {
-        match self.focus.get() {
-            Some(Focus::Application) => self.focus_app(),
-            Some(Focus::AutoQuit) => {
-                panel.makeFirstResponder(Some(&self.auto_quit));
-            }
-            Some(Focus::AutoQuitRisk) => { panel.makeFirstResponder(Some(&self.auto_quit_risk)); }
-            Some(Focus::Field(i)) => {
-                if let Some(f) = self.fields.borrow().get(i) {
-                    panel.makeFirstResponder(Some(&f.input));
-                }
-            }
-            Some(Focus::Text) => {
-                panel.makeFirstResponder(Some(&self.text));
-            }
-            Some(Focus::Argument(i)) => {
-                if let Some(t) = self.arguments.borrow().get(i) {
-                    panel.makeFirstResponder(Some(&**t));
-                }
-            }
-            None => {}
+        let view = self.focus.borrow().as_ref().and_then(Weak::load);
+        if let Some(view) = view.filter(|view| view.window().as_deref() == Some(panel) && !view.isHiddenOrHasHiddenAncestor()) {
+            panel.makeFirstResponder(Some(&view));
+        }
+    }
+    /// Gives the keyboard to a line, unless something in the window has it.
+    fn focus_if_lost(&self, key: &str) {
+        let Some(window) = self.scroll.window() else { return };
+        let lost = window.firstResponder().is_none_or(|first| std::ptr::eq(Retained::as_ptr(&first).cast::<NSWindow>(), &*window));
+        if let Some(control) = self.page.control(key).filter(|_| lost) {
+            window.makeFirstResponder(Some(&control));
         }
     }
     fn clear_undo(&self) {
@@ -787,7 +748,7 @@ impl CommandFields {
         self.text.setString(ns_string!(""));
         *self.base.borrow_mut() = Value::Null;
         *self.refusals.borrow_mut() = Default::default();
-        self.focus.set(None);
+        self.focus.borrow_mut().take();
     }
     pub fn bind(&self, owner: &Controller) {
         self.app_list.bind_editor(owner);
@@ -869,17 +830,18 @@ impl CommandFields {
         let place = self.scroll.contentView().bounds().origin;
         self.load(main, &value, record);
         // The page is built again: go on where the change was made.
-        let added = remove.is_none().then(|| self.arguments.borrow().last().cloned()).flatten();
-        match (added, self.scroll.window()) {
-            (Some(text), Some(window)) => {
-                window.makeFirstResponder(Some(&*text));
-            }
-            _ => {
-                let clip = self.scroll.contentView();
-                let bounds = NSRect::new(place, clip.bounds().size);
-                clip.scrollToPoint(clip.constrainBoundsRect(bounds).origin);
-                self.scroll.reflectScrolledClipView(&clip);
-            }
+        let next = {
+            let arguments = self.arguments.borrow();
+            arguments.get(remove.unwrap_or(usize::MAX).min(arguments.len().saturating_sub(1))).cloned()
+        };
+        if remove.is_some() {
+            let clip = self.scroll.contentView();
+            let bounds = NSRect::new(place, clip.bounds().size);
+            clip.scrollToPoint(clip.constrainBoundsRect(bounds).origin);
+            self.scroll.reflectScrolledClipView(&clip);
+        }
+        if let Some(window) = self.scroll.window() {
+            window.makeFirstResponder(Some(next.as_deref().map_or(&**self.add_argument as &NSResponder, |text| text)));
         }
         Ok(())
     }

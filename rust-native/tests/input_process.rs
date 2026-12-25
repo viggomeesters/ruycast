@@ -1518,6 +1518,7 @@ fn full_editor_adopts_own_arguments_after_save_without_running() {
     input_action(&host, "Edit…");
     input_action_form(&host);
     host.probe("command-argument", json!({"index":1,"text":out}));
+    host.probe("editor-layout", json!({"advanced":"toggle"}));
     actions::probe(&host, "add-argument");
     host.probe("command-argument", json!({"index":2,"text":"{input}"}));
     actions::probe(&host, "save-editor");

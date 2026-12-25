@@ -153,6 +153,7 @@ fn shell_command_arguments_and_draft_hotkey_are_literal() {
     show(&h, NO_MATCH);
     let before = fs::read(&h.config).unwrap();
     let draft = new_command(&h, "New Script");
+    h.probe("editor-layout", json!({"advanced":"toggle"}));
     probe(&h, "add-argument");
     h.probe(
         "command-argument",
