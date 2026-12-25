@@ -12,7 +12,7 @@ The remaining-macOS candidate implements file search with a bounded literal `mdf
 
 The `remaining-macos-process` step in `ruycast-build check-native` runs the `remaining_macos_process` Cargo test on macOS. Use the native validation route above so the runner supplies the owned SDK fixtures, the rebuilt CLI and a short test fixture path. The test exercises real control sockets and hidden AppKit. It does not exercise physical focus, personal indexes, processes or windows, or real screen lock or process termination, and does not establish installation acceptance.
 
-`tests/system_search_cli_process.rs` covers owned system-search providers, hidden native modes, synthetic effects, permission recovery and shortcut bindings; its renders remain under `rust-native/target/system-search-evidence`.
+`tests/system_search_cli_process.rs` covers owned system-search providers, hidden native modes, synthetic effects, permission recovery and shortcut bindings; its renders remain under `rust-native/.build/system-search-evidence`.
 
 Ruycast uses AppKit through the Rust objc2 bindings. Use the [installation guide](../docs/INSTALLATION.md) for the app and CLI and [Contributing](../CONTRIBUTING.md) for development checks.
 
@@ -29,8 +29,8 @@ Use an isolated profile for development probes and the documented installer for 
 ```sh
 cargo test --manifest-path rust-native/Cargo.toml --locked
 cargo build --release --manifest-path rust-native/Cargo.toml --locked
-rust-native/target/release/ruycast-native --check-native /absolute/output.png dark 760
-rust-native/target/release/ruycast-native --benchmark-model
+rust-native/.build/release/ruycast-native --check-native /absolute/output.png dark 760
+rust-native/.build/release/ruycast-native --benchmark-model
 ```
 
 The native check runs on the main thread with activation prohibited and the panel never shown. It verifies the actual NSTextField delegate, native marked-text Return suppression, exact alias resolution and Return intent, the search accessibility name, and quarantine after a deliberately injected callback panic. The expected panic hook writes an isolated test message to stderr; the panic is caught before crossing the Objective-C callback boundary. Failed owners cannot be reused. A cleanup guard disconnects the weak delegate and closes the panel on all returns. No external key events, browser discovery, clipboard access or action execution occur.
@@ -59,7 +59,7 @@ Bindings documentation: [objc2](https://github.com/madsmtm/objc2), [AppKit](http
 
 ## Development control host
 
-`RUYCAST_HOME=/absolute/disposable/profile rust-native/target/debug/ruycast-native --headless` starts the development host. Missing or empty explicit profile variables are rejected. No production installation is performed. Existing CLI clients can use status, commands, search, ordinary saved-script execution, app/path/URL-template execution, dry-run execute, reload, config-directory selection, ranking summary/reset and quit. The headless entry cannot show a palette; other unported effects return explicit errors. Status reports `productionReady: false` and development health.
+`RUYCAST_HOME=/absolute/disposable/profile rust-native/.build/debug/ruycast-native --headless` starts the development host. Missing or empty explicit profile variables are rejected. No production installation is performed. Existing CLI clients can use status, commands, search, ordinary saved-script execution, app/path/URL-template execution, dry-run execute, reload, config-directory selection, ranking summary/reset and quit. The headless entry cannot show a palette; other unported effects return explicit errors. Status reports `productionReady: false` and development health.
 
 The transport owns a private profile instance lock and socket lease, admits at most 16 clients and accepts one JSON object terminated by a newline strictly below 1 MiB. Read/write deadlines are absolute (three seconds); queued dispatch expires after 310 seconds. Replies are capped at 256 MiB including newline. Disconnects, shutdown and dropped requests cancel queued work; a client may close its write half and still receive a reply. kqueue wakes response waiters without periodic response polling. This cannot undo an operation already dispatched before a peer disconnects.
 
@@ -83,7 +83,7 @@ The panel routes standard Command-V/C/X/A/Z/Shift-Z to its own native text respo
 
 ## Connected AppKit development runtime
 
-`RUYCAST_HOME=/absolute/disposable/profile rust-native/target/debug/ruycast-native --native` starts the native development loop with its panel hidden. An explicit CLI `show` opens command search. Ordinary saved scripts and basic app/URL/path commands can execute from native controls. App/path/URL opening uses an exact main-thread hide acknowledgement; complete URL multi-field/options UI and other unported modes/effects remain incomplete. Do not install this as the daily app.
+`RUYCAST_HOME=/absolute/disposable/profile rust-native/.build/debug/ruycast-native --native` starts the native development loop with its panel hidden. An explicit CLI `show` opens command search. Ordinary saved scripts and basic app/URL/path commands can execute from native controls. App/path/URL opening uses an exact main-thread hide acknowledgement; complete URL multi-field/options UI and other unported modes/effects remain incomplete. Do not install this as the daily app.
 
 One worker owns shared configuration/ranking and explicit per-window sessions. CLI requests, watched configuration and native input reach that owner; the main thread holds immutable presentation snapshots (at most 100 launcher rows; the Settings library is complete), without executable/snippet payloads. Configuration I/O, response encoding and quit acknowledgement stay off AppKit. A version-zero CFRunLoopSource signals the main view when snapshots arrive; there is no recurring UI polling timer. The callback owns an autorelease pool. Source invalidation precedes callback-owner destruction, and only a restricted retained CF signal/wake handle crosses threads. Nested AppKit run loops defer a reentrant source delivery until the outer callback releases its mutable borrow, then re-signal it; a deterministic real CF nested-delivery probe checks that work is not lost.
 

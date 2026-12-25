@@ -190,7 +190,7 @@ fn in_repository_keyboard_fixture_is_snapshotted_immutably() {
     }
 
     let root = runtime_host::root();
-    let parent = root.join("rust-native/target/runtime-proof-artifacts");
+    let parent = root.join("rust-native/.build/runtime-proof-artifacts");
     fs::create_dir_all(&parent).unwrap();
     let id = std::process::id();
     let source = parent.join(format!("snapshot-test-source-{id}"));

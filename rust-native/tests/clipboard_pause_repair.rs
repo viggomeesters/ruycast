@@ -38,7 +38,7 @@ impl Host {
         let parent = std::env::var_os("RUYCAST_NATIVE_TEST_FIXTURE_DIR")
             .map(PathBuf::from)
             .unwrap_or_else(|| {
-                let target = Path::new(env!("CARGO_MANIFEST_DIR")).join("target");
+                let target = Path::new(env!("CARGO_MANIFEST_DIR")).join(".build");
                 fs::create_dir_all(&target).unwrap();
                 assert!(fs::symlink_metadata(&target).unwrap().is_dir(), "Fixture target must not be a symlink");
                 assert_eq!(fs::canonicalize(&target).unwrap(), target, "Fixture target must not traverse symlinks");
@@ -177,7 +177,7 @@ fn real_host_preserves_invalid_pause_and_requires_confirmed_explicit_resume() {
     let source = std::env::var_os("RUYCAST_TEST_BOARD_SDK").map(PathBuf::from)
         .unwrap_or_else(|| profile_examples.join("libsnippet_board_fixture.dylib"));
     assert!(source.is_absolute() && source.is_file(), "Build the snippet-board-fixture Rust example first");
-    let guard = root.join("target/pause-repair-board-guard.dylib");
+    let guard = root.join(".build/pause-repair-board-guard.dylib");
     fs::copy(&source, &guard).unwrap();
     assert_eq!(Sha256::digest(fs::read(&source).unwrap()), Sha256::digest(fs::read(&guard).unwrap()));
     let fixture = Host::new("shim-build");
@@ -281,12 +281,12 @@ fn real_host_preserves_invalid_pause_and_requires_confirmed_explicit_resume() {
     assert_eq!(missing.status()["result"]["clipboardPaused"], false);
     assert!(!missing.base.join("p/paused.json").exists());
     missing.stop();
-    let output = root.join("target/clipboard-pause-repair");
+    let output = root.join(".build/clipboard-pause-repair");
     fs::create_dir_all(&output).unwrap();
     let source = std::env::var_os("RUYCAST_TEST_HISTORY_SDK").map(PathBuf::from)
         .unwrap_or_else(|| profile_examples.join("libclipboard_history_fixture.dylib"));
     assert!(source.is_absolute() && source.is_file(), "Build the clipboard-history-fixture Rust example first");
-    let native_shim = root.join("target/pause-repair-native.dylib");
+    let native_shim = root.join(".build/pause-repair-native.dylib");
     fs::copy(&source, &native_shim).unwrap();
     let sha = |path: &Path| format!("{:x}", Sha256::digest(fs::read(path).unwrap()));
     assert_eq!(sha(&source), sha(&native_shim));

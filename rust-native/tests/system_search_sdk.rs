@@ -25,7 +25,7 @@ fn optional_main_safari_deadline_keeps_real_cli_local_results_available() {
     let native = root();
     let parent = std::env::var_os("RUYCAST_NATIVE_TEST_FIXTURE_DIR")
         .map(PathBuf::from)
-        .unwrap_or_else(|| native.join("target"));
+        .unwrap_or_else(|| native.join(".build"));
     let base = parent.join(format!("os-rpc-{}", std::process::id()));
     fs::create_dir(&base).unwrap();
     let profile = base.join("p");
@@ -178,7 +178,7 @@ fn optional_main_safari_deadline_keeps_real_cli_local_results_available() {
 #[test]
 fn direct_sdk_transport_is_fully_owned() {
     let root = root();
-    let out = root.join("target/system-search-sdk");
+    let out = root.join(".build/system-search-sdk");
     fs::create_dir_all(&out).unwrap();
     let fixture = out.join("fixture");
     fs::create_dir_all(&fixture).unwrap();
@@ -309,7 +309,7 @@ fn optional_handoff_manifest_and_actual_native_text_are_content_bound() {
             manifest.push(serde_json::json!({"path":file,"before":old,"after":current}));
         }
     }
-    let output = native.join("target/system-search-evidence");
+    let output = native.join(".build/system-search-evidence");
     fs::create_dir_all(&output).unwrap();
     fs::write(output.join("changed-files.json"),serde_json::to_vec_pretty(&serde_json::json!({"baseline":baseline,"baselineSHA256":format!("{:x}",Sha256::digest(&baseline_bytes)),"changed":manifest})).unwrap()).unwrap();
     let mut text = BTreeSet::new();

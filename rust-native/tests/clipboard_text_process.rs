@@ -71,7 +71,7 @@ fn artifacts() -> &'static (PathBuf, PathBuf) {
                 return artifact;
             }
             let path = root().join(format!(
-                "rust-native/target/clipboard-text-{label}-{}",
+                "rust-native/.build/clipboard-text-{label}-{}",
                 std::process::id()
             ));
             assert!(!path.exists(), "Never reuse an earlier artifact copy");

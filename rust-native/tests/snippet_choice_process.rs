@@ -111,7 +111,7 @@ fn probe() -> &'static Path {
                 return source;
             }
             let path = root().join(format!(
-                "rust-native/target/choice-model-golden-probe-{}",
+                "rust-native/.build/choice-model-golden-probe-{}",
                 std::process::id()
             ));
             assert!(!path.exists());
@@ -129,7 +129,7 @@ fn invoke(cases: &Value) -> Value {
     static NEXT: AtomicU64 = AtomicU64::new(0);
     let parent = std::env::var_os("RUYCAST_NATIVE_TEST_FIXTURE_DIR")
         .map(PathBuf::from)
-        .unwrap_or_else(|| root().join("rust-native/target"));
+        .unwrap_or_else(|| root().join("rust-native/.build"));
     assert!(parent.is_absolute() && parent.is_dir());
     let path = parent.join(format!(
         "choice-model-{}-{}",

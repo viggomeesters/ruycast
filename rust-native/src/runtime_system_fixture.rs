@@ -106,6 +106,12 @@ pub(in crate::runtime) fn fixture(state: &SharedState, request: &Value) -> Value
             drop(nodes);
             state.system.service.refresh();
         }
+        "files" => {
+            let home = &state.configuration.paths.home;
+            let names = request["names"].as_array().into_iter().flatten().filter_map(Value::as_str);
+            *f.file_paths.lock().unwrap() = names.map(|name| home.join(name).to_string_lossy().into_owned()).collect();
+            state.system.service.refresh();
+        }
         "window-variant" => {
             let variant=request["variant"].as_str().unwrap_or("");
             if !["normal","minimized","long","empty","denied","loading"].contains(&variant) {

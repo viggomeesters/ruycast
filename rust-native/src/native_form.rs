@@ -141,6 +141,10 @@ impl Page {
         let note = line.note.borrow();
         note.as_ref().filter(|note| !note.isHidden()).map(|note| note.stringValue().to_string())
     }
+    /// What takes the keyboard in a line.
+    pub fn control(&self, key: &str) -> Option<Retained<NSView>> {
+        self.lines.borrow().iter().find(|line| line.key == key).map(|line| inside(&line.control))
+    }
     /// Scrolls to a line together with what is said below it.
     pub fn reveal(&self, key: &str) {
         let lines = self.lines.borrow();

@@ -172,8 +172,8 @@ fn binary_candidates(exe:&Path,explicit:Option<PathBuf>,source:&Path)->Vec<PathB
             "/Applications/Ruycast.app/Contents/MacOS/RuycastApp",
         )),
         Some(source.join(format!(".build/full-rust-release/native/{target}/release/ruycast-native"))),
-        Some(source.join("rust-native/target/release/ruycast-native")),
-        Some(source.join("rust-native/target/debug/ruycast-native")),
+        Some(source.join("rust-native/.build/release/ruycast-native")),
+        Some(source.join("rust-native/.build/debug/ruycast-native")),
     ].into_iter().flatten().collect()
 }
 fn binary() -> Result<PathBuf> {
@@ -984,7 +984,7 @@ fn main() {
         assert_eq!(items[0],Path::new("/Owned/explicit"));assert_eq!(items[1],Path::new("/Owned/Ruycast.app/Contents/MacOS/RuycastApp"));
         assert_eq!(items[2],Path::new("/Applications/Ruycast.app/Contents/MacOS/RuycastApp"));
         assert!(items.iter().all(|p|!p.to_string_lossy().contains("/swift/")));
-        assert!(items.iter().any(|p|p.ends_with("rust-native/target/debug/ruycast-native")));
+        assert!(items.iter().any(|p|p.ends_with("rust-native/.build/debug/ruycast-native")));
         assert!(items.iter().any(|p|p.to_string_lossy().contains("/native/")&&p.ends_with("release/ruycast-native")));
     }
 }

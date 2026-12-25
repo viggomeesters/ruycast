@@ -209,12 +209,14 @@ pub(super) fn file_action(state: &mut SharedState, window: &mut WindowRuntime, u
     let work = if trash {
         let label = path.file_name().unwrap_or(path.as_os_str()).to_string_lossy().into_owned();
         #[cfg(any(test, feature = "test-tools"))]
-        if state.fixture {
-            return Err("Fixtures do not use the Trash.".into());
-        }
+        let fixture = state.fixture;
         let original = path.clone();
         let pending = state.system.service.effect(ticket, wake(state), move |ticket| {
             ticket.check()?;
+            #[cfg(any(test, feature = "test-tools"))]
+            if fixture {
+                return crate::file_actions::fixture_trash(&path);
+            }
             crate::file_actions::trash(&path)
         })?;
         FileWork::Trash { name: label, original, pending }

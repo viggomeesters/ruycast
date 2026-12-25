@@ -42,6 +42,17 @@ pub fn trash(path: &Path) -> Result<PathBuf, String> {
         .map_err(|error| format!("Could not move it to the Trash. {}", error.localizedDescription()))?;
     moved.and_then(|url| url.path()).map(|path| PathBuf::from(path.to_string())).ok_or_else(|| "It is in the Trash, but cannot be put back from here.".into())
 }
+/// Where owned fixtures throw a file away: beside it, never in the real Trash.
+#[cfg(any(test, feature = "test-tools"))]
+pub const FIXTURE_TRASH: &str = "thrown-away";
+#[cfg(any(test, feature = "test-tools"))]
+pub fn fixture_trash(path: &Path) -> Result<PathBuf, String> {
+    let folder = path.parent().ok_or("Missing folder")?.join(FIXTURE_TRASH);
+    std::fs::create_dir_all(&folder).map_err(|error| error.to_string())?;
+    let trashed = folder.join(path.file_name().ok_or("Missing name")?);
+    crate::storage_recovery::rename_new(path, &trashed).map_err(|error| error.to_string())?;
+    Ok(trashed)
+}
 pub fn put_back(original: &Path, trashed: &Path) -> Result<(), String> {
     crate::storage_recovery::rename_new(trashed, original).map_err(|error| match error.kind() {
         std::io::ErrorKind::AlreadyExists => "There is a new file with that name. Open the Trash to put the old one back.".into(),

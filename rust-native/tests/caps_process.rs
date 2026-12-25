@@ -17,7 +17,7 @@ fn invoke(input: Value, library: Option<&str>) -> Output {
     static NEXT: AtomicU64 = AtomicU64::new(0);
     let parent = std::env::var_os("RUYCAST_NATIVE_TEST_FIXTURE_DIR")
         .map(PathBuf::from)
-        .unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("target"));
+        .unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join(".build"));
     assert!(parent.is_absolute());
     fs::create_dir_all(&parent).unwrap();
     let directory = parent.join(format!(

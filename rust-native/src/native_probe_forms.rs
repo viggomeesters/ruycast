@@ -664,6 +664,8 @@ pub(super) fn probe(controller: &Controller, connection: &std::sync::Arc<ruycast
                 request["text"].as_str().ok_or("Missing argument text")?,
             ));
         }
+        // Only a button that can be seen can be pressed.
+        Some("add-argument") if state.surface.command.add_argument.isHiddenOrHasHiddenAncestor() => return Err("The arguments are folded away".into()),
         Some("add-argument") => unsafe {
             state.surface.command.add_argument.performClick(None);
         },

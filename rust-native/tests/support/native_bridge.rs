@@ -16,7 +16,7 @@ const UNPUBLISHED_PROBE_REFUSAL: &str = "Native view changed before probe dispat
 pub fn normal_host() -> PathBuf {
     let path = std::env::var_os("RUYCAST_TEST_NORMAL_HOST")
         .map(PathBuf::from)
-        .unwrap_or_else(|| runtime_host::root().join("rust-native/target/debug/ruycast-native"));
+        .unwrap_or_else(|| runtime_host::root().join("rust-native/.build/debug/ruycast-native"));
     assert!(
         path.is_absolute() && path.is_file(),
         "Verified normal-feature refusal host required"

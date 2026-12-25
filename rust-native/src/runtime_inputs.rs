@@ -162,7 +162,12 @@ fn process_input(state: &mut SharedState, window: &mut WindowRuntime, ui: &Arc<C
         input.action = *action.clone();
     }
     if let Some(id) = match &input.action { Action::Named { name, .. } => clipboard::undo_id(name), _ => None } {
-        // Also from the notice, after the launcher has closed.
+        // Also from the notice, after the launcher has closed. The key may be
+        // meant for the app with the link; the button of the notice is not.
+        if id.is_none() && window.session.waits() {
+            window.session.ignore(input.received);
+            return;
+        }
         window.input_intent = input.intent;
         if let Err(error) = clipboard::undo(state, window, ui, id, input.deadline) { window.message = error; }
         return;

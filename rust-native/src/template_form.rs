@@ -217,7 +217,7 @@ fn fixture_gate(home: &std::path::Path, shared: &Shared, generation: u64) -> Res
         return Ok(());
     }
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("target")
+        .join(".build")
         .canonicalize()
         .map_err(|e| e.to_string())?;
     let legacy = home.starts_with(root)
@@ -354,7 +354,7 @@ mod tests {
         assert!(!explicit_fixture_boundary(&alias.join("child"), &alias), "symlink ancestor");
         assert!(explicit_fixture_boundary(&child, &scope), "restored owned boundary");
 
-        let legacy = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("target")
+        let legacy = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(".build")
             .join(format!("template-legacy-{}", std::process::id()));
         std::fs::DirBuilder::new().mode(0o700).create(&legacy).unwrap();
         let _legacy_cleanup = Cleanup(legacy.clone());

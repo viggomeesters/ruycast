@@ -23,12 +23,15 @@ const CACHE_ROOTS: &[&str] = &[
     ".build/installer-tools",
     ".build/oracle-core",
     ".build/oracle-policy",
-    "rust-native/target",
-    "rust-native/target/validation-build",
-    "rust-native/target/validation-headless",
-    "rust-native/target/validation-native",
-    "rust-native/target/validation-release",
+    "rust-native/.build",
+    "rust-native/.build/validation-build",
+    "rust-native/.build/validation-headless",
+    "rust-native/.build/validation-native",
+    "rust-native/.build/validation-release",
 ];
+/// Where the crates were built before their output became hidden. Nothing
+/// writes here any more, so all of it goes.
+const OLD_OUTPUT: &[&str] = &["rust-native/target", "rust/target"];
 const CACHE_DIRECTORIES: &[&str] = &["build", "deps", "incremental", ".fingerprint"];
 const PROFILES: &[&str] = &["debug", "release", "test"];
 const TARGET_TRIPLES: &[&str] = &["aarch64-apple-darwin", "x86_64-apple-darwin"];
@@ -149,6 +152,25 @@ fn cache_bytes(path: &Path) -> Result<u64> {
     Ok(total)
 }
 
+/// The bytes of everything below a folder, for removal as a whole. A link in
+/// it is removed as a link; anything of another user or disk is refused.
+fn whole_bytes(path: &Path, device: u64) -> Result<u64> {
+    let meta = fs::symlink_metadata(path).map_err(error)?;
+    if meta.uid() != unsafe { libc::geteuid() } || meta.dev() != device {
+        return Err(format!("Refusing old output of another owner or disk: {}", path.display()));
+    }
+    if !meta.is_dir() {
+        return Ok(meta.len());
+    }
+    let mut total = 0u64;
+    for entry in fs::read_dir(path).map_err(error)? {
+        total = total
+            .checked_add(whole_bytes(&entry.map_err(error)?.path(), device)?)
+            .ok_or("Old output byte count overflowed.")?;
+    }
+    Ok(total)
+}
+
 fn profile_directories(target_root: &Path) -> Result<Vec<PathBuf>> {
     let mut profiles = Vec::new();
     let meta = match fs::symlink_metadata(target_root) {
@@ -213,7 +235,7 @@ fn last_change(path: &Path) -> Result<i64> {
     Ok(latest)
 }
 
-/// Whether any allowlisted Cargo cache exists, and if so whether none of them
+/// Whether any allowlisted Cargo cache or old output exists, and if so whether none of them
 /// changed in the last `seconds`.
 pub fn unused_for(root: &Path, seconds: i64, now: i64) -> Result<bool> {
     let mut latest = None;
@@ -228,6 +250,11 @@ pub fn unused_for(root: &Path, seconds: i64, now: i64) -> Result<bool> {
                     latest = latest.max(Some(last_change(&candidate)?));
                 }
             }
+        }
+    }
+    for relative in OLD_OUTPUT {
+        if let Some(old) = checked_dir(root, Path::new(relative))? {
+            latest = latest.max(Some(last_change(&old)?));
         }
     }
     Ok(latest.is_some_and(|latest| now.saturating_sub(latest) > seconds))
@@ -282,6 +309,24 @@ pub fn clean(root: &Path, lease: &BuildLock) -> Result<serde_json::Value> {
             }
         }
     }
+    for relative in OLD_OUTPUT {
+        let Some(old) = checked_dir(root, Path::new(relative))? else {
+            continue;
+        };
+        let metadata = fs::symlink_metadata(&old).map_err(error)?;
+        let device = fs::symlink_metadata(root).map_err(error)?.dev();
+        let size = whole_bytes(&old, device)?;
+        lease.validate()?;
+        let current = checked_dir(root, Path::new(relative))?.map(fs::symlink_metadata);
+        if !matches!(current, Some(Ok(current)) if (current.dev(), current.ino()) == (metadata.dev(), metadata.ino())) {
+            return Err(format!("Old output identity changed: {}", old.display()));
+        }
+        fs::remove_dir_all(&old).map_err(error)?;
+        removed_bytes = removed_bytes
+            .checked_add(size)
+            .ok_or("Removed cache byte count overflowed.")?;
+        removed.push((*relative).to_owned());
+    }
     lease.validate()?;
     let after = available_bytes(root)?;
     Ok(json!({
@@ -325,13 +370,13 @@ mod tests {
                 .unwrap();
             fs::create_dir_all(root.join(".build/delivery-tools/debug/incremental")).unwrap();
             fs::create_dir_all(root.join(".build/delivery-tools/debug/deps")).unwrap();
-            fs::create_dir_all(root.join("rust-native/target/debug/.fingerprint")).unwrap();
-            fs::create_dir_all(root.join("rust-native/target/debug/build")).unwrap();
-            fs::create_dir_all(root.join("rust-native/target/debug/deps")).unwrap();
-            fs::create_dir_all(root.join("rust-native/target/debug/incremental")).unwrap();
-            fs::create_dir_all(root.join("rust-native/target/verification")).unwrap();
+            fs::create_dir_all(root.join("rust-native/.build/debug/.fingerprint")).unwrap();
+            fs::create_dir_all(root.join("rust-native/.build/debug/build")).unwrap();
+            fs::create_dir_all(root.join("rust-native/.build/debug/deps")).unwrap();
+            fs::create_dir_all(root.join("rust-native/.build/debug/incremental")).unwrap();
+            fs::create_dir_all(root.join("rust-native/.build/verification")).unwrap();
             let evidence_cache =
-                root.join("rust-native/target/validation-build/evidence/debug/deps");
+                root.join("rust-native/.build/validation-build/evidence/debug/deps");
             fs::create_dir_all(&evidence_cache).unwrap();
             fs::write(release_root.join("development-build.json"), b"receipt").unwrap();
             fs::write(release_root.join("release-preparation.json"), b"pending").unwrap();
@@ -351,27 +396,27 @@ mod tests {
             )
             .unwrap();
             fs::write(
-                root.join("rust-native/target/debug/.fingerprint/old.json"),
+                root.join("rust-native/.build/debug/.fingerprint/old.json"),
                 b"cache",
             )
             .unwrap();
             fs::write(
-                root.join("rust-native/target/debug/build/old.out"),
+                root.join("rust-native/.build/debug/build/old.out"),
                 b"cache",
             )
             .unwrap();
             fs::write(
-                root.join("rust-native/target/debug/deps/old.rlib"),
+                root.join("rust-native/.build/debug/deps/old.rlib"),
                 b"cache",
             )
             .unwrap();
             fs::write(
-                root.join("rust-native/target/debug/incremental/old.o"),
+                root.join("rust-native/.build/debug/incremental/old.o"),
                 b"cache",
             )
             .unwrap();
             fs::write(
-                root.join("rust-native/target/debug/ruycast-native"),
+                root.join("rust-native/.build/debug/ruycast-native"),
                 b"binary",
             )
             .unwrap();
@@ -381,7 +426,7 @@ mod tests {
             )
             .unwrap();
             fs::write(
-                root.join("rust-native/target/verification/report.json"),
+                root.join("rust-native/.build/verification/report.json"),
                 b"evidence",
             )
             .unwrap();
@@ -394,7 +439,7 @@ mod tests {
             let lock_inode = fs::metadata(root.join(".build/artifacts.lock"))
                 .unwrap()
                 .ino();
-            let changed = last_change(&root.join("rust-native/target/debug/deps")).unwrap();
+            let changed = last_change(&root.join("rust-native/.build/debug/deps")).unwrap();
             assert!(!unused_for(&root, 60, changed + 60).unwrap());
             assert!(unused_for(&root, 60, changed + 3600).unwrap());
             let result = clean(&root, &lease).unwrap();
@@ -407,15 +452,15 @@ mod tests {
             for cache in [
                 root.join(".build/delivery-tools/debug/incremental"),
                 root.join(".build/delivery-tools/debug/deps"),
-                root.join("rust-native/target/debug/.fingerprint"),
-                root.join("rust-native/target/debug/build"),
-                root.join("rust-native/target/debug/deps"),
-                root.join("rust-native/target/debug/incremental"),
+                root.join("rust-native/.build/debug/.fingerprint"),
+                root.join("rust-native/.build/debug/build"),
+                root.join("rust-native/.build/debug/deps"),
+                root.join("rust-native/.build/debug/incremental"),
             ] {
                 assert!(!cache.exists(), "cache remains: {}", cache.display());
             }
             assert_eq!(
-                fs::read(root.join("rust-native/target/debug/ruycast-native")).unwrap(),
+                fs::read(root.join("rust-native/.build/debug/ruycast-native")).unwrap(),
                 b"binary"
             );
             assert_eq!(
@@ -431,7 +476,7 @@ mod tests {
                 b"pending"
             );
             assert_eq!(
-                fs::read(root.join("rust-native/target/verification/report.json")).unwrap(),
+                fs::read(root.join("rust-native/.build/verification/report.json")).unwrap(),
                 b"evidence"
             );
             assert_eq!(
@@ -448,6 +493,38 @@ mod tests {
         };
         cleanup();
         fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn cleanup_removes_old_output_whole_and_never_follows_a_link() {
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        let suffix = format!("ruycast-old-output-{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed));
+        let (root, outside) = (std::env::temp_dir().join(&suffix), std::env::temp_dir().join(format!("{suffix}-outside")));
+        fs::create_dir(&root).unwrap();
+        fs::create_dir(&outside).unwrap();
+        fs::write(outside.join("keep"), b"outside").unwrap();
+        let lease = BuildLock::acquire_from_environment(&root, &std::collections::BTreeMap::new()).unwrap();
+        for old in OLD_OUTPUT {
+            let old = root.join(old);
+            fs::create_dir_all(old.join("verification")).unwrap();
+            fs::write(old.join("verification/report.json"), b"old").unwrap();
+            std::os::unix::fs::symlink(&outside, old.join("evidence")).unwrap();
+            fs::write(old.parent().unwrap().join("Cargo.toml"), b"source").unwrap();
+        }
+        let changed = last_change(&root.join(OLD_OUTPUT[0])).unwrap();
+        assert!(!unused_for(&root, 60, changed).unwrap() && unused_for(&root, 60, changed + 3600).unwrap());
+        assert_eq!(clean(&root, &lease).unwrap()["removedDirectories"], json!(OLD_OUTPUT));
+        for old in OLD_OUTPUT {
+            assert!(!root.join(old).exists() && root.join(old).with_file_name("Cargo.toml").is_file());
+        }
+        // The folder itself, or one above it, may not lead out of the checkout.
+        std::os::unix::fs::symlink(&outside, root.join(OLD_OUTPUT[0])).unwrap();
+        assert!(clean(&root, &lease).unwrap_err().contains("linked"));
+        assert!(unused_for(&root, 0, i64::MAX).is_err());
+        assert_eq!(fs::read(outside.join("keep")).unwrap(), b"outside");
+        drop(lease);
+        fs::remove_dir_all(root).unwrap();
+        fs::remove_dir_all(outside).unwrap();
     }
 
     #[test]

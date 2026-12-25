@@ -31,7 +31,7 @@ fn case(mode: u8, full: bool, partial: bool) {
         static COPY: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
         COPY.get_or_init(|| {
             let copy = root.join(format!(
-                "rust-native/target/snippet-board-rust-{}.dylib",
+                "rust-native/.build/snippet-board-rust-{}.dylib",
                 std::process::id()
             ));
             assert!(!copy.exists(), "Never reuse an earlier owned artifact");

@@ -2,7 +2,8 @@
 pub const HISTORICAL_REFERENCE: &str =
     "git:f1259ea51dd312c3049d6af77b9275a7fdad54e3 (retired Swift package)";
 
-pub const PATHS: &str = r#".github/ISSUE_TEMPLATE/bug_report.md
+pub const PATHS: &str = r#".cargo/config.toml
+.github/ISSUE_TEMPLATE/bug_report.md
 .github/ISSUE_TEMPLATE/feature_request.md
 .github/pull_request_template.md
 .gitignore

@@ -199,7 +199,8 @@ impl Controller {
             if covered {
                 return;
             }
-            if !ruycast_native::clipboard_pace::locked() {
+            // A test window does not depend on the screen of the Mac it runs on.
+            if hidden || !ruycast_native::clipboard_pace::locked() {
                 if settings.permission_changed(hidden) {
                     self.reconcile();
                 }

@@ -357,7 +357,7 @@ mod tests {
     #[test]
     fn cancelled_same_id_reopen_cannot_publish_old_error_or_asset() {
         let parent = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("target")
+            .join(".build")
             .join(format!("clipboard-preview-{}", std::process::id()));
         struct Cleanup(PathBuf);
         impl Drop for Cleanup {
