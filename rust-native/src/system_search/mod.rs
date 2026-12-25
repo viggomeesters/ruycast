@@ -223,6 +223,7 @@ pub struct MenuNode {
 /// Fixtures implement this interface without reading any external application.
 pub trait Platform: Send + Sync {
     fn files(&self,_query:&str,_ticket:&Ticket)->Result<Vec<Command>,String>{Err("File search is unavailable.".into())}
+    fn file_index(&self, _home: &std::path::Path, _ticket: &Ticket) -> Result<crate::file_index::State, String> { Ok(Default::default()) }
     fn processes(&self,_ticket:&Ticket)->Result<Vec<crate::processes::Resource>,String>{Err("Process search is unavailable.".into())}
     fn end_process(&self, _identity: Identity, _force: bool, _ticket: &Ticket) -> Result<(), String> { Err("Quit is unavailable.".into()) }
     fn identity(&self, pid: i32) -> Option<Identity>;

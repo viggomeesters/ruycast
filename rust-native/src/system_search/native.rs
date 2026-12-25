@@ -426,6 +426,7 @@ pub fn activate(id: Identity, t: &Ticket) -> Result<(), String> {
 }
 impl Platform for Native {
     fn files(&self,query:&str,ticket:&Ticket)->Result<Vec<Command>,String>{crate::file_search::search(query,ticket)}
+    fn file_index(&self, home: &std::path::Path, ticket: &Ticket) -> Result<crate::file_index::State, String> { crate::file_index::check(home, ticket) }
     fn processes(&self,ticket:&Ticket)->Result<Vec<crate::processes::Resource>,String>{crate::processes::table(&crate::processes::Native,ticket)}
     fn end_process(&self, identity: Identity, force: bool, ticket: &Ticket) -> Result<(), String> { crate::processes::end(&crate::processes::Native, identity, force, ticket) }
     fn frame(&self, node: Element, t: &Ticket) -> Result<rustcast_core::Frame, String> {

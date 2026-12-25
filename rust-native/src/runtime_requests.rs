@@ -504,6 +504,8 @@ pub(super) fn status(state: &SharedState, window: &WindowRuntime, observer: &Con
         "theme":config.theme.as_deref().unwrap_or("system"),"menuBarVisible":config.menu_bar_visible.unwrap_or(true),
         "separateCommandKeys":config.separate_command_keys.unwrap_or(true),"clipboardCaptureActive":!headless && config.clipboard.enabled && state.clipboard.as_ref().is_some_and(|s|!s.paused)}});
     response["result"]["storageAndKeyboardHealthy"] = json!(state.healthy(true, None));
+    response["result"]["fileIndex"] = json!(state.system.file_index().name());
+    response["result"]["fileIndexWarning"] = json!(state.system.file_index().warning());
     response["result"]["clipboardEnabled"]=json!(config.clipboard.enabled);
     #[cfg(feature = "test-tools")]
     { response["result"]["lastNamedRefusal"] = json!(window.last_named_refusal.as_ref()); }

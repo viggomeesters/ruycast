@@ -19,7 +19,7 @@ pub(super) type Stamp = (
         bool,
         (u64, bool, u64, Option<u64>),
     ),
-    (Option<crate::connected::PassiveNotice>, Option<Arc<crate::analytics_dashboard::Surface>>, Option<(u64,u64,u64)>, bool, Option<String>, Option<String>, Option<crate::settings_surface::ClipboardStatus>, u64, u64, bool, [bool; 3], Option<Instant>),
+    (Option<crate::connected::PassiveNotice>, Option<Arc<crate::analytics_dashboard::Surface>>, Option<(u64,u64,u64)>, bool, Option<String>, Option<String>, Option<crate::settings_surface::ClipboardStatus>, u64, u64, bool, [bool; 3], (Option<Instant>, crate::file_index::State)),
 );
 impl WindowRuntime {
     /// The failure report Return copies: only while the launcher still shows
@@ -323,7 +323,7 @@ impl WindowRuntime {
                 executing,
                 self.results.stamp(),
             ),
-            (self.passive_notice.clone(), dashboard.clone(), self.dashboard_request, state.config_busy(), state.analytics.client().storage_error(), state.keyboard.as_ref().and_then(|k|k.error()),clipboard_status.clone(),self.session.navigation_revision, state.system.monitor.revision, state.healthy(false,None), [pending, self.session.waits(), state.welcome.holds()], self.session.waits_since()),
+            (self.passive_notice.clone(), dashboard.clone(), self.dashboard_request, state.config_busy(), state.analytics.client().storage_error(), state.keyboard.as_ref().and_then(|k|k.error()),clipboard_status.clone(),self.session.navigation_revision, state.system.monitor.revision, state.healthy(false,None), [pending, self.session.waits(), state.welcome.holds()], (self.session.waits_since(), self.system.index)),
         );
         if self.stamp.as_ref() == Some(&stamp) {
             return;
@@ -341,6 +341,9 @@ impl WindowRuntime {
                         crate::session::LINK_NOTICE.into()
                     } else if executing {
                         "Running…".into()
+                    } else if searches_system && self.system.scope == crate::system_search::Scope::Files {
+                        // An empty list says it itself.
+                        self.system.index.warning().filter(|_| self.session.row_count() > 0).unwrap_or_default().into()
                     } else {
                         String::new()
                     }
@@ -416,6 +419,7 @@ impl WindowRuntime {
         view.system_busy = self.system.busy();
         view.pending = pending;
         view.waits = self.session.waits_since();
+        view.file_index = if searches_system { self.system.index } else { Default::default() };
         view.denied = searches_system.then(|| crate::system_search::Denied::of(&self.message)).flatten();
         view.system_metadata = self.system.snapshot.metadata.clone();
         view.system_subtitles = system::subtitles(&self.system.snapshot);

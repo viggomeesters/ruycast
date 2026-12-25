@@ -966,3 +966,105 @@ fn undo_does_nothing_while_what_a_link_opened_waits() {
     k(&h, 6, CMD, "z");
     h.wait(|_| file.exists());
 }
+
+fn index(h: &Bridge, fields: Value) -> u64 {
+    let mut request = json!({"op":"system.fixture","action":"file-index"});
+    request.as_object_mut().unwrap().extend(fields.as_object().unwrap().clone());
+    h.rpc(&request)["result"]["looks"].as_u64().unwrap()
+}
+fn index_line(state: &str) -> &'static str {
+    match state {
+        "stalled" => "Spotlight finds no new files. Restarting this Mac may help.",
+        "stuck" => "Spotlight finds no new files. Rebuild its index.",
+        "building" => "Spotlight is still building its index. New files may be missing.",
+        _ => "",
+    }
+}
+fn index_status(h: &Bridge) -> (String, String) {
+    let status = h.rpc(&json!({"op":"status"}))["result"].clone();
+    let text = |key: &str| status[key].as_str().unwrap_or_default().to_owned();
+    (text("fileIndex"), text("fileIndexWarning"))
+}
+#[test]
+fn a_search_for_files_says_when_spotlight_finds_no_new_ones() {
+    let settings = |h: &Bridge| h.probe("settings-read", json!({}))["opened"].as_array().unwrap().len();
+    for (state, title) in [("stalled", "Spotlight finds no new files"), ("stuck", "Spotlight finds no new files"), ("building", "Not in the index yet"), ("off", "Spotlight is off for this disk"), ("working", "No files found")] {
+        let mut h = Bridge::new(Config::current(), false);
+        h.env.insert("RUYCAST_NATIVE_TEST_SYSTEM_SEARCH".into(), "owned".into());
+        h.start();
+        h.settled(|_| true);
+        assert_eq!(index(&h, json!({"state":state})), 0, "nothing is looked at before files are searched");
+        assert_eq!(index_status(&h), ("unknown".into(), String::new()));
+        assert_eq!(h.rpc(&json!({"op":"system.fixture","action":"files","names":["own-report.txt"]}))["ok"], true);
+        assert_eq!(h.rpc(&json!({"op":"show","mode":"files","query":""}))["ok"], true);
+        h.wait(|_| index_status(&h).0 == state);
+        // A quiet line below what was found, and no failure of the search.
+        h.probe("query", json!({"query":"own-report"}));
+        view(&h, |v| v["rows"] == 1 && v["selectedId"].is_string() && ["stalled", "stuck", "building"].iter().all(|other| text_contains(v, index_line(other)) == (*other == state)));
+        h.probe("query", json!({"query":"nowhere"}));
+        let empty = view(&h, |v| v["rows"] == 0 && text_contains(v, title));
+        assert!(index_line(state).is_empty() || !text_contains(&empty, index_line(state)), "said once: {empty}");
+        assert_eq!(text_contains(&empty, "Clear Search"), ["working", "building"].contains(&state));
+        assert_eq!(text_contains(&empty, "Restarting this Mac may help"), state == "stalled");
+        if state != "working" && state != "building" {
+            let before = settings(&h);
+            k(&h, 36, CMD, "\r");
+            h.wait(|_| settings(&h) == before + 1);
+            assert!(h.probe("settings-read", json!({}))["opened"].to_string().contains("Spotlight-Settings"));
+        }
+        assert_eq!(index(&h, json!({})), 1, "one look for all this typing");
+        assert_eq!(index_status(&h), (state.into(), index_line(state).into()));
+        let output = h.cli_output(&["status"]);
+        assert_eq!(String::from_utf8_lossy(&output.stdout).contains("finds no new files"), ["stalled", "stuck"].contains(&state));
+        // Other lists never mention it.
+        show(&h, "zzqx");
+        let other = view(&h, |v| v["input"] == "zzqx");
+        assert!(!text_contains(&other, "Spotlight"), "{other}");
+    }
+}
+#[test]
+fn an_answer_about_the_index_never_changes_a_list_that_is_shown() {
+    let h = files(&["own-report.txt"]);
+    index(&h, json!({"state":"stalled","delay":1200}));
+    h.probe("query", json!({"query":"nowhere"}));
+    view(&h, |v| text_contains(v, "Clear Search"));
+    h.wait(|_| index_status(&h).0 == "stalled");
+    std::thread::sleep(std::time::Duration::from_millis(200));
+    let shown = view(&h, |v| text_contains(v, "Clear Search"));
+    assert!(!text_contains(&shown, "Spotlight"), "{shown}");
+    k(&h, 36, CMD, "\r");
+    view(&h, |v| v["input"] == "");
+    assert!(h.probe("settings-read", json!({}))["opened"].as_array().unwrap().is_empty());
+    h.probe("query", json!({"query":"nowhere"}));
+    view(&h, |v| text_contains(v, "Spotlight finds no new files"));
+}
+#[test]
+fn the_command_line_alone_learns_about_the_index() {
+    let mut h = Bridge::new(Config::current(), false);
+    h.env.insert("RUYCAST_NATIVE_TEST_SYSTEM_SEARCH".into(), "owned".into());
+    h.start();
+    h.settled(|_| true);
+    let search = || h.rpc(&json!({"op":"search","mode":"files","query":"Fixture"}));
+    let warning = |reply: Value| reply["fileIndexWarning"].as_str().unwrap_or_default().to_owned();
+    // The search waits a moment for the look that began with it.
+    index(&h, json!({"state":"stalled","delay":600}));
+    let found = search();
+    assert_eq!(found["result"].as_array().unwrap().len(), 2);
+    assert_eq!(warning(found), index_line("stalled"));
+    let output = h.cli_output(&["search", "Fixture", "--mode", "files"]);
+    assert!(String::from_utf8_lossy(&output.stdout).contains("finds no new files"), "{output:?}");
+    // Not longer than a moment, and the answer is there for whoever asks
+    // later, however long that takes.
+    index(&h, json!({"state":"building","delay":3000}));
+    let begun = std::time::Instant::now();
+    assert_eq!(warning(search()), index_line("stalled"), "the last answer still holds");
+    assert!(begun.elapsed() < std::time::Duration::from_millis(2900));
+    std::thread::sleep(std::time::Duration::from_secs(12));
+    assert_eq!(index_status(&h), ("building".into(), index_line("building").into()));
+    assert_eq!(index(&h, json!({"delay":0})), 2);
+    assert_eq!(warning(search()), index_line("building"));
+    // Off is nobody's surprise here.
+    index(&h, json!({"state":"off"}));
+    assert_eq!(warning(search()), "");
+    assert_eq!(index_status(&h).0, "off");
+}

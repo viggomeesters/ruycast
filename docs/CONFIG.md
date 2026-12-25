@@ -368,6 +368,14 @@ ruycast quicklinks add '{"id":"quicklink.web-search","title":"Search the Web","k
 | Copy File, Copy Path | ⌥⌘C, ⇧⌘C | Puts the file, or its path as text, on the clipboard |
 | Move to Trash | ⌃X | Can be undone for a minute |
 
+**When files are missing.** Search Files asks Spotlight, the index of macOS. That index can stop taking in new files while macOS still calls it enabled. Ruycast says so when it is sure, in the empty list and in a line below what it did find. Restarting the Mac may help. If it does not, let macOS build the index again: add your disk to **Search Privacy** in System Settings → Spotlight and remove it again.
+
+To see this, Ruycast keeps one or two small files, named `Spotlight check`, in `~/Library/Application Support/Ruycast`, with what it saw in `spotlight.json` beside them. While you search for files it asks Spotlight for them, at most once in three minutes. It only says that the index stands still when all of this is true: an earlier file was found there and still is, a newer one of at least half an hour old is not, the Mac was awake that long and on for two hours, and two looks at least ten minutes apart saw no movement in the index: no newer dates, and the same count of a fixed sample, about one file in fifty. So it says nothing when it never saw the index work, shortly after a restart, or about a disk or folder that you left out. It says that the index is still being built when that sample grows fast while the newer file is missing. macOS may also put indexing off for a long time, for example to save power; that can look the same. An index that is off is only named in an empty list.
+
+A file search from the command line waits at most 1.5 seconds for a look that is still running. The small files stay when you remove Ruycast; you can delete them.
+
+`ruycast status` has the answer of the last hour in `fileIndex`: `working`, `building`, `stalled`, `stuck` when a restart did not help, `off`, or `unknown` when nothing is proven.
+
 Open With… also works for quicklinks and saved folders. **Always Open With…** (⇧⌘O) saves the app on a command of your own, as `applicationID`; choose macOS Default there to undo it. The list opens on the app that is saved, also when it is no longer installed, and on nothing when none is saved, so a second Return changes nothing. `ruycast run ID --app com.apple.Safari` opens something once in that app.
 
 ### Quicklinks from the browser

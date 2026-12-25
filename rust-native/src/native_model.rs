@@ -312,6 +312,7 @@ impl Model {
                 system_scope: view.system_scope,
                 system_busy: view.system_busy || view.pending,
                 denied: view.denied,
+                file_index: view.file_index,
                 app_choices: view.app_choices.clone(),
                 app_choices_pending: view.app_choices_pending,
                 visible: view.visible,

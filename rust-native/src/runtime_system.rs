@@ -43,10 +43,55 @@ pub(super) struct Shared {
     commands: Mutex<(HashMap<String, rustcast_core::Command>, VecDeque<String>)>,
     local_catalog: Mutex<Option<LocalCatalog>>,
     cli: Vec<Cli>,
+    index: Mutex<Index>,
     #[cfg(any(test, feature = "test-tools"))]
     pub fixture: Option<Arc<os::fixture::Fixture>>,
 }
+/// What is known about the Spotlight index.
+#[derive(Default)]
+struct Index {
+    /// The last answer, and when it came.
+    seen: Option<(crate::file_index::State, Instant)>,
+    /// When the last look began.
+    looked: Option<Instant>,
+    pending: Option<Pending<crate::file_index::State>>,
+}
+/// How long a search on the command line waits for a look that began with it.
+const LOOK_WAIT: Duration = Duration::from_millis(1500);
+/// Files are being searched, so now and then this looks at the index as well.
+fn look_at_index(state: &SharedState) {
+    let mut index = state.system.index.lock().unwrap_or_else(|p| p.into_inner());
+    if index.pending.is_none() && index.looked.is_none_or(|looked| looked.elapsed() >= crate::file_index::EVERY) {
+        let ticket = Ticket { deadline: Instant::now() + crate::file_index::BUDGET, live: Arc::new(|| true) };
+        index.looked = Some(Instant::now());
+        index.pending = state.system.service.file_index(state.configuration.paths.home.clone(), ticket, wake(state)).ok();
+    }
+}
+/// Takes the answer whenever it is there, in every pass of the runtime.
+fn collect_index(state: &SharedState) {
+    use crate::file_index::State;
+    let mut index = state.system.index.lock().unwrap_or_else(|p| p.into_inner());
+    let Some(answer) = index.pending.as_ref().and_then(Pending::finished) else { return };
+    index.pending = None;
+    match answer {
+        // A newer file is on its way; that it worked a moment ago stays true.
+        Ok(State::Unknown) if index.seen.is_some_and(|(seen, _)| seen == State::Working) => {}
+        Ok(next) => index.seen = Some((next, Instant::now())),
+        // No answer proves nothing, also not that the last one was wrong.
+        Err(_) => {}
+    }
+}
 impl Shared {
+    /// The last answer, as long as it can be true.
+    pub fn file_index(&self) -> crate::file_index::State {
+        let index = self.index.lock().unwrap_or_else(|p| p.into_inner());
+        index.seen.filter(|(_, at)| at.elapsed() < crate::file_index::LASTS).map(|(state, _)| state).unwrap_or_default()
+    }
+    /// A look that began a moment ago has no answer yet.
+    fn index_is_near(&self) -> bool {
+        let index = self.index.lock().unwrap_or_else(|p| p.into_inner());
+        index.pending.is_some() && index.looked.is_some_and(|looked| looked.elapsed() < LOOK_WAIT)
+    }
     pub fn new(fixture: bool, main: Option<os::main_bridge::Client>) -> Self {
         let sampler_source:Arc<dyn crate::resource_sampler::Source>={
             #[cfg(any(test,feature="test-tools"))]{if fixture{Arc::new(crate::resource_sampler::Fixture::default())}else{Arc::new(crate::resource_sampler::Native)}}
@@ -90,6 +135,7 @@ impl Shared {
             commands: Default::default(),
             local_catalog: Default::default(),
             cli: vec![],
+            index: Default::default(),
             #[cfg(any(test, feature = "test-tools"))]
             fixture: owned,
         }
@@ -181,6 +227,8 @@ pub(super) struct Owner {
     next_refresh:Option<Instant>,
     refreshing:bool,
     pub scope: Scope,
+    /// What was known about the index when these files were found.
+    pub index: crate::file_index::State,
     search: Option<Search>,
     completed: Option<SearchStamp>,
     pub snapshot: Results,
@@ -206,6 +254,7 @@ impl Default for Owner {
         Self {
             process_sort:Default::default(),next_refresh:None,refreshing:false,
             scope: Scope::MainTabs,
+            index: Default::default(),
             search: None,
             completed: None,
             snapshot: Default::default(),
@@ -277,6 +326,7 @@ impl Owner {
         self.scope_live = Arc::new(AtomicBool::new(true));
         self.refresh();
         self.scope = scope;
+        self.index = Default::default();
         self.snapshot = Default::default();
     }
 }
@@ -307,6 +357,9 @@ pub(super) fn tick(w: &mut WindowRuntime, state: &SharedState, ui: &Arc<Connecti
     if w.system.scope==Scope::Processes && w.system.next_refresh.is_some_and(|at|Instant::now()>=at){
         w.system.next_refresh=Some(Instant::now()+Duration::from_secs(2));
         if !w.session.actions_open&&w.editing.token().is_none()&&w.system.action.is_none(){w.system.completed=None;w.system.refreshing=true;}
+    }
+    if w.system.scope == Scope::Files {
+        look_at_index(state);
     }
     let stamp = search_stamp(state, w);
     if w.system.scope == Scope::MainTabs && w.session.query.is_empty() {
@@ -348,6 +401,9 @@ pub(super) fn tick(w: &mut WindowRuntime, state: &SharedState, ui: &Arc<Connecti
             && ui.latest_dismissal() == w.dismissal
         {
             w.system.completed = Some(stamp.clone());
+            // Fixed with the rows: what the list says, and what its button
+            // does, never changes under a hand that is on its way to it.
+            w.system.index = if w.system.scope == Scope::Files { state.system.file_index() } else { Default::default() };
             match result {
                 Ok(results) => {
                     // A late optional group cannot retarget an open action menu,

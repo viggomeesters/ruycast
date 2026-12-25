@@ -57,6 +57,9 @@ pub(in crate::runtime) fn cli_search(state: &mut SharedState, request: crate::co
         }
         return true;
     }
+    if scope == Scope::Files {
+        look_at_index(state);
+    }
     let context = request.context.clone();
     let ticket = Ticket {
         deadline: (Instant::now() + scope.budget()).min(context.deadline()),
@@ -232,6 +235,7 @@ pub(in crate::runtime) fn poll_cli(state: &mut SharedState) {
     let event=wake(state);state.system.monitor.tick(&state.system.service,state.system.sampler_source.clone(),event);
     state.system.pin(state.configuration.revision);
     state.system.service.reap();
+    collect_index(state);
     let mut remaining = vec![];
     for mut job in std::mem::take(&mut state.system.cli) {
         let changes = [
@@ -247,6 +251,7 @@ pub(in crate::runtime) fn poll_cli(state: &mut SharedState) {
         }
         let response = match &job.pending {
             CliPending::Builtin(p,state)=>p.poll().map(|r|r.map(|_|json!({"ok":true,"result":{"state":state}}))),
+            CliPending::Search(_) if job.scope == Scope::Files && state.system.index_is_near() => None,
             CliPending::Search(p) => p.poll().map(|r| {
                 let r = if job.scope == Scope::MainTabs {
                     r.or_else(|_| Ok(Results::default()))
@@ -260,6 +265,9 @@ pub(in crate::runtime) fn poll_cli(state: &mut SharedState) {
                     r.commands = combine(state, job.scope, q, &r, 0, limit);
                     let mut value = json!({"ok":true,"result":r.json()});
                     if job.request.value["processDetails"]==true {value["result"]=Value::Array(r.commands.iter().filter_map(|c|match r.metadata.get(&c.id){Some(os::Metadata::Process{process})=>Some(json!({"command":c,"metrics":process})),_=>None}).collect());}
+                    if job.scope == Scope::Files {
+                        value["fileIndexWarning"] = json!(state.system.file_index().warning());
+                    }
                     if let Some(a) = r.foreground {
                         value["foreground"] = json!(a.identity);
                     }

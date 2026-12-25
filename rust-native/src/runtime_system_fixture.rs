@@ -112,6 +112,18 @@ pub(in crate::runtime) fn fixture(state: &SharedState, request: &Value) -> Value
             *f.file_paths.lock().unwrap() = names.map(|name| home.join(name).to_string_lossy().into_owned()).collect();
             state.system.service.refresh();
         }
+        "file-index" => {
+            use crate::file_index::State as Index;
+            if let Some(name) = request["state"].as_str() {
+                let Some(next) = Index::ALL.into_iter().find(|state| state.name() == name) else {
+                    return json!({"ok":false,"error":"Unknown state of the index."});
+                };
+                *f.file_index.lock().unwrap() = next;
+                state.system.index.lock().unwrap_or_else(|p| p.into_inner()).looked = None;
+            }
+            if let Some(delay) = request["delay"].as_u64() { f.index_delay.store(delay, Ordering::Release); }
+            return json!({"ok":true,"result":{"looks":f.index_looks.load(Ordering::Acquire)}});
+        }
         "window-variant" => {
             let variant=request["variant"].as_str().unwrap_or("");
             if !["normal","minimized","long","empty","denied","loading"].contains(&variant) {
