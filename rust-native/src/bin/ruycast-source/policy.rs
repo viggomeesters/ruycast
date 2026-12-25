@@ -487,6 +487,7 @@ scripts/perf-probe.rs
 rust-native/src/bin/macos_effects_probe.rs
 rust-native/src/bin/private_results_fixture.rs
 rust-native/src/builtin_effects.rs
+rust-native/src/file_index.rs
 rust-native/src/file_search.rs
 rust-native/src/failure_context.rs
 rust-native/src/monitor.rs

@@ -53,7 +53,7 @@ fn message(model: &Model, data: &SurfaceData) -> (String, Tone) {
         return (date.map(|date| date.label.clone()).unwrap_or_default(), Tone::Plain);
     }
     let progress = text == "Loading…" || text == "Searching…" || (text == "Running…" && model.execution_running());
-    let notice = progress || text == ruycast_native::session::LINK_NOTICE;
+    let notice = progress || text == ruycast_native::session::LINK_NOTICE || ruycast_native::file_index::is_warning(&text);
     let tone = if notice { Tone::Plain } else { Tone::Failure };
     (text, tone)
 }

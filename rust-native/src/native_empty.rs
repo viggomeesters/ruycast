@@ -12,7 +12,7 @@ pub(super) fn launcher(model: &Model, data: &crate::native_surface::SurfaceData,
     if let Some(clipboard) = model.clipboard() {
         let filtered = clipboard.filter != ruycast_native::clipboard_items::Filter::All;
         let list = Clipboard { enabled: clipboard.enabled, held: clipboard.held, paused: clipboard.paused, filtered, why: &clipboard.empty("") };
-        return ruycast_native::empty_states::launcher(List::Clipboard(list), query, problem, data.denied);
+        return ruycast_native::empty_states::launcher(List::Clipboard(list), query, problem, data.denied, data.file_index);
     }
     let list = if model.script_result().is_some() {
         List::Results
@@ -21,7 +21,7 @@ pub(super) fn launcher(model: &Model, data: &crate::native_surface::SurfaceData,
     } else {
         List::Launcher(data.launcher_scope, data.system_scope.filter(|scope| *scope != Scope::MainTabs))
     };
-    ruycast_native::empty_states::launcher(list, query, problem, data.denied)
+    ruycast_native::empty_states::launcher(list, query, problem, data.denied, data.file_index)
 }
 /// The empty list that is on screen.
 pub(crate) struct Shown {
@@ -134,6 +134,9 @@ impl Controller {
             }
             Act::Accessibility => {
                 state.settings.open_accessibility(self.hidden_fixture());
+            }
+            Act::Spotlight => {
+                state.settings.open_spotlight(self.hidden_fixture());
             }
             Act::AllCommands => self.library_navigate("filter", "all"),
         }

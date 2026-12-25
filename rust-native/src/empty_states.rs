@@ -1,5 +1,6 @@
 //! What a list says when it shows nothing, and the one thing to do about it.
 //! Every state but a list that is still loading has an action that works.
+use crate::file_index::State;
 use crate::session::LauncherScope;
 use crate::system_search::{Denied, Scope};
 use rustcast_core::builtins::History;
@@ -18,6 +19,8 @@ pub enum Act {
     Reload,
     /// The privacy pane of System Settings.
     Accessibility,
+    /// The Spotlight page of System Settings.
+    Spotlight,
     /// Every command in the list of Settings.
     AllCommands,
 }
@@ -65,8 +68,8 @@ pub enum List<'a> {
     Launcher(Option<LauncherScope>, Option<Scope>),
 }
 /// `problem` is why the list could not be read, `denied` the permission that
-/// a search of this Mac went without.
-pub fn launcher(list: List<'_>, query: &str, problem: Option<&str>, denied: Option<Denied>) -> Empty {
+/// a search of this Mac went without, `index` what the search for files uses.
+pub fn launcher(list: List<'_>, query: &str, problem: Option<&str>, denied: Option<Denied>, index: State) -> Empty {
     let searching = !query.trim().is_empty();
     let (symbol, things) = match list {
         List::Results => ("magnifyingglass", "results"),
@@ -112,6 +115,18 @@ pub fn launcher(list: List<'_>, query: &str, problem: Option<&str>, denied: Opti
             } else {
                 say(symbol, clipboard.why, "Copy something in any app and it appears here.", "Clipboard Settings", Act::Named("clipboard.settings"))
             };
+        }
+    }
+    if searching && matches!(list, List::Launcher(None, Some(Scope::Files))) {
+        let words = match index {
+            State::Unknown | State::Working => None,
+            State::Building => return say("hourglass", "Not in the index yet", "Spotlight is still building its index. More files appear here as it goes on.", CLEAR, Act::ClearSearch),
+            State::Stalled => Some(("Spotlight finds no new files", "Restarting this Mac may help. If not, rebuild the index: add your disk to Search Privacy in Spotlight Settings and remove it again.")),
+            State::Stuck => Some(("Spotlight finds no new files", "A restart did not help. Rebuild the index: add your disk to Search Privacy in Spotlight Settings and remove it again.")),
+            State::Off => Some(("Spotlight is off for this disk", "Search Files needs its index. See whether your disk is under Search Privacy in Spotlight Settings.")),
+        };
+        if let Some((title, hint)) = words {
+            return say("exclamationmark.triangle", title, hint, "Open Spotlight Settings", Act::Spotlight);
         }
     }
     if searching {
@@ -177,7 +192,7 @@ mod tests {
         for list in lists {
             for query in ["", "  ", "word"] {
                 for problem in [None, Some("It did not answer."), Some(crate::system_search::ACCESSIBILITY_PERMISSION), Some(crate::system_search::SAFARI_PERMISSION)] {
-                    all.push((format!("{list:?} {query:?} {problem:?}"), launcher(list, query, problem, problem.and_then(Denied::of))));
+                    all.push((format!("{list:?} {query:?} {problem:?}"), launcher(list, query, problem, problem.and_then(Denied::of), Default::default())));
                 }
             }
         }
@@ -196,22 +211,43 @@ mod tests {
         assert!(loading().action.is_none());
     }
     #[test]
+    fn a_search_for_files_says_when_the_index_is_the_reason() {
+        let files = List::Launcher(None, Some(Scope::Files));
+        for (index, title) in [(State::Stalled, "finds no new files"), (State::Stuck, "finds no new files"), (State::Building, "yet"), (State::Off, "off")] {
+            let empty = launcher(files, "report", None, None, index);
+            // The button does what the text tells to do.
+            let (label, act) = empty.action.unwrap();
+            assert!(empty.title.contains(title) && (act == Act::Spotlight) == (index != State::Building), "{empty:?}");
+            assert!(act != Act::Spotlight || empty.hint.contains("Spotlight Settings") && label.contains("Spotlight Settings"));
+            // Nothing typed, another list and a failure have their own words.
+            assert!(!launcher(files, "", None, None, index).title.contains(title));
+            assert_eq!(launcher(List::Launcher(None, Some(Scope::Windows)), "x", None, None, index).action.unwrap().1, Act::ClearSearch);
+            assert_eq!(launcher(files, "x", Some("Why."), None, index).hint, "Why.");
+        }
+        for index in [State::Unknown, State::Working] {
+            assert_eq!(launcher(files, "report", None, None, index).title, "No files found");
+        }
+        // Nothing promises that a restart is enough.
+        assert!(launcher(files, "x", None, None, State::Stalled).hint.contains("Restarting this Mac may help"));
+        assert!(!launcher(files, "x", None, None, State::Stuck).hint.contains("may help"));
+    }
+    #[test]
     fn the_action_fits_the_reason() {
         let act = |empty: Empty| empty.action.unwrap().1;
         let windows = List::Launcher(None, Some(Scope::Windows));
-        assert_eq!(act(launcher(windows, "", Some("Why."), Some(Denied::Accessibility))), Act::Accessibility);
-        assert_eq!(act(launcher(List::Launcher(None, Some(Scope::Tabs)), "", Some("Why."), Some(Denied::Safari))), Act::Named("safari-access"));
-        assert_eq!(act(launcher(windows, "x", None, None)), Act::ClearSearch);
-        assert_eq!(act(launcher(windows, "", None, None)), Act::Named("refresh-system"));
+        assert_eq!(act(launcher(windows, "", Some("Why."), Some(Denied::Accessibility), Default::default())), Act::Accessibility);
+        assert_eq!(act(launcher(List::Launcher(None, Some(Scope::Tabs)), "", Some("Why."), Some(Denied::Safari), Default::default())), Act::Named("safari-access"));
+        assert_eq!(act(launcher(windows, "x", None, None, Default::default())), Act::ClearSearch);
+        assert_eq!(act(launcher(windows, "", None, None, Default::default())), Act::Named("refresh-system"));
         let clipboard = Clipboard { enabled: true, held: false, paused: true, filtered: false, why: "Clipboard is empty" };
-        assert_eq!(act(launcher(List::Clipboard(clipboard), "", None, None)), Act::ClipboardResume);
-        assert!(launcher(List::Clipboard(Clipboard { enabled: false, ..clipboard }), "", None, None).title.contains("off"));
+        assert_eq!(act(launcher(List::Clipboard(clipboard), "", None, None, Default::default())), Act::ClipboardResume);
+        assert!(launcher(List::Clipboard(Clipboard { enabled: false, ..clipboard }), "", None, None, Default::default()).title.contains("off"));
         // The words of a script say nothing about a permission of Ruycast.
         for words in ["Accessibility", "Automation", "Safari access"] {
-            assert_eq!(act(launcher(List::Results, "x", Some(words), None)), Act::Reload);
-            assert_eq!(act(launcher(windows, "", Some(words), None)), Act::Named("refresh-system"));
+            assert_eq!(act(launcher(List::Results, "x", Some(words), None, Default::default())), Act::Reload);
+            assert_eq!(act(launcher(windows, "", Some(words), None, Default::default())), Act::Named("refresh-system"));
         }
         // Nothing is left to leave in the search of everything.
-        assert_eq!(act(launcher(List::Launcher(None, None), "x", Some("Why."), None)), Act::ClearSearch);
+        assert_eq!(act(launcher(List::Launcher(None, None), "x", Some("Why."), None, Default::default())), Act::ClearSearch);
     }
 }

@@ -72,6 +72,7 @@ impl Parser {
         false
     }
     pub fn commands(mut self, query: &str) -> Vec<Command> {
+        self.paths.retain(|path| !crate::file_index::is_probe(path));
         self.paths.sort_by_cached_key(|path| rank(path, query));
         self.paths.into_iter().take(SHOWN).map(|path|{
         let title=autoreleasepool(|_|NSString::from_str(&path).lastPathComponent().to_string());

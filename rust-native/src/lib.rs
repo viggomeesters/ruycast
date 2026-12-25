@@ -108,6 +108,7 @@ pub mod window_arrangement;
 pub mod window_cycle;
 pub mod window_layout;
 pub mod os_command;
+pub mod file_index;
 pub mod file_search;
 pub mod processes;
 pub mod resource_sampler;

@@ -668,6 +668,9 @@ impl Settings {
     pub fn open_accessibility(&self, hidden: bool) -> String {
         self.open_url("x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility", hidden)
     }
+    pub fn open_spotlight(&self, hidden: bool) -> String {
+        self.open_url("x-apple.systempreferences:com.apple.Spotlight-Settings.extension", hidden)
+    }
     fn open_url(&self, target: &str, hidden: bool) -> String {
         self.opened.borrow_mut().push(target.into());
         let url = objc2_foundation::NSURL::URLWithString(&NSString::from_str(target));

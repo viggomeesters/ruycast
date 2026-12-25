@@ -86,7 +86,7 @@ pub fn reply(view: View, envelope: &Value, style: &Style) -> Text {
 fn status(result: &Value, style: &Style) -> String {
     let text = |value: &Value| value.as_str().map(block).unwrap_or_default();
     let mut lines = vec![];
-    for key in ["configError", "clipboardRecovery", "clipboardCleanupError"] {
+    for key in ["configError", "clipboardRecovery", "clipboardCleanupError", "fileIndexWarning"] {
         lines.extend(result[key].as_str().map(block));
     }
     for name in result["recoveredFiles"].as_array().into_iter().flatten() {
@@ -114,7 +114,7 @@ fn status(result: &Value, style: &Style) -> String {
     }
     let mut rest = result.clone();
     if let Some(map) = rest.as_object_mut() {
-        for key in ["configError", "clipboardRecovery", "clipboardCleanupError", "recoveredFiles", "stoppedServices", "stability"] {
+        for key in ["configError", "clipboardRecovery", "clipboardCleanupError", "fileIndexWarning", "recoveredFiles", "stoppedServices", "stability"] {
             map.remove(key);
         }
     }
@@ -372,11 +372,11 @@ mod tests {
     }
     #[test]
     fn status_says_what_needs_attention_before_the_fields() {
-        let value = json!({"ok":true,"result":{"version":"1.0.0","configError":null,"clipboardRecovery":"Kept as clipboard.damaged-1.json.",
+        let value = json!({"ok":true,"result":{"version":"1.0.0","configError":null,"clipboardRecovery":"Kept as clipboard.damaged-1.json.","fileIndexWarning":"Spotlight stands still.",
             "recoveredFiles":["clipboard.damaged-1.json","usage.damaged-1.json"],
             "stoppedServices":[{"service":"autoQuit","error":"Internal error.","at":"T1"}],
             "stability":{"lastUnexpectedRestart":{"at":"T2","build":"0.9.0","reason":"Internal error at a.rs:7"},"lastInternalError":null}}});
-        assert_eq!(out(View::Status, value), "Kept as clipboard.damaged-1.json.\nSet aside because it was damaged: usage.damaged-1.json\nAuto Quit stopped at T1: Internal error. Run ruycast services restart.\nLast unexpected restart: T2 (version 0.9.0). Internal error at a.rs:7\n\nversion  1.0.0\n");
+        assert_eq!(out(View::Status, value), "Kept as clipboard.damaged-1.json.\nSpotlight stands still.\nSet aside because it was damaged: usage.damaged-1.json\nAuto Quit stopped at T1: Internal error. Run ruycast services restart.\nLast unexpected restart: T2 (version 0.9.0). Internal error at a.rs:7\n\nversion  1.0.0\n");
         assert_eq!(out(View::Status, json!({"ok":true,"result":{"version":"1.0.0","stability":{"lastUnexpectedRestart":null}}})), "version  1.0.0\n");
     }
     #[test]

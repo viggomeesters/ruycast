@@ -12,6 +12,8 @@
 
 - Favorites and suggestions before you type. Pin a command with ⇧⌘F, move it with ⌥⌘↑ and ⌥⌘↓, and open the first nine rows with ⌘1 to ⌘9; below them are the commands you opened last. Turn it off in Settings → General to open the launcher as a search field only. `ruycast favorites` does the same from the command line.
 
+- Search Files says when Spotlight finds no new files any more, although macOS calls the index enabled, and what may help. It is only said where the index worked before. It also says when the index is still being built. `ruycast status` names it too.
+
 - ⌘Z brings back what you just removed, also after you typed to find it: a file, a command or a clipboard item. Text that you typed after the removal is undone first.
 
 - Fill in arguments in the search row. Quicklinks, snippets and scripts from the script folder show up to three fields after their name: text, a choice, a password or an optional value. Tab goes to the next field, Return runs the command or goes to the value that is missing. `remember` starts with the last value, kept on this Mac only; a password is never remembered, logged or shown. A script reads it from standard input, not from its arguments, and `ruycast run --secrets` asks for it. While you fill in, other results are out of the way.

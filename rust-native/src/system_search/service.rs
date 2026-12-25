@@ -90,6 +90,14 @@ pub struct Pending<T> {
     timeout_error: &'static str,
 }
 impl<T> Pending<T> {
+    /// The answer whenever it came, also when nobody asked for it in time.
+    pub fn finished(&self) -> Option<Result<T, String>> {
+        match self.receive.try_recv() {
+            Ok(answer) => Some(answer),
+            Err(mpsc::TryRecvError::Empty) => None,
+            Err(mpsc::TryRecvError::Disconnected) => Some(Err(self.timeout_error.into())),
+        }
+    }
     pub fn poll(&self) -> Option<Result<T, String>> {
         if Instant::now() >= self.deadline {
             self.stop.store(true, Ordering::Release);
@@ -110,6 +118,7 @@ impl<T> Drop for Pending<T> {
 pub struct Service {
     layouts: Arc<Mutex<crate::window_layout::Manager>>,
     resource_lane:Mutex<Lane>,
+    index_lane: Mutex<Lane>,
     pub main: Arc<providers::Provider>,
     pub dedicated: Arc<providers::Provider>,
     main_lane: Mutex<Lane>,
@@ -123,6 +132,12 @@ pub struct Service {
 impl Service {
     pub fn effect<T:Send+'static>(&self,ticket:Ticket,wake:Arc<dyn Fn()+Send+Sync>,job:impl FnOnce(Ticket)->Result<T,String>+Send+'static)->Result<Pending<T>,String>{self.action_lane.lock().unwrap_or_else(|p|p.into_inner()).spawn(ticket,wake,job)}
     pub fn resource<T:Send+'static>(&self,ticket:Ticket,wake:Arc<dyn Fn()+Send+Sync>,job:impl FnOnce(Ticket)->Result<T,String>+Send+'static)->Result<Pending<T>,String>{self.resource_lane.lock().unwrap_or_else(|p|p.into_inner()).spawn(ticket,wake,job)}
+    /// Whether Spotlight takes in new files. On a worker of its own, so that a
+    /// search never waits for it.
+    pub fn file_index(&self, home: std::path::PathBuf, ticket: Ticket, wake: Arc<dyn Fn() + Send + Sync>) -> Result<Pending<crate::file_index::State>, String> {
+        let platform = self.dedicated.platform.clone();
+        self.index_lane.lock().unwrap_or_else(|p| p.into_inner()).spawn(ticket, wake, move |ticket| platform.file_index(&home, &ticket))
+    }
     pub fn layout(
         &self,
         layout: String,
@@ -189,6 +204,7 @@ impl Service {
         Self {
             layouts: Default::default(),
             resource_lane:Default::default(),
+            index_lane: Default::default(),
             main: Arc::new(providers::Provider::new(platform.clone(), true)),
             dedicated: Arc::new(providers::Provider::new(platform, false)),
             main_lane: Default::default(),
@@ -400,6 +416,7 @@ impl Service {
     pub fn reap(&self) {
         for lane in [
             &self.resource_lane,
+            &self.index_lane,
             &self.main_lane,
             &self.dedicated_lane,
             &self.action_lane,

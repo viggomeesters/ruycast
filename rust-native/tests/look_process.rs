@@ -152,6 +152,16 @@ impl Tour {
             self.show(scope, if scope == "files" { "Fixture" } else { "" });
             self.look(&format!("launcher-{scope}"), false);
         }
+        for state in ["stalled", "stuck", "building", "off"] {
+            self.send(json!({"op":"system.fixture","action":"file-index","state":state}));
+            self.show("files", "");
+            self.host.wait(|status| status["fileIndex"] == state);
+            for (query, name, words) in [("Fixture", "rows", "Fixture Folder"), ("nowhere", "empty", if state == "building" { "Not in the index yet" } else { "Open Spotlight Settings" })] {
+                self.show("files", query);
+                self.look_for(&format!("launcher-files-{state}-{name}"), false, &[words]);
+            }
+        }
+        self.send(json!({"op":"system.fixture","action":"file-index","state":"working"}));
         let now = ruycast_native::clipboard_history::now();
         self.send(json!({"op":"clipboard.import","items":[
             {"id":"raycast-look-1","text":"Call the bakery about the order for Friday and ask whether the cake can be ready before noon","source":"Notes","date":now},

@@ -19,6 +19,9 @@ pub struct Node {
 pub type SafariEffectHook = Box<dyn FnOnce(&Fixture) + Send>;
 pub struct Fixture {
     pub file_paths: Mutex<Vec<String>>,
+    pub file_index: Mutex<crate::file_index::State>,
+    pub index_looks: std::sync::atomic::AtomicUsize,
+    pub index_delay: std::sync::atomic::AtomicU64,
     pub process_fixture:crate::processes::fixture::Fixture,
     pub nodes: Mutex<std::collections::HashMap<Element, Node>>,
     pub apps: Mutex<Vec<Application>>,
@@ -104,7 +107,7 @@ impl Default for Fixture {
         open.ints.insert("AXMenuItemCmdModifiers".into(), 0);
         let mut unavailable = node("Unavailable Owned", "AXMenuItem");
         unavailable.bools.insert("AXEnabled".into(), false);
-        Self{file_paths:Mutex::new(vec!["/owned/Fixture Document.txt".into(),"/owned/Fixture Folder".into()]),process_fixture:Default::default(),nodes:Mutex::new([(Element(1),application),(Element(2),first),(Element(3),second),(Element(4),bar),(Element(5),file),(Element(6),menu),(Element(7),open),(Element(8),unavailable)].into()),apps:Mutex::new(vec![app]),application_roots:Mutex::new([(id.pid,Element(1))].into()),application_reads:Default::default(),list_requests:Default::default(),trace_read_requests:AtomicBool::new(false),tabs:Mutex::new(vec![Tab{window:51,index:1,title:"Owned Tab".into(),url:"https://example.invalid/owned".into()}]),shortcuts:Mutex::new(apple_shortcuts::parse(b"Owned Shortcut (aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee)\nOwned Shortcut (11111111-2222-3333-4444-555555555555)\n").unwrap()),shortcuts_failure:AtomicBool::new(false),trusted:AtomicBool::new(true),safari_denied:AtomicBool::new(false),reads:AtomicUsize::new(0),effects:Default::default(),element_effects:Default::default(),delay_ms:AtomicUsize::new(0),before_identity:Default::default(),selected:Default::default(),after_safari_select:Default::default(),after_safari_front:Default::default(),restore_failure:AtomicBool::new(false),raise_failure:AtomicBool::new(false),after_window_restore:Default::default(),busy_strings:AtomicUsize::new(0),minimum_width:AtomicUsize::new(0),secure_input:AtomicBool::new(false)}
+        Self{file_index:Default::default(),index_looks:Default::default(),index_delay:Default::default(),file_paths:Mutex::new(vec!["/owned/Fixture Document.txt".into(),"/owned/Fixture Folder".into()]),process_fixture:Default::default(),nodes:Mutex::new([(Element(1),application),(Element(2),first),(Element(3),second),(Element(4),bar),(Element(5),file),(Element(6),menu),(Element(7),open),(Element(8),unavailable)].into()),apps:Mutex::new(vec![app]),application_roots:Mutex::new([(id.pid,Element(1))].into()),application_reads:Default::default(),list_requests:Default::default(),trace_read_requests:AtomicBool::new(false),tabs:Mutex::new(vec![Tab{window:51,index:1,title:"Owned Tab".into(),url:"https://example.invalid/owned".into()}]),shortcuts:Mutex::new(apple_shortcuts::parse(b"Owned Shortcut (aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee)\nOwned Shortcut (11111111-2222-3333-4444-555555555555)\n").unwrap()),shortcuts_failure:AtomicBool::new(false),trusted:AtomicBool::new(true),safari_denied:AtomicBool::new(false),reads:AtomicUsize::new(0),effects:Default::default(),element_effects:Default::default(),delay_ms:AtomicUsize::new(0),before_identity:Default::default(),selected:Default::default(),after_safari_select:Default::default(),after_safari_front:Default::default(),restore_failure:AtomicBool::new(false),raise_failure:AtomicBool::new(false),after_window_restore:Default::default(),busy_strings:AtomicUsize::new(0),minimum_width:AtomicUsize::new(0),secure_input:AtomicBool::new(false)}
     }
 }
 impl Fixture {
@@ -145,6 +148,7 @@ impl Fixture {
 }
 impl Platform for Fixture {
     fn files(&self,query:&str,ticket:&Ticket)->Result<Vec<Command>,String>{self.read(ticket)?;let query=crate::file_search::query(query)?;if query.is_empty(){return Ok(vec![]);}let mut parser=crate::file_search::Parser::default();let gone=|path:&str|std::path::Path::new(path).parent().zip(std::path::Path::new(path).file_name()).is_some_and(|(folder,name)|folder.join(crate::file_actions::FIXTURE_TRASH).join(name).exists());for path in self.file_paths.lock().unwrap().iter().filter(|path|!gone(path)){parser.feed(path.as_bytes());parser.feed(&[0]);}Ok(parser.commands(&query).into_iter().filter(|c|super::matches(&c.title,&query)).collect())}
+    fn file_index(&self, _: &std::path::Path, ticket: &Ticket) -> Result<crate::file_index::State, String> { std::thread::sleep(std::time::Duration::from_millis(self.index_delay.load(Ordering::Acquire))); ticket.check()?; self.index_looks.fetch_add(1, Ordering::AcqRel); Ok(*self.file_index.lock().unwrap()) }
     fn processes(&self,ticket:&Ticket)->Result<Vec<crate::processes::Resource>,String>{self.read(ticket)?;crate::processes::table(&self.process_fixture,ticket)}
     fn end_process(&self, identity: Identity, force: bool, ticket: &Ticket) -> Result<(), String> {
         self.read(ticket)?;

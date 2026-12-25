@@ -101,6 +101,8 @@ pub struct View {
     pub waits: Option<Instant>,
     /// The permission that keeps this search from working.
     pub denied: Option<crate::system_search::Denied>,
+    /// Whether Spotlight still finds new files.
+    pub file_index: crate::file_index::State,
     pub system_subtitles: std::collections::HashMap<String,String>,
     pub system_metadata: std::collections::HashMap<String,crate::system_search::Metadata>,
     pub utility_scope:Option<String>,
@@ -263,6 +265,7 @@ impl View {
             pending: false,
             waits: None,
             denied: None,
+            file_index: Default::default(),
             system_subtitles: Default::default(),
             system_metadata: Default::default(),
             utility_scope:None,
