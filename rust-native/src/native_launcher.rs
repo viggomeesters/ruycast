@@ -52,8 +52,9 @@ fn message(model: &Model, data: &SurfaceData) -> (String, Tone) {
         let date = input.and_then(|editor| editor.task_date.as_ref());
         return (date.map(|date| date.label.clone()).unwrap_or_default(), Tone::Plain);
     }
-    let progress = text == "Loading…" || text == "Searching…" || (text == "Running…" && model.execution_running());
-    let notice = progress || text == ruycast_native::session::LINK_NOTICE || ruycast_native::file_index::is_warning(&text);
+    let progress = text == "Loading…" || text == ruycast_native::empty_states::KEYCHAIN || text == "Searching…" || (text == "Running…" && model.execution_running());
+    let notice = progress || text == ruycast_native::session::LINK_NOTICE || ruycast_native::file_index::is_warning(&text)
+        || ruycast_native::password_history::is_loss(&text);
     let tone = if notice { Tone::Plain } else { Tone::Failure };
     (text, tone)
 }
@@ -87,6 +88,9 @@ fn bar(model: &Model, data: &SurfaceData) -> Option<Bar> {
 }
 fn empty(model: &Model, data: &SurfaceData) -> Empty {
     let running = model.script_result().is_some_and(|result| result.busy && result.error.is_empty());
+    if model.utility_busy() && model.message() == ruycast_native::empty_states::KEYCHAIN {
+        return ruycast_native::empty_states::keychain();
+    }
     if running || data.system_busy || model.utility_busy() || model.clipboard().is_some_and(|clipboard| clipboard.searching) {
         return ruycast_native::empty_states::loading();
     }

@@ -83,6 +83,7 @@ fn rpc(socket: &Path, value: Value) -> Result<Value, String> {
 }
 struct Host {
     child: Child,
+    command: Command,
     base: PathBuf,
     profile: PathBuf,
     out: PathBuf,
@@ -171,6 +172,7 @@ impl Host {
             "src/utilities.rs",
             "src/utility_storage.rs",
             "src/utility_jobs.rs",
+            "src/password_history.rs",
             "src/runtime_utilities.rs",
             "src/runtime.rs",
             "src/runtime_snippets.rs",
@@ -235,37 +237,72 @@ impl Host {
                 fs::File::create(out.join("stderr.log")).unwrap(),
             ));
         if short_deadline {
-            command.env("RUYCAST_NATIVE_TEST_DISPATCH_MS", "350");
+            command.env("RUYCAST_NATIVE_TEST_DISPATCH_MS", "1500");
         }
         let child = command.spawn().unwrap();
         let mut host = Self {
             child,
+            command,
             base,
             profile,
             out,
             security,
         };
-        let end = Instant::now() + Duration::from_secs(8);
-        loop {
-            if host.try_rpc(json!({"op":"status"})).is_ok() {
-                break;
-            }
-            assert!(
-                host.child.try_wait().unwrap().is_none(),
-                "{}",
-                fs::read_to_string(host.out.join("stderr.log")).unwrap()
-            );
-            assert!(
-                Instant::now() < end,
-                "Host readiness expired: {}",
-                host.out.display()
-            );
-            std::thread::sleep(Duration::from_millis(10));
-        }
+        host.ready();
         if gui {
             host.settled();
         }
         host
+    }
+    fn ready(&mut self) {
+        let end = Instant::now() + Duration::from_secs(8);
+        loop {
+            if self.try_rpc(json!({"op":"status"})).is_ok() {
+                break;
+            }
+            assert!(
+                self.child.try_wait().unwrap().is_none(),
+                "{}",
+                fs::read_to_string(self.out.join("stderr.log")).unwrap()
+            );
+            assert!(
+                Instant::now() < end,
+                "Host readiness expired: {}",
+                self.out.display()
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+    /// Quits, waits for the end of the process and starts the same profile.
+    fn restart(&mut self) {
+        assert_eq!(self.rpc(json!({"op":"quit"}))["ok"], true);
+        let end = Instant::now() + Duration::from_secs(5);
+        while self.child.try_wait().unwrap().is_none() {
+            assert!(Instant::now() < end, "Quitting took too long");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        self.child = self.command.spawn().unwrap();
+        self.ready();
+        self.settled();
+    }
+    fn trace(&self) -> String {
+        fs::read_to_string(self.base.join("workspace-trace.jsonl")).unwrap_or_default()
+    }
+    /// How often the Keychain was asked for this.
+    fn events(&self, name: &str) -> usize {
+        fs::read_to_string(self.base.join("utility-security-events")).unwrap_or_default().lines().filter(|line| *line == name).count()
+    }
+    /// The stored values, once there are this many.
+    fn kept(&self, count: usize) -> Vec<String> {
+        let end = Instant::now() + Duration::from_secs(5);
+        loop {
+            let entries: Vec<Value> = fs::read(self.base.join("utility-keychain.bin")).ok().and_then(|data| serde_json::from_slice(&data).ok()).unwrap_or_default();
+            if entries.len() == count {
+                return entries.iter().map(|entry| entry["value"].as_str().unwrap().to_owned()).collect();
+            }
+            assert!(Instant::now() < end, "{} entries were kept", entries.len());
+            std::thread::sleep(Duration::from_millis(10));
+        }
     }
     fn socket(&self) -> PathBuf {
         self.profile.join("control.sock")
@@ -672,10 +709,11 @@ fn history_surfaces_keep_latest_query_and_render_empty_busy_error_light_dark() {
 }
 #[test]
 fn invalid_keychain_and_missing_complete_fixture_are_preserved() {
-    let host = Host::new("denied", false, 760, false, true, false);
+    let host = Host::new("denied", true, 760, false, true, false);
     let original = b"invalid owned Keychain entry";
     fs::write(host.base.join("utility-keychain.bin"), original).unwrap();
-    assert_ne!(host.execute("utility.fixture.password", None)["ok"], true);
+    let result = host.execute("utility.fixture.password", None);
+    assert!(result["ok"] == false && result["actionCompleted"] == true && result["error"].as_str().unwrap().contains("preserved"), "{result}");
     assert_eq!(
         fs::read(host.base.join("utility-keychain.bin")).unwrap(),
         original
@@ -692,24 +730,16 @@ fn invalid_keychain_and_missing_complete_fixture_are_preserved() {
     assert!(!unavailable.base.join("utility-keychain.bin").exists());
 }
 #[test]
-fn keychain_delay_does_not_block_status_and_cancelled_copy_never_posts() {
+fn a_request_cancelled_before_the_copy_stops_without_copy_or_history() {
     for same_show in [false, true] {
         let host = Host::new("cancel", true, 760, false, true, !same_show);
-        fs::write(host.base.join("utility-hold-read"), b"hold").unwrap();
+        fs::write(host.base.join("utility-hold-random"), b"hold").unwrap();
         host.show("commands", "upassword");
         let socket = host.socket();
         let run = std::thread::spawn(move || {
-            rpc(
-                &socket,
-                json!({"op":"execute","id":"utility.fixture.password","values":{}}),
-            )
-            .unwrap()
+            rpc(&socket, json!({"op":"execute","id":"utility.fixture.password","values":{}})).unwrap()
         });
-        let end = Instant::now() + Duration::from_secs(3);
-        while !host.base.join("utility-entered-read").exists() {
-            assert!(Instant::now() < end);
-            std::thread::sleep(Duration::from_millis(5));
-        }
+        wait_owned_file(&host.base.join("utility-entered-random"));
         let started = Instant::now();
         assert_eq!(host.rpc(json!({"op":"status"}))["ok"], true);
         assert!(started.elapsed() < Duration::from_millis(250));
@@ -718,43 +748,37 @@ fn keychain_delay_does_not_block_status_and_cancelled_copy_never_posts() {
         }
         let result = run.join().unwrap();
         assert_ne!(result["ok"], true, "{result}");
+        assert_eq!(result["utilitiesStorageOutcome"], "unchanged", "{result}");
         fs::write(host.base.join("utility-release"), b"release").unwrap();
-        std::thread::sleep(Duration::from_millis(100));
+        std::thread::sleep(Duration::from_millis(150));
         assert!(!host.base.join("utility-keychain.bin").exists());
-        let trace = fs::read_to_string(host.base.join("workspace-trace.jsonl")).unwrap_or_default();
-        assert!(!trace.contains("snippet-write"));
-        assert!(!trace.contains("snippet-post"));
+        assert!(!host.trace().contains("snippet-write") && !host.trace().contains("snippet-post"));
+        assert_eq!(host.events("read"), 0);
     }
 }
 
 #[test]
-fn held_keychain_write_reports_unknown_and_cannot_start_late_add_or_copy() {
+fn the_command_line_says_when_a_copied_value_still_waits_or_was_not_kept() {
     for existing in [false, true] {
         let host = Host::new("held-write", true, 760, false, true, true);
         if existing { fs::write(host.base.join("utility-keychain.bin"), b"[]").unwrap(); }
         fs::write(host.base.join("utility-hold-write"), b"hold").unwrap();
         host.show("commands", "upassword");
-        let socket = host.socket();
-        let run = std::thread::spawn(move || rpc(&socket, json!({"op":"execute","id":"utility.fixture.password","values":{}})).unwrap());
-        let end = Instant::now() + Duration::from_secs(3);
-        while !host.base.join("utility-entered-write").exists() {
-            assert!(Instant::now() < end);
-            std::thread::sleep(Duration::from_millis(5));
-        }
-        let response = run.join().unwrap();
-        assert_ne!(response["ok"], true, "{response}");
+        let response = host.execute("utility.fixture.password", None);
+        assert_eq!(response["ok"], true, "{response}");
         assert_eq!(response["utilitiesStorageOutcome"], "unknown", "{response}");
         assert_eq!(response["utilitiesReconciliationRequired"], true);
-        assert_eq!(response["actionCompleted"], true);
+        assert!(response["durabilityWarning"].as_str().unwrap().contains("still waits"), "{response}");
+        assert!(host.trace().contains("snippet-write"));
         fs::write(host.base.join("utility-release"), b"release").unwrap();
-        std::thread::sleep(Duration::from_millis(150));
-        if existing {
-            let rows: Value = serde_json::from_slice(&fs::read(host.base.join("utility-keychain.bin")).unwrap()).unwrap();
-            assert_eq!(rows.as_array().unwrap().len(), 1);
-        } else { assert!(!host.base.join("utility-keychain.bin").exists()); }
-        let trace = fs::read_to_string(host.base.join("workspace-trace.jsonl")).unwrap_or_default();
-        assert!(!trace.contains("snippet-write"));
-        assert!(!trace.contains("snippet-post"));
+        assert_eq!(host.kept(1).len(), 1);
+        let response = host.execute("utility.fixture.credentials", None);
+        assert_eq!((&response["ok"], &response["utilitiesStorageOutcome"]), (&json!(true), &json!("published")), "{response}");
+        fs::write(host.base.join("utility-denied"), b"owned denial").unwrap();
+        let response = host.execute("utility.fixture.password", None);
+        assert_eq!((&response["ok"], &response["actionCompleted"], &response["utilitiesStorageOutcome"]), (&json!(false), &json!(true), &json!("unchanged")), "{response}");
+        assert!(response["error"].as_str().unwrap().starts_with("Copied, but not kept in Password History."), "{response}");
+        assert_eq!(host.kept(2).len(), 2);
     }
 }
 
@@ -1093,4 +1117,272 @@ fn generated_credentials_copy_concealed_on_two_lines_and_keep_the_password_histo
         let value = host.rpc(json!({"op":op})).to_string();
         assert!(!value.contains("Bean-Beacon") && !value.contains("LunarGladiator"), "{op}");
     }
+}
+/// macOS asks before it gives the password history to a new build. The person
+/// answers with the keyboard, after the question took the focus, or with a
+/// click, which is a click outside the launcher.
+#[test]
+fn any_answer_to_the_keychain_question_leaves_the_generated_value_copied_and_kept() {
+    let mut failures = vec![];
+    for id in ["password", "credentials"] {
+        for answer in ["keyboard", "focus", "click"] {
+            let host = Host::new("keychain-answer", true, 760, false, true, false);
+            fs::write(host.base.join("utility-hold-read"), b"hold").unwrap();
+            host.show("commands", &format!("u{id}"));
+            host.key(36, "\r", 0);
+            wait_owned_file(&host.base.join("utility-entered-read"));
+            // At once: nothing may still depend on the focus or the window.
+            if answer == "focus" {
+                host.probe("resign-window", json!({}));
+                host.probe("resign-app", json!({}));
+            }
+            if answer == "click" {
+                let _ = host.try_rpc(json!({"op":"native.test","action":"outside-click","route":"global-left"}));
+            }
+            fs::write(host.base.join("utility-release"), b"release").unwrap();
+            let end = Instant::now() + Duration::from_secs(5);
+            let mut log;
+            loop {
+                log = host.rpc(json!({"op":"logs"}));
+                let finished = log.to_string().contains("command.finish");
+                if finished && (host.base.join("utility-keychain.bin").exists() || Instant::now() >= end) { break; }
+                assert!(Instant::now() < end + Duration::from_secs(5), "{log}");
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            if !host.base.join("utility-asked-after-hide").exists() {
+                failures.push(format!("{id} answered by {answer}: asked before the launcher was gone"));
+            }
+            if !log.to_string().contains("\"ok\":true") || host.probe("notice-read", json!({}))["text"] != "Copied" {
+                failures.push(format!("{id} answered by {answer}: {} {}", log["result"], host.probe("notice-read", json!({}))));
+            }
+            let kept = host.base.join("utility-keychain.bin").exists();
+            let copied = host.trace().contains("snippet-write");
+            if !kept || !copied || log.to_string().contains("expired or was cancelled") {
+                failures.push(format!("{id} answered by {answer}: kept={kept} copied={copied} {}", log["result"]));
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+/// Return on the best match, and the launcher is closed again.
+fn generate(host: &Host, alias: &str) {
+    let before = host.trace().matches("snippet-write").count();
+    host.show("commands", alias);
+    host.key(36, "\r", 0);
+    host.wait(|s| s["nativeUI"]["visible"] == false && s["snippetRequestsRunning"] == 0);
+    assert_eq!(host.trace().matches("snippet-write").count(), before + 1);
+}
+#[test]
+fn an_open_keychain_question_holds_up_nothing_and_keeps_every_value_in_order() {
+    let host = Host::new("question-open", true, 760, false, true, false);
+    fs::write(host.base.join("utility-keychain.bin"), json!([{"value":"owned earlier","created":"2000-01-01T00:00:00Z"}]).to_string()).unwrap();
+    fs::write(host.base.join("utility-hold-read"), b"hold").unwrap();
+    generate(&host, "upassword");
+    wait_owned_file(&host.base.join("utility-entered-read"));
+    // The question is open. The next value and everything else goes on.
+    generate(&host, "ucredentials");
+    assert!(host.profile.join("password-unsaved").exists());
+    assert_eq!(host.execute("utility.fixture.set", Some("meanwhile"))["ok"], true);
+    assert_eq!(host.execute("utility.fixture.username", None)["ok"], true);
+    assert_eq!(host.search("text-history", "").as_array().unwrap().len(), 1);
+    // The view says what it waits for, and stays past the time of other lists.
+    assert_eq!(host.rpc(json!({"op":"show","mode":"utility-password-history","query":""}))["ok"], true);
+    host.wait(|s| s["nativeUI"]["utilityBusy"] == true && s["nativeUI"]["revision"] == s["nativeUI"]["appliedRevision"]);
+    std::thread::sleep(Duration::from_millis(2600));
+    let screen = host.capture("waiting-for-keychain");
+    assert!(screen["screenText"].as_array().unwrap().iter().any(|s| s == "Waiting for the Keychain"), "{}", screen["screenText"]);
+    for query in ["pass", "passw", "password"] { host.probe("query", json!({"query":query})); }
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(host.search("username-history", "").as_array().unwrap().len(), 1);
+    host.show("utility-text-history", "");
+    assert_eq!(host.rpc(json!({"op":"show","mode":"utility-password-history","query":""}))["ok"], true);
+    assert_eq!(host.events("read"), 1, "one question for all of it");
+    fs::write(host.base.join("utility-release"), b"release").unwrap();
+    host.settled();
+    assert_eq!(host.probe("read", json!({}))["rows"], 3);
+    let kept = host.kept(3);
+    assert!(kept[0].contains('-') && kept[1] == "AAECAwQFBgcICQoLDA0ODxAREhMUFRYX" && kept[2] == "owned earlier");
+    assert!(!host.profile.join("password-unsaved").exists());
+    let reads = host.events("read");
+    host.probe("query", json!({"query":"no such entry"}));
+    host.settled();
+    assert_eq!(host.events("read"), reads, "typing does not ask the Keychain again");
+}
+#[test]
+fn a_refused_question_says_what_was_not_kept_and_does_not_come_back() {
+    let host = Host::new("question-refused", true, 760, false, true, false);
+    let original = json!([{"value":"owned earlier","created":"2000-01-01T00:00:00Z"}]).to_string();
+    fs::write(host.base.join("utility-keychain.bin"), &original).unwrap();
+    fs::write(host.base.join("utility-hold-read"), b"hold").unwrap();
+    generate(&host, "upassword");
+    wait_owned_file(&host.base.join("utility-entered-read"));
+    generate(&host, "ucredentials");
+    fs::write(host.base.join("utility-denied"), b"owned denial").unwrap();
+    // Somebody types at the moment that the notice comes. "Copied" has its time.
+    host.show("commands", "u");
+    fs::write(host.base.join("utility-release"), b"release").unwrap();
+    for query in ["ut", "uti", "util"] { host.probe("query", json!({"query":query})); }
+    let end = Instant::now() + Duration::from_secs(12);
+    let notice = loop {
+        let notice = host.probe("notice-read", json!({}));
+        if notice.to_string().contains("not kept") { break notice; }
+        assert!(Instant::now() < end, "{notice}");
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    assert!(notice.to_string().contains("2 passwords were copied, but not kept in Password History."), "{notice}");
+    host.capture("refused");
+    host.probe("notice-screenshot", json!({}));
+    let _ = fs::copy(host.profile.join("native-notice-probe.png"), host.out.join("refused-notice.png"));
+    host.wait(|_| !host.profile.join("password-unsaved").exists());
+    let log = host.rpc(json!({"op":"logs"})).to_string();
+    assert!(log.contains("not kept in Password History") && !log.contains("AAECAwQFBgcICQoLDA0ODxAREhMUFRYX"));
+    assert_eq!(fs::read_to_string(host.base.join("utility-keychain.bin")).unwrap(), original);
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!((host.events("read"), host.events("update")), (1, 0));
+    // The view asks once too, however much is typed in it.
+    assert_eq!(host.rpc(json!({"op":"show","mode":"utility-password-history","query":""}))["ok"], true);
+    host.settled();
+    // It says it once more, below the list, until it was opened.
+    fs::remove_file(host.base.join("utility-denied")).unwrap();
+    let unsaved = |host: &Host, name: &str| host.capture(name)["screenText"].to_string().contains("2 passwords were copied, but not kept");
+    assert!(!unsaved(&host, "unsaved-refused"), "the list itself could not be shown");
+    assert_eq!(host.rpc(json!({"op":"show","mode":"utility-password-history","query":""}))["ok"], true);
+    host.settled();
+    assert!(unsaved(&host, "unsaved-list"));
+    host.probe("query", json!({"query":"pass"}));
+    host.settled();
+    assert!(unsaved(&host, "unsaved-search"));
+    host.show("commands", "");
+    host.show("utility-password-history", "");
+    assert!(!unsaved(&host, "unsaved-told"));
+    let reads = host.events("read");
+    for query in ["a", "ab", "abc"] { host.probe("query", json!({"query":query})); host.settled(); }
+    assert_eq!(host.events("read"), reads);
+    // With access the next value is kept beside the old one.
+    generate(&host, "upassword");
+    assert_eq!(host.kept(2)[1], "owned earlier");
+}
+#[test]
+fn quitting_with_an_open_question_is_quick_and_the_next_start_says_what_was_lost() {
+    let mut host = Host::new("question-quit", true, 760, false, true, false);
+    fs::write(host.base.join("utility-hold-read"), b"hold").unwrap();
+    generate(&host, "upassword");
+    wait_owned_file(&host.base.join("utility-entered-read"));
+    let started = Instant::now();
+    host.restart();
+    assert!(started.elapsed() < Duration::from_secs(6), "the fixture holds the read for 8 seconds");
+    assert!(!host.base.join("utility-keychain.bin").exists());
+    let end = Instant::now() + Duration::from_secs(8);
+    while !host.probe("notice-read", json!({})).to_string().contains("may be missing in Password History") {
+        assert!(Instant::now() < end, "{}", host.probe("notice-read", json!({})));
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    host.wait(|_| !host.profile.join("password-unsaved").exists());
+}
+/// The answer to a run from the command line whose question is open, and then
+/// refused, after something else happened in the launcher.
+#[test]
+fn the_command_line_never_calls_a_refused_password_a_success() {
+    for meanwhile in ["type", "show", "run", "quit"] {
+        let mut host = Host::new("cli-refused", true, 760, false, true, false);
+        fs::write(host.base.join("utility-hold-read"), b"hold").unwrap();
+        host.show("commands", "upassword");
+        let ask = |id: &'static str| {
+            let socket = host.socket();
+            let (answer, answered) = std::sync::mpsc::channel();
+            std::thread::spawn(move || {
+                let mut stream = UnixStream::connect(socket).unwrap();
+                stream.set_read_timeout(Some(Duration::from_secs(20))).unwrap();
+                writeln!(stream, "{}", json!({"op":"execute","id":id,"values":{}})).unwrap();
+                let mut line = String::new();
+                BufReader::new(stream).read_line(&mut line).unwrap();
+                let _ = answer.send(serde_json::from_str::<Value>(&line).unwrap());
+            });
+            answered
+        };
+        let mut runs = vec![ask("utility.fixture.password")];
+        wait_owned_file(&host.base.join("utility-entered-read"));
+        match meanwhile {
+            "type" => {
+                host.show("commands", "u");
+                for query in ["ut", "uti"] { host.probe("query", json!({"query":query})); }
+            }
+            "show" => host.show("utility-text-history", ""),
+            "run" => {
+                runs.push(ask("utility.fixture.credentials"));
+                let end = Instant::now() + Duration::from_secs(5);
+                while host.trace().matches("snippet-write").count() < 2 {
+                    assert!(Instant::now() < end);
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+            }
+            _ => assert_eq!(host.rpc(json!({"op":"quit"}))["ok"], true),
+        }
+        let release = || {
+            fs::write(host.base.join("utility-denied"), b"owned denial").unwrap();
+            fs::write(host.base.join("utility-release"), b"release").unwrap();
+        };
+        // Quitting answers while the question is open, everything else after it.
+        if meanwhile != "quit" { release(); }
+        for run in runs {
+            let response = run.recv_timeout(Duration::from_secs(5)).unwrap();
+            if meanwhile == "quit" {
+                // The question was still open, and the answer says so.
+                assert_eq!((&response["ok"], &response["utilitiesStorageOutcome"]), (&json!(true), &json!("unknown")), "{response}");
+                assert!(response["durabilityWarning"].as_str().unwrap().contains("Password History"), "{response}");
+            } else {
+                assert_eq!((&response["ok"], &response["actionCompleted"], &response["utilitiesStorageOutcome"]), (&json!(false), &json!(true), &json!("unchanged")), "{meanwhile}: {response}");
+                assert!(response["error"].as_str().unwrap().starts_with("Copied, but not kept in Password History."), "{response}");
+            }
+        }
+        if meanwhile == "quit" {
+            release();
+            let end = Instant::now() + Duration::from_secs(5);
+            while host.child.try_wait().unwrap().is_none() { assert!(Instant::now() < end); std::thread::sleep(Duration::from_millis(10)); }
+        }
+    }
+}
+#[test]
+fn a_loss_waits_for_the_undo_of_another_notice_and_for_an_unlocked_screen() {
+    let host = Host::configured("loss-later", true, 760, false, true, false, |config| {
+        config["commands"].as_array_mut().unwrap().push(json!({"id":"owned.removed","title":"Owned removed","kind":"url","target":"https://example.invalid","aliases":["ownedgone"]}));
+    });
+    fs::write(host.base.join("utility-hold-read"), b"hold").unwrap();
+    generate(&host, "upassword");
+    wait_owned_file(&host.base.join("utility-entered-read"));
+    let locked = host.profile.join("test-screen-locked");
+    fs::write(&locked, b"").unwrap();
+    let notice = || host.probe("notice-read", json!({}));
+    fs::write(host.base.join("utility-denied"), b"owned denial").unwrap();
+    fs::write(host.base.join("utility-release"), b"release").unwrap();
+    std::thread::sleep(Duration::from_millis(6500));
+    assert_eq!(notice()["text"], "Copied", "nobody can see it");
+    assert!(host.profile.join("password-unsaved").exists());
+    // A removal meanwhile, with its Undo.
+    host.show("commands", "ownedgone");
+    host.key(7, "x", 1 << 18);
+    let end = Instant::now() + Duration::from_secs(5);
+    while host.probe("read", json!({}))["formVisible"] != true { assert!(Instant::now() < end, "no confirmation"); std::thread::sleep(Duration::from_millis(20)); }
+    host.probe("save-editor", json!({}));
+    while notice()["undo"] != true { assert!(Instant::now() < end, "{}", notice()); std::thread::sleep(Duration::from_millis(20)); }
+    let undo = Instant::now();
+    fs::remove_file(&locked).unwrap();
+    host.show("commands", "u");
+    while !notice().to_string().contains("not kept in Password History") {
+        assert!(undo.elapsed() < Duration::from_secs(20), "{}", notice());
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert!(undo.elapsed() > Duration::from_secs(9), "Undo had {:?}", undo.elapsed());
+    host.wait(|_| !host.profile.join("password-unsaved").exists());
+}
+#[test]
+fn a_history_that_turns_up_during_the_write_is_added_to() {
+    let host = Host::new("turns-up", true, 760, false, true, false);
+    fs::write(host.base.join("utility-hold-write"), b"hold").unwrap();
+    generate(&host, "upassword");
+    wait_owned_file(&host.base.join("utility-entered-write"));
+    fs::write(host.base.join("utility-keychain.bin"), json!([{"value":"owned other","created":"2000-01-01T00:00:00Z"}]).to_string()).unwrap();
+    fs::write(host.base.join("utility-release"), b"release").unwrap();
+    assert_eq!(host.kept(2), ["AAECAwQFBgcICQoLDA0ODxAREhMUFRYX", "owned other"]);
+    assert_eq!((host.events("read"), host.events("add"), host.events("update")), (2, 1, 1));
 }

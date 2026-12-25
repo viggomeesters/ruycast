@@ -169,6 +169,9 @@ pub unsafe extern "C" fn ruycast_utility_fixture_read(request: Ptr, result: *mut
         record(&root, "invalid-query");
         return -50;
     }
+    if root.join("p/native-hide.jsonl").exists() {
+        let _ = fs::write(root.join("utility-asked-after-hide"), b"asked");
+    }
     held(&root, "read");
     if denied(&root) {
         return -25308;
@@ -222,6 +225,7 @@ pub unsafe extern "C" fn ruycast_utility_fixture_add(request: Ptr, _: *mut Ptr) 
         record(&root, "invalid-query");
         return -50;
     }
+    held(&root, "write");
     if denied(&root) {
         return -25308;
     }
@@ -243,6 +247,7 @@ pub unsafe extern "C" fn ruycast_utility_fixture_random(
         return -50000;
     };
     record(&root, "random");
+    held(&root, "random");
     if root.join("utility-random-denied").exists() {
         return -1;
     }

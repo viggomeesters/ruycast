@@ -4,6 +4,7 @@
 use crate::{
     control::HostEvent,
     execution::Live,
+    password_history::PasswordHistory,
     utilities::Utilities,
     utility_storage::{Authority, NativeStorage},
 };
@@ -21,15 +22,17 @@ use std::{
 
 pub type Store = Arc<Mutex<Utilities<NativeStorage>>>;
 const LIMIT: usize = 2;
-static WORKERS: AtomicUsize = AtomicUsize::new(0);
-struct Lease;
+/// Who waits for the password history, and with that perhaps for a person,
+/// takes no place of the other histories.
+static WORKERS: [AtomicUsize; 2] = [AtomicUsize::new(0), AtomicUsize::new(0)];
+struct Lease(usize);
 impl Lease {
-    fn acquire() -> Result<Self, String> {
-        WORKERS
+    fn acquire(lane: usize) -> Result<Self, String> {
+        WORKERS[lane]
             .fetch_update(Ordering::AcqRel, Ordering::Acquire, |n| {
                 (n < LIMIT).then_some(n + 1)
             })
-            .map(|_| Self)
+            .map(|_| Self(lane))
             .map_err(|_| {
                 "Utilities are busy. Try again after the current operation finishes.".into()
             })
@@ -37,12 +40,20 @@ impl Lease {
 }
 impl Drop for Lease {
     fn drop(&mut self) {
-        WORKERS.fetch_sub(1, Ordering::AcqRel);
+        WORKERS[self.0].fetch_sub(1, Ordering::AcqRel);
     }
 }
 pub enum Operation {
     Search { mode: String, query: String },
     Import(Value, Arc<std::sync::atomic::AtomicU8>),
+}
+impl Operation {
+    fn passwords(&self) -> bool {
+        matches!(self, Self::Search { mode, .. } if passwords(mode))
+    }
+}
+pub fn passwords(mode: &str) -> bool {
+    rustcast_core::builtins::history(mode) == Some(rustcast_core::builtins::History::Password)
 }
 pub enum Output {
     Rows(Vec<Command>),
@@ -55,18 +66,22 @@ struct Job<C> {
     result: Slot,
     stop: Arc<AtomicBool>,
     live: Live,
-    deadline: Instant,
+    /// None while a person may still have to answer macOS.
+    deadline: Option<Instant>,
+    lane: usize,
 }
 pub struct Jobs<C> {
     jobs: Vec<Job<C>>,
     store: Store,
+    history: Arc<PasswordHistory>,
     wake: SyncSender<HostEvent>,
 }
 impl<C> Jobs<C> {
-    pub fn new(store: Store, wake: SyncSender<HostEvent>) -> Self {
+    pub fn new(store: Store, history: Arc<PasswordHistory>, wake: SyncSender<HostEvent>) -> Self {
         Self {
             jobs: vec![],
             store,
+            history,
             wake,
         }
     }
@@ -77,20 +92,22 @@ impl<C> Jobs<C> {
         &mut self,
         operation: Operation,
         live: Live,
-        deadline: Instant,
+        deadline: Option<Instant>,
         context: C,
     ) -> Result<(), (String, C)> {
-        if self.jobs.len() >= LIMIT || !live() || Instant::now() >= deadline {
+        let lane = usize::from(operation.passwords());
+        if self.jobs.iter().filter(|job| job.lane == lane).count() >= LIMIT || !live() || crate::deadline::expired(deadline) {
             return Err((
                 "Utilities are busy or this request expired. Try again.".into(),
                 context,
             ));
         }
-        let lease = match Lease::acquire() {
+        let lease = match Lease::acquire(lane) {
             Ok(v) => v,
             Err(e) => return Err((e, context)),
         };
         let store = self.store.clone();
+        let history = self.history.clone();
         let stop = Arc::new(AtomicBool::new(false));
         let cancel = stop.clone();
         let check = live.clone();
@@ -102,12 +119,14 @@ impl<C> Jobs<C> {
             .spawn(move || {
                 let _lease = lease;
                 let live: Live = Arc::new(move || {
-                    !cancel.load(Ordering::Acquire) && Instant::now() < deadline && check()
+                    !cancel.load(Ordering::Acquire) && !crate::deadline::expired(deadline) && check()
                 });
                 let value = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                     if !live() {
                         return Err("Utilities request expired or was cancelled.".into());
                     }
+                    // Before the store is taken: the others go on meanwhile.
+                    let entries = if operation.passwords() { Some(history.read(&live)?) } else { None };
                     let mut store = loop {
                         if !live(){return Err("Utilities request expired or was cancelled.".into());}
                         match store.try_lock(){Ok(store)=>break store,Err(std::sync::TryLockError::WouldBlock)=>std::thread::sleep(std::time::Duration::from_millis(10)),Err(_)=>return Err("Utilities storage stopped unexpectedly. Restart Ruycast before retrying.".into())}
@@ -116,9 +135,11 @@ impl<C> Jobs<C> {
                     if let Operation::Import(_,publication)=&operation{authority.changed=publication.clone();}
                     store.storage_mut().set_authority(Some(authority));
                     let value = match operation {
-                        Operation::Search { mode, query } => {
-                            store.commands(&mode, &query).map(Output::Rows)
+                        Operation::Search { mode, query } => match entries {
+                            Some(entries) => store.password_commands(entries, &query),
+                            None => store.commands(&mode, &query),
                         }
+                        .map(Output::Rows),
                         Operation::Import(value,_) => store
                             .import_profile(value)
                             .map(|value| Output::Imported(value, store.take_publication_warning())),
@@ -141,6 +162,7 @@ impl<C> Jobs<C> {
                     stop,
                     live,
                     deadline,
+                    lane,
                 });
                 Ok(())
             }
@@ -156,7 +178,7 @@ impl<C> Jobs<C> {
             let value = job.result.lock().unwrap_or_else(|p| p.into_inner()).take();
             if let Some(value) = value {
                 done.push((job.context.take().unwrap(), value));
-            } else if !(job.live)() || Instant::now() >= job.deadline {
+            } else if !(job.live)() || crate::deadline::expired(job.deadline) {
                 job.stop.store(true, Ordering::Release);
                 done.push((
                     job.context.take().unwrap(),
@@ -179,7 +201,7 @@ impl<C> Jobs<C> {
         self.jobs
             .iter()
             .filter(|j| j.context.is_some())
-            .map(|j| j.deadline)
+            .filter_map(|j| j.deadline)
             .min()
     }
 }

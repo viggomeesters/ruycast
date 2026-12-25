@@ -525,6 +525,7 @@ rust-native/src/system_actions.rs
 rust-native/src/system_settings.rs
 rust-native/src/undo.rs
 rust-native/src/utilities.rs
+rust-native/src/password_history.rs
 rust-native/src/utility_jobs.rs
 rust-native/src/utility_storage.rs
 rust-native/src/webcam.rs

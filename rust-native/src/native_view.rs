@@ -377,6 +377,7 @@ pub(super) fn apply_connected_view(current: &Controller, connected: &ruycast_nat
                 current.undo_action(),
                 || notice.live(connected),
             );
+            if let Some(serial) = service.seen() { connected.note_notice_shown(serial, notice.time()); }
             *current.ivars().toast.borrow_mut() = Some(service);
             if result.is_err() {
                 current.ivars().failed.set(true);

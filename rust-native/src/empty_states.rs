@@ -44,6 +44,11 @@ fn say(symbol: &'static str, title: impl Into<String>, hint: impl Into<String>, 
 pub fn loading() -> Empty {
     Empty { symbol: "hourglass", title: "Loading…".into(), hint: String::new(), action: None }
 }
+/// What the password history says while macOS may be asking for access.
+pub const KEYCHAIN: &str = "Waiting for the Keychain";
+pub fn keychain() -> Empty {
+    Empty { symbol: "key", title: KEYCHAIN.into(), hint: "macOS may be asking for access.".into(), action: None }
+}
 const CLEAR: &str = "Clear Search";
 const FEWER: &str = "Try fewer letters or another word.";
 
@@ -208,7 +213,7 @@ mod tests {
                 assert!(crate::action_menu::global(name), "{name} needs a selected row: {state}");
             }
         }
-        assert!(loading().action.is_none());
+        assert!(loading().action.is_none() && keychain().action.is_none());
     }
     #[test]
     fn a_search_for_files_says_when_the_index_is_the_reason() {

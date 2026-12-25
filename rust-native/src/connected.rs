@@ -65,6 +65,10 @@ pub struct PassiveNotice {
     pub undo: Option<u64>,
 }
 impl PassiveNotice {
+    /// Time to read one line; a notice that can be undone stays longer.
+    pub fn time(&self) -> Duration {
+        Duration::from_secs(if self.undo.is_some() { 10 } else { 5 })
+    }
     pub fn live(&self, ui: &Connection) -> bool {
         !ui.stop_requested()
             && self.epoch == ui.latest_epoch()
@@ -548,6 +552,8 @@ pub struct Connection {
     palette_visible: AtomicBool,
     wake: Mutex<Option<Wake>>,
     applied: AtomicU64,
+    notice_shown: AtomicU64,
+    notice_until: Mutex<Option<Instant>>,
     local_hidden: Mutex<Option<Instant>>,
     stop: AtomicBool,
     stopped: AtomicBool,
@@ -601,6 +607,8 @@ impl Connection {
             view: Mutex::new(View::default()),
             wake: Mutex::new(None),
             applied: AtomicU64::new(0),
+            notice_shown: AtomicU64::new(0),
+            notice_until: Mutex::new(None),
             local_hidden: Mutex::new(None),
             stop: AtomicBool::new(false),
             stopped: AtomicBool::new(false),
@@ -1303,6 +1311,21 @@ impl Connection {
 
     pub fn view(&self) -> View {
         self.view.lock().unwrap_or_else(|p| p.into_inner()).clone()
+    }
+    /// The number of the last notice that came on screen.
+    pub fn notice_shown(&self) -> u64 {
+        self.notice_shown.load(Ordering::Acquire)
+    }
+    /// Until when a notice is on screen, if there is one.
+    pub fn notice_until(&self) -> Option<Instant> {
+        self.notice_until.lock().unwrap_or_else(|p| p.into_inner()).filter(|until| *until > Instant::now())
+    }
+    pub fn note_notice_shown(&self, serial: u64, time: Duration) {
+        if self.notice_shown() != serial {
+            *self.notice_until.lock().unwrap_or_else(|p| p.into_inner()) = Some(Instant::now() + time);
+            self.notice_shown.store(serial, Ordering::Release);
+            self.notify();
+        }
     }
     pub fn applied(&self, revision: u64) {
         self.applied.store(revision, Ordering::Release);

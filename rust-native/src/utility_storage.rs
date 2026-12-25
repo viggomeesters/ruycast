@@ -24,6 +24,7 @@ type Result<T> = std::result::Result<T, String>;
 type Ptr = *mut c_void;
 const MAX_BYTES: usize = 12_000_000;
 const NOT_FOUND: i32 = -25300;
+const DUPLICATE: i32 = -25299;
 
 #[link(name = "Security", kind = "framework")]
 extern "C" {
@@ -61,6 +62,11 @@ extern "C" {
     static kCFBooleanTrue: Ptr;
     static kCFTypeDictionaryKeyCallBacks: u8;
     static kCFTypeDictionaryValueCallBacks: u8;
+}
+/// The person said no: errSecUserCanceled or errSecAuthFailed.
+fn refused(status: i32) -> Option<String> {
+    matches!(status, -128 | -25293)
+        .then(|| format!("Ruycast was not allowed to open the Keychain item ({status})."))
 }
 /// An owned Core Foundation create/copy result. Dictionary callbacks retain
 /// their entries; the temporary keys/values may be released after construction.
@@ -105,8 +111,9 @@ impl Drop for Owned {
     }
 }
 
+/// The calls that reach the Keychain, or their replacements in a test.
 #[derive(Clone, Copy)]
-struct Security {
+pub(crate) struct Security {
     read: unsafe extern "C" fn(Ptr, *mut Ptr) -> i32,
     update: unsafe extern "C" fn(Ptr, Ptr) -> i32,
     add: unsafe extern "C" fn(Ptr, *mut Ptr) -> i32,
@@ -144,9 +151,9 @@ impl Security {
             return Ok(None);
         }
         if status != 0 {
-            return Err(format!(
-                "Could not read password history from Keychain ({status})."
-            ));
+            return Err(refused(status).unwrap_or_else(|| {
+                format!("Could not read password history from Keychain ({status}).")
+            }));
         }
         let data = result.ok_or("Could not read password history from Keychain (0).")?;
         if unsafe { CFGetTypeID(data.0) != CFDataGetTypeID() } {
@@ -170,30 +177,29 @@ impl Security {
             unsafe { std::slice::from_raw_parts(pointer, length as usize) }.to_vec(),
         ))
     }
-    #[cfg(test)]
-    fn write(&self, bytes: &[u8]) -> Result<()> {
-        self.write_guarded(bytes, || Ok(()))
-    }
-    fn write_guarded(&self, bytes: &[u8], mut live: impl FnMut() -> Result<()>) -> Result<()> {
+    /// Without a history (`existing` is false) only a new item is added: one
+    /// that is there after all is left as it is, and the answer is false.
+    fn write(&self, bytes: &[u8], existing: bool) -> Result<bool> {
         if bytes.len() > MAX_BYTES {
             return Err("Password history is too large to save.".into());
         }
         let data = Owned::data(bytes)?;
-        let query = Self::query(&[])?;
-        let changes = Owned::dictionary(&[unsafe { (kSecValueData, data.0) }])?;
-        live()?;
-        let mut status = unsafe { (self.update)(query.0, changes.0) };
+        let mut status = NOT_FOUND;
+        if existing {
+            let query = Self::query(&[])?;
+            let changes = Owned::dictionary(&[unsafe { (kSecValueData, data.0) }])?;
+            status = unsafe { (self.update)(query.0, changes.0) };
+        }
         if status == NOT_FOUND {
             let item = Self::query(&[unsafe { (kSecValueData, data.0) }])?;
-            live()?;
             status = unsafe { (self.add)(item.0, std::ptr::null_mut()) };
         }
-        if status == 0 {
-            Ok(())
+        if matches!(status, 0 | DUPLICATE) {
+            Ok(status == 0)
         } else {
-            Err(format!(
-                "Could not save password history in Keychain ({status})."
-            ))
+            Err(refused(status).unwrap_or_else(|| {
+                format!("Could not save password history in Keychain ({status}).")
+            }))
         }
     }
     fn random(&self, count: usize) -> Result<Vec<u8>> {
@@ -206,6 +212,15 @@ impl Security {
             return Err("Could not generate secure random data.".into());
         }
         Ok(bytes)
+    }
+}
+
+impl crate::password_history::Keychain for Security {
+    fn read(&self) -> Result<Option<Vec<u8>>> {
+        Security::read(self)
+    }
+    fn write(&self, bytes: &[u8], existing: bool) -> Result<bool> {
+        Security::write(self, bytes, existing)
     }
 }
 
@@ -230,6 +245,9 @@ impl NativeStorage {
             random: owned_random,
         };
         Ok(storage)
+    }
+    pub(crate) fn keychain(&self) -> Security {
+        self.security
     }
     pub fn set_authority(&mut self, authority: Option<Authority>) {
         self.authority = authority;
@@ -373,25 +391,6 @@ impl Storage for NativeStorage {
             )),
         };
         Ok(())
-    }
-    fn read_passwords(&mut self) -> Result<Option<Vec<u8>>> {
-        self.live()?;
-        self.security.read()
-    }
-    fn save_passwords(&mut self, bytes: &[u8]) -> Result<()> {
-        self.mutation()?;
-        if let Some(authority) = &self.authority {
-            authority.enter()?;
-        }
-        let result = self.security.write_guarded(bytes, || self.live());
-        if result.is_ok() {
-            if let Some(authority) = &self.authority {
-                authority
-                    .changed
-                    .store(2, std::sync::atomic::Ordering::Release);
-            }
-        }
-        result
     }
     fn random(&mut self, count: usize) -> Result<Vec<u8>> {
         self.live()?;
@@ -597,6 +596,9 @@ mod tests {
             if sdk.error != 0 {
                 return sdk.error;
             }
+            if sdk.data.is_some() {
+                return -25299;
+            }
             let Some(bytes) = capture_data(query) else {
                 return -1;
             };
@@ -666,19 +668,22 @@ mod tests {
     fn native_security_query_identity_update_add_and_secure_rng_without_real_calls() {
         let security = security();
         assert!(security.read().unwrap().is_none());
-        security.write(b"first owned history").unwrap();
+        assert!(security.write(b"first owned history", false).unwrap());
         assert_eq!(
             security.read().unwrap().as_deref(),
             Some(b"first owned history".as_slice())
         );
-        security.write(b"second owned history").unwrap();
+        // A history that turned up in the meantime is not replaced.
+        assert!(!security.write(b"replacement", false).unwrap());
+        assert!(security.write(b"second owned history", true).unwrap());
+        assert_eq!(security.read().unwrap().as_deref(), Some(b"second owned history".as_slice()));
         assert_eq!(security.random(24).unwrap(), (0..24).collect::<Vec<_>>());
         SDK.with(|sdk| {
             let sdk = sdk.borrow();
             assert!(!sdk.invalid_query);
             assert_eq!(
                 sdk.events,
-                ["read", "update", "add", "read", "update", "random"]
+                ["read", "add", "read", "add", "update", "read", "random"]
             );
         });
     }
@@ -701,9 +706,11 @@ mod tests {
         });
         assert!(security.read().unwrap_err().contains("-25308"));
         assert!(security
-            .write(b"replacement")
+            .write(b"replacement", true)
             .unwrap_err()
             .contains("-25308"));
+        SDK.with(|sdk| sdk.borrow_mut().error = -128);
+        assert!(security.read().unwrap_err().contains("not allowed"));
         SDK.with(|sdk| {
             let mut sdk = sdk.borrow_mut();
             assert_eq!(sdk.data.as_deref(), Some(b"owned unchanged".as_slice()));
@@ -724,7 +731,7 @@ mod tests {
         assert!(
             matches!(reopened.execute("utility-paste-text", None).unwrap(), Effect::Paste(text) if text == "owned saved text")
         );
-        let Effect::Copy { text, secret: true } =
+        let Effect::Copy { text, secret: true, keep: Some(_) } =
             reopened.execute("utility-password", None).unwrap()
         else {
             panic!("missing concealed effect")
@@ -868,7 +875,9 @@ impl Authority {
 }
 
 /// 0 preparing, 1 publication/SDK call may be in flight, 2 known published,
-/// 3 retired before publication. Timeout and first mutation share this CAS.
+/// 3 retired before publication, 4 published once the copy went through,
+/// 5 copied and certainly not published.
+/// Timeout and first mutation share this CAS.
 pub(crate) fn retire_publication(phase: &std::sync::atomic::AtomicU8) -> u8 {
     let _ = phase.compare_exchange(
         0,
@@ -879,13 +888,31 @@ pub(crate) fn retire_publication(phase: &std::sync::atomic::AtomicU8) -> u8 {
     phase.load(std::sync::atomic::Ordering::Acquire)
 }
 pub(crate) fn decorate_publication(response: &mut serde_json::Value, phase: u8) {
-    response["utilitiesStorageOutcome"] = serde_json::json!(match phase {
-        0 | 3 => "unchanged",
+    let copied = response["ok"] == true || response["actionCompleted"] == true;
+    let outcome = match phase {
+        0 | 3 | crate::password_history::NOT_KEPT => "unchanged",
+        4 if !copied => "unchanged",
         2 => "published",
         _ => "unknown",
-    });
-    response["utilitiesReconciliationRequired"] = serde_json::json!(phase == 1);
+    };
+    response["utilitiesStorageOutcome"] = serde_json::json!(outcome);
+    response["utilitiesReconciliationRequired"] = serde_json::json!(outcome == "unknown");
     if response["ok"] != true && matches!(phase, 1 | 2) {
         response["actionCompleted"] = serde_json::json!(true);
+    }
+}
+/// The answer to a request, which hears nothing later. A run can end by itself
+/// after the copy, before the Keychain has answered or before the answer was
+/// passed on; it never counts as kept then. The launcher says "Copied" and gets
+/// a notice about the history of its own.
+pub(crate) fn answer_publication(response: &mut serde_json::Value, phase: u8) {
+    decorate_publication(response, phase);
+    let outcome = response["utilitiesStorageOutcome"].clone();
+    if response["ok"] == true && phase == crate::password_history::NOT_KEPT {
+        response["ok"] = serde_json::json!(false);
+        response["actionCompleted"] = serde_json::json!(true);
+        response["error"] = serde_json::json!("Copied, but not kept in Password History.");
+    } else if response["ok"] == true && outcome == "unknown" && response["durabilityWarning"].is_null() {
+        response["durabilityWarning"] = serde_json::json!("Copied, but it is not certain that Password History keeps it. macOS may be asking for access to the Keychain.");
     }
 }

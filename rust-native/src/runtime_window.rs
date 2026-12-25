@@ -19,7 +19,7 @@ pub(super) type Stamp = (
         bool,
         (u64, bool, u64, Option<u64>),
     ),
-    (Option<crate::connected::PassiveNotice>, Option<Arc<crate::analytics_dashboard::Surface>>, Option<(u64,u64,u64)>, bool, Option<String>, Option<String>, Option<crate::settings_surface::ClipboardStatus>, u64, u64, bool, [bool; 3], (Option<Instant>, crate::file_index::State)),
+    (Option<crate::connected::PassiveNotice>, Option<Arc<crate::analytics_dashboard::Surface>>, Option<(u64,u64,u64)>, bool, Option<String>, Option<String>, Option<crate::settings_surface::ClipboardStatus>, u64, u64, bool, [bool; 4], (Option<Instant>, crate::file_index::State)),
 );
 impl WindowRuntime {
     /// The failure report Return copies: only while the launcher still shows
@@ -339,7 +339,7 @@ impl WindowRuntime {
                 executing,
                 self.results.stamp(),
             ),
-            (self.passive_notice.clone(), dashboard.clone(), self.dashboard_request, state.config_busy(), state.analytics.client().storage_error(), state.keyboard.as_ref().and_then(|k|k.error()),clipboard_status.clone(),self.session.navigation_revision, state.system.monitor.revision, state.healthy(false,None), [pending, self.session.waits(), state.welcome.holds()], (self.session.waits_since(), self.system.index)),
+            (self.passive_notice.clone(), dashboard.clone(), self.dashboard_request, state.config_busy(), state.analytics.client().storage_error(), state.keyboard.as_ref().and_then(|k|k.error()),clipboard_status.clone(),self.session.navigation_revision, state.system.monitor.revision, state.healthy(false,None), [pending, self.session.waits(), state.welcome.holds(), self.utility.asked()], (self.session.waits_since(), self.system.index)),
         );
         if self.stamp.as_ref() == Some(&stamp) {
             return;
@@ -448,7 +448,7 @@ impl WindowRuntime {
         view.message = if view.clipboard.is_some() || view.settings.as_ref().is_some_and(|s|s.tab=="clipboard") {
             clipboard_status.as_ref().and_then(|s|s.error()).map(str::to_owned).unwrap_or(message)
         } else { message };
-        if self.utility.busy && view.message.is_empty(){view.message="Loading…".into();}
+        if self.utility.busy && view.message.is_empty(){view.message=self.utility.progress().into();}
         view.passive_notice = self.passive_notice.clone();
         view.undo = state.undo.latest().map(|(id, _)| id);
         view.dismissal = self.dismissal;
