@@ -3,9 +3,41 @@ use super::*;
 
 pub(super) fn ordinary_search_view(view: &ruycast_native::connected::View) -> bool {
     view.clipboard.is_none() && view.dashboard.is_none() && view.settings.is_none()
-        && view.monitor.is_none() && view.utility_scope.is_none()
+        && !monitor_shown(view) && view.utility_scope.is_none()
         && view.script_result.is_none() && view.editor.is_none() && view.launcher_scope.is_none()
         && matches!(view.system_scope, None | Some(ruycast_native::system_search::Scope::MainTabs))
+}
+/// System Monitor keeps its state after its window was closed.
+fn monitor_shown(view: &ruycast_native::connected::View) -> bool {
+    view.monitor.as_ref().is_some_and(|monitor| monitor.shown)
+}
+/// Whether the prepared window can become this view. Forms and script results
+/// place the keyboard focus themselves, without the check and the second
+/// attempt that the search field gets, so they are ordered anew.
+pub(super) fn reuses_prepared_window(view: &ruycast_native::connected::View) -> bool {
+    view.dashboard.is_none() && view.settings.is_none() && !monitor_shown(view)
+        && view.script_result.is_none() && view.editor.is_none()
+}
+fn opening_surface(view: &ruycast_native::connected::View) -> ruycast_native::performance_trace::OpeningSurface {
+    use ruycast_native::performance_trace::OpeningSurface as Surface;
+    if view.dashboard.is_some() || view.settings.is_some() {
+        Surface::Settings
+    } else if view.editor.is_some() {
+        Surface::Form
+    } else if view.script_result.is_some() {
+        Surface::Results
+    } else if view.clipboard.is_some() {
+        Surface::Clipboard
+    } else if view.utility_scope.is_some() {
+        Surface::Utility
+    } else if view.launcher_scope.is_some() {
+        Surface::Scope
+    } else if matches!(view.system_scope, None | Some(ruycast_native::system_search::Scope::MainTabs)) {
+        // An open System Monitor is a window of its own.
+        Surface::Launcher
+    } else {
+        Surface::Search
+    }
 }
 /// Whether this view is still about what the user sees and does. What was
 /// cancelled in the meantime is taken out of it.
@@ -122,17 +154,20 @@ pub(super) fn apply_view(
     let run = opening.then(|| connection.apply_open_trace(next.show_serial)).flatten();
     controller
         .guard_callback(|| {
-            use ruycast_native::performance_trace::{shared, OpeningPhase, Stage};
+            use ruycast_native::performance_trace::{shared, OpeningPhase, OpeningSurface, Stage};
             let ordinary_search = !connection.is_management && ordinary_search_view(&next);
             let search_opening = opening && ordinary_search;
-            let run = run.filter(|_| search_opening && (!hidden || cfg!(feature = "test-tools")));
+            let run = run.filter(|_| !hidden || cfg!(feature = "test-tools"));
             let _opening_sample = (search_opening && !hidden).then(|| shared().launcher_open_for(run));
             #[cfg(feature = "test-tools")]
             if search_opening && hidden {
                 shared().trace_hidden_opening(run);
             }
+            if opening && !ordinary_search {
+                shared().describe_opening(run, if connection.is_management { OpeningSurface::Settings } else { opening_surface(&next) });
+            }
             if opening || !next.visible {
-                state.opening_for_input.set(run);
+                state.opening_for_input.set(run.filter(|_| search_opening));
             }
             let measure = |phase| opening.then(|| shared().opening_scope(run, phase));
             let layout = |phase| shared().opening_layout(run, phase);
@@ -242,6 +277,7 @@ pub(super) fn apply_view(
             if let Some(frame) = frame_before_reconcile {
                 state.last_opening_geometry.set(Some((
                     frame == state.panel.frame(), state.result_panel.layout_calls.get() - layouts_before,
+                    state.clipboard_panel.text_length(),
                 )));
             }
             if opening {
@@ -252,15 +288,8 @@ pub(super) fn apply_view(
                     state.session.borrow().visible() && connection.latest_dismissal() == next.dismissal
                 };
                 if !hidden {
-                    let search = !connection.is_management
-                        && next.clipboard.is_none()
-                        && next.dashboard.is_none()
-                        && next.settings.is_none()
-                        && next.monitor.is_none()
-                        && next.utility_scope.is_none()
-                        && next.script_result.is_none()
-                        && next.editor.is_none();
-                    presentation = shared().measure_opening(run, OpeningPhase::InitialOrder, || state.panel.show_launcher(search));
+                    let reuse = !connection.is_management && reuses_prepared_window(&next);
+                    presentation = shared().measure_opening(run, OpeningPhase::InitialOrder, || state.panel.show_launcher(reuse, run));
                     if presentation != LauncherOpening::Dismissed && still_open() {
                         shared().measure_opening(run, OpeningPhase::Activate, || app.activate());
                     }
@@ -281,10 +310,13 @@ pub(super) fn apply_view(
                 } else if next.settings.as_ref().is_some_and(|settings| settings.guide.is_some()) {
                     state.settings.focus_guide();
                 } else if next.editor.is_none() {
-                    open_ready = if !connection.is_management && next.clipboard.is_none() {
+                    open_ready = if !connection.is_management {
                         let focus_search = || {
+                            // `show_launcher` asked for the active Space when it reused
+                            // the prepared window, and a window ordered anew is on it.
+                            // Asking again waits for the window server, up to 11 ms.
                             shared().measure(Stage::LauncherFieldFocus, || controller.focus_launcher_search(run))
-                                && (hidden || shared().measure(Stage::LauncherActiveSpace, || state.panel.isKeyWindow() && state.panel.isOnActiveSpace()))
+                                && (hidden || state.panel.isKeyWindow())
                                 && still_open()
                         };
                         let focused = focus_search();
@@ -353,4 +385,57 @@ pub(super) fn apply_connected_view(current: &Controller, connected: &ruycast_nat
         }
     }
     true
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ruycast_native::{connected::View, monitor::{Operation, Owner}, performance_trace::OpeningSurface};
+    /// Its state stays after the window was closed, until the app quits.
+    #[test]
+    fn a_closed_system_monitor_leaves_the_launcher_as_it_was() {
+        let mut monitor = Owner::default();
+        let view = |monitor: &Owner| View { monitor: monitor.surface(), ..Default::default() };
+        let fits = |view: &View| (ordinary_search_view(view), reuses_prepared_window(view));
+        assert_eq!(fits(&view(&monitor)), (true, true));
+        monitor.open().unwrap();
+        let open = view(&monitor);
+        assert_eq!(fits(&open), (false, false));
+        assert!(opening_surface(&open) == OpeningSurface::Launcher);
+        assert!(monitor.operation(open.monitor.as_ref().unwrap().token, Operation::Close));
+        let closed = view(&monitor);
+        assert!(closed.monitor.is_some());
+        assert_eq!(fits(&closed), (true, true));
+    }
+    /// Lists with the search field may; what places the keyboard itself may not.
+    #[test]
+    fn only_lists_with_the_search_field_reuse_the_prepared_window() {
+        use ruycast_native::{actions, clipboard_history, script_session, session::LauncherScope, system_search::Scope};
+        let clipboard = clipboard_history::Surface {
+            enabled: true, held: false, searching: false, revision: 1, selected_id: None, text: String::new(),
+            source: String::new(), date: String::new(), kind: String::new(), files: vec![], paused: false, loading: false,
+            preview: None, error: None, pinned: false, filter: Default::default(), recognized: None, chosen: 0, place: None,
+        };
+        let editor = actions::EditorView {
+            saving: false, template_fields: None, token: 1, id: "own".into(), title: String::new(), mode: actions::Mode::Alias,
+            aliases: String::new(), hotkey: None, error: String::new(), attempt: 0, command: Default::default(), is_new: false,
+            origin_menu: None, origin_inline: None, inline: false, run_inline: false, input_menu_attempt: None,
+            resumed_input_from: None, suspended_input_token: None, input_disabled: false, task_date: None,
+        };
+        let results = script_session::Surface {
+            token: 1, title: String::new(), placeholder: String::new(), query: Some(String::new()), query_valid: true,
+            rows: vec![], selection: None, detail: None, busy: false, detail_visible: false, has_choices: true, error: String::new(),
+        };
+        for (reuses, surface, view) in [
+            (true, OpeningSurface::Launcher, View::default()),
+            (true, OpeningSurface::Clipboard, View { clipboard: Some(clipboard.clone()), ..Default::default() }),
+            (true, OpeningSurface::Utility, View { utility_scope: Some("Text History".into()), ..Default::default() }),
+            (true, OpeningSurface::Scope, View { launcher_scope: Some(LauncherScope::Snippets), ..Default::default() }),
+            (true, OpeningSurface::Search, View { system_scope: Some(Scope::Files), ..Default::default() }),
+            (false, OpeningSurface::Form, View { editor: Some(editor.clone()), ..Default::default() }),
+            (false, OpeningSurface::Form, View { editor: Some(editor), clipboard: Some(clipboard), ..Default::default() }),
+            (false, OpeningSurface::Results, View { script_result: Some(results), ..Default::default() }),
+        ] {
+            assert_eq!((reuses_prepared_window(&view), opening_surface(&view)), (reuses, surface));
+        }
+    }
 }

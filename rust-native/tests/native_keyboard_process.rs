@@ -17,6 +17,78 @@ use native_keyboard::{
 use serde_json::{json, Value};
 use std::{fs, process::Stdio, time::Duration};
 
+#[path = "support/opening.rs"]
+mod opening;
+
+/// Prints what an opening costs per phase. Run it from a release build:
+/// `cargo test --release --features test-tools --test native_keyboard_process -- --ignored --nocapture openings_by_phase`
+#[test]
+#[ignore = "manual measurement of openings in a large profile"]
+fn openings_by_phase() {
+    let number = |name: &str, usual: f64| std::env::var(name).ok().and_then(|text| text.parse().ok()).unwrap_or(usual);
+    let kinds = opening::Kind::named(&std::env::var("OPENING_KIND").unwrap_or_default());
+    let h = opening::large_profile(160, 200);
+    for kind in opening::Kind::ROUND {
+        opening::open(&h, kind);
+    }
+    let rounds = number("OPENING_ROUNDS", 20.) as usize;
+    opening::measure(&h, &kinds, rounds, Duration::from_secs_f64(number("OPENING_PAUSE", 0.)));
+}
+
+/// What an opening costs may not grow with the profile. This counts the work,
+/// because a clock on a busy Mac says little.
+#[test]
+fn a_large_profile_opens_with_no_more_than_the_screen_shows() {
+    let h = opening::large_profile(160, 200);
+    let work = |name: &str| h.probe("launcher-layout-read", json!({}))[name].as_u64().unwrap();
+    for kind in opening::Kind::ROUND {
+        let built = work("cellsBuilt");
+        let run = opening::open(&h, kind);
+        // Of 200 items or 560 commands only what fits, with a little around it.
+        assert!(work("cellsBuilt") - built <= 40, "{kind:?} built {} rows", work("cellsBuilt") - built);
+        for phase in ["ownerStart", "handled", "published", "appKitStart"] {
+            assert!(run["pointsMS"][phase].is_number(), "{kind:?}: {run}");
+        }
+        for phase in ["layout", "reconcile", "focus"] {
+            assert!(run["opening"]["intervalsMS"][phase].is_array(), "{kind:?}: {run}");
+        }
+        if kind == opening::Kind::Clipboard {
+            assert!((1..=4000).contains(&work("openingClipboardText")), "a long text waits for the window");
+        }
+    }
+    emit(&h, 9, 6144, json!({}));
+    h.settled(|s| s["nativeUI"]["visible"] == true);
+    let long = "Long text 0: ".repeat(4000);
+    actions::view(&h, |v| v["screenText"].as_array().unwrap().iter().any(|text| *text == *long));
+    // Whoever reaches for the text before the rest was due gets all of it.
+    for way in ["select-all", "focus", "voiceover"] {
+        let reached = h.probe("clipboard-reach", json!({"way":way}));
+        assert_eq!((&reached["before"], &reached["after"]), (&json!(4000), &json!(long.len())), "{way}");
+        if way == "select-all" {
+            assert!(reached["copied"] == *long, "the copy is {} long", reached["copied"].as_str().unwrap_or("").len());
+        }
+    }
+    // The rest also comes by itself, a moment later.
+    assert_eq!(h.probe("clipboard-reach", json!({"way":"wait"}))["after"], 4000);
+    let until = std::time::Instant::now() + Duration::from_secs(4);
+    while work("clipboardText") != long.len() as u64 {
+        assert!(std::time::Instant::now() < until, "the rest of the text did not follow");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+#[test]
+fn openings_after_system_monitor_are_still_openings_of_the_launcher() {
+    let h = opening::large_profile(1, 1);
+    assert_eq!(h.rpc(&json!({"op":"execute","id":"builtin.system-monitor"}))["ok"], true);
+    h.probe("monitor-lifecycle", json!({"event":"close"}));
+    let count = || h.rpc(&json!({"op":"performance"}))["result"]["stages"]["open.layout"]["count"].as_u64().unwrap();
+    let before = count();
+    // `open` looks at the recorded surface.
+    let run = opening::open(&h, opening::Kind::Launcher);
+    assert_eq!(count(), before + 1);
+    assert!(run["opening"]["intervalsMS"]["layout"].is_array(), "{run}");
+}
+
 fn normal() -> Bridge {
     host(&[], true, true, true, None)
 }

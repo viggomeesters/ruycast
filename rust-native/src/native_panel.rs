@@ -202,12 +202,12 @@ impl PalettePanel {
         }
     }
 
-    pub(super) fn show_launcher(&self, search: bool) -> LauncherOpening {
+    pub(super) fn show_launcher(&self, reuse: bool, run: Option<ruycast_native::performance_trace::OpeningRun>) -> LauncherOpening {
         let state = self.ivars();
         if state.resident.get() == ResidentWindow::Parked {
             let eligible = ruycast_native::performance_trace::shared().measure(
                 ruycast_native::performance_trace::Stage::LauncherParkedCheck,
-                || search && self.isVisible() && self.isOnActiveSpace(),
+                || reuse && self.isVisible() && self.isOnActiveSpace(),
             );
             if eligible {
                 state.resident.set(ResidentWindow::Revealing);
@@ -217,6 +217,14 @@ impl PalettePanel {
                     return LauncherOpening::Dismissed;
                 }
                 if self.isKeyWindow() {
+                    // Another window of this level, such as the webcam, may have
+                    // come in front meanwhile, and the key window does not move.
+                    ruycast_native::performance_trace::shared().measure_opening(
+                        run, ruycast_native::performance_trace::OpeningPhase::Raise, || self.orderFrontRegardless(),
+                    );
+                    if state.resident.get() != ResidentWindow::Revealing {
+                        return LauncherOpening::Dismissed;
+                    }
                     state.resident.set(ResidentWindow::Unordered);
                     self.restore_resident_surface();
                     return LauncherOpening::Reused;
@@ -334,6 +342,7 @@ impl Controller {
             (model.show_serial(), connection.latest_dismissal())
         };
         self.cancel_resident_preparation();
+        state.resident_planned.set(Some(generation));
         let weak = Weak::new(self);
         if let Ok(timer) = crate::main_loop::Timer::new_default(self.mtm(), 0.75, move || {
             if let Some(owner) = weak.load() {
@@ -351,7 +360,22 @@ impl Controller {
             if state.panel.ivars().resident.get() != ResidentWindow::Unordered {
                 state.panel.orderOut(None);
             }
+            // Try again once Settings is closed or the keyboard is back.
+            state.resident_planned.set(None);
             return;
+        }
+        if state.resident_due.get().is_none() {
+            // However it was closed: Escape, a chosen command, its shortcut or
+            // a click outside. One attempt per closing.
+            let closed = {
+                let model = state.session.borrow();
+                (!model.visible()).then(|| (model.show_serial(), connection.latest_dismissal()))
+            };
+            if state.panel.ivars().resident.get() == ResidentWindow::Unordered
+                && closed.is_some() && state.resident_planned.get() != closed
+            {
+                self.schedule_resident_launcher();
+            }
         }
         let Some((show, dismissal)) = state.resident_due.take() else { return; };
         state.resident_timer.borrow_mut().take();
@@ -361,9 +385,14 @@ impl Controller {
             !model.visible() && model.show_serial() == show
         };
         if ready && !published.visible && published.show_serial == show
-            && published.dismissal == dismissal && connection.latest_dismissal() == dismissal
+            && connection.latest_dismissal() == dismissal
             && !connection.stop_requested()
         {
+            if let Some(frame) = state.opened_frame.get().filter(|frame| *frame != state.panel.frame()) {
+                // Most likely the size of the next opening too.
+                state.panel.setFrame_display(frame, false);
+                self.layout_launcher();
+            }
             state.panel.prepare_resident();
         }
     }

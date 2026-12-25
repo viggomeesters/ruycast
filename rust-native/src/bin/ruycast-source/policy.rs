@@ -552,6 +552,7 @@ rust-native/tests/support/keyword_capture.rs
 rust-native/tests/support/native_editor.rs
 rust-native/tests/support/capture_holder.rs
 rust-native/tests/support/native_keyboard.rs
+rust-native/tests/support/opening.rs
 rust-native/tests/support/owned_keyboard.rs
 rust-native/tests/utility_oracle.rs
 rust-native/tests/utility_reference.json

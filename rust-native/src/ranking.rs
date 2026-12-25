@@ -24,6 +24,8 @@ pub struct RankingStore {
     entries: HashMap<String, f64>,
     opened: HashMap<String, f64>,
     pub revision: u64,
+    /// Uses that are in memory already and not in the file yet, with their time.
+    noted: Vec<(String, f64)>,
     pub queries: crate::query_ranking::QueryRanking,
 }
 impl RankingStore {
@@ -47,6 +49,7 @@ impl RankingStore {
             entries,
             opened,
             revision: 0,
+            noted: vec![],
             queries: crate::query_ranking::QueryRanking::open(root, now),
         }
     }
@@ -56,15 +59,36 @@ impl RankingStore {
     pub fn opened(&self) -> &HashMap<String, f64> {
         &self.opened
     }
+    fn valid(id: &str, now: f64) -> bool {
+        !id.is_empty() && id.len() <= 512 && now.is_finite() && now >= 0.
+    }
+    fn with(&self, id: &str, now: f64) -> [HashMap<String, f64>; 2] {
+        [&self.entries, &self.opened].map(|known| {
+            let mut known = known.clone();
+            known.insert(id.into(), now);
+            bounded_recency(known, now)
+        })
+    }
+    /// Ranks a use before `record_success` writes it, so that a view published
+    /// in between has the order that it keeps.
+    pub fn note_success(&mut self, id: &str, now: f64) {
+        if Self::valid(id, now) {
+            [self.entries, self.opened] = self.with(id, now);
+            self.noted.push((id.into(), now));
+            self.revision = self.revision.wrapping_add(1);
+        }
+    }
+    /// Writes a use. One that was noted keeps the time of its note.
     pub fn record_success(&mut self, id: &str, now: f64) -> Result<SaveReceipt, String> {
-        if id.is_empty() || id.len() > 512 || !now.is_finite() || now < 0. {
+        if !Self::valid(id, now) {
             return Err("Invalid successful choice".into());
         }
-        let mut entries = self.entries.clone();
-        entries.insert(id.into(), now);
-        let mut opened = self.opened.clone();
-        opened.insert(id.into(), now);
-        self.publish(bounded_recency(entries, now), bounded_recency(opened, now))
+        if let Some(at) = self.noted.iter().position(|(noted, _)| noted == id) {
+            self.noted.remove(at);
+            return self.publish(self.entries.clone(), self.opened.clone());
+        }
+        let [entries, opened] = self.with(id, now);
+        self.publish(entries, opened)
     }
     /// Snippets that were edited rank as recent, but were not used.
     pub fn record_many(&mut self, ids: &[String], now: f64) -> Result<SaveReceipt, String> {
@@ -89,9 +113,12 @@ impl RankingStore {
         if read_bytes(&self.file).as_deref() != Some(bytes.as_slice()) {
             return Err("Ranking changed after publication".into());
         }
-        self.entries = state.entries;
-        self.opened = state.opened.unwrap_or_default();
-        self.revision = self.revision.wrapping_add(1);
+        let opened = state.opened.unwrap_or_default();
+        if self.entries != state.entries || self.opened != opened {
+            self.entries = state.entries;
+            self.opened = opened;
+            self.revision = self.revision.wrapping_add(1);
+        }
         Ok(receipt)
     }
 }

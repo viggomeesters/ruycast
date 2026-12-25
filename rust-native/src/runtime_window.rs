@@ -53,6 +53,8 @@ impl WindowRuntime {
             field_preparation
         };
         Self {
+            afterwards: vec![],
+            kept_catalog: None,
             inline_command_keys: InlineCommandKeys::default(),
             clipboard_preview:None,
             clipboard_preview_key:None,
@@ -108,6 +110,19 @@ impl WindowRuntime {
             open_in: None,
             choice: None,
         }
+    }
+    /// For work that waits for the disk and that the view does not need.
+    pub(super) fn after_publish(&mut self, work: impl FnOnce(&mut SharedState, &mut WindowRuntime) + 'static) {
+        self.afterwards.push(Box::new(work));
+    }
+    /// True when there was something.
+    pub(super) fn run_afterwards(&mut self, state: &mut SharedState) -> bool {
+        let work = std::mem::take(&mut self.afterwards);
+        let any = !work.is_empty();
+        for work in work {
+            work(state, self);
+        }
+        any
     }
     pub(super) fn retire_creation(&mut self) {
         if let Some(r) = self.creation_request.take() {
@@ -251,6 +266,7 @@ impl WindowRuntime {
         }
     }
     pub(super) fn publish(&mut self, state: &SharedState, ui: &Arc<Connection>) {
+        ui.mark_open_handled();
         self.settle();
         if !ui.is_management {
             self.inline_command_keys.prepare(
@@ -561,8 +577,16 @@ impl WindowRuntime {
         }
         ui.begin_open_trace(self.show_serial.wrapping_add(1), received);
         self.failure_report = None;
-        if self.session.clipboard_mode {if !self.clipboard_hidden_cleared {self.capture_clipboard_results();}self.clipboard_scan=None;self.clipboard_unpublished=false;self.clipboard_hidden_cleared=false;self.clipboard_hidden_selected=None;self.clipboard_deferred.clear();self.session.clipboard_mode=false;self.config_revision=u64::MAX;}
-        let leaving_launcher_scope = self.session.launcher_scope.take().is_some();
+        let leaving_clipboard = self.session.clipboard_mode;
+        if self.session.clipboard_mode {if !self.clipboard_hidden_cleared {self.capture_clipboard_results();}self.clipboard_scan=None;self.clipboard_unpublished=false;self.clipboard_hidden_cleared=false;self.clipboard_hidden_selected=None;self.clipboard_deferred.clear();self.session.clipboard_mode=false;
+            // The index of all commands takes longer to make than the rest of an
+            // opening. `sync` still replaces what has changed since.
+            match self.kept_catalog.take() {
+                Some(catalog) => drop(self.session.change_catalog(catalog)),
+                None => self.config_revision = u64::MAX,
+            }
+        }
+        let leaving_launcher_scope = self.session.launcher_scope.take().is_some() | leaving_clipboard;
         self.native_source = "launcher";
         if !ui.is_management { self.system.enter(crate::system_search::Scope::MainTabs); }
         self.utility=Default::default();

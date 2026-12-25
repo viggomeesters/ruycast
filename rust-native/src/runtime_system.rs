@@ -18,7 +18,7 @@ mod shortcut_budget_tests;
 use actions::*;
 use cli::*;
 use local::*;
-pub(super) use actions::{ConsentOrigin, consent, consent_on_open, finish_shutdown, force_quit, poll_native, start_native, start_native_values};
+pub(super) use actions::{ConsentOrigin, consent, consent_on_open, finish_shutdown, force_quit, note_use, poll_native, start_native, start_native_values};
 pub(super) use cli::{cli_execute, cli_monitor, cli_open_builtin, cli_search, poll_cli};
 #[cfg(feature = "test-tools")]
 pub(super) use fixture::fixture;

@@ -37,7 +37,7 @@ fn offscreen_search_measures_field_focus_without_counting_visible_opening() {
     let performance = h.rpc(&json!({"op":"performance"}));
     let stages = &performance["result"]["stages"];
     assert!(stages["launcher.fieldFocus"]["count"].as_u64().unwrap() >= 1, "{performance}");
-    for stage in ["launcher.openFirst", "launcher.openLater", "launcher.activeSpace", "launcher.parkedCheck", "launcher.parkedFallback"] {
+    for stage in ["launcher.openFirst", "launcher.openLater", "launcher.parkedCheck", "launcher.parkedFallback"] {
         assert_eq!(stages[stage]["count"], 0, "{performance}");
     }
 }

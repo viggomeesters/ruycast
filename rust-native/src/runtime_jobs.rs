@@ -187,10 +187,14 @@ pub(super) fn admit_request(
         if let Err(error)=crate::management_commands::validate_input(&command,&values){let _=request.respond(json!({"ok":false,"error":error}));return;}
         if utilities::kind(&command.target).is_some(){
             window.native_source="cli";
-            let value=if let Some(ui)=ui {
-                let (result,trace)=utilities::show_command(state,window,ui,&command,request.context.received_at(),&values);
-                match result{Ok(())=>json!({"ok":true,"result":{"state":"opened"}}),Err(error)=>json!({"ok":false,"error":error,"diagnosticID":trace})}
-            }else{let run=ManagementRun::begin(state,&command,"cli",&values);run.finish(state,&command,"cli",&Err("The palette is unavailable in headless mode.".into()))};
+            if let Some(ui)=ui {
+                let (_,account)=utilities::open_command(state,window,ui,&command,request.context.received_at(),&values);
+                window.after_publish(move |state,_| {
+                    let _=request.respond(match account(state){(Ok(()),_)=>json!({"ok":true,"result":{"state":"opened"}}),(Err(error),trace)=>json!({"ok":false,"error":error,"diagnosticID":trace})});
+                });
+                return;
+            }
+            let value={let run=ManagementRun::begin(state,&command,"cli",&values);run.finish(state,&command,"cli",&Err("The palette is unavailable in headless mode.".into()))};
             let _=request.respond(value);return;
         }
         let context=request.context.clone();let deadline=Some(context.deadline());let requested_key=request.value["id"].as_str().map(command_key);
@@ -331,7 +335,7 @@ pub(super) fn admit_native_command(
     }
     if utilities::recognizes(&command)&&utilities::kind(&command.target).is_some()&&command.input_prompt.is_none(){
         crate::management_commands::validate_input(&command,&json!({}))?;
-        return utilities::show_command(state,window,ui,&command,Instant::now(),&json!({})).0;
+        return utilities::show_command(state,window,ui,&command,Instant::now(),&json!({}));
     }
     if crate::management_commands::dashboard(&command) && command.input_prompt.is_none() {
         crate::management_commands::validate_input(&command,&json!({}))?;

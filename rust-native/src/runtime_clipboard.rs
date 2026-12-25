@@ -479,7 +479,9 @@ pub(super) fn clipboard_command(c:&rustcast_core::Clip)->rustcast_core::Command 
 }
 pub(super) fn show_clipboard(state:&SharedState,window:&mut WindowRuntime,ui:&Connection,received:Instant)->Result<(),String>{
     let return_query=if window.session.clipboard_mode{window.clipboard_return_query.clone()}else{Some(window.session.query.clone())};
-    window.show(Some(""),received,ui)?;window.clipboard_return_query=return_query;window.session.clipboard_mode=true;window.clipboard_view=Default::default();window.clipboard_selection=0;window.clipboard_query.clear();window.clipboard_results_revision=None;window.clipboard_revision=u64::MAX;window.sync(state);window.session.set_query("");window.capture_clipboard_results();window.message.clear();window.stamp=None;Ok(())
+    window.show(Some(""),received,ui)?;window.clipboard_return_query=return_query;
+    window.kept_catalog=Some(window.session.change_catalog(crate::catalog::Catalog::new(vec![])));
+    window.session.clipboard_mode=true;window.clipboard_view=Default::default();window.clipboard_selection=0;window.clipboard_query.clear();window.clipboard_results_revision=None;window.clipboard_revision=u64::MAX;window.sync(state);window.session.set_query("");window.capture_clipboard_results();window.message.clear();window.stamp=None;Ok(())
 }
 pub(super) fn clipboard_request(state:&mut SharedState,window:&mut WindowRuntime,ui:Option<&Arc<Connection>>,request:crate::control::Envelope){
     let op=request.value["op"].as_str().unwrap_or("");

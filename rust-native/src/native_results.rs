@@ -134,7 +134,7 @@ pub fn height(row: &RowRef<'_>, scope: Scope) -> f64 {
 
 /// Built rows, so that typing only builds the rows that were not there yet.
 #[derive(Default)]
-pub struct Cells(RefCell<std::collections::VecDeque<(String, Retained<Shape>)>>);
+pub struct Cells(RefCell<std::collections::VecDeque<(String, Retained<Shape>)>>, #[cfg(feature = "test-tools")] pub std::cell::Cell<usize>);
 impl Cells {
     const LIMIT: usize = 48;
     pub fn clear(&self) {
@@ -145,6 +145,8 @@ impl Cells {
         self.0.borrow().iter().find(|(own, _)| own == key).map(|(_, view)| view.clone())
     }
     fn keep(&self, key: String, view: &Retained<Shape>) {
+        #[cfg(feature = "test-tools")]
+        self.1.set(self.1.get() + 1);
         let old = {
             let mut cells = self.0.borrow_mut();
             cells.push_front((key, view.clone()));

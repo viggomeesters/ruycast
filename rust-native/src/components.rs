@@ -479,6 +479,26 @@ impl PushButton {
 }
 /// The width at which `draw_button` shows the whole title and shortcut.
 pub fn button_width(title: &str, keys: &str) -> f64 {
+    // The same few buttons are placed over and over while a window opens, and
+    // measuring text costs more than placing it. The type sizes are fixed.
+    const LIMIT: usize = 64;
+    type Widths = std::collections::VecDeque<(String, String, f64)>;
+    thread_local! {static WIDTHS: std::cell::RefCell<Widths> = const {std::cell::RefCell::new(Widths::new())};}
+    let known = WIDTHS.with(|widths| widths.borrow().iter().find(|(own, hint, _)| own == title && hint == keys).map(|known| known.2));
+    if let Some(width) = known {
+        return width;
+    }
+    let width = measured_width(title, keys);
+    WIDTHS.with(|widths| {
+        let mut widths = widths.borrow_mut();
+        if widths.len() == LIMIT {
+            widths.pop_back();
+        }
+        widths.push_front((title.into(), keys.into(), width));
+    });
+    width
+}
+fn measured_width(title: &str, keys: &str) -> f64 {
     let hint = if keys.is_empty() { 0. } else { styled(keys, Type::Secondary, Role::Ink).size().width + space::S };
     (styled(title, Type::Body, Role::Ink).size().width + hint + 2. * space::M).ceil()
 }

@@ -624,6 +624,13 @@ impl Connection {
             span,
         });
     }
+    /// The request itself is done; what follows is making and publishing the view.
+    pub(crate) fn mark_open_handled(&self) {
+        let pending = self.performance_open.lock().unwrap_or_else(|p| p.into_inner());
+        if let Some(open) = pending.as_ref().filter(|open| open.phase == Stage::OpenPublish) {
+            performance_trace::shared().mark_run(open.run, RunPoint::OpenHandled);
+        }
+    }
     fn advance_open_trace(&self, serial: u64, phase: Stage, next: Stage) -> Option<Run> {
         let mut pending = self.performance_open.lock().unwrap_or_else(|p| p.into_inner());
         let open = pending.as_mut().filter(|open| open.serial == serial && open.phase == phase)?;

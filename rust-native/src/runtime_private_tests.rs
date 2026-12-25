@@ -256,7 +256,8 @@ fn utility_history_stale_show_logs_original_error_without_mutating_native_intent
     let received = Instant::now();
     window.visibility_intent = Some(received+Duration::from_secs(1));
     let before = (window.session.visible,window.session.query.clone(),window.visibility_intent);
-    let (result, trace) = utilities::show_command(&mut state,&mut window,&ui,&command,received,&json!({"input":"trace-input"}));
+    let (_, account) = utilities::open_command(&mut state,&mut window,&ui,&command,received,&json!({"input":"trace-input"}));
+    let (result, trace) = account(&mut state);
     assert_eq!(result.unwrap_err(), "A newer palette action superseded this request.");
     assert_eq!((window.session.visible,window.session.query.clone(),window.visibility_intent),before);
     let logs = state.activity.entries(&json!({"commandID":"owned-[redacted]","errorsOnly":true}));
@@ -576,6 +577,145 @@ fn clipboard_escape_retires_pending_search_and_keeps_return_query() {
     ui.action(Action::Clipboard { operation:"back".into(), id, revision, epoch:window.epoch, dismissal:window.dismissal });
     process_inputs(&mut state, &mut window, &ui);
     assert_eq!(window.session.query, "finder");
+}
+#[test]
+fn leaving_the_clipboard_history_does_not_index_the_commands_again() {
+    let (_temp, mut state, mut window, ui, _) = private_fixture("script.fixture", false);
+    let settings = state.configuration.current().clipboard.clone();
+    let mut store = crate::clipboard_history::Store::open(&state.configuration.paths.root, &settings).unwrap();
+    store.import(&json!([{"id":"raycast-owned-a","text":"owned first","date":crate::clipboard_history::now(),"source":"fixture"}]), &settings, || true).unwrap();
+    state.clipboard = Some(store);
+    window.show(Some(""), Instant::now(), &ui).unwrap();
+    window.publish(&state, &ui);
+    let launcher = |window: &WindowRuntime| (0..window.session.catalog.len()).map(|i| window.session.catalog.command(i).id.clone()).collect::<Vec<_>>();
+    let before = launcher(&window);
+    assert!(before.iter().any(|id| id == "script.fixture"));
+    for hidden in [false, true] {
+        show_clipboard(&state, &mut window, &ui, Instant::now()).unwrap();
+        window.publish(&state, &ui);
+        assert_eq!(launcher(&window), ["clipboard:raycast-owned-a"]);
+        if hidden { window.session.visible = false; window.sync(&state); }
+        let (indexed, ..) = crate::catalog::preparation_work();
+        // Without a query, as `ruycast show` does, and with an empty one.
+        window.show(hidden.then_some(""), Instant::now(), &ui).unwrap();
+        window.publish(&state, &ui);
+        assert_eq!(crate::catalog::preparation_work().0, indexed, "hidden={hidden}");
+        assert_eq!(launcher(&window), before);
+    }
+    // What changed meanwhile is taken over all the same.
+    show_clipboard(&state, &mut window, &ui, Instant::now()).unwrap();
+    let mut config = serde_json::to_value(state.configuration.current()).unwrap();
+    config["commands"][0]["title"] = json!("Another name");
+    state.configuration.save(&config).unwrap();
+    window.show(Some("another name"), Instant::now(), &ui).unwrap();
+    window.publish(&state, &ui);
+    assert_eq!(window.session.selected().unwrap().title, "Another name");
+}
+/// Every write waits for the disk, together some 35 ms. The view goes first.
+#[test]
+fn a_view_that_a_command_opens_is_published_before_its_use_is_written() {
+    for target in ["snippets", "search-files", "utility-text-history"] {
+        let (_temp, mut state, mut window, ui, mut command) = private_fixture("own.view", false);
+        command.kind = "builtin".into(); command.target = target.into(); command.arguments.clear();
+        let mut config = serde_json::to_value(state.configuration.current()).unwrap();
+        config["commands"] = json!([command]);
+        state.configuration.save(&config).unwrap();
+        window.session.visible = false;
+        window.native_source = "hotkey";
+        let log = state.activity.path();
+        let usage = state.configuration.paths.root.join("usage.json");
+        let before = std::fs::read(&log).ok();
+        let shown = ui.view().show_serial;
+        admit_native_command(&mut state, &mut window, &ui, ui.latest_dismissal(), command).unwrap();
+        window.publish(&state, &ui);
+        assert!(ui.view().visible && ui.view().show_serial > shown, "{target}");
+        assert_eq!(std::fs::read(&log).ok(), before, "{target} wrote before it was published");
+        assert!(!usage.exists(), "{target} counted on disk before it was published");
+        assert!(window.run_afterwards(&mut state));
+        assert!(usage.exists());
+        assert_eq!(state.activity.counts["own.view"], 1, "{target}");
+        let phases: Vec<_> = state.activity.entries(&json!({"commandID":"own.view"})).iter().map(|e| e["phase"].as_str().unwrap().to_owned()).collect();
+        assert_eq!(phases, ["command.finish", "command.start"], "{target}");
+        assert!(!window.run_afterwards(&mut state));
+    }
+}
+/// Whoever clicks while the use is written clicks in the view that is shown.
+#[test]
+fn a_click_during_the_write_after_an_opening_still_counts() {
+    for (target, source) in [("snippets", "hotkey"), ("snippets", "launcher"), ("search-files", "launcher"), ("search-files", "hotkey")] {
+        let what = format!("{target} from the {source}");
+        let (_temp, mut state, mut window, ui, mut command) = private_fixture("own.view", false);
+        command.kind = "builtin".into(); command.target = target.into(); command.arguments.clear();
+        let mut config = serde_json::to_value(state.configuration.current()).unwrap();
+        let snippet = |id: &str| json!({"id":id,"title":id,"kind":"snippet","target":"Dear {argument name=\"Name\"}"});
+        config["commands"] = json!([command, snippet("own.first"), snippet("own.second")]);
+        config["showSuggestions"] = json!(true);
+        state.configuration.save(&config).unwrap();
+        // The use of this command puts it above the others.
+        let earlier = crate::activity::now() - 60.;
+        state.ranking.record_success("own.first", earlier).unwrap();
+        state.ranking.record_success("own.second", earlier).unwrap();
+        window.session.visible = false;
+        window.native_source = source;
+        admit_native_command(&mut state, &mut window, &ui, ui.latest_dismissal(), command).unwrap();
+        window.publish(&state, &ui);
+        let ids = |window: &WindowRuntime| window.session.rows().map(|row| row.id.clone()).collect::<Vec<_>>();
+        let (shown, rows) = (ui.view(), ids(&window));
+        assert!(window.run_afterwards(&mut state));
+        window.sync(&state);
+        assert_eq!(ids(&window), rows, "{what}");
+        assert_eq!(window.session.results_revision(), shown.catalog_revision, "{what}");
+        assert_eq!(state.ranking.entries().contains_key("own.view"), source == "launcher", "{what}");
+        if target != "snippets" { continue; }
+        // The other row, clicked in the first view, and then an action on it.
+        let other = rows.iter().rfind(|id| Some(id.as_str()) != window.session.selected().map(|row| row.id.as_str())).unwrap().clone();
+        ui.action(Action::Select { id: Some(other.clone()), catalog_revision: shown.catalog_revision, epoch: shown.epoch });
+        process_inputs(&mut state, &mut window, &ui);
+        assert_eq!(window.session.selected().unwrap().id, other, "{what}");
+        let aim = crate::actions::Target { id: other.clone(), catalog_revision: shown.catalog_revision, epoch: shown.epoch };
+        ui.action(Action::Named { name: "set-alias".into(), target: Some(aim), menu_token: None });
+        process_inputs(&mut state, &mut window, &ui);
+        assert_eq!(window.message, "", "{what}");
+        assert_eq!(window.editing.view().map(|editor| editor.id), Some(other.clone()), "{what}");
+        window.editing.cancel(window.editing.token().unwrap());
+        ui.action(Action::Activate { id: other.clone(), catalog_revision: shown.catalog_revision, epoch: shown.epoch });
+        process_inputs(&mut state, &mut window, &ui);
+        // This snippet asks for its value first.
+        assert_eq!(window.field_request.as_ref().map(|request| &request.command.id), Some(&other), "{what}");
+        // A view that really changed since is not the one that was clicked.
+        window.field_request = None;
+        state.ranking.record_success(&other, crate::activity::now() + 1.).unwrap();
+        window.sync(&state);
+        assert_ne!(ids(&window), rows, "{what}");
+        assert_ne!(window.session.results_revision(), shown.catalog_revision, "{what}");
+        ui.action(Action::Activate { id: other.clone(), catalog_revision: shown.catalog_revision, epoch: shown.epoch });
+        process_inputs(&mut state, &mut window, &ui);
+        assert!(window.field_request.is_none() && window.editing.token().is_none(), "{what}");
+        let aim = crate::actions::Target { id: other, catalog_revision: shown.catalog_revision, epoch: shown.epoch };
+        ui.action(Action::Named { name: "set-alias".into(), target: Some(aim), menu_token: None });
+        process_inputs(&mut state, &mut window, &ui);
+        assert_eq!(window.message, "Selection changed. Try again.", "{what}");
+        assert!(window.editing.token().is_none(), "{what}");
+    }
+}
+/// What is logged is the opening, not the wait for the disk behind it.
+#[test]
+fn the_logged_time_of_an_opening_ends_when_it_is_open() {
+    for target in ["snippets", "utility-text-history"] {
+        let (_temp, mut state, mut window, ui, mut command) = private_fixture("own.view", false);
+        command.kind = "builtin".into(); command.target = target.into(); command.arguments.clear();
+        let mut config = serde_json::to_value(state.configuration.current()).unwrap();
+        config["commands"] = json!([command]);
+        state.configuration.save(&config).unwrap();
+        window.native_source = "hotkey";
+        let started = Instant::now();
+        admit_native_command(&mut state, &mut window, &ui, ui.latest_dismissal(), command).unwrap();
+        let opened = started.elapsed().as_secs_f64() * 1000.;
+        std::thread::sleep(Duration::from_millis(30));
+        window.run_afterwards(&mut state);
+        let logged = state.activity.entries(&json!({"commandID":"own.view"}))[0]["durationMS"].as_f64().unwrap();
+        assert!(logged <= opened, "{target}: {logged} ms logged, open after {opened} ms");
+    }
 }
 #[test]
 fn clipboard_pending_search_keeps_pause_and_back_available() {

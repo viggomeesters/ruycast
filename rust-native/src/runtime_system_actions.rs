@@ -39,6 +39,8 @@ pub(super) struct ActionRecord {
     /// See `ExecutionContext::outside`.
     pub(super) outside: bool,
     pub(super) started: Instant,
+    /// How long it took, when it is written later.
+    pub(super) took: Option<Duration>,
     pub(super) shortcut: bool,
     pub(super) source: &'static str,
     pub(super) span: Option<crate::analytics::Span>,
@@ -68,6 +70,21 @@ pub(super) fn record_start(
     source: &'static str,
     values: &Value,
 ) -> ActionRecord {
+    let record = record_new(state, c, source, values);
+    record_started(state, &record);
+    record
+}
+/// Writes that it began. This waits for the disk.
+pub(super) fn record_started(state: &mut SharedState, record: &ActionRecord) {
+    state.activity.record(&record.trace, &record.logged_id, record.source, None);
+}
+/// The record of a run that begins now, not written yet.
+pub(super) fn record_new(
+    state: &SharedState,
+    c: &rustcast_core::Command,
+    source: &'static str,
+    values: &Value,
+) -> ActionRecord {
     let id = if c.target.starts_with("system.tab:") {
         "system.tab"
     } else if c.target.starts_with("system.window:") {
@@ -81,18 +98,33 @@ pub(super) fn record_start(
     }
     .to_string();
     let logged_id = crate::activity::Activity::log_id(&id, values, &state.configuration.paths.home);
-    let trace = uuid();
-    state.activity.record(&trace, &logged_id, source, None);
     ActionRecord {
-        trace,
+        trace: uuid(),
         id: id.clone(),
         logged_id,
         outside: state.outside.guest,
         started: Instant::now(),
+        took: None,
         shortcut: os::apple_shortcuts::recognizes(c) || c.kind=="window" || (c.kind=="builtin"&&!ephemeral(c)),
         source,
         span: crate::analytics::Span::new(state.analytics.client(), &id, source),
         secrets: log_secrets(values),
+    }
+}
+/// For a record that is written later: ends its time, and counts the use now.
+pub(super) fn record_done(state: &mut SharedState, record: &mut ActionRecord, success: bool) {
+    record.took = Some(record.started.elapsed());
+    if let Some(span) = &mut record.span { span.stop(); }
+    if record.shortcut && success {
+        note_use(state, &record.id, record.source);
+    }
+}
+/// The rows of a view may not move, nor its revision change, once somebody can
+/// click in it. So the use counts at once; only the files wait.
+pub(in crate::runtime) fn note_use(state: &mut SharedState, id: &str, source: &str) {
+    state.activity.note_success(id);
+    if source == "launcher" {
+        state.ranking.note_success(id, crate::activity::now());
     }
 }
 pub(super) fn record_finish(
@@ -103,7 +135,7 @@ pub(super) fn record_finish(
 ) -> Result<(), String> {
     let success = response["ok"] == true;
     if !success { response["diagnosticID"] = json!(record.trace); }
-    let ms = record.started.elapsed().as_secs_f64() * 1000.;
+    let ms = record.took.unwrap_or_else(|| record.started.elapsed()).as_secs_f64() * 1000.;
     let redaction = (record.secrets.as_slice(), state.configuration.paths.home.as_path());
     if response["code"] == "interrupted" {
         state.activity.record_response_context(
@@ -135,12 +167,13 @@ pub(super) fn record_finish(
         );
     }
     if record.shortcut && success && current {
-        state.activity.success(&record.id)?;
+        let counted = state.activity.success(&record.id);
         if record.source == "launcher" {
             state
                 .ranking
                 .record_success(&record.id, crate::activity::now())?;
         }
+        counted?;
     }
     Ok(())
 }

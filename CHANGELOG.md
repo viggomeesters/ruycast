@@ -70,6 +70,10 @@
 
 - `ruycast run --confirm` now answers yes for a script that is set to ask before it runs.
 
+- Open faster. The clipboard history, Search Snippets, Search Files and other views that open with a shortcut of their own appear first and write their log and usage afterwards, opening the launcher after the clipboard history no longer prepares all commands again, and a long copied text no longer holds up the window.
+
+- `ruycast performance summary` shows the phases of every opening, also of the clipboard history and other views.
+
 - Check speed and memory use yourself. `ruycast performance check` compares opening, typing, start, memory and idle processor use of the running app with fixed budgets, and exits 1 when something is over budget.
 
 - Do less in the background. macOS now reports new and changed apps, so Ruycast no longer looks through the app folders every three seconds. Auto Quit rests while no app uses it, the clipboard is checked less often behind the lock screen or a sleeping display and not at all while history is paused, and an edit to `config.json` in place loads at once instead of within five seconds.
