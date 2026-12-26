@@ -115,7 +115,7 @@ pub(super) fn resolve_command(
             (0..window.session.catalog.len())
                 .map(|i| window.session.catalog.command(i))
                 .find(|c| command_key(&c.id) == id || c.aliases.iter().any(|a|command_key(a)==id)).cloned().or_else(||state.system.command(&id).filter(service_file))
-                .ok_or("Unknown command.")?,
+                .ok_or(if id.starts_with(crate::utilities::ROW) { crate::utilities::EXPIRED } else { "Unknown command." })?,
             ExecutionOrigin::Discovered(state.applications_revision),
         ),
     };

@@ -40,7 +40,7 @@ enum Part {
 const SCRIPTS: &str = rustcast_core::script_folder::ID_PREFIX;
 /// Rows with a short subtitle of their own next to the title.
 fn one_line(id: &str) -> bool {
-    id.starts_with("apple-shortcut.") || id.starts_with(SCRIPTS)
+    id.starts_with("apple-shortcut.") || id.starts_with(SCRIPTS) || id.starts_with(ruycast_native::utilities::ROW)
 }
 fn system_kind(id: &str) -> &'static str {
     [("system.tab:", "Safari Tab"), ("system.window:", "Window"), ("system.menu:", "Menu Action"), ("system.kill:", "Process"), (SCRIPTS, "Script")]

@@ -479,7 +479,7 @@ mod tests {
         }
     }
     fn entry(value: &str) -> Entry {
-        Entry { value: value.into(), created: "2026-12-26T00:00:00Z".into() }
+        Entry::new(value, "2026-12-26T00:00:00Z")
     }
     fn keep(fixture: &Fixture, value: &str) -> (Arc<AtomicU8>, Receiver<Result<()>>) {
         let phase = Arc::new(AtomicU8::new(4));

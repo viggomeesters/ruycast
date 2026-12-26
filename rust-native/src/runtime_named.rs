@@ -1,5 +1,6 @@
 //! Actions by their name, for the selected row or for a result.
 use super::*;
+use crate::utilities::TextChange;
 
 /// The small editors an application gets instead of the full form.
 pub(super) fn edit_scope(action: &str) -> Option<&'static str> {
@@ -149,6 +150,20 @@ pub(super) fn perform_named(
                 return Err("Open Paste Text from the launcher to type from history.".into());
             }
             utilities::show(state, window, ui, "text-history", Some(""), Instant::now())?;
+            Ok(None)
+        }
+        "text.name" => {
+            let row = command.ok_or("No text selected.")?.id;
+            let name = window.utility.note(&row).and_then(|note| note.name.clone()).unwrap_or_default();
+            window.editing.open_name(&state.configuration, &row, "Name Text", &name);
+            window.editing.bind_origin_menu(origin_menu);
+            Ok(None)
+        }
+        "text.mask" | "text.delete" => {
+            let row = command.ok_or("No text selected.")?.id;
+            let masked = window.utility.note(&row).is_some_and(|note| note.masked);
+            let change = if name == "text.mask" { TextChange::Mask { row, masked: !masked } } else { TextChange::Delete { row } };
+            utilities::change(state, window, ui, change, None)?;
             Ok(None)
         }
         "type-text" => {

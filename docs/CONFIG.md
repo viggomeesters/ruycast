@@ -162,6 +162,33 @@ the Keychain; the other commands and histories work as usual. Quitting Ruycast
 does not wait for the answer, and the next start says that a value may be
 missing. The username of Generate Username and Password is copied, not kept.
 
+**Text History** keeps the latest 100 texts of Set Text, at most 100 KB each. Its
+actions (⌘K) work on one text:
+
+- **Name…** (⌘E) gives it a name, which the list then shows with the text behind
+  it. Search finds the name and the text. An empty name removes it.
+- **Mask** (⇧⌘M) hides the text in Ruycast. The row shows the name, or `••••`
+  and the length. Search then finds the name only, not what is in the text. Type
+  Text, Use Text and Paste Text still use the text itself. **Unmask** shows it
+  again.
+- **Delete** (⌃X) removes it, and ⌘Z or Undo in the notice brings it back for a
+  while, like [other removals](#clipboard-history). When it is the text that Paste
+  Text types, Paste Text has no text until you set or choose another one;
+  otherwise a deleted text would still be stored and typed.
+
+A text with a name or a mask stays when newer texts arrive: the oldest text
+without either leaves the list first. When all 100 have one, Paste Text gets the
+new text but the list does not, and a notice says so. Bringing a text back in a
+full list works the same way: the oldest text without a name or a mask goes, and
+the notice says so. Setting the same text again keeps its name and mask.
+
+`ruycast search "" --mode text-history` and assistants get the same titles as the
+launcher, so a masked text is also masked there, and no command prints it. A mask
+hides a text from the screen; it does not encrypt it. The text is readable in
+`utilities.json`, a file only your account can open. Keep passwords in a password
+manager. An older version of Ruycast reads the same file, but it shows masked
+texts and drops names and masks the next time it saves a text or a username.
+
 Configured hotkeys are physical macOS keycodes (US key-position naming). An initial hotkey conflict is visible in `status.hotkeyWarnings`; choose another hotkey. A reload conflict keeps the existing bindings and reports an error.
 
 Use `right-alt+k` for Right Option, `fn+k` for Fn plus an ordinary key, or `fn`
@@ -281,7 +308,7 @@ Commands about the configuration and scripts work while Ruycast is stopped; the 
 - `ruycast clipboard list [QUERY]`, `ruycast clipboard copy ID`, `ruycast clipboard paste ID`, `ruycast clipboard delete ID`, `ruycast clipboard pause`, `ruycast clipboard resume`.
 - `ruycast clipboard clear [--pinned]` keeps pinned items unless you add `--pinned`, and reports how many it kept. `ruycast clipboard clear --with-damaged-copies` and `ruycast clipboard restore` are about [damaged histories](#local-files).
 - `ruycast clipboard export [QUERY]` prints the items as JSON, with everything you copied in it, so mind where you save it. `ruycast clipboard import @FILE` takes the text and file items that a [Raycast import](#raycast-import) makes, with IDs that start with `raycast-`, at most 100 items and 1 MiB at a time; the limits and excluded apps of this Mac apply. It refuses the export of Ruycast itself, so these two do not move a history to another Mac.
-- `ruycast utilities import JSON_OR_@FILE` adds the saved text and the text and username histories of the utilities: an object with `savedText`, `textHistory` and `usernameHistory`, whose entries have a `value` and a `created` date. What you have already stays, and passwords are not accepted.
+- `ruycast utilities import JSON_OR_@FILE` adds the saved text and the text and username histories of the utilities: an object with `savedText`, `textHistory` and `usernameHistory`, whose entries have a `value` and a `created` date; a text can also have a `label` (its name) and `"secret": true` (masked). An import fills the free places of a history and pushes nothing out. What you have already stays, and passwords are not accepted.
 - `ruycast arguments list`, `ruycast arguments clear [ID]`: see [Arguments](#arguments). `ruycast search-ranking summary`, `ruycast search-ranking reset --confirm`: see [Search ranking](#search-ranking).
 
 `ruycast run` with a command that generates a password copies it first and then waits up to 30 seconds for the history. `utilitiesStorageOutcome` in the JSON answer says what became of it: `published` (kept), `unchanged` or `unknown`. If it was copied but not kept, the answer is `"ok":false` with `"actionCompleted":true` and the reason. If the Keychain still waits after that time, the answer is `"ok":true` with `unknown` and a `durabilityWarning`, and the history is saved once you answer. The same goes for a run that ends early, for example because you quit Ruycast. So `"ok":true` means that the value was copied; only `published` means that it was kept too. Do not run it again for `actionCompleted`: that makes another password.
@@ -310,7 +337,7 @@ For direct local integrations the profile contains `control.sock`. Send one JSON
 
 `config.json` is never replaced while it cannot be read or validated. Ruycast then runs on `config.last-good.json`, a private copy of the last configuration that worked, kept in the profile. Without that copy it runs on the defaults with clipboard history off; existing history is not trimmed. Changes from Settings and the CLI are refused until the file is fixed, and the fixed file loads without a restart; Auto Quit is paused until then. The same happens when `config.json` has disappeared: put it back, or run `ruycast config init` to start over with defaults. A new default file is only made when there is no last-good copy either. A `clipboard.json` that cannot be read at start becomes `clipboard.damaged-DATE.json`, with its images in `clipboard-assets.damaged-DATE`; Ruycast never deletes either by itself. The clipboard view and `status` keep naming them until you answer: repair the JSON and run `ruycast clipboard restore` to merge the entries and images back (the copies stay), or run `ruycast recovery dismiss` to stop the report. Do not move the images back by hand while Ruycast runs: images the current history does not use are cleaned up. `ruycast clipboard clear` names leftover copies and deletes them only with `--with-damaged-copies`. `usage.json`, `utilities.json`, `search-ranking.json` and `search-queries.json` with its key are set aside the same way. A damaged command log or `analytics.json` stays in place, unused, until you reset it.
 
-`config.json` in the selected directory owns settings; `clipboard.json` holds the clipboard history, with pins and the text found in images; `usage.json` holds action counts; `paused.json` holds the capture pause preference; `password-unsaved` is empty and only there while a generated password waits for the Keychain, or until you were told that it was not kept; approved scripts and allowed commands are kept outside the profile, in `~/Library/Application Support/Ruycast`. `control.sock`, `instance.lock`, `config.lock` and `launcher.log` are runtime files. Keep runtime/history files outside configuration Git. `RUYCAST_HOME` selects a separate local runtime profile; the production LaunchAgent pins that profile explicitly.
+`config.json` in the selected directory owns settings; `clipboard.json` holds the clipboard history, with pins and the text found in images; `usage.json` holds action counts; `utilities.json` holds the text of Paste Text and the text and username histories, with names and masks; `paused.json` holds the capture pause preference; `password-unsaved` is empty and only there while a generated password waits for the Keychain, or until you were told that it was not kept; approved scripts and allowed commands are kept outside the profile, in `~/Library/Application Support/Ruycast`. `control.sock`, `instance.lock`, `config.lock` and `launcher.log` are runtime files. Keep runtime/history files outside configuration Git. `RUYCAST_HOME` selects a separate local runtime profile; the production LaunchAgent pins that profile explicitly.
 
 Do not start a second profile casually: each non-headless profile registers its own hotkeys and observes the same system clipboard. The instance lock guarantees one host per profile, not a machine-wide singleton across deliberately separate profiles.
 

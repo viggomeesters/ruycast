@@ -5,12 +5,13 @@ use crate::{
     control::HostEvent,
     execution::Live,
     password_history::PasswordHistory,
-    utilities::Utilities,
+    utilities::{Caller, Changed, Note, TextChange, Utilities},
     utility_storage::{Authority, NativeStorage},
 };
 use rustcast_core::Command;
 use serde_json::Value;
 use std::{
+    collections::HashMap,
     sync::{
         atomic::{AtomicBool, AtomicUsize, Ordering},
         mpsc::SyncSender,
@@ -44,8 +45,10 @@ impl Drop for Lease {
     }
 }
 pub enum Operation {
-    Search { mode: String, query: String },
+    Search { mode: String, query: String, caller: Caller },
     Import(Value, Arc<std::sync::atomic::AtomicU8>),
+    /// Changes one text. With a query it also lists what Text History shows then.
+    Change(TextChange, Option<String>),
 }
 impl Operation {
     fn passwords(&self) -> bool {
@@ -55,9 +58,16 @@ impl Operation {
 pub fn passwords(mode: &str) -> bool {
     rustcast_core::builtins::history(mode) == Some(rustcast_core::builtins::History::Password)
 }
+/// The rows of a history, with what the launcher shows and offers for texts.
+pub struct Listed {
+    pub rows: Vec<Command>,
+    pub notes: HashMap<String, Note>,
+}
 pub enum Output {
-    Rows(Vec<Command>),
+    Rows(Listed),
     Imported(Value, Option<String>),
+    /// The change, a warning about the file, and the new list.
+    Changed(Changed, Option<String>, Option<Listed>),
 }
 type Slot = Arc<Mutex<Option<Result<Output, String>>>>;
 struct Job<C> {
@@ -66,7 +76,8 @@ struct Job<C> {
     result: Slot,
     stop: Arc<AtomicBool>,
     live: Live,
-    /// None while a person may still have to answer macOS.
+    /// None while a person may still have to answer macOS, and for a change: a
+    /// late one is not begun any more, but what came of it is always told.
     deadline: Option<Instant>,
     lane: usize,
 }
@@ -111,6 +122,7 @@ impl<C> Jobs<C> {
         let stop = Arc::new(AtomicBool::new(false));
         let cancel = stop.clone();
         let check = live.clone();
+        let told = matches!(operation, Operation::Change(..));
         let wake = self.wake.clone();
         let result: Slot = Default::default();
         let output = result.clone();
@@ -135,11 +147,17 @@ impl<C> Jobs<C> {
                     if let Operation::Import(_,publication)=&operation{authority.changed=publication.clone();}
                     store.storage_mut().set_authority(Some(authority));
                     let value = match operation {
-                        Operation::Search { mode, query } => match entries {
-                            Some(entries) => store.password_commands(entries, &query),
-                            None => store.commands(&mode, &query),
+                        Operation::Search { mode, query, caller } => match entries {
+                            Some(entries) => store.passwords_for(caller, entries, &query),
+                            None => store.commands_for(caller, &mode, &query),
                         }
-                        .map(Output::Rows),
+                        .map(|rows| Output::Rows(Listed { rows, notes: store.notes() })),
+                        Operation::Change(change, query) => store.change(change).map(|changed| {
+                            let warning = store.take_publication_warning();
+                            // The change is made: a list that fails now is read again.
+                            let listed = query.and_then(|query| store.commands_for(Caller::Launcher, "text-history", &query).ok());
+                            Output::Changed(changed, warning, listed.map(|rows| Listed { rows, notes: store.notes() }))
+                        }),
                         Operation::Import(value,_) => store
                             .import_profile(value)
                             .map(|value| Output::Imported(value, store.take_publication_warning())),
@@ -148,7 +166,7 @@ impl<C> Jobs<C> {
                     value
                 }))
                 .unwrap_or_else(|_| Err("Utilities operation stopped unexpectedly.".into()));
-                if live() {
+                if told || live() {
                     *output.lock().unwrap_or_else(|p| p.into_inner()) = Some(value);
                 }
                 let _ = wake.try_send(HostEvent::UiWake);
@@ -160,8 +178,8 @@ impl<C> Jobs<C> {
                     thread,
                     result,
                     stop,
-                    live,
-                    deadline,
+                    live: if told { Arc::new(|| true) } else { live },
+                    deadline: deadline.filter(|_| !told),
                     lane,
                 });
                 Ok(())

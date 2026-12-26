@@ -231,6 +231,8 @@ pub struct NativeStorage {
     security: Security,
     previous: Option<Option<Vec<u8>>>,
     publication_warning: Option<String>,
+    #[cfg(feature = "test-tools")]
+    fixture: bool,
 }
 impl NativeStorage {
     pub fn fixture(root: PathBuf) -> Result<Self> {
@@ -244,7 +246,20 @@ impl NativeStorage {
             add: owned_add,
             random: owned_random,
         };
+        #[cfg(feature = "test-tools")]
+        {
+            storage.fixture = true;
+        }
         Ok(storage)
+    }
+    /// A test holds a save with a file of this name, to do something meanwhile.
+    #[cfg(feature = "test-tools")]
+    fn hold(&self, name: &str) {
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        while self.fixture && self.root.join(name).exists() && std::time::Instant::now() < end {
+            let _ = std::fs::write(self.root.join(format!("{name}-entered")), b"");
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
     }
     pub(crate) fn keychain(&self) -> Security {
         self.security
@@ -273,6 +288,8 @@ impl NativeStorage {
             security: Security::production(),
             previous: None,
             publication_warning: None,
+            #[cfg(feature = "test-tools")]
+            fixture: false,
         })
     }
     fn profile_bytes(&self) -> Result<Option<Vec<u8>>> {
@@ -349,6 +366,8 @@ impl Storage for NativeStorage {
             .take()
             .ok_or("Read Utilities history before saving.")?;
         private_storage::secure_directory(&self.root)?;
+        #[cfg(feature = "test-tools")]
+        self.hold("test-hold-save");
         let _lock = Lock::acquire(&self.root)?;
         if self.profile_bytes()? != expected {
             return Err("Utilities history changed. Search again before saving.".into());
@@ -390,6 +409,8 @@ impl Storage for NativeStorage {
                 "Utilities history saved, but durability is unconfirmed: {error}"
             )),
         };
+        #[cfg(feature = "test-tools")]
+        self.hold("test-hold-saved");
         Ok(())
     }
     fn random(&mut self, count: usize) -> Result<Vec<u8>> {
@@ -655,6 +676,8 @@ mod tests {
                 security: security(),
                 previous: None,
                 publication_warning: None,
+                #[cfg(feature = "test-tools")]
+                fixture: false,
             }
         }
     }

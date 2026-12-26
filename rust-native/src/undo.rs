@@ -31,6 +31,7 @@ pub enum Removed {
     /// The command as it stood in the configuration file.
     Command { file: PathBuf, index: usize, value: Value },
     File { original: PathBuf, trashed: PathBuf },
+    Text(crate::utilities::RemovedText),
 }
 impl Removed {
     fn bytes(&self) -> usize {
@@ -38,6 +39,7 @@ impl Removed {
             Self::Clips(clips) => clips.iter().map(|removed| removed.clip.text.len() + removed.clip.recognized_text.as_ref().map_or(0, String::len) + 256).sum(),
             Self::Command { value, .. } => value.to_string().len(),
             Self::File { .. } => 256,
+            Self::Text(removed) => removed.bytes(),
         }
     }
 }

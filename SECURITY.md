@@ -16,6 +16,8 @@ Analytics stores bounded local aggregates and recent fixed diagnostic categories
 
 Password-generator history uses macOS Keychain. A new password is copied first and saved there afterwards. Until macOS answers, the value is in the memory of Ruycast and on the clipboard, marked as concealed; it is written nowhere else. If you refuse, or Ruycast quits before the answer, only the clipboard still has it. `password-unsaved` in the profile is an empty file that exists from just before the copy until the value is saved or you were told that it was not. It holds no value, only the fact that one was waiting. Compatibility with the earlier Utilities history is optional at use time; no passwords or signing material are bundled.
 
+A masked text in Text History is not shown in the launcher, notices, command-line answers, logs or analytics, and search does not match its content. Its length and its name are shown. The mask protects against people who see your screen, not against software or people with access to your account: `utilities.json` holds the text itself, readable by your account only.
+
 The separate owner-only command log stores identifiers, execution metadata and redacted, bounded error text. It excludes successful output, inputs and clipboard data; provider error excerpts should be reviewed before sharing. It is not included in analytics export. [Command diagnostics](docs/DIAGNOSTICS.md).
 
 Website icons make requests to website origins and discovered icon URLs. Quicklink credentials, paths, query strings and fragments are removed from the initial origin request. Fetches use a bounded downloader and local cache.

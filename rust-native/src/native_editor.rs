@@ -206,6 +206,7 @@ pub(crate) fn field_help(kind: &str, key: &str) -> Option<&'static str> {
         ("app", "target") => "The bundle identifier of the application to open, for example com.apple.Safari.",
         ("script", "target") => "The executable to run: a full path or one starting with ~/.",
         (_, "snippetOutput") => "How the text is pasted: as plain text, or formatted for Teams or Mail (HTML). Formatted modes turn Markdown links like [Guide](https://example.com) into links.",
+        (_, "label") => "The name of this text in Text History. A masked text is only found by its name.",
         (_, "keyword") => "Type this in most apps to insert the snippet, for example ;sig. Case-sensitive, no spaces, at most 64 characters. Requires snippet expansion in Settings.",
         (_, "aliases") => "Extra search terms, separated by commas. An exact alias ranks this command first.",
         (_, "hotkey") => "A key combination that runs this command from any app. Click, then press the keys. Escape cancels; Delete clears.",
@@ -231,6 +232,7 @@ fn field_hint(kind: &str, key: &str) -> &'static str {
         ("snippet", "target") => "Placeholders such as {clipboard} are filled in when the snippet runs.",
         ("url", "target") => "{query} asks for a value first.",
         ("path" | "script", "target") => "A full path, or one that starts with ~/.",
+        (_, "label") => "The title in Text History, and found by searching. Leave it empty to remove it.",
         (_, "keyword") => "Type it in most apps to insert the text.",
         (_, "aliases") => "Other words to find it with, separated by commas.",
         (_, "hotkey") => "Runs it from any app.",
@@ -933,6 +935,9 @@ impl CommandFields {
             // and so a rename saves the title without them (#2034).
             let title = if kind == "app" { rustcast_core::clean_title(&string("title")) } else { string("title") };
             self.field(main, "title", "Name", &title);
+        }
+        if scope.as_deref() == Some("label") {
+            self.field(main, "label", "Name", &string("label"));
         }
         if scope.as_deref() == Some("text") {
             self.text.setString(&NSString::from_str(&string("target")));

@@ -81,7 +81,7 @@ impl Item {
             "copy-ruycast-link" => "link.circle",
             "clipboard.copy" | "copy-template" => "doc.on.doc",
             "clipboard.paste" => "doc.on.clipboard",
-            "clipboard.delete" | "remove" => "trash",
+            "clipboard.delete" | "text.delete" | "remove" => "trash",
             "force-quit" => "xmark.octagon",
             "file.reveal" => "folder",
             "file.quick-look" => "eye",
@@ -104,6 +104,9 @@ impl Item {
             "set-text" => "square.and.pencil",
             "text-history" => "clock",
             "type-text" => "text.cursor",
+            "text.name" => "tag",
+            "text.mask" if self.title == "Unmask" => "eye",
+            "text.mask" => "eye.slash",
             "disable" => "pause.circle",
             "clipboard.pause" => "record.circle",
             "enable" => "play.circle",
@@ -137,14 +140,19 @@ pub enum Place {
     Launcher { refresh: bool, safari: bool },
     /// The command list in Settings: Return edits, so Open has its own key.
     Library,
-    /// A generated text or name. Text History can also type its text.
-    Utility { typing: bool },
+    /// A saved text or a generated name or password.
+    Utility { text: Option<Text> },
     Clipboard(Clipboard),
     /// The search field asks for the input of a command. `file`: it is a script
     /// from the folder, changed and removed as a file.
     Input { enabled: bool, file: bool },
     /// Choices or text that a script returned.
     Result { choice: bool, details: bool, text: bool, choices: bool, busy: bool },
+}
+/// The selected entry of Text History.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Text {
+    pub masked: bool,
 }
 /// The selected clipboard item, as far as it changes the actions.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -351,8 +359,12 @@ fn command_items(context: &Context<'_>) -> Vec<Item> {
         let title = crate::presentation::action_title(command);
         items.push(Item::new("open", title, Some(if library { "cmd+o" } else { "return" }), Primary));
     }
-    if context.place == (Place::Utility { typing: true }) {
+    let text = if let Place::Utility { text } = context.place { text } else { None };
+    if let Some(text) = text {
         items.push(Item::new("type-text", "Type Text", Some("cmd+return"), Primary));
+        items.push(Item::new("text.name", "Name…", Some("cmd+e"), Configure));
+        items.push(Item::new("text.mask", if text.masked { "Unmask" } else { "Mask" }, Some("cmd+shift+m"), Configure));
+        items.push(Item::new("text.delete", "Delete", Some("ctrl+x"), Destructive));
     }
     if command.target.starts_with("system.kill:") {
         items.push(Item::new("force-quit", "Force Quit…", Some("ctrl+x"), Destructive));
@@ -383,7 +395,7 @@ fn command_items(context: &Context<'_>) -> Vec<Item> {
     }
     // Panes of System Settings and rows found on this Mac are not configured,
     // and utility rows are transient: there is nothing saved to edit or bind.
-    if command.id.starts_with("system.") || crate::system_settings::is_pane(command) || (utility && !context.saved) {
+    if command.id.starts_with("system.") || crate::system_settings::is_pane(command) || (utility && (text.is_some() || !context.saved)) {
         return items;
     }
     // Return keeps the text of a utility row, so ⌘E is not an edit there.
@@ -511,7 +523,9 @@ mod tests {
             LAUNCHER,
             Place::Launcher { refresh: true, safari: true },
             Place::Library,
-            Place::Utility { typing: true },
+            Place::Utility { text: Some(Text { masked: false }) },
+            Place::Utility { text: Some(Text { masked: true }) },
+            Place::Utility { text: None },
             Place::Clipboard(CLIPBOARD),
             Place::Clipboard(Clipboard { item: Some(Clip { chosen: true, text: false, recognized: true, file: true, pinned: true }), chosen: 2, ..CLIPBOARD }),
             Place::Input { enabled: true, file: false },
@@ -535,7 +549,7 @@ mod tests {
                     assert_eq!(keys.len(), count, "two actions share a shortcut: {items:?}");
                     for item in &items {
                         assert_ne!(item.icon(), Icon::Symbol("circle"), "{} has no icon", item.id);
-                        assert_eq!(item.group == Group::Destructive, ["remove", "force-quit", "file.trash", "clipboard.delete", "clipboard.delete-hour", "clipboard.delete-day", "clipboard.clear"].contains(&item.id));
+                        assert_eq!(item.group == Group::Destructive, ["remove", "force-quit", "file.trash", "clipboard.delete", "clipboard.delete-hour", "clipboard.delete-day", "clipboard.clear", "text.delete"].contains(&item.id));
                     }
                 }
             }
@@ -594,7 +608,8 @@ mod tests {
     #[test]
     fn passing_rows_have_nothing_to_edit() {
         let text = command("utility.history:1", "snippet", "own text");
-        assert_eq!(ids(Place::Utility { typing: true }, Some(&text), false), ["open", "type-text", "copy-template"]);
+        assert_eq!(ids(Place::Utility { text: Some(Text { masked: false }) }, Some(&text), false), ["open", "type-text", "copy-template", "text.name", "text.mask", "text.delete"]);
+        assert_eq!(ids(Place::Utility { text: None }, Some(&text), false), ["open", "copy-template"]);
         assert_eq!(ids(LAUNCHER, Some(&command("system.window:1", "window", "system.window:1")), false), ["open"]);
         assert_eq!(ids(Place::Clipboard(Clipboard { next_filter: "Pinned", ..Default::default() }), None, false), ["clipboard.filter", "clipboard.settings"]);
         assert!(ids(Place::Clipboard(CLIPBOARD), None, false).contains(&"clipboard.pause"));

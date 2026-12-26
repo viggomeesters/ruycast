@@ -580,6 +580,21 @@ impl Editing {
         self.open(store, &command, Mode::Edit);
         self.scope("text");
     }
+    /// A form for the name of something that is not in the configuration.
+    /// Saving it is up to the owner of that name.
+    pub fn open_name(&mut self, store: &ConfigStore, id: &str, title: &str, name: &str) {
+        let command: Command = serde_json::from_value(json!({"id":id,"title":title,"kind":"builtin","target":"","aliases":[]})).expect("name form");
+        self.open(store, &command, Mode::Edit);
+        if let Some(editor) = self.editor.as_mut() {
+            editor.view.command["label"] = json!(name);
+        }
+        self.scope("label");
+    }
+    /// The edited name, when this is the open name form.
+    pub fn name_form(&self, token: u64) -> Option<(String, String)> {
+        let view = &self.editor.as_ref().filter(|d| d.view.token == token && d.view.command["_editScope"] == "label")?.view;
+        Some((view.id.clone(), view.command["label"].as_str()?.to_owned()))
+    }
     /// The edited text, when this is the open text form.
     pub fn text_form(&self, token: u64) -> Option<(String, String)> {
         let view = &self.editor.as_ref().filter(|d| d.view.token == token && d.view.command["_editScope"] == "text")?.view;

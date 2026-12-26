@@ -4,8 +4,9 @@
 use super::*;
 use crate::{
     password_history::{PasswordHistory, Reading},
-    utilities::Effect,
-    utility_jobs::{Jobs, Operation, Output, Store},
+    undo::{Claim, Removed},
+    utilities::{Caller, Changed, Effect, Note, RemovedText, TextChange},
+    utility_jobs::{Jobs, Listed, Operation, Output, Store},
     utility_storage::{Authority, NativeStorage},
 };
 use rustcast_core::builtins::{History, Run, Utility};
@@ -39,13 +40,31 @@ enum QueryContext {
         intent: u64,
         dismissal: u64,
         revision: u64,
+        /// How many changes the launcher had been told when this began.
+        changes: u64,
     },
+    /// One text changes. This ends well also when the launcher closes.
+    Change {
+        /// The query of the list that comes along.
+        query: Option<String>,
+        /// The form that waits for it.
+        form: Option<u64>,
+        /// The removal that comes back.
+        claim: Option<Claim>,
+    },
+}
+/// The rows that one caller was given last, without the values behind them.
+#[derive(Default)]
+struct Known {
+    commands: HashMap<String, rustcast_core::Command>,
+    kinds: HashMap<String, String>,
 }
 pub(super) struct State {
     pub store: Store,
     jobs: Jobs<QueryContext>,
-    known: HashMap<String, rustcast_core::Command>,
-    kinds: HashMap<String, String>,
+    known: [Known; 2],
+    /// The rows of what left the file since the last look.
+    gone: crate::utilities::Gone,
     pub changes: HashMap<String, Arc<AtomicU8>>,
     passwords: Arc<PasswordHistory>,
     /// What could not be kept and is on its way to the screen: its number and
@@ -54,6 +73,10 @@ pub(super) struct State {
     /// When to look again whether it can be told.
     again: Option<Instant>,
     logged: u64,
+    /// A change of a text is being saved, for either window.
+    changing: bool,
+    /// The changes that the launcher was told.
+    told: u64,
     /// A test has a file for this and does not depend on the screen of its Mac.
     locked: Option<std::path::PathBuf>,
 }
@@ -73,17 +96,21 @@ impl State {
         if let Some(lease) = lease {
             storage.retain_profile(lease);
         }
-        let store = Arc::new(Mutex::new(crate::utilities::Utilities::new(storage)));
+        let utilities = crate::utilities::Utilities::new(storage);
+        let gone = utilities.gone();
+        let store = Arc::new(Mutex::new(utilities));
         Ok(Self {
+            gone,
             jobs: Jobs::new(store.clone(), passwords.clone(), wake),
             store,
             known: Default::default(),
-            kinds: Default::default(),
             changes: Default::default(),
             passwords,
             offered: None,
             again: None,
             logged: 0,
+            changing: false,
+            told: 0,
             locked: fixture.then(|| paths.root.join("test-screen-locked")),
         })
     }
@@ -91,7 +118,7 @@ impl State {
         self.passwords.finish(END_GRACE);
     }
     pub fn command(&self, id: &str) -> Option<&rustcast_core::Command> {
-        self.known.values().find(|c| command_key(&c.id) == id)
+        self.known.iter().flat_map(|known| known.commands.values()).find(|c| command_key(&c.id) == id)
     }
     pub fn busy(&self) -> bool {
         self.jobs.busy()
@@ -107,20 +134,40 @@ impl State {
         crate::utilities::makes_password(&context.command.target)
             && self.changes.get(&context.trace).is_some_and(|phase| phase.load(Ordering::Acquire) == 1)
     }
-    fn remember(&mut self, mode: &str, rows: &[rustcast_core::Command]) {
+    fn remember(&mut self, caller: Caller, mode: &str, rows: &[rustcast_core::Command]) {
         let kind = kind(mode).unwrap_or("");
-        self.known
-            .retain(|id, _| self.kinds.get(id).is_none_or(|old| old != kind));
-        self.kinds.retain(|_, old| old != kind);
         // The domain owns the exact expiring token map. Keep only bounded
         // metadata here, never the text/password values behind a token.
-        if self.known.len() + rows.len() > 250 {
-            self.known.clear();
-            self.kinds.clear();
+        let Known { commands, kinds } = &mut self.known[caller as usize];
+        commands.retain(|id, _| kinds.get(id).is_none_or(|old| old != kind));
+        kinds.retain(|_, old| old != kind);
+        if commands.len() + rows.len() > 250 {
+            commands.clear();
+            kinds.clear();
         }
         for c in rows {
-            self.kinds.insert(c.id.clone(), kind.into());
-            self.known.insert(c.id.clone(), c.clone());
+            kinds.insert(c.id.clone(), kind.into());
+            commands.insert(c.id.clone(), c.clone());
+        }
+    }
+    /// The title of a text can be the text itself.
+    fn forget(&mut self) {
+        for row in std::mem::take(&mut *self.gone.lock().unwrap_or_else(|poisoned| poisoned.into_inner())) {
+            for known in &mut self.known {
+                known.commands.remove(&row);
+                known.kinds.remove(&row);
+            }
+        }
+    }
+    /// Nobody keeps the title that this row had before.
+    fn retitle(&mut self, row: &str, rows: &[rustcast_core::Command]) {
+        for known in &mut self.known {
+            if known.commands.contains_key(row) {
+                match rows.iter().find(|command| command.id == row) {
+                    Some(command) => drop(known.commands.insert(row.into(), command.clone())),
+                    None => drop(known.commands.remove(row)),
+                }
+            }
         }
     }
 }
@@ -136,8 +183,26 @@ pub(super) struct Window {
     unsaved: Option<String>,
     since: Option<Instant>,
     ready: Option<Vec<rustcast_core::Command>>,
+    /// The list is read again, and this row stays selected.
+    keep: Option<Place>,
+    /// Names and masks of the texts in the list, by row.
+    notes: HashMap<String, Note>,
+}
+/// The selected row of a list.
+struct Place {
+    mode: String,
+    query: String,
+    epoch: u64,
+    row: String,
+    at: usize,
 }
 impl Window {
+    pub fn note(&self, row: &str) -> Option<&Note> {
+        self.notes.get(row)
+    }
+    pub fn subtitles(&self) -> impl Iterator<Item = (String, String)> + '_ {
+        self.notes.iter().filter_map(|(row, note)| Some((row.clone(), note.subtitle.clone()?)))
+    }
     pub fn progress(&self) -> &'static str {
         if self.asked() { crate::empty_states::KEYCHAIN } else { "Loading…" }
     }
@@ -267,7 +332,8 @@ pub(super) fn open_command(
 pub(super) fn refresh(state: &mut SharedState, w: &mut WindowRuntime, ui: &Arc<Connection>) {
     if w.editing.token().is_none() && !w.session.actions_open {
         if let Some(rows) = w.utility.ready.take() {
-            w.session.set_external_results(rows, true);
+            let selected = w.session.selection.is_some();
+            w.session.set_external_results(rows, selected);
             w.stamp = None;
         }
     }
@@ -302,7 +368,11 @@ pub(super) fn refresh(state: &mut SharedState, w: &mut WindowRuntime, ui: &Arc<C
         // It comes back below the list.
         w.message.clear();
     }
-    w.session.set_external_results(vec![], false);
+    // What is read again stays there until the new rows come, with its menu.
+    w.utility.keep = w.utility.keep.take().filter(|place| place.mode == mode && place.query == w.session.query && place.epoch == w.epoch);
+    if w.utility.keep.is_none() {
+        w.session.set_external_results(vec![], false);
+    }
     w.stamp = None;
     let epoch = w.epoch;
     let intent = ui.latest_intent();
@@ -326,6 +396,7 @@ pub(super) fn refresh(state: &mut SharedState, w: &mut WindowRuntime, ui: &Arc<C
         intent,
         dismissal,
         revision,
+        changes: state.utility.told,
     };
     if passwords && w.utility.listed.is_none() {
         w.utility.listed = Some(state.utility.passwords.view());
@@ -334,6 +405,7 @@ pub(super) fn refresh(state: &mut SharedState, w: &mut WindowRuntime, ui: &Arc<C
         Operation::Search {
             mode,
             query: w.session.query.clone(),
+            caller: Caller::Launcher,
         },
         live,
         // A person may need any time for the question of macOS.
@@ -361,6 +433,7 @@ pub(super) fn request(
             Operation::Search {
                 mode: mode.into(),
                 query: request.value["query"].as_str().unwrap_or("").into(),
+                caller: Caller::Outside,
             }
         }
         Some("utilities.import") => {
@@ -396,22 +469,53 @@ pub(super) fn request(
     Ok(())
 }
 pub(super) fn poll(state: &mut SharedState, w: &mut WindowRuntime, ui: Option<&Arc<Connection>>) {
-    for (context, result) in state.utility.jobs.poll() {
+    let done = state.utility.jobs.poll();
+    state.utility.forget();
+    for (context, result) in done {
         match context {
             QueryContext::Cli { request, mode } => {
                 let response = match result {
-                    Ok(Output::Rows(rows)) => {
+                    Ok(Output::Rows(Listed { rows, .. })) => {
                         if let Some(mode) = mode {
-                            state.utility.remember(&mode, &rows);
+                            state.utility.remember(Caller::Outside, &mode, &rows);
                         }
                         json!({"ok":true,"result":rows})
                     }
                     Ok(Output::Imported(result, warning)) => {
                         json!({"ok":true,"result":result,"durabilityWarning":warning})
                     }
+                    Ok(Output::Changed(..)) => json!({"ok":false,"error":"Unexpected answer."}),
                     Err(error) => json!({"ok":false,"error":error}),
                 };
                 let _ = request.respond(response);
+            }
+            QueryContext::Change { query, form, claim } => {
+                state.utility.changing = false;
+                state.utility.told += 1;
+                w.stamp = None;
+                match result {
+                    Ok(Output::Changed(changed, warning, listed)) => {
+                        if let Some(claim) = claim {
+                            claim.done();
+                        }
+                        if let Some(token) = form {
+                            w.editing.cancel(token);
+                        }
+                        changed_text(state, w, ui, changed, warning, listed, query);
+                    }
+                    Ok(_) => {}
+                    Err(error) => {
+                        // Its row may be gone: show what there is now.
+                        read_again(w);
+                        if form.is_some_and(|token| w.editing.token() == Some(token)) {
+                            w.editing.set_saving(false);
+                            w.editing.fail(error.clone());
+                            w.message = error;
+                        } else {
+                            tell(w, ui, error, false);
+                        }
+                    }
+                }
             }
             QueryContext::Native {
                 revoked,
@@ -420,6 +524,7 @@ pub(super) fn poll(state: &mut SharedState, w: &mut WindowRuntime, ui: Option<&A
                 intent,
                 dismissal,
                 revision,
+                changes,
             } => {
                 let Some(ui) = ui else {
                     continue;
@@ -437,10 +542,22 @@ pub(super) fn poll(state: &mut SharedState, w: &mut WindowRuntime, ui: Option<&A
                 }
                 w.utility.busy = false;
                 w.stamp = None;
+                if changes != state.utility.told {
+                    // Read before a text changed, perhaps before it was masked.
+                    read_again(w);
+                    continue;
+                }
                 match result {
-                    Ok(Output::Rows(rows)) => {
-                        state.utility.remember(&mode, &rows);
-                        if !w.session.actions_open && w.editing.token().is_none() {
+                    Ok(Output::Rows(Listed { rows, notes })) => {
+                        state.utility.remember(Caller::Launcher, &mode, &rows);
+                        w.utility.notes = notes;
+                        let free = !w.session.actions_open && w.editing.token().is_none();
+                        if let Some(place) = w.utility.keep.take() {
+                            replace(w, rows, Some(place.row), place.at);
+                            if free {
+                                w.message.clear();
+                            }
+                        } else if free {
                             w.session
                                 .set_external_results(rows, ui.latest_intent() != intent);
                             w.message.clear();
@@ -449,6 +566,7 @@ pub(super) fn poll(state: &mut SharedState, w: &mut WindowRuntime, ui: Option<&A
                         }
                     }
                     Err(error) => {
+                        w.utility.keep = None;
                         w.session.set_external_results(vec![], false);
                         w.message = error;
                     }
@@ -457,6 +575,97 @@ pub(super) fn poll(state: &mut SharedState, w: &mut WindowRuntime, ui: Option<&A
             }
         }
     }
+}
+/// Gives a notice about a change, wherever it was started and also when the
+/// launcher closed in the meantime.
+fn tell(w: &mut WindowRuntime, ui: Option<&Arc<Connection>>, text: String, success: bool) {
+    w.notify(text, success);
+    if let (Some(ui), Some(notice)) = (ui, &mut w.passive_notice) {
+        (notice.epoch, notice.intent, notice.dismissal) = (ui.latest_epoch(), ui.latest_intent(), ui.latest_dismissal());
+    }
+}
+/// Reads the list once more, for the same view and with the same row selected.
+fn read_again(w: &mut WindowRuntime) {
+    w.utility.stamp = None;
+    let (Some(mode), Some(at), Some(row)) = (w.utility.mode.clone(), w.session.selection, w.session.selected()) else { return };
+    w.utility.keep = Some(Place { mode, query: w.session.query.clone(), epoch: w.epoch, row: row.id.clone(), at });
+}
+/// Puts new rows in the place of the old ones, also behind an open menu or
+/// form. The row that was selected stays so. When it is gone its neighbour is
+/// selected, and the menu closes: that was about the other row.
+fn replace(w: &mut WindowRuntime, rows: Vec<rustcast_core::Command>, row: Option<String>, at: usize) {
+    let (row, at) = w.session.selected().map(|now| now.id.clone()).zip(w.session.selection).map_or((row, at), |(now, at)| (Some(now), at));
+    w.session.set_external_results(rows, true);
+    if w.session.selection.is_some() {
+        return;
+    }
+    let open = w.session.actions_open;
+    let same = w.session.rows().position(|command| Some(&command.id) == row.as_ref());
+    w.session.select_row(Some(same.unwrap_or_else(|| at.min(w.session.row_count().saturating_sub(1)))));
+    w.session.actions_open = open && same.is_some();
+}
+/// Shows what became of a text: the notice, undo, and the list with the text
+/// still selected, or what took its place.
+fn changed_text(state: &mut SharedState, w: &mut WindowRuntime, ui: Option<&Arc<Connection>>, changed: Changed, warning: Option<String>, listed: Option<Listed>, query: Option<String>) {
+    let undo = changed.removed.and_then(|removed| state.undo.offer(removed.label(), Removed::Text(removed)));
+    tell(w, ui, [Some(changed.message), warning].into_iter().flatten().collect::<Vec<_>>().join(" "), true);
+    w.offer_undo(undo);
+    if let Some(row) = &changed.row {
+        state.utility.retitle(row, listed.as_ref().map_or(&[], |listed| &listed.rows));
+    }
+    if w.utility.mode.as_deref().and_then(kind) != Some("text") {
+        return;
+    }
+    // Rows that were read before this change are out of date.
+    (w.utility.ready, w.utility.keep) = (None, None);
+    let Some(Listed { rows, notes }) = listed.filter(|_| w.session.visible && query.as_ref() == Some(&w.session.query)) else {
+        // Not the old rows until the new ones are there: a text that was just
+        // masked would stay readable.
+        read_again(w);
+        w.session.set_external_results(vec![], false);
+        return;
+    };
+    state.utility.remember(Caller::Launcher, "text-history", &rows);
+    w.utility.notes = notes;
+    let before = w.session.selection.unwrap_or(0);
+    if w.session.actions_open || w.editing.token().is_some() {
+        // At once, also behind a menu or a form that was opened meanwhile. That
+        // stays, unless its own text is the one that is gone.
+        replace(w, rows, None, before);
+        return;
+    }
+    let at = match &changed.row {
+        Some(row) => rows.iter().position(|command| command.id == *row).unwrap_or(0),
+        // The row that takes the place of a deleted one is selected next.
+        None => before.min(rows.len().saturating_sub(1)),
+    };
+    w.session.set_external_results(rows, false);
+    w.session.select_row(Some(at));
+    w.session.selection_scroll_serial = w.session.selection_scroll_serial.wrapping_add(1);
+}
+/// Names, masks or deletes the text of a row. `form` is the editor that waits.
+pub(super) fn change(state: &mut SharedState, w: &mut WindowRuntime, ui: &Arc<Connection>, change: TextChange, form: Option<u64>) -> Result<(), String> {
+    start_change(state, w, ui, change, form, None)?;
+    w.editing.set_saving(form.is_some());
+    Ok(())
+}
+/// Brings back a deleted text, from any view.
+pub(super) fn bring_back(state: &mut SharedState, w: &mut WindowRuntime, ui: &Arc<Connection>, removed: RemovedText, claim: Claim) -> Result<(), String> {
+    start_change(state, w, ui, TextChange::Restore(removed), None, Some(claim))
+}
+fn start_change(state: &mut SharedState, w: &mut WindowRuntime, ui: &Arc<Connection>, change: TextChange, form: Option<u64>, claim: Option<Claim>) -> Result<(), String> {
+    if std::mem::replace(&mut state.utility.changing, true) {
+        return Err("Another change is still being saved. Try again.".into());
+    }
+    let query = (w.utility.mode.as_deref().and_then(kind) == Some("text")).then(|| w.session.query.clone());
+    let ui = Arc::downgrade(ui);
+    let live: crate::execution::Live = Arc::new(move || ui.upgrade().is_some_and(|ui| !ui.stop_requested()));
+    let context = QueryContext::Change { query: query.clone(), form, claim };
+    w.message.clear();
+    state.utility.jobs.start(Operation::Change(change, query), live, Some(Instant::now() + Duration::from_secs(5)), context).map_err(|(error, _)| {
+        state.utility.changing = false;
+        error
+    })
 }
 /// Says which copied value is not in the history. A notice is dropped when the
 /// person does something at that moment, so it is offered until it was shown to

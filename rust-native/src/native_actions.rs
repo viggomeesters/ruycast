@@ -350,9 +350,10 @@ impl Menu {
             let hint = data.menu.submenu.map_or("Search actions…".into(), |menu| format!("{}…", menu.title()));
             self.search.setPlaceholderString(Some(&NSString::from_str(&hint)));
             self.search.setAccessibilityLabel(Some(&NSString::from_str(&hint)));
-            let name = if data.title.is_empty() { "Actions".into() } else { format!("Actions for {}", data.title) };
-            self.view.setAccessibilityLabel(Some(&NSString::from_str(&name)));
         }
+        // The title can change while the menu is open, when its text is masked.
+        let name = if data.title.is_empty() { "Actions".into() } else { format!("Actions for {}", data.title) };
+        self.view.setAccessibilityLabel(Some(&NSString::from_str(&name)));
         let same = self.shown.borrow().as_ref().is_some_and(|(token, items)| *token == data.menu_token && *items == data.menu.items);
         if !same {
             self.fill(owner, data);

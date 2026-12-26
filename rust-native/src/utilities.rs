@@ -9,7 +9,10 @@ use rustcast_core::{
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
-use std::collections::HashMap;
+use std::{
+    collections::{HashMap, HashSet},
+    sync::{Arc, Mutex},
+};
 use unicode_segmentation::UnicodeSegmentation;
 
 type Result<T> = std::result::Result<T, String>;
@@ -17,11 +20,98 @@ const MAX_BYTES: usize = 12_000_000;
 pub const KEYCHAIN_SERVICE: &str = "viggo-raycast-utilities";
 pub const KEYCHAIN_ACCOUNT: &str = "password-history";
 pub const PASSWORD_LIMIT: usize = 50;
+const TEXT_LIMIT: usize = 100;
+/// The longest name of a text, in characters as a person counts them.
+const NAME_LIMIT: usize = 100;
+/// Stands for a text that is not shown.
+const MASK: &str = "••••";
 
+/// No Debug: `value` never gets into an error or a log.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Entry {
     pub value: String,
     pub created: String,
+    /// The name that a person gave this text.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    label: Option<String>,
+    /// Masked: only the name, or the length, is shown. The file still has the
+    /// text itself.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    secret: bool,
+}
+impl Entry {
+    pub fn new(value: impl Into<String>, created: impl Into<String>) -> Self {
+        Self { value: value.into(), created: created.into(), label: None, secret: false }
+    }
+    /// The name on one line; none when it has no visible part.
+    fn name(&self) -> Option<String> {
+        self.label.as_deref().and_then(one_line_name)
+    }
+    /// A person did something with this text, so newer ones do not push it out.
+    fn chosen(&self) -> bool {
+        self.secret || self.label.is_some()
+    }
+    /// What it is called in a message: its name, never its text.
+    fn called(&self) -> String {
+        self.name().map_or_else(|| "Text".into(), |name| format!("“{name}”"))
+    }
+    /// The title and the line behind it in Text History.
+    fn shown(&self) -> (String, Option<String>) {
+        let content = if self.secret {
+            let count = self.value.graphemes(true).count();
+            format!("{MASK} · {count} character{}", if count == 1 { "" } else { "s" })
+        } else {
+            described(&self.value)
+        };
+        match self.name() {
+            Some(name) => (name, Some(content)),
+            None => (content, None),
+        }
+    }
+}
+/// What the launcher shows besides the title of a Text History row, and what
+/// its menu needs to know. Never the text of a masked entry.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Note {
+    pub name: Option<String>,
+    pub masked: bool,
+    pub subtitle: Option<String>,
+}
+/// One change of a Text History entry, named by the ID of its row.
+pub enum TextChange {
+    Name { row: String, name: String },
+    Mask { row: String, masked: bool },
+    Delete { row: String },
+    Restore(RemovedText),
+}
+/// A deleted text with its place, for undo.
+#[derive(Clone, PartialEq, Eq)]
+pub struct RemovedText {
+    entry: Entry,
+    index: usize,
+    /// It was the text that Paste Text types.
+    saved: bool,
+}
+impl RemovedText {
+    pub fn bytes(&self) -> usize {
+        self.entry.value.len() + self.entry.label.as_ref().map_or(0, String::len) + 256
+    }
+    /// The removal in the menu, as in “Undo Delete Text”.
+    pub fn label(&self) -> String {
+        format!("Delete {}", self.entry.called())
+    }
+}
+/// Nothing of the text, also not in a failed test.
+impl std::fmt::Debug for RemovedText {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("RemovedText")
+    }
+}
+pub struct Changed {
+    /// The row to select, unless the text is gone.
+    pub row: Option<String>,
+    pub removed: Option<RemovedText>,
+    pub message: String,
 }
 #[derive(Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -75,7 +165,7 @@ impl Kind {
         if self == Self::Password {
             PASSWORD_LIMIT
         } else {
-            100
+            TEXT_LIMIT
         }
     }
     fn mode(mode: &str) -> Option<Self> {
@@ -87,9 +177,48 @@ impl Kind {
     }
 }
 
+/// Who asked for a list. Each keeps the rows of its own last one: what the
+/// command line or an assistant searches takes nothing from the launcher.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Caller {
+    Launcher,
+    Outside,
+}
 pub struct Utilities<S> {
     storage: S,
-    selected: HashMap<String, (Kind, Entry)>,
+    selected: [HashMap<String, (Kind, Entry)>; 2],
+    tokens: Tokens,
+    gone: Gone,
+}
+/// Rows whose value is no longer in the file, for whoever kept their titles.
+pub type Gone = Arc<Mutex<Vec<String>>>;
+/// The tokens that were given out. The first one of an entry is made from its
+/// place and time, never from its text: a text that can be guessed, such as an
+/// account number, could be found back from a hash. An entry keeps its token
+/// when it moves, and no other entry gets it, also not one of the same second.
+#[derive(Default)]
+struct Tokens {
+    given: HashMap<Identity, String>,
+    taken: HashSet<String>,
+}
+/// Kind, value and time of an entry as a hash that stays in memory, and a
+/// number for one that is in the history more than once.
+type Identity = ([u8; 32], usize);
+impl Tokens {
+    fn of(&mut self, kind: Kind, entries: &[Entry], index: usize) -> String {
+        let entry = &entries[index];
+        let own = Sha256::digest(format!("{}:{}:{}", kind.label(), entry.created, entry.value));
+        let twin = entries[..index].iter().filter(|other| other.created == entry.created && other.value == entry.value).count();
+        if let Some(token) = self.given.get(&(own.into(), twin)) {
+            return token.clone();
+        }
+        let mut token = format!("{:x}", Sha256::digest(format!("{}:{index}:{}", kind.label(), entry.created)));
+        while !self.taken.insert(token.clone()) {
+            token = format!("{:x}", Sha256::digest(&token));
+        }
+        self.given.insert((own.into(), twin), token.clone());
+        token
+    }
 }
 /// The stored password history; one that cannot be read stays as it is.
 pub fn decode_passwords(bytes: Option<Vec<u8>>) -> Result<Vec<Entry>> {
@@ -122,30 +251,61 @@ impl<S: Storage> Utilities<S> {
     pub fn new(storage: S) -> Self {
         Self {
             storage,
-            selected: HashMap::new(),
+            selected: Default::default(),
+            tokens: Tokens::default(),
+            gone: Gone::default(),
         }
+    }
+    pub fn gone(&self) -> Gone {
+        self.gone.clone()
     }
     pub fn take_publication_warning(&mut self) -> Option<String> {
         self.storage.take_publication_warning()
     }
     fn profile(&mut self) -> Result<Profile> {
-        let Some(bytes) = self.storage.read_profile()? else {
-            return Ok(Profile::default());
+        let profile = match self.storage.read_profile()? {
+            None => Profile::default(),
+            Some(bytes) if bytes.len() > MAX_BYTES => return Err("Utilities history is too large to load.".into()),
+            Some(bytes) => serde_json::from_slice(&bytes)
+                .map_err(|_| "Utilities history could not be read. Keep the file and restore a valid copy.")?,
         };
-        if bytes.len() > MAX_BYTES {
-            return Err("Utilities history is too large to load.".into());
+        self.forget(&profile);
+        Ok(profile)
+    }
+    /// Drops every row, whoever was given it, whose text or username is not in
+    /// the file any more: deleted, pushed out, or removed by another process.
+    fn forget(&mut self, profile: &Profile) {
+        let mut gone = vec![];
+        for rows in &mut self.selected {
+            rows.retain(|token, (kind, entry)| {
+                let history = match kind {
+                    Kind::Text => &profile.text_history,
+                    Kind::Username => &profile.username_history,
+                    Kind::Password => return true,
+                };
+                let there = history.iter().any(|other| other.value == entry.value);
+                if !there {
+                    gone.push(format!("{ROW}{token}"));
+                }
+                there
+            });
         }
-        serde_json::from_slice(&bytes).map_err(|_| {
-            "Utilities history could not be read. Keep the file and restore a valid copy.".into()
-        })
+        if !gone.is_empty() {
+            self.gone.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).append(&mut gone);
+        }
     }
     fn save(&mut self, profile: &Profile) -> Result<()> {
         let bytes =
             serde_json::to_vec(profile).map_err(|_| "Could not encode utilities history.")?;
-        self.storage.save_profile(&bytes)
+        self.storage.save_profile(&bytes)?;
+        self.forget(profile);
+        Ok(())
     }
     /// The text or username history. `password_commands` lists the passwords.
     pub fn commands(&mut self, mode: &str, query: &str) -> Result<Vec<Command>> {
+        self.commands_for(Caller::Outside, mode, query)
+    }
+    pub fn commands_for(&mut self, caller: Caller, mode: &str, query: &str) -> Result<Vec<Command>> {
         let Some(kind) = Kind::mode(mode) else {
             return Ok(vec![]);
         };
@@ -154,42 +314,141 @@ impl<S: Storage> Utilities<S> {
             Kind::Username => self.profile()?.username_history,
             Kind::Password => return Err("Password history is read from the Keychain.".into()),
         };
-        self.list(kind, entries, query)
+        self.list(caller, kind, entries, query)
     }
     pub fn password_commands(&mut self, entries: Vec<Entry>, query: &str) -> Result<Vec<Command>> {
-        self.list(Kind::Password, entries, query)
+        self.passwords_for(Caller::Outside, entries, query)
     }
-    fn list(&mut self, kind: Kind, entries: Vec<Entry>, query: &str) -> Result<Vec<Command>> {
-        self.selected.retain(|_, (old, _)| *old != kind);
+    pub fn passwords_for(&mut self, caller: Caller, entries: Vec<Entry>, query: &str) -> Result<Vec<Command>> {
+        self.list(caller, Kind::Password, entries, query)
+    }
+    fn list(&mut self, caller: Caller, kind: Kind, mut entries: Vec<Entry>, query: &str) -> Result<Vec<Command>> {
+        self.selected[caller as usize].retain(|_, (old, _)| *old != kind);
+        entries.truncate(kind.limit());
         let mut rows = vec![];
-        for (index, entry) in entries.into_iter().take(kind.limit()).enumerate() {
-            let title = if kind == Kind::Password {
-                format!("Password · {}", entry.created)
-            } else if kind == Kind::Text {
-                // One line; a long text also says how long it is.
-                let short = preview(&entry.value);
-                let length = entry.value.graphemes(true).count();
-                if short.ends_with('…') && short.graphemes(true).count() > 100 {
-                    format!("{short} · {length} characters")
-                } else {
-                    short
+        for (index, entry) in entries.iter().enumerate() {
+            let (title, found) = match kind {
+                Kind::Password => {
+                    let title = format!("Password · {}", entry.created);
+                    let found = self.storage.title_matches(&title, query);
+                    (title, found)
                 }
-            } else {
-                preview(&entry.value)
+                Kind::Username => {
+                    let title = preview(&entry.value);
+                    let found = self.storage.title_matches(&title, query);
+                    (title, found)
+                }
+                Kind::Text => {
+                    let (title, content) = entry.shown();
+                    // A masked text is only found by its name: finding it by
+                    // what is in it, or by its length, would tell what it is.
+                    let found = if entry.secret {
+                        content.is_some() && self.storage.title_matches(&title, query)
+                    } else {
+                        [Some(&title), content.as_ref()].into_iter().flatten().any(|part| self.storage.title_matches(part, query))
+                    };
+                    (title, found)
+                }
             };
-            if !query.is_empty() && !self.storage.title_matches(&title, query) {
+            if !query.is_empty() && !found {
                 continue;
             }
-            let token = format!(
-                "{:x}",
-                Sha256::digest(format!("{}:{index}:{}", kind.label(), entry.created))
-            );
-            let command = serde_json::from_value(json!({"id":format!("utility.history.{token}"),"title":title,"kind":"builtin","target":format!("utility.history:{token}")}))
+            let token = self.tokens.of(kind, &entries, index);
+            let command = serde_json::from_value(json!({"id":format!("{ROW}{token}"),"title":title,"kind":"builtin","target":format!("utility.history:{token}")}))
                 .map_err(|_| "Could not prepare history command.")?;
-            self.selected.insert(token, (kind, entry));
+            self.selected[caller as usize].insert(token, (kind, entry.clone()));
             rows.push(command);
         }
         Ok(rows)
+    }
+    /// The entry of a row that the launcher or somebody else was given. A token
+    /// is of one entry, so it does not matter in whose list it is found.
+    fn listed(&self, token: &str) -> Option<&(Kind, Entry)> {
+        self.selected.iter().find_map(|rows| rows.get(token))
+    }
+    /// What the launcher needs besides the rows of its last Text History list.
+    pub fn notes(&self) -> HashMap<String, Note> {
+        self.selected[Caller::Launcher as usize]
+            .iter()
+            .filter(|(_, (kind, _))| *kind == Kind::Text)
+            .map(|(token, (_, entry))| (format!("{ROW}{token}"), Note { name: entry.name(), masked: entry.secret, subtitle: entry.shown().1 }))
+            .collect()
+    }
+    /// Names, masks, deletes or brings back one text. The entry is looked up
+    /// in the file as it is now, because another process may have changed it.
+    pub fn change(&mut self, change: TextChange) -> Result<Changed> {
+        let row = match change {
+            TextChange::Restore(removed) => return self.restore(removed),
+            TextChange::Name { ref row, .. } | TextChange::Mask { ref row, .. } | TextChange::Delete { ref row } => row,
+        };
+        let (_, listed) = row
+            .strip_prefix(ROW)
+            .and_then(|token| self.listed(token))
+            .filter(|(kind, _)| *kind == Kind::Text)
+            .cloned()
+            .ok_or(EXPIRED)?;
+        let mut profile = self.profile()?;
+        let index = profile
+            .text_history
+            .iter()
+            .position(|entry| entry.value == listed.value && entry.created == listed.created)
+            .ok_or("This text is no longer in the history. Search again.")?;
+        let entry = &mut profile.text_history[index];
+        let mut removed = None;
+        let message = match change {
+            TextChange::Name { name, .. } => {
+                entry.label = checked_name(&name)?;
+                entry.name().map_or_else(|| "Name removed.".into(), |name| format!("Text named “{name}”."))
+            }
+            TextChange::Mask { masked, .. } => {
+                entry.secret = masked;
+                format!("{} {}.", entry.called(), if masked { "masked" } else { "is shown again" })
+            }
+            TextChange::Delete { .. } | TextChange::Restore(_) => {
+                let entry = profile.text_history.remove(index);
+                // Otherwise the deleted text would stay in the file, and Paste
+                // Text would still type it.
+                let saved = profile.saved_text.as_ref() == Some(&entry.value);
+                if saved {
+                    profile.saved_text = None;
+                }
+                let more = if saved { " Paste Text has no text now." } else { "" };
+                let message = format!("{} deleted.{more}", entry.called());
+                removed = Some(RemovedText { entry, index, saved });
+                message
+            }
+        };
+        self.save(&profile)?;
+        let row = removed.is_none().then(|| self.row_id(&profile.text_history, index));
+        Ok(Changed { row, removed, message })
+    }
+    fn row_id(&mut self, history: &[Entry], index: usize) -> String {
+        format!("{ROW}{}", self.tokens.of(Kind::Text, history, index))
+    }
+    fn restore(&mut self, RemovedText { entry, index, saved }: RemovedText) -> Result<Changed> {
+        let mut profile = self.profile()?;
+        if saved && profile.saved_text.is_none() {
+            profile.saved_text = Some(entry.value.clone());
+        }
+        let mut message = format!("{} is back.", entry.called());
+        let value = entry.value.clone();
+        let history = &mut profile.text_history;
+        if let Some(again) = history.iter_mut().find(|other| other.value == value) {
+            // Saved again since: it only gets back what it lost.
+            again.secret |= entry.secret;
+            again.label = again.label.take().or(entry.label);
+        } else {
+            while history.len() >= TEXT_LIMIT {
+                let oldest = history.iter().rposition(|entry| !entry.chosen()).ok_or("Not brought back: all 100 texts in Text History have a name or a mask.")?;
+                history.remove(oldest);
+                message.push_str(" The history was full, so the oldest text without a name or a mask is gone.");
+            }
+            history.insert(index.min(history.len()), entry);
+        }
+        self.save(&profile)?;
+        let history = &profile.text_history;
+        let row = history.iter().position(|other| other.value == value).map(|at| self.row_id(history, at));
+        Ok(Changed { row, removed: None, message })
     }
     pub fn import_profile(&mut self, value: Value) -> Result<Value> {
         let fields = value.as_object().ok_or("Invalid utilities import.")?;
@@ -201,7 +460,7 @@ impl<S: Storage> Utilities<S> {
         }) {
             return Err("Unsupported utilities import field.".into());
         }
-        let incoming: Profile =
+        let mut incoming: Profile =
             serde_json::from_value(value).map_err(|_| "Invalid utilities import.")?;
         if incoming
             .saved_text
@@ -217,6 +476,13 @@ impl<S: Storage> Utilities<S> {
         {
             return Err("Invalid utilities import.".into());
         }
+        for entry in &mut incoming.text_history {
+            entry.label = entry.label.take().map_or(Ok(None), |name| checked_name(&name)).map_err(|_| "Invalid utilities import.")?;
+        }
+        // Only texts have a name or a mask.
+        for entry in &mut incoming.username_history {
+            (entry.label, entry.secret) = (None, false);
+        }
         let mut profile = self.profile()?;
         if profile.saved_text.is_none() {
             profile.saved_text = incoming.saved_text;
@@ -227,12 +493,12 @@ impl<S: Storage> Utilities<S> {
             (&mut profile.username_history, incoming.username_history),
         ] {
             for entry in incoming {
-                if !existing.iter().any(|old| old.value == entry.value) {
+                // An import fills free places and pushes nothing out.
+                if existing.len() < TEXT_LIMIT && !existing.iter().any(|old| old.value == entry.value) {
                     existing.push(entry);
                     added += 1;
                 }
             }
-            existing.truncate(100);
         }
         self.save(&profile)?;
         Ok(
@@ -252,17 +518,27 @@ impl<S: Storage> Utilities<S> {
                 }
                 let mut profile = self.profile()?;
                 profile.saved_text = Some(input.into());
-                profile.text_history.retain(|entry| entry.value != input);
-                profile.text_history.insert(
-                    0,
-                    Entry {
-                        value: input.into(),
-                        created: self.storage.created(),
-                    },
-                );
-                profile.text_history.truncate(100);
+                let history = &mut profile.text_history;
+                let mut entry = Entry::new(input, self.storage.created());
+                // The same text again keeps its name and its mask.
+                if let Some(old) = history.iter().find(|old| old.value == input) {
+                    (entry.label, entry.secret) = (old.label.clone(), old.secret);
+                }
+                history.retain(|entry| entry.value != input);
+                history.insert(0, entry);
+                // The oldest text without a name or a mask leaves first. With
+                // 100 of those the new text is the only one that can go.
+                while history.len() > TEXT_LIMIT {
+                    let oldest = history.iter().rposition(|entry| !entry.chosen()).unwrap_or(0);
+                    history.remove(oldest);
+                }
+                let kept = history.first().is_some_and(|entry| entry.value == input);
                 self.save(&profile)?;
-                Ok(Effect::Saved("Text saved"))
+                Ok(Effect::Saved(if kept {
+                    "Text saved"
+                } else {
+                    "Text saved, but not kept in Text History: all 100 texts there have a name or a mask"
+                }))
             }
             Some(Utility::PasteText) => {
                 let text = self
@@ -278,10 +554,7 @@ impl<S: Storage> Utilities<S> {
                     return Err("Could not generate a password.".into());
                 }
                 let text = password(&bytes);
-                let entry = Entry {
-                    value: text.clone(),
-                    created: self.storage.created(),
-                };
+                let entry = Entry::new(text.clone(), self.storage.created());
                 Ok(Effect::Copy { text, secret: true, keep: Some(entry) })
             }
             Some(Utility::GenerateUsername)
@@ -310,12 +583,12 @@ impl<S: Storage> Utilities<S> {
                     let mut profile = self.profile()?;
                     profile.username_history.insert(
                         0,
-                        Entry { value: username.clone(), created: created.clone() },
+                        Entry::new(username.clone(), created.clone()),
                     );
                     profile.username_history.truncate(100);
                     self.save(&profile)?;
                 }
-                let keep = password.clone().map(|value| Entry { value, created });
+                let keep = password.clone().map(|value| Entry::new(value, created));
                 // Generated values never enter clipboard history, so even a
                 // lone username is a concealed copy.
                 let secret = true;
@@ -341,10 +614,7 @@ impl<S: Storage> Utilities<S> {
                 let mut profile = self.profile()?;
                 profile.username_history.insert(
                     0,
-                    Entry {
-                        value: text.clone(),
-                        created: self.storage.created(),
-                    },
+                    Entry::new(text.clone(), self.storage.created()),
                 );
                 profile.username_history.truncate(100);
                 self.save(&profile)?;
@@ -358,23 +628,25 @@ impl<S: Storage> Utilities<S> {
             Some(Utility::History(_)) | None => {
                 let token = target
                     .strip_prefix("utility.history:")
-                    .ok_or("This history item expired. Search again.")?;
+                    .ok_or(EXPIRED)?;
                 let (typing, token) = match token.strip_prefix("type:") {
                     Some(token) => (true, token),
                     None => (false, token),
                 };
-                let (kind, entry) = self
-                    .selected
-                    .get(token)
-                    .cloned()
-                    .ok_or("This history item expired. Search again.")?;
+                // The file decides, not what was listed: reading it forgets
+                // the rows of what is no longer in it.
+                let kept = match self.listed(token) {
+                    Some((Kind::Text | Kind::Username, _)) => Some(self.profile()?),
+                    _ => None,
+                };
+                let (kind, entry) = self.listed(token).cloned().ok_or(EXPIRED)?;
                 if typing {
                     if kind != Kind::Text {
                         return Err("Only Text History entries can be typed.".into());
                     }
                     Ok(Effect::Type(entry.value))
                 } else if kind == Kind::Text {
-                    let mut profile = self.profile()?;
+                    let mut profile = kept.ok_or(EXPIRED)?;
                     profile.saved_text = Some(entry.value);
                     self.save(&profile)?;
                     Ok(Effect::Saved("Active text changed"))
@@ -390,11 +662,37 @@ impl<S: Storage> Utilities<S> {
     }
 }
 
+/// The start of the ID of every row of a history.
+pub const ROW: &str = "utility.history.";
+pub const EXPIRED: &str = "This history item expired. Search again.";
+fn one_line_name(name: &str) -> Option<String> {
+    let name = rustcast_core::clean_title(name);
+    (!name.trim().is_empty()).then(|| preview(&name))
+}
+/// The name to save; none for an empty one.
+fn checked_name(name: &str) -> Result<Option<String>> {
+    let name = one_line_name(name);
+    if name.as_ref().is_some_and(|name| name.graphemes(true).count() > NAME_LIMIT) {
+        return Err(format!("{NAME_TOO_LONG} {NAME_LIMIT} characters."));
+    }
+    Ok(name)
+}
+pub const NAME_TOO_LONG: &str = "A name can have at most";
+/// A text on one line; a long one also says how long it is.
+fn described(text: &str) -> String {
+    let short = preview(text);
+    if short.ends_with('…') && short.graphemes(true).count() > 100 {
+        format!("{short} · {} characters", text.graphemes(true).count())
+    } else {
+        short
+    }
+}
+
 /// The command that types a history row without changing the saved text,
 /// or None for any other row. Only Text History offers it; execution
 /// refuses the other kinds.
 pub fn type_command(row: &rustcast_core::Command) -> Option<rustcast_core::Command> {
-    let token = row.id.strip_prefix("utility.history.")?;
+    let token = row.id.strip_prefix(ROW)?;
     if row.target != format!("utility.history:{token}") {
         return None;
     }
@@ -793,10 +1091,7 @@ mod tests {
                 _ => panic!("expected copy effect"),
             }
         }
-        let old = Entry {
-            value: "fixture-old-password".into(),
-            created: "2000-01-01T00:00:00Z".into(),
-        };
+        let old = Entry::new("fixture-old-password", "2000-01-01T00:00:00Z");
         let mut utilities = Utilities::new(Memory::default());
 
         let missing = utilities.execute("utility-paste-text", None).err().unwrap();
@@ -877,5 +1172,260 @@ mod tests {
         let profile = utilities.storage.profile.as_ref().unwrap();
         assert!(!String::from_utf8_lossy(profile).contains("password"));
         assert!(!String::from_utf8_lossy(profile).contains("AAECAwQFBgcICQoLDA0ODxAREhMUFRYX"));
+    }
+
+    const PRIVATE: &str = "Quiet Harbour 77";
+    fn row(utilities: &mut Utilities<Memory>, query: &str, at: usize) -> String {
+        utilities.commands_for(Caller::Launcher, "text-history", query).unwrap()[at].id.clone()
+    }
+    /// Three texts, oldest first; the first is masked.
+    fn with_a_masked_text(name: &str) -> Utilities<Memory> {
+        let mut utilities = Utilities::new(Memory::default());
+        for text in [PRIVATE, "Plain words", "Last words"] {
+            utilities.execute("utility-set-text", Some(text)).unwrap();
+        }
+        let row = row(&mut utilities, "", 2);
+        utilities.change(TextChange::Mask { row: row.clone(), masked: true }).unwrap();
+        utilities.change(TextChange::Name { row, name: name.into() }).unwrap();
+        utilities
+    }
+    #[test]
+    fn a_masked_text_shows_its_name_or_length_and_is_only_found_by_its_name() {
+        for name in ["", "Mooring place"] {
+            let mut utilities = with_a_masked_text(name);
+            let rows = utilities.commands_for(Caller::Launcher, "text-history", "").unwrap();
+            assert_eq!(rows[2].title, if name.is_empty() { "•••• · 16 characters" } else { name });
+            let note = utilities.notes().remove(&rows[2].id).unwrap();
+            assert_eq!(note.subtitle.as_deref(), (!name.is_empty()).then_some("•••• · 16 characters"));
+            assert!(note.masked);
+            let shown = format!("{} {:?}", serde_json::to_string(&rows).unwrap(), utilities.notes());
+            assert!(!shown.contains("Quiet") && !shown.contains("Harbour"));
+            for query in ["Quiet", "77", "••••", "16", "characters"] {
+                assert!(utilities.commands("text-history", query).unwrap().is_empty(), "{query}");
+            }
+            assert_eq!(utilities.commands("text-history", "mooring").unwrap().len(), usize::from(!name.is_empty()));
+            // Using it still uses the text itself.
+            let rows = utilities.commands("text-history", "").unwrap();
+            assert!(matches!(utilities.execute(&type_command(&rows[2]).unwrap().target, None).unwrap(), Effect::Type(text) if text == PRIVATE));
+            utilities.execute(&rows[2].target, None).unwrap();
+            assert!(matches!(utilities.execute("utility-paste-text", None).unwrap(), Effect::Paste(text) if text == PRIVATE));
+        }
+    }
+    #[test]
+    fn a_named_text_that_is_not_masked_shows_both_and_is_found_by_both() {
+        let mut utilities = with_a_masked_text("Mooring place");
+        let id = row(&mut utilities, "", 2);
+        utilities.change(TextChange::Mask { row: id.clone(), masked: false }).unwrap();
+        for query in ["mooring", "harbour"] {
+            let rows = utilities.commands_for(Caller::Launcher, "text-history", query).unwrap();
+            assert_eq!((rows.len(), rows[0].title.as_str()), (1, "Mooring place"), "{query}");
+            assert_eq!(utilities.notes()[&rows[0].id].subtitle.as_deref(), Some(PRIVATE));
+        }
+        let long = "a".repeat(NAME_LIMIT + 1);
+        let error = utilities.change(TextChange::Name { row: id.clone(), name: long }).err().unwrap();
+        assert!(error.starts_with(NAME_TOO_LONG));
+        utilities.change(TextChange::Name { row: id, name: " \n ".into() }).unwrap();
+        assert_eq!(utilities.commands("text-history", "").unwrap()[2].title, PRIVATE);
+        // Without a name or a mask the file is what it always was.
+        let stored = String::from_utf8(utilities.storage.profile.clone().unwrap()).unwrap();
+        assert!(!stored.contains("label") && !stored.contains("secret"), "{stored}");
+    }
+    #[test]
+    fn row_ids_say_nothing_about_the_text() {
+        let ids = |text: &str| {
+            let mut utilities = Utilities::new(Memory::default());
+            utilities.execute("utility-set-text", Some(text)).unwrap();
+            let id = row(&mut utilities, "", 0);
+            utilities.change(TextChange::Mask { row: id.clone(), masked: true }).unwrap();
+            assert_eq!(row(&mut utilities, "", 0), id, "masking keeps the row");
+            id
+        };
+        assert_eq!(ids(PRIVATE), ids("Another text"));
+    }
+    #[test]
+    fn another_search_takes_nothing_from_the_launcher() {
+        let mut utilities = with_a_masked_text("Mooring place");
+        let id = row(&mut utilities, "", 2);
+        assert_eq!(utilities.commands("text-history", "plain").unwrap().len(), 1);
+        assert_eq!(utilities.notes().len(), 3);
+        utilities.change(TextChange::Name { row: id.clone(), name: "Harbour office".into() }).unwrap();
+        // And the other way around.
+        let outside = utilities.commands("text-history", "office").unwrap()[0].target.clone();
+        row(&mut utilities, "plain", 0);
+        assert!(matches!(utilities.execute(&outside, None).unwrap(), Effect::Saved(_)));
+        assert!(utilities.change(TextChange::Name { row: "utility.history.0".into(), name: "a".into() }).is_err());
+    }
+    /// Every text of this storage has the same second as its time.
+    #[test]
+    fn a_row_id_is_never_given_to_another_text() {
+        let mut utilities = Utilities::new(Memory::default());
+        for text in ["first", "second", "third"] {
+            utilities.execute("utility-set-text", Some(text)).unwrap();
+        }
+        let old = utilities.commands_for(Caller::Launcher, "text-history", "").unwrap();
+        // The list moves up under the rows that are on screen.
+        utilities.change(TextChange::Delete { row: old[0].id.clone() }).unwrap();
+        utilities.execute("utility-set-text", Some("newest")).unwrap();
+        let new = utilities.commands_for(Caller::Launcher, "text-history", "").unwrap();
+        assert_eq!(new.iter().map(|row| row.title.as_str()).collect::<Vec<_>>(), ["newest", "second", "first"]);
+        assert_eq!((&new[1].id, &new[2].id), (&old[1].id, &old[2].id), "a text keeps its row");
+        assert!(old.iter().all(|row| row.id != new[0].id), "a new text gets a new one");
+        // Deleting the row that showed the third text does not hit another one.
+        assert!(utilities.change(TextChange::Delete { row: old[0].id.clone() }).is_err());
+        assert_eq!(utilities.commands("text-history", "").unwrap().len(), 3);
+        utilities.change(TextChange::Delete { row: old[2].id.clone() }).unwrap();
+        assert_eq!(utilities.commands("text-history", "").unwrap().iter().map(|row| row.title.as_str()).collect::<Vec<_>>(), ["newest", "second"]);
+    }
+    /// Deleted, removed by another process, and pushed out by the limit.
+    #[test]
+    fn a_text_that_left_the_file_is_not_used_and_not_kept_in_memory() {
+        for way in ["delete", "outside", "limit"] {
+            let mut utilities = with_a_masked_text("");
+            let outside = utilities.commands("text-history", "").unwrap();
+            let launcher = utilities.commands_for(Caller::Launcher, "text-history", "").unwrap();
+            let (used, stays) = (&outside[1], &outside[2]);
+            let mut removed = None;
+            match way {
+                "delete" => removed = utilities.change(TextChange::Delete { row: launcher[1].id.clone() }).unwrap().removed,
+                "outside" => {
+                    let mut file = utilities.profile().unwrap();
+                    file.text_history.remove(1);
+                    utilities.storage.profile = Some(serde_json::to_vec(&file).unwrap());
+                }
+                _ => (0..TEXT_LIMIT).for_each(|index| drop(utilities.execute("utility-set-text", Some(&format!("text {index}"))).unwrap())),
+            }
+            let before = utilities.storage.profile.clone();
+            for target in [&used.target, &type_command(used).unwrap().target] {
+                assert_eq!(utilities.execute(target, None).err().unwrap(), EXPIRED, "{way}");
+            }
+            assert!(utilities.storage.profile == before, "{way}");
+            assert!(utilities.selected.iter().all(|rows| rows.values().all(|(_, entry)| entry.value != "Plain words")), "{way}");
+            assert!(utilities.gone.lock().unwrap().contains(&used.id), "{way}");
+            // The other rows still work, and undo gives the row back.
+            assert!(matches!(utilities.execute(&type_command(stays).unwrap().target, None).unwrap(), Effect::Type(text) if text == PRIVATE));
+            if let Some(removed) = removed {
+                utilities.change(TextChange::Restore(removed)).unwrap();
+                assert_eq!(utilities.commands("text-history", "plain").unwrap()[0].id, used.id);
+                assert!(matches!(utilities.execute(&used.target, None).unwrap(), Effect::Saved(_)));
+            }
+        }
+    }
+    #[test]
+    fn undo_in_a_full_history_says_what_it_costs() {
+        let mut utilities = with_a_masked_text("Mooring place");
+        for index in 3..TEXT_LIMIT {
+            utilities.execute("utility-set-text", Some(&format!("text {index}"))).unwrap();
+        }
+        let id = row(&mut utilities, "", 0);
+        let removed = utilities.change(TextChange::Delete { row: id }).unwrap().removed.unwrap();
+        // There is room: nothing is lost and nothing is said.
+        let changed = utilities.change(TextChange::Restore(removed.clone())).unwrap();
+        assert_eq!(changed.message, "Text is back.");
+        let id = row(&mut utilities, "", 0);
+        utilities.change(TextChange::Delete { row: id }).unwrap();
+        utilities.execute("utility-set-text", Some("in its place")).unwrap();
+        let changed = utilities.change(TextChange::Restore(removed)).unwrap();
+        assert_eq!(changed.message, "Text is back. The history was full, so the oldest text without a name or a mask is gone.");
+        let history = utilities.profile().unwrap().text_history;
+        assert!(history.len() == TEXT_LIMIT && !history.iter().any(|entry| entry.value == "Plain words"));
+        assert!(history.last().unwrap().value == PRIVATE, "a text with a name stays");
+    }
+    #[test]
+    fn deleting_the_text_of_paste_text_clears_it_and_undo_brings_both_back() {
+        let mut utilities = with_a_masked_text("Mooring place");
+        let rows = utilities.commands("text-history", "").unwrap();
+        utilities.execute(&rows[2].target, None).unwrap();
+        let before = utilities.storage.profile.clone();
+        let ids = rows.iter().map(|row| row.id.clone()).collect::<Vec<_>>();
+        let changed = utilities.change(TextChange::Delete { row: rows[2].id.clone() }).unwrap();
+        assert_eq!(changed.message, "“Mooring place” deleted. Paste Text has no text now.");
+        let removed = changed.removed.unwrap();
+        assert_eq!(removed.label(), "Delete “Mooring place”");
+        assert!(!format!("{removed:?}").contains("Quiet"));
+        assert!(!String::from_utf8(utilities.storage.profile.clone().unwrap()).unwrap().contains("Quiet"));
+        assert!(utilities.execute("utility-paste-text", None).is_err());
+        // The row is gone: a second delete of it takes nothing else away.
+        assert!(utilities.change(TextChange::Delete { row: rows[2].id.clone() }).is_err());
+        utilities.change(TextChange::Restore(removed.clone())).unwrap();
+        assert!(utilities.storage.profile == before, "name, mask, place and Paste Text are back");
+        assert_eq!(utilities.commands("text-history", "").unwrap().iter().map(|row| row.id.clone()).collect::<Vec<_>>(), ids);
+        // Another text for Paste Text stays, and nothing is doubled.
+        let id = row(&mut utilities, "", 2);
+        utilities.change(TextChange::Delete { row: id }).unwrap();
+        utilities.execute("utility-set-text", Some(PRIVATE)).unwrap();
+        utilities.execute("utility-set-text", Some("Newest words")).unwrap();
+        utilities.change(TextChange::Restore(removed)).unwrap();
+        let profile = utilities.profile().unwrap();
+        assert_eq!(profile.saved_text.as_deref(), Some("Newest words"));
+        let again: Vec<_> = profile.text_history.iter().filter(|entry| entry.value == PRIVATE).collect();
+        assert!(again.len() == 1 && again[0].secret && again[0].name().as_deref() == Some("Mooring place"));
+        // A text without a name is called Text.
+        let id = row(&mut utilities, "plain", 0);
+        let changed = utilities.change(TextChange::Delete { row: id }).unwrap();
+        assert_eq!((changed.message.as_str(), changed.removed.unwrap().label().as_str()), ("Text deleted.", "Delete Text"));
+    }
+    #[test]
+    fn a_chosen_text_outlives_the_limit_and_the_same_text_keeps_its_name_and_mask() {
+        let mut utilities = with_a_masked_text("Mooring place");
+        for index in 0..TEXT_LIMIT + 5 {
+            utilities.execute("utility-set-text", Some(&format!("text {index}"))).unwrap();
+        }
+        let history = utilities.profile().unwrap().text_history;
+        assert_eq!(history.len(), TEXT_LIMIT);
+        assert!(history.last().unwrap().value == PRIVATE && !history.iter().any(|entry| entry.value == "Last words"));
+        utilities.execute("utility-set-text", Some(PRIVATE)).unwrap();
+        let history = utilities.profile().unwrap().text_history;
+        assert!(history.len() == TEXT_LIMIT && history[0].value == PRIVATE && history[0].secret && history[0].label.is_some());
+        // Nothing is left that may go: the new text only becomes the saved one.
+        let mut full = utilities.profile().unwrap();
+        full.text_history.iter_mut().for_each(|entry| entry.secret = true);
+        utilities.save(&full).unwrap();
+        let removed = { let id = row(&mut utilities, "", 5); utilities.change(TextChange::Delete { row: id }).unwrap().removed.unwrap() };
+        utilities.execute("utility-set-text", Some("takes the free place")).unwrap();
+        let Effect::Saved(said) = utilities.execute("utility-set-text", Some(PRIVATE)).unwrap() else { panic!("not saved") };
+        assert_eq!(said, "Text saved");
+        utilities.change(TextChange::Restore(removed)).unwrap();
+        let Effect::Saved(said) = utilities.execute("utility-set-text", Some("one too many")).unwrap() else { panic!("not saved") };
+        assert!(said.contains("not kept in Text History"), "{said}");
+        let profile = utilities.profile().unwrap();
+        assert_eq!((profile.saved_text.as_deref(), profile.text_history.len()), (Some("one too many"), TEXT_LIMIT));
+        assert!(!profile.text_history.iter().any(|entry| entry.value == "one too many"));
+        // An import does not push anything out either.
+        let import = json!({"textHistory":[{"value":"imported","created":"2026-10-25T00:00:00Z","label":"Own"}],"usernameHistory":[]});
+        assert_eq!(utilities.import_profile(import).unwrap()["added"], 0);
+    }
+    #[test]
+    fn an_import_keeps_names_and_masks_of_texts_only() {
+        let mut utilities = Utilities::new(Memory::default());
+        let entry = json!({"value":PRIVATE,"created":"2026-10-25T00:00:00Z","label":" Mooring\nplace ","secret":true});
+        utilities.import_profile(json!({"textHistory":[entry],"usernameHistory":[entry]})).unwrap();
+        let profile = utilities.profile().unwrap();
+        assert!(profile.text_history[0].secret && profile.text_history[0].label.as_deref() == Some("Mooring place"));
+        assert!(!profile.username_history[0].chosen());
+        let long = json!({"value":"a","created":"2026-10-25T00:00:00Z","label":"a".repeat(NAME_LIMIT + 1)});
+        assert_eq!(utilities.import_profile(json!({"textHistory":[long],"usernameHistory":[]})).err().unwrap(), "Invalid utilities import.");
+    }
+    /// The entry and the profile as version 0.8.26 has them.
+    #[derive(Serialize, Deserialize)]
+    struct OldEntry {
+        value: String,
+        created: String,
+    }
+    #[derive(Serialize, Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct OldProfile {
+        #[serde(skip_serializing_if = "Option::is_none")]
+        saved_text: Option<String>,
+        text_history: Vec<OldEntry>,
+        username_history: Vec<OldEntry>,
+    }
+    #[test]
+    fn an_older_version_reads_the_file_and_drops_names_and_masks_when_it_saves() {
+        let mut utilities = with_a_masked_text("Mooring place");
+        let old: OldProfile = serde_json::from_slice(utilities.storage.profile.as_ref().unwrap()).unwrap();
+        assert!(old.text_history.len() == 3 && old.text_history[2].value == PRIVATE, "it shows the text itself");
+        utilities.storage.profile = Some(serde_json::to_vec(&old).unwrap());
+        let profile = utilities.profile().unwrap();
+        assert!(profile.text_history.len() == 3 && !profile.text_history.iter().any(Entry::chosen));
     }
 }
