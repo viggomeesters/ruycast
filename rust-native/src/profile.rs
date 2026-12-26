@@ -307,6 +307,33 @@ impl SaveReceipt {
     }
 }
 
+/// The saved configuration alone, without the script folder's commands. A
+/// repeated look reads the file again but parses it only when it changed.
+#[derive(Default)]
+pub(crate) struct SavedConfig {
+    last: Option<(Vec<u8>, Config)>,
+    #[cfg(test)]
+    pub(crate) parses: usize,
+}
+impl SavedConfig {
+    /// A file that cannot be read or used is an error, never the last good one.
+    pub(crate) fn look(&mut self, paths: &ProfilePaths) -> Result<&Config> {
+        let last = self.last.take();
+        let bytes = paths.read(&paths.config_file()?, None)?;
+        let config = match last {
+            Some((seen, config)) if seen == bytes => config,
+            _ => {
+                #[cfg(test)]
+                {
+                    self.parses += 1;
+                }
+                parse(&bytes)?
+            }
+        };
+        Ok(&self.last.insert((bytes, config)).1)
+    }
+}
+
 pub struct ConfigStore {
     keyboard_generation: u64,
     publication: Option<std::sync::Arc<crate::configuration_jobs::Publication>>,
@@ -898,6 +925,35 @@ fn remove_owned_copy(path: &Path, bytes: &[u8], identity: Publication) {
 mod tests {
     use super::*;
     use std::sync::atomic::{AtomicU64, Ordering};
+    #[test]
+    fn a_repeated_look_parses_only_a_changed_file_and_never_hides_a_broken_one() {
+        let temp = Temp::new();
+        let (paths, mut saved) = (temp.paths(), SavedConfig::default());
+        assert!(saved.look(&paths).is_err(), "no file yet");
+        let mut store = ConfigStore::open(temp.paths()).unwrap();
+        for _ in 0..50 {
+            assert!(saved.look(&paths).unwrap().auto_quit.is_empty());
+        }
+        assert_eq!(saved.parses, 1);
+        let mut value: Value = serde_json::from_slice(store.snapshot()).unwrap();
+        value["autoQuit"] = serde_json::json!({"test.owned.Editor": {"enabled": true, "minutes": 5, "allowUnverifiedActivity": true}});
+        store.save(&value).unwrap();
+        assert!(saved.look(&paths).unwrap().auto_quit["test.owned.Editor"].enabled);
+        assert_eq!(saved.parses, 2);
+        let good = fs::read(&store.file).unwrap();
+        fs::write(&store.file, b"{").unwrap();
+        for _ in 0..2 {
+            assert!(saved.look(&paths).is_err(), "a broken file is never the last good one");
+        }
+        fs::write(&store.file, &good).unwrap();
+        assert!(saved.look(&paths).unwrap().auto_quit["test.owned.Editor"].enabled);
+        store.relocate(temp.0.join("elsewhere").to_str().unwrap()).unwrap();
+        value["autoQuit"]["test.owned.Editor"]["enabled"] = false.into();
+        store.save(&value).unwrap();
+        assert!(!saved.look(&paths).unwrap().auto_quit["test.owned.Editor"].enabled, "a moved file is followed");
+        fs::remove_file(&store.file).unwrap();
+        assert!(saved.look(&paths).is_err());
+    }
     #[test]
     fn folder_scripts_join_the_configuration_without_being_written_to_it() {
         use std::os::unix::fs::PermissionsExt;

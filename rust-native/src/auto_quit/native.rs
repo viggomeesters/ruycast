@@ -5,7 +5,7 @@ use super::{
     Activity, Due, Observation,
 };
 use crate::{
-    profile::{ConfigStore, ProfilePaths},
+    profile::{ConfigStore, ProfilePaths, SavedConfig},
     system_search::{native::identity, Identity},
 };
 use objc2::{rc::Retained, MainThreadMarker};
@@ -228,6 +228,7 @@ fn audio(process: Identity) -> (Signal, Signal, Signal) {
 type AfterConfigRead = Box<dyn FnMut(&mut Native)>;
 pub struct Native {
     paths: ProfilePaths,
+    saved: SavedConfig,
     started: Instant,
     live: Rc<dyn Fn() -> bool>,
     _main: Option<MainThreadMarker>,
@@ -244,6 +245,7 @@ impl Native {
     pub fn new(main: MainThreadMarker, paths: ProfilePaths, live: Rc<dyn Fn() -> bool>) -> Self {
         Self {
             paths,
+            saved: SavedConfig::default(),
             started: Instant::now(),
             live,
             _main: Some(main),
@@ -265,6 +267,7 @@ impl Native {
     ) -> Self {
         Self {
             paths,
+            saved: SavedConfig::default(),
             started: Instant::now(),
             live: Rc::new(|| true),
             _main: None,
@@ -348,10 +351,7 @@ impl Adapter for Native {
         if !(self.live)() {
             return Err("Auto Quit paused.".into());
         }
-        Ok(ConfigStore::open_existing(self.paths.clone())?
-            .current()
-            .auto_quit
-            .clone())
+        Ok(self.saved.look(&self.paths)?.auto_quit.clone())
     }
     fn applications(&mut self, preferences: &Preferences) -> Vec<Observation> {
         let mut applications = vec![];
