@@ -6,6 +6,8 @@
 
 - Generate Credentials and Generate Password no longer fail when macOS asks for access to the password history. The value is copied and the launcher closes at once; the history is saved when you have answered, and other commands go on meanwhile. When a value could not be kept, a notice and Password History say so. For `ruycast run` and assistants, `ok: true` now means that the password was copied, no longer that it was kept: `utilitiesStorageOutcome` and `durabilityWarning` say that. Before, clicking an answer counted as a click outside the launcher and cancelled the command.
 
+- Name, mask and delete a text in Text History. Its ⌘K menu has Name… (⌘E), Mask (⇧⌘M) and Delete (⌃X, with undo). A masked text shows its name, or •••• and its length, and typing it still works. A text with a name or a mask stays when newer texts arrive. An older version of Ruycast shows masked texts again and drops names and masks when it saves.
+
 - Keys work after a click in the clipboard preview. Escape closes the launcher, the arrows and Return work on the list, and typing goes to the search field. Selecting, ⌘A and ⌘C stay with the preview.
 
 - A quicklink with a letter such as é or a space in its address no longer encodes the search text twice.

@@ -1102,6 +1102,451 @@ fn paste_text_types_an_older_text_from_history_and_keeps_the_saved_text() {
     }
 }
 
+const PRIVATE: &str = "Quiet Harbour 77";
+const CMD: u64 = 1 << 20;
+const SHIFT: u64 = 1 << 17;
+const CTRL: u64 = 1 << 18;
+/// Waits until the launcher shows what the test asks for.
+#[track_caller]
+fn seen(host: &Host, wanted: impl Fn(&Value) -> bool) -> Value {
+    let end = Instant::now() + Duration::from_secs(6);
+    loop {
+        let read = host.probe("read", json!({}));
+        if wanted(&read) {
+            return read;
+        }
+        assert!(Instant::now() < end, "{read}");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+fn says(read: &Value, text: &str) -> bool {
+    read["screenText"].to_string().contains(text)
+}
+fn texts(host: &Host) -> Value {
+    serde_json::from_slice(&fs::read(host.profile.join("utilities.json")).unwrap()).unwrap()
+}
+#[track_caller]
+fn notice(host: &Host, text: &str) -> Value {
+    let end = Instant::now() + Duration::from_secs(6);
+    loop {
+        let read = host.probe("notice-read", json!({}));
+        if read["text"].as_str().is_some_and(|shown| shown.contains(text)) {
+            return read;
+        }
+        assert!(Instant::now() < end, "{read}");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+/// Everything Ruycast shows, answers or writes, except the file of the texts.
+fn nowhere(host: &Host, step: &str) {
+    let read = host.probe("read", json!({})).to_string();
+    let mut told = vec![("window", read), ("notice", host.probe("notice-read", json!({})).to_string())];
+    for op in ["status", "logs", "analytics.export", "usage"] {
+        told.push((op, host.rpc(json!({"op":op})).to_string()));
+    }
+    told.push(("command line", host.cli(&["search", "", "--mode", "text-history"]).to_string()));
+    told.push(("status command", host.cli(&["status"]).to_string()));
+    let mut open = vec![host.profile.clone()];
+    while let Some(folder) = open.pop() {
+        for file in fs::read_dir(folder).unwrap().flatten().map(|file| file.path()) {
+            if file.is_dir() {
+                open.push(file);
+            } else if file.is_file() && file.file_name().is_some_and(|name| name != "utilities.json") {
+                told.push(("file", format!("{} {}", file.display(), String::from_utf8_lossy(&fs::read(&file).unwrap_or_default()))));
+            }
+        }
+    }
+    for log in ["stdout.log", "stderr.log"] {
+        told.push((log, fs::read_to_string(host.out.join(log)).unwrap()));
+    }
+    for (place, text) in told {
+        assert!(!text.contains("Quiet") && !text.contains("Harbour"), "{step}: the text is in {place}");
+    }
+}
+#[test]
+fn a_text_gets_a_name_and_a_mask_and_is_deleted_and_brought_back() {
+    for dark in [false, true] {
+        let host = Host::new(if dark { "masked-dark" } else { "masked-light" }, true, 760, dark, true, false);
+        let picture = |name: &str| drop(host.capture(&format!("{name}-{}", if dark { "dark" } else { "light" })));
+        for text in [PRIVATE, "Plain words", "Last words"] {
+            assert_eq!(host.execute("utility.fixture.set", Some(text))["ok"], true);
+        }
+        host.show("text-history", "");
+        seen(&host, |read| read["rows"] == 3 && says(read, PRIVATE));
+        for _ in 0..2 {
+            host.key(125, "\u{f701}", 0);
+        }
+        seen(&host, |read| read["selectedRow"] == 2);
+        host.key(46, "m", CMD | SHIFT);
+        seen(&host, |read| says(read, "•••• · 16 characters"));
+        nowhere(&host, "masked");
+        // The form for the name has no word of the text either.
+        host.key(14, "e", CMD);
+        seen(&host, |read| read["formVisible"] == true && says(read, "Name Text"));
+        host.probe("command-type", json!({"text":"Mooring place"}));
+        picture("text-name-form");
+        nowhere(&host, "naming");
+        host.key(36, "\r", CMD);
+        let read = seen(&host, |read| read["formVisible"] == false && says(read, "Mooring place"));
+        assert_eq!((&read["selectedRow"], &read["rows"]), (&json!(2), &json!(3)), "the row stays selected");
+        notice(&host, "Text named “Mooring place”.");
+        host.probe("read", json!({}));
+        picture("text-history-masked");
+        nowhere(&host, "named");
+        // The command line names it, and has no way to the text.
+        let rows = host.cli(&["search", "", "--mode", "text-history"]);
+        assert!(rows.to_string().contains("Mooring place") && rows.to_string().contains("Plain words"), "{rows}");
+        host.key(40, "k", CMD);
+        let menu = seen(&host, |read| read["actionsVisible"] == true);
+        for (label, keys) in [("Name…", "⌘ E"), ("Unmask", "⇧ ⌘ M"), ("Delete", "⌃ X")] {
+            let at = menu["actionLabels"].as_array().unwrap().iter().position(|own| own == label).unwrap_or_else(|| panic!("{label}: {menu}"));
+            let own: Vec<_> = menu["actionShortcuts"][at].as_str().unwrap().split(' ').collect();
+            assert!(keys.split(' ').all(|key| own.contains(&key)) && own.len() == keys.split(' ').count(), "{label}: {menu}");
+        }
+        picture("text-history-menu");
+        nowhere(&host, "menu");
+        host.key(53, "\u{1b}", 0);
+        seen(&host, |read| read["actionsVisible"] == false);
+        // Searching for what is in it finds nothing.
+        for (query, rows) in [("Quiet", 0), ("77", 0), ("16", 0), ("mooring", 1)] {
+            host.probe("query", json!({"query":query}));
+            host.settled();
+            assert_eq!(host.probe("read", json!({}))["rows"], rows, "{query}");
+            assert_eq!(host.search("text-history", query).as_array().unwrap().len(), rows, "{query}");
+        }
+        // Use it, so that it is the text of Paste Text. Then delete it.
+        let id = host.search("text-history", "mooring")[0]["id"].as_str().unwrap().to_owned();
+        assert_eq!(host.cli(&["run", &id])["ok"], true);
+        assert_eq!(texts(&host)["savedText"], PRIVATE);
+        let before = texts(&host);
+        host.show("text-history", "mooring");
+        seen(&host, |read| read["rows"] == 1);
+        host.key(7, "x", CTRL);
+        let said = notice(&host, "“Mooring place” deleted. Paste Text has no text now.");
+        assert_eq!(said["undo"], true, "{said}");
+        nowhere(&host, "deleted");
+        let file = fs::read_to_string(host.profile.join("utilities.json")).unwrap();
+        assert!(!file.contains("Quiet") && !file.contains("Mooring"), "nothing of it is left on disk");
+        seen(&host, |read| read["rows"] == 0);
+        host.key(6, "z", CMD);
+        notice(&host, "“Mooring place” is back.");
+        seen(&host, |read| read["rows"] == 1 && says(read, "Mooring place"));
+        assert_eq!(texts(&host), before);
+        nowhere(&host, "back");
+        // Type Text types the text itself.
+        host.key(36, "\r", CMD);
+        host.wait(|s| s["snippetRequestsRunning"] == 0 && s["nativeUI"]["visible"] == false);
+        let typed: String = host
+            .trace()
+            .lines()
+            .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+            .filter(|event| event["phase"] == "snippet-post" && event["down"] == true)
+            .map(|event| event["text"].as_str().unwrap_or("?").to_owned())
+            .collect();
+        assert_eq!(typed, PRIVATE);
+        nowhere(&host, "typed");
+    }
+}
+/// Holds the next save of the app: `save` before it takes the lock of the
+/// file, `saved` after the file was written.
+struct Hold(PathBuf);
+impl Hold {
+    fn at(host: &Host, point: &str) -> Self {
+        let file = host.profile.join(format!("test-hold-{point}"));
+        fs::write(&file, b"").unwrap();
+        Self(file)
+    }
+    #[track_caller]
+    fn entered(&self) {
+        wait_owned_file(&PathBuf::from(format!("{}-entered", self.0.display())));
+    }
+}
+impl Drop for Hold {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.0);
+        let _ = fs::remove_file(format!("{}-entered", self.0.display()));
+    }
+}
+/// Another process puts one more text in the file, which it does not lock.
+fn outside(host: &Host, text: &str) {
+    let mut file = texts(host);
+    file["textHistory"].as_array_mut().unwrap().insert(0, json!({"value":text,"created":"2026-12-26T00:00:00Z"}));
+    let copy = host.base.join("outside.json");
+    fs::write(&copy, serde_json::to_vec(&file).unwrap()).unwrap();
+    assert!(Command::new("/bin/cp").arg(&copy).arg(host.profile.join("utilities.json")).status().unwrap().success());
+}
+fn secrets(host: &Host) -> Vec<String> {
+    let file = texts(host);
+    let masked = file["textHistory"].as_array().unwrap().iter().filter(|entry| entry["secret"] == true);
+    masked.map(|entry| entry["value"].as_str().unwrap().to_owned()).collect()
+}
+/// A host with three texts that shows them, with the private one selected.
+fn with_texts(name: &str) -> Host {
+    let host = Host::new(name, true, 760, false, true, false);
+    for text in ["Last words", "Plain words", PRIVATE] {
+        assert_eq!(host.execute("utility.fixture.set", Some(text))["ok"], true);
+    }
+    host.show("text-history", "");
+    seen(&host, |read| read["rows"] == 3 && read["selectedRow"] == 0 && says(read, PRIVATE));
+    host
+}
+fn readable(read: &Value) -> bool {
+    let words = format!("{} {}", read["screenText"], read["accessibilityText"]);
+    words.contains("Quiet") || words.contains("Harbour")
+}
+#[test]
+fn a_change_does_not_undo_what_another_process_saved() {
+    let host = with_texts("mask-together");
+    // The app has read the file. Another process writes it before the app does.
+    let hold = Hold::at(&host, "save");
+    host.key(46, "m", CMD | SHIFT);
+    hold.entered();
+    outside(&host, "From outside");
+    drop(hold);
+    let said = notice(&host, "Utilities history changed");
+    assert_eq!(said["success"], false, "{said}");
+    let read = seen(&host, |read| read["rows"] == 4 && says(read, "From outside"));
+    assert!(texts(&host).to_string().contains("From outside") && secrets(&host).is_empty(), "{read}");
+    // Once more, now with nobody in between.
+    host.probe("query", json!({"query":"Quiet"}));
+    seen(&host, |read| read["rows"] == 1);
+    host.key(46, "m", CMD | SHIFT);
+    notice(&host, "Text masked.");
+    assert_eq!(secrets(&host), [PRIVATE]);
+    assert!(texts(&host).to_string().contains("From outside"));
+    // Imports by the command line while the app masks and unmasks.
+    host.probe("query", json!({"query":"Plain"}));
+    seen(&host, |read| read["rows"] == 1);
+    let presses = std::thread::scope(|scope| {
+        let host = &host;
+        let imports = scope.spawn(move || {
+            for index in 0..8 {
+                let path = host.base.join(format!("import-{index}.json"));
+                let entry = json!({"value":format!("imported {index}"),"created":"2026-12-26T00:00:00Z"});
+                fs::write(&path, serde_json::to_vec(&json!({"textHistory":[entry],"usernameHistory":[]})).unwrap()).unwrap();
+                let answer = host.cli(&["utilities", "import", &format!("@{}", path.display())]);
+                assert_eq!(answer["added"].as_u64().or(answer["result"]["added"].as_u64()), Some(1), "{answer}");
+            }
+        });
+        let mut presses = 0;
+        // Every press has to reach the file, masked or shown again.
+        while !imports.is_finished() || presses == 0 {
+            host.probe("query", json!({"query":""}));
+            seen(host, |read| read["rows"].as_u64().unwrap() >= 4 && read["selectedRow"] == 0);
+            let before = secrets(host).len();
+            host.key(46, "m", CMD | SHIFT);
+            let end = Instant::now() + Duration::from_secs(5);
+            while secrets(host).len() == before {
+                assert!(Instant::now() < end, "press {presses} was not saved");
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            let next = if secrets(host).len() > before { "Unmask" } else { "Mask" };
+            seen(host, |read| read["availableActions"].as_array().unwrap().iter().any(|action| action == next));
+            presses += 1;
+        }
+        imports.join().unwrap();
+        presses
+    });
+    let history = texts(&host)["textHistory"].as_array().unwrap().clone();
+    assert_eq!(history.len(), 12, "{history:?}");
+    assert_eq!(history.iter().filter(|entry| entry["value"].as_str().unwrap().starts_with("imported ")).count(), 8);
+    assert!(secrets(&host).contains(&PRIVATE.to_owned()));
+    assert_eq!(secrets(&host).len(), 1 + presses % 2, "every mask and unmask is in the file");
+}
+#[test]
+fn a_masked_text_goes_at_once_behind_a_menu_or_form_that_was_opened_early() {
+    for (code, letter) in [(40, "k"), (14, "e")] {
+        let host = with_texts("masked-early");
+        let hold = Hold::at(&host, "save");
+        host.key(46, "m", CMD | SHIFT);
+        hold.entered();
+        host.key(code, letter, CMD);
+        let open = move |read: &Value| read["actionsVisible"] == (letter == "k") && read["formVisible"] == (letter == "e");
+        let read = seen(&host, open);
+        assert!(letter == "e" || readable(&read), "it is not saved yet: {read}");
+        drop(hold);
+        let end = Instant::now() + Duration::from_secs(6);
+        while secrets(&host).is_empty() {
+            assert!(Instant::now() < end, "not saved");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        // Without closing the menu or the form.
+        let read = seen(&host, |read| open(read) && !readable(read));
+        assert_eq!(read["selectedRow"], 0, "{read}");
+        host.capture(&format!("masked-behind-{letter}"));
+        nowhere(&host, "opened early");
+        host.key(53, "\u{1b}", 0);
+        let read = seen(&host, |read| read["actionsVisible"] == false && read["formVisible"] == false);
+        assert!(!readable(&read) && says(&read, "•••• · 16 characters"), "{read}");
+    }
+}
+#[test]
+fn a_name_is_saved_after_a_search_by_somebody_else_and_a_refusal_shows_the_new_list() {
+    let host = with_texts("name-with-company");
+    host.key(14, "e", CMD);
+    seen(&host, |read| read["formVisible"] == true);
+    host.probe("command-type", json!({"text":"Mooring place"}));
+    assert_eq!(host.search("text-history", "Plain").as_array().unwrap().len(), 1);
+    assert!(host.cli(&["search", "nothing", "--mode", "text-history"])["result"].as_array().unwrap().is_empty());
+    host.key(36, "\r", CMD);
+    seen(&host, |read| read["formVisible"] == false && says(read, "Mooring place"));
+    // The text goes while its form is open: the form says so, and behind it is
+    // the list as it is now.
+    host.key(14, "e", CMD);
+    seen(&host, |read| read["formVisible"] == true);
+    let mut file = texts(&host);
+    file["textHistory"].as_array_mut().unwrap().remove(0);
+    fs::write(host.profile.join("utilities.json"), serde_json::to_vec(&file).unwrap()).unwrap();
+    host.key(36, "\r", CMD);
+    seen(&host, |read| read["formVisible"] == true && says(read, "no longer in the history"));
+    host.key(53, "\u{1b}", 0);
+    // Its neighbour is selected, so the keys go on.
+    let read = seen(&host, |read| read["formVisible"] == false && read["rows"] == 2 && !says(read, "Mooring place"));
+    assert_eq!(read["selectedRow"], 0, "{read}");
+    host.key(125, "\u{f701}", 0);
+    seen(&host, |read| read["selectedRow"] == 1);
+    host.key(14, "e", CMD);
+    seen(&host, |read| read["formVisible"] == true);
+    host.probe("command-type", json!({"text":"Pier"}));
+    let hold = Hold::at(&host, "save");
+    host.key(36, "\r", CMD);
+    hold.entered();
+    outside(&host, "From outside");
+    drop(hold);
+    seen(&host, |read| read["formVisible"] == true && says(read, "Utilities history changed"));
+    host.key(53, "\u{1b}", 0);
+    let read = seen(&host, |read| read["formVisible"] == false && read["rows"] == 3);
+    assert_eq!(read["selectedRow"], 2, "the same text: {read}");
+    // With the menu open it stays the menu of this text.
+    let refused = |change: &dyn Fn()| {
+        let hold = Hold::at(&host, "save");
+        host.key(46, "m", CMD | SHIFT);
+        hold.entered();
+        host.key(40, "k", CMD);
+        seen(&host, |read| read["actionsVisible"] == true);
+        change();
+        drop(hold);
+        notice(&host, "Utilities history changed");
+    };
+    refused(&|| outside(&host, "Once more"));
+    let read = seen(&host, |read| read["rows"] == 4);
+    assert_eq!((&read["selectedRow"], &read["actionsVisible"]), (&json!(3), &json!(true)), "{read}");
+    for action in ["Name…", "Mask", "Delete"] {
+        assert!(read["actionLabels"].as_array().unwrap().iter().any(|label| label == action), "{action}: {read}");
+    }
+    host.key(53, "\u{1b}", 0);
+    seen(&host, |read| read["actionsVisible"] == false && read["selectedRow"] == 3);
+    // When the text itself is gone, its menu goes too.
+    refused(&|| {
+        let mut file = texts(&host);
+        file["textHistory"].as_array_mut().unwrap().retain(|entry| entry["value"] != "Last words");
+        fs::write(host.profile.join("utilities.json"), serde_json::to_vec(&file).unwrap()).unwrap();
+    });
+    let read = seen(&host, |read| read["rows"] == 3 && read["actionsVisible"] == false);
+    assert_eq!(read["selectedRow"], 2, "{read}");
+    host.key(14, "e", CMD);
+    seen(&host, |read| read["formVisible"] == true);
+}
+#[test]
+fn a_deleted_text_cannot_be_used_through_a_row_of_the_command_line() {
+    let host = with_texts("deleted-elsewhere");
+    let id = host.search("text-history", "Quiet")[0]["id"].as_str().unwrap().to_owned();
+    let run = || host.execute(&id, None);
+    host.key(7, "x", CTRL);
+    notice(&host, "Text deleted.");
+    let said = run();
+    assert!(said["ok"] == false && said["error"].as_str().unwrap().contains("expired"), "{said}");
+    fn holding(folder: &Path, found: &mut Vec<PathBuf>) {
+        for entry in fs::read_dir(folder).unwrap().flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                holding(&path, found);
+            } else if fs::read(&path).is_ok_and(|bytes| String::from_utf8_lossy(&bytes).contains(PRIVATE)) {
+                found.push(path);
+            }
+        }
+    }
+    let mut found = vec![];
+    holding(&host.profile, &mut found);
+    assert!(found.is_empty(), "{found:?}");
+    // Undo brings it back under the same ID.
+    host.key(6, "z", CMD);
+    notice(&host, "Text is back.");
+    assert_eq!(host.search("text-history", "Quiet")[0]["id"], id);
+    assert_eq!(run()["ok"], true);
+    assert_eq!(texts(&host)["savedText"], PRIVATE);
+    // Another process takes it out of the file.
+    let mut file = texts(&host);
+    file["textHistory"].as_array_mut().unwrap().remove(0);
+    file["savedText"] = Value::Null;
+    fs::write(host.profile.join("utilities.json"), serde_json::to_vec(&file).unwrap()).unwrap();
+    let said = run();
+    assert!(said["ok"] == false && said["error"].as_str().unwrap().contains("expired"), "{said}");
+    assert!(!texts(&host).to_string().contains(PRIVATE));
+}
+#[test]
+fn what_became_of_a_change_is_told_when_it_is_late_or_the_launcher_is_closed() {
+    let host = with_texts("late-change");
+    // Written, but the answer comes after the time for a change has passed.
+    let hold = Hold::at(&host, "saved");
+    host.key(7, "x", CTRL);
+    hold.entered();
+    std::thread::sleep(Duration::from_millis(5500));
+    assert!(!texts(&host).to_string().contains("Quiet"));
+    drop(hold);
+    let said = notice(&host, "Text deleted. Paste Text has no text now.");
+    assert_eq!((&said["undo"], &said["success"]), (&json!(true), &json!(true)), "{said}");
+    seen(&host, |read| read["rows"] == 2);
+    host.key(6, "z", CMD);
+    notice(&host, "Text is back.");
+    seen(&host, |read| read["rows"] == 3 && says(read, PRIVATE));
+    assert_eq!(texts(&host)["savedText"], PRIVATE);
+    // Refused after the launcher closed.
+    let hold = Hold::at(&host, "save");
+    host.key(46, "m", CMD | SHIFT);
+    hold.entered();
+    host.key(53, "\u{1b}", 0);
+    host.wait(|status| status["nativeUI"]["visible"] == false);
+    outside(&host, "From outside");
+    drop(hold);
+    let said = notice(&host, "Utilities history changed");
+    assert_eq!(said["success"], false, "{said}");
+    // An undo that is started in Settings and refused, and then not refused.
+    host.show("text-history", "Plain");
+    seen(&host, |read| read["rows"] == 1);
+    host.key(7, "x", CTRL);
+    notice(&host, "Text deleted.");
+    assert_eq!(host.rpc(json!({"op":"show","mode":"settings","query":"documents"}))["ok"], true);
+    let settings = |action: &str, fields: Value| {
+        let mut request = fields;
+        (request["op"], request["surface"], request["action"]) = (json!("native.test"), json!("settings"), json!(action));
+        let answer = host.rpc(request);
+        assert_eq!(answer["ok"], true, "{answer}");
+        answer["result"].clone()
+    };
+    let undo = || {
+        let end = Instant::now() + Duration::from_secs(6);
+        while !settings("read", json!({}))["availableActions"].to_string().contains("Undo Delete Text") {
+            assert!(Instant::now() < end, "{}", settings("read", json!({})));
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        settings("key-event", json!({"code":6,"chars":"z","flags":CMD}));
+    };
+    let hold = Hold::at(&host, "save");
+    undo();
+    hold.entered();
+    outside(&host, "From outside too");
+    drop(hold);
+    let said = notice(&host, "Utilities history changed");
+    assert_eq!(said["success"], false, "{said}");
+    undo();
+    notice(&host, "Text is back.");
+    let values = texts(&host)["textHistory"].to_string();
+    for text in ["From outside", "From outside too", "Plain words", PRIVATE] {
+        assert!(values.contains(text), "{text}");
+    }
+}
+
 #[test]
 fn generated_credentials_copy_concealed_on_two_lines_and_keep_the_password_history() {
     let host = Host::new("credentials", true, 600, false, true, false);

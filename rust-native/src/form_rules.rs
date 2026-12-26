@@ -111,6 +111,7 @@ fn form_height(editor: &EditorView) -> Option<f64> {
         Mode::Remove | Mode::ForceQuit => Some(LINE + 2. * note + around + more_lines(&question(editor).0, 52, 1)),
         Mode::Edit => match editor.command["_editScope"].as_str() {
             Some("name") => Some(LINE + around),
+            Some("label") => Some(LINE + note + around),
             Some("autoQuit") => Some(2. * (LINE + note) + around),
             _ => None,
         },
@@ -227,6 +228,9 @@ pub fn problem(error: &str, kind: &str, value: impl Fn(&str) -> String) -> Optio
     }
     if error.starts_with("Snippet keywords must be") {
         return at("keyword", "Use 1 to 64 characters without spaces.".into());
+    }
+    if error.starts_with(crate::utilities::NAME_TOO_LONG) {
+        return at("label", error.into());
     }
     if error.starts_with("Unsupported URL") || error.starts_with("Invalid file URL") || error.starts_with("Paths must be absolute") {
         return at("target", format!("This cannot be opened. Enter {place}."));

@@ -821,6 +821,13 @@ fn save_editor(state: &mut SharedState, window: &mut WindowRuntime, ui: &Arc<Con
         }
         return;
     }
+    if let Some((row, name)) = window.editing.name_form(token) {
+        if let Err(error) = utilities::change(state, window, ui, crate::utilities::TextChange::Name { row, name }, Some(token)) {
+            window.editing.fail(error.clone());
+            window.message = error;
+        }
+        return;
+    }
     let undo = state.undo.clone();
     if let Err(error) = start_configuration_edit(
         state,

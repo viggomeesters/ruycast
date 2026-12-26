@@ -19,7 +19,7 @@ pub(super) type Stamp = (
         bool,
         (u64, bool, u64, Option<u64>),
     ),
-    (Option<crate::connected::PassiveNotice>, Option<Arc<crate::analytics_dashboard::Surface>>, Option<(u64,u64,u64)>, bool, Option<String>, Option<String>, Option<crate::settings_surface::ClipboardStatus>, u64, u64, bool, [bool; 4], (Option<Instant>, crate::file_index::State)),
+    (Option<crate::connected::PassiveNotice>, Option<Arc<crate::analytics_dashboard::Surface>>, Option<(u64,u64,u64)>, bool, Option<String>, Option<String>, Option<crate::settings_surface::ClipboardStatus>, u64, u64, bool, [bool; 4], (Option<Instant>, crate::file_index::State, Option<u64>)),
 );
 impl WindowRuntime {
     /// The failure report Return copies: only while the launcher still shows
@@ -339,7 +339,7 @@ impl WindowRuntime {
                 executing,
                 self.results.stamp(),
             ),
-            (self.passive_notice.clone(), dashboard.clone(), self.dashboard_request, state.config_busy(), state.analytics.client().storage_error(), state.keyboard.as_ref().and_then(|k|k.error()),clipboard_status.clone(),self.session.navigation_revision, state.system.monitor.revision, state.healthy(false,None), [pending, self.session.waits(), state.welcome.holds(), self.utility.asked()], (self.session.waits_since(), self.system.index)),
+            (self.passive_notice.clone(), dashboard.clone(), self.dashboard_request, state.config_busy(), state.analytics.client().storage_error(), state.keyboard.as_ref().and_then(|k|k.error()),clipboard_status.clone(),self.session.navigation_revision, state.system.monitor.revision, state.healthy(false,None), [pending, self.session.waits(), state.welcome.holds(), self.utility.asked()], (self.session.waits_since(), self.system.index, state.undo.latest().map(|(id, _)| id))),
         );
         if self.stamp.as_ref() == Some(&stamp) {
             return;
@@ -440,6 +440,7 @@ impl WindowRuntime {
         view.system_metadata = self.system.snapshot.metadata.clone();
         view.system_subtitles = system::subtitles(&self.system.snapshot);
         if self.session.library.is_none() { view.system_subtitles.extend(crate::outside::subtitles(self.session.rows())); }
+        view.system_subtitles.extend(self.utility.subtitles());
         view.completion_intent = self.execution_effect.map(|e| e.0);
         view.visible = self.session.visible;
         view.epoch = self.epoch;

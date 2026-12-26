@@ -297,6 +297,7 @@ pub(super) fn undo(state: &mut SharedState, window: &mut WindowRuntime, ui: &Arc
             claim.done();
             Ok((saved_warning(receipt), ConfigAfter::Notify(format!("“{title}” is back."), None)))
         }),
+        Removed::Text(removed) => utilities::bring_back(state, window, ui, removed, claim),
         Removed::File { original, trashed } => {
             if window.file_job.is_some() {
                 return Err("Another file action is still running.".into());

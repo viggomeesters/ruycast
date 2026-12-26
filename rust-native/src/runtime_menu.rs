@@ -28,9 +28,12 @@ fn place(state: &SharedState, window: &WindowRuntime) -> Place {
         return Place::Library;
     }
     if let Some(mode) = &window.utility.mode {
-        let typing = utilities::kind(mode) == Some("text")
-            && window.session.selected().is_some_and(|c| crate::utilities::type_command(c).is_some());
-        return Place::Utility { typing };
+        let text = window
+            .session
+            .selected()
+            .filter(|command| utilities::kind(mode) == Some("text") && crate::utilities::type_command(command).is_some())
+            .map(|command| action_menu::Text { masked: window.utility.note(&command.id).is_some_and(|note| note.masked) });
+        return Place::Utility { text };
     }
     let (refresh, safari) = system::menu_sources(window);
     Place::Launcher { refresh, safari }
