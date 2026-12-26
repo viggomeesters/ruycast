@@ -312,8 +312,10 @@ where
     })
 }
 fn settings() -> Config {
+    // One receipt for the process: every host runs the same binaries.
+    static RECEIPT: std::sync::Once = std::sync::Once::new();
     let settings = Config::current();
-    runtime_receipt(&settings);
+    RECEIPT.call_once(|| runtime_receipt(&settings));
     settings
 }
 fn runtime_receipt(settings: &Config) {
