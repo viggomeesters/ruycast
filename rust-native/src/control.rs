@@ -113,7 +113,7 @@ impl RequestContext {
     }
     fn decorate_utility(&self,response:&mut Value){
         if let Some(NativeDispatch::Utility{storage,..})=&*self.native_dispatch.lock().unwrap_or_else(|p|p.into_inner()){
-            crate::utility_storage::decorate_publication(response,crate::utility_storage::retire_publication(storage));
+            crate::utility_storage::answer_publication(response,crate::utility_storage::retire_publication(storage));
         }
     }
     pub fn configuration_publication(&self) -> Arc<crate::configuration_jobs::Publication> {
@@ -192,7 +192,7 @@ impl RequestContext {
                     NativeDispatch::Shortcut => json!({"ok":false,"error":crate::system_search::apple_shortcuts::TIMEOUT}),
                     NativeDispatch::Utility{storage,paste}=>{
                         let mut response=paste.as_ref().map(|p|p.retire().response).unwrap_or_else(||json!({"ok":false,"error":"Utilities request timed out or was cancelled."}));
-                        crate::utility_storage::decorate_publication(&mut response,crate::utility_storage::retire_publication(storage));response
+                        crate::utility_storage::answer_publication(&mut response,crate::utility_storage::retire_publication(storage));response
                     },
                 };
                 response["transportExpired"] = json!(true);

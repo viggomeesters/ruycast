@@ -1,6 +1,7 @@
-//! Utilities domain. The serialized host owns this value; native effects and
-//! Keychain access are injected so tests never inspect a personal pasteboard or
-//! password entry. Password values never enter command metadata.
+//! Utilities domain. The serialized host owns this value and native effects
+//! are injected, so tests never inspect a personal pasteboard. Passwords are
+//! only made and listed here: `password_history.rs` has the Keychain, because
+//! macOS may let that wait. Their values never enter command metadata.
 use rustcast_core::{
     builtins::{History, Run, Utility},
     Command,
@@ -15,6 +16,7 @@ type Result<T> = std::result::Result<T, String>;
 const MAX_BYTES: usize = 12_000_000;
 pub const KEYCHAIN_SERVICE: &str = "viggo-raycast-utilities";
 pub const KEYCHAIN_ACCOUNT: &str = "password-history";
+pub const PASSWORD_LIMIT: usize = 50;
 
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Entry {
@@ -36,8 +38,6 @@ pub struct Profile {
 pub trait Storage {
     fn read_profile(&mut self) -> Result<Option<Vec<u8>>>;
     fn save_profile(&mut self, bytes: &[u8]) -> Result<()>;
-    fn read_passwords(&mut self) -> Result<Option<Vec<u8>>>;
-    fn save_passwords(&mut self, bytes: &[u8]) -> Result<()>;
     fn random(&mut self, count: usize) -> Result<Vec<u8>>;
     fn created(&mut self) -> String;
     fn title_matches(&self, title: &str, query: &str) -> bool;
@@ -52,7 +52,8 @@ pub enum Effect {
     Paste(String),
     /// Type one Text History entry; Paste Text's saved text stays as it is.
     Type(String),
-    Copy { text: String, secret: bool },
+    /// `keep` goes into the password history once the text was copied.
+    Copy { text: String, secret: bool, keep: Option<Entry> },
 }
 // Deliberately no Debug implementation: an execution error/log must never
 // accidentally print the contents of Copy or Paste.
@@ -72,7 +73,7 @@ impl Kind {
     }
     fn limit(self) -> usize {
         if self == Self::Password {
-            50
+            PASSWORD_LIMIT
         } else {
             100
         }
@@ -89,6 +90,27 @@ impl Kind {
 pub struct Utilities<S> {
     storage: S,
     selected: HashMap<String, (Kind, Entry)>,
+}
+/// The stored password history; one that cannot be read stays as it is.
+pub fn decode_passwords(bytes: Option<Vec<u8>>) -> Result<Vec<Entry>> {
+    let Some(bytes) = bytes else {
+        return Ok(vec![]);
+    };
+    if bytes.len() > MAX_BYTES {
+        return Err("Password history is too large to load.".into());
+    }
+    serde_json::from_slice(&bytes)
+        .map_err(|_| "Password history has an invalid format. The Keychain entry was preserved.".into())
+}
+pub fn encode_passwords(entries: &[Entry]) -> Result<Vec<u8>> {
+    serde_json::to_vec(entries).map_err(|_| "Could not encode password history.".into())
+}
+/// Whether running this command makes a password.
+pub fn makes_password(target: &str) -> bool {
+    matches!(
+        rustcast_core::builtins::get(target).map(|builtin| builtin.run),
+        Some(Run::Utility(Utility::Password | Utility::GeneratePassword | Utility::GenerateCharacters | Utility::GenerateCredentials))
+    )
 }
 pub(crate) fn valid_profile(bytes: &[u8]) -> bool {
     serde_json::from_slice::<Profile>(bytes).is_ok()
@@ -122,17 +144,7 @@ impl<S: Storage> Utilities<S> {
             serde_json::to_vec(profile).map_err(|_| "Could not encode utilities history.")?;
         self.storage.save_profile(&bytes)
     }
-    fn passwords(&mut self) -> Result<Vec<Entry>> {
-        let Some(bytes) = self.storage.read_passwords()? else {
-            return Ok(vec![]);
-        };
-        if bytes.len() > MAX_BYTES {
-            return Err("Password history is too large to load.".into());
-        }
-        serde_json::from_slice(&bytes).map_err(|_| {
-            "Password history has an invalid format. The Keychain entry was preserved.".into()
-        })
-    }
+    /// The text or username history. `password_commands` lists the passwords.
     pub fn commands(&mut self, mode: &str, query: &str) -> Result<Vec<Command>> {
         let Some(kind) = Kind::mode(mode) else {
             return Ok(vec![]);
@@ -140,8 +152,14 @@ impl<S: Storage> Utilities<S> {
         let entries = match kind {
             Kind::Text => self.profile()?.text_history,
             Kind::Username => self.profile()?.username_history,
-            Kind::Password => self.passwords()?,
+            Kind::Password => return Err("Password history is read from the Keychain.".into()),
         };
+        self.list(kind, entries, query)
+    }
+    pub fn password_commands(&mut self, entries: Vec<Entry>, query: &str) -> Result<Vec<Command>> {
+        self.list(Kind::Password, entries, query)
+    }
+    fn list(&mut self, kind: Kind, entries: Vec<Entry>, query: &str) -> Result<Vec<Command>> {
         self.selected.retain(|_, (old, _)| *old != kind);
         let mut rows = vec![];
         for (index, entry) in entries.into_iter().take(kind.limit()).enumerate() {
@@ -264,13 +282,7 @@ impl<S: Storage> Utilities<S> {
                     value: text.clone(),
                     created: self.storage.created(),
                 };
-                let mut entries = self.passwords()?;
-                entries.insert(0, entry);
-                entries.truncate(50);
-                let data = serde_json::to_vec(&entries)
-                    .map_err(|_| "Could not encode password history.")?;
-                self.storage.save_passwords(&data)?;
-                Ok(Effect::Copy { text, secret: true })
+                Ok(Effect::Copy { text, secret: true, keep: Some(entry) })
             }
             Some(Utility::GenerateUsername)
             | Some(Utility::GeneratePassword)
@@ -292,43 +304,23 @@ impl<S: Storage> Utilities<S> {
                 };
                 // One operation may write once (Authority): the username
                 // history only for a lone username; with a password, the
-                // Keychain password history alone.
+                // password history alone, after the copy.
                 let created = self.storage.created();
-                let profile = match (&username, &password) {
-                    (Some(username), None) => {
-                        let mut profile = self.profile()?;
-                        profile.username_history.insert(
-                            0,
-                            Entry { value: username.clone(), created: created.clone() },
-                        );
-                        profile.username_history.truncate(100);
-                        Some(profile)
-                    }
-                    _ => None,
-                };
-                let passwords = match &password {
-                    Some(password) => {
-                        let mut entries = self.passwords()?;
-                        entries.insert(0, Entry { value: password.clone(), created });
-                        entries.truncate(50);
-                        Some(
-                            serde_json::to_vec(&entries)
-                                .map_err(|_| "Could not encode password history.")?,
-                        )
-                    }
-                    None => None,
-                };
-                if let Some(profile) = &profile {
-                    self.save(profile)?;
+                if let (Some(username), None) = (&username, &password) {
+                    let mut profile = self.profile()?;
+                    profile.username_history.insert(
+                        0,
+                        Entry { value: username.clone(), created: created.clone() },
+                    );
+                    profile.username_history.truncate(100);
+                    self.save(&profile)?;
                 }
-                if let Some(data) = &passwords {
-                    self.storage.save_passwords(data)?;
-                }
+                let keep = password.clone().map(|value| Entry { value, created });
                 // Generated values never enter clipboard history, so even a
                 // lone username is a concealed copy.
                 let secret = true;
                 let text = [username, password].into_iter().flatten().collect::<Vec<_>>().join("\n");
-                Ok(Effect::Copy { text, secret })
+                Ok(Effect::Copy { text, secret, keep })
             }
             Some(Utility::Username) => {
                 let bytes = self.storage.random(4)?;
@@ -359,6 +351,7 @@ impl<S: Storage> Utilities<S> {
                 Ok(Effect::Copy {
                     text,
                     secret: false,
+                    keep: None,
                 })
             }
             // One text of a history.
@@ -389,6 +382,7 @@ impl<S: Storage> Utilities<S> {
                     Ok(Effect::Copy {
                         text: entry.value,
                         secret: kind == Kind::Password,
+                        keep: None,
                     })
                 }
             }
@@ -586,8 +580,6 @@ mod tests {
     #[derive(Default)]
     struct Memory {
         profile: Option<Vec<u8>>,
-        passwords: Option<Vec<u8>>,
-        password_writes: usize,
         fail_write: bool,
         fail_random: bool,
     }
@@ -600,17 +592,6 @@ mod tests {
                 return Err("owned publication failed".into());
             }
             self.profile = Some(bytes.into());
-            Ok(())
-        }
-        fn read_passwords(&mut self) -> Result<Option<Vec<u8>>> {
-            Ok(self.passwords.clone())
-        }
-        fn save_passwords(&mut self, bytes: &[u8]) -> Result<()> {
-            if self.fail_write {
-                return Err("owned Keychain write failed".into());
-            }
-            self.passwords = Some(bytes.into());
-            self.password_writes += 1;
             Ok(())
         }
         fn random(&mut self, count: usize) -> Result<Vec<u8>> {
@@ -662,40 +643,33 @@ mod tests {
         );
     }
     #[test]
-    fn password_is_persisted_before_concealed_effect_and_never_in_metadata() {
+    fn password_is_concealed_kept_after_the_copy_and_never_in_metadata() {
         let mut utilities = Utilities::new(Memory::default());
-        let Effect::Copy { text, secret } = utilities.execute("utility-password", None).unwrap()
+        let Effect::Copy { text, secret, keep: Some(entry) } = utilities.execute("utility-password", None).unwrap()
         else {
             panic!("copy effect missing")
         };
         assert!(secret);
         assert_eq!(text, "AAECAwQFBgcICQoLDA0ODxAREhMUFRYX");
-        assert!(utilities.storage.profile.is_none());
-        let rows = utilities.commands("password-history", "").unwrap();
+        assert!(utilities.storage.profile.is_none() && entry.value == text);
+        assert!(utilities.commands("password-history", "").is_err());
+        let rows = utilities.password_commands(vec![entry], "").unwrap();
         let metadata = serde_json::to_string(&rows).unwrap();
         assert!(!metadata.contains(&text));
         assert_eq!(rows[0].title, "Password · 2026-11-01T12:34:56Z");
         assert!(matches!(
             utilities.execute(&rows[0].target, None).unwrap(),
-            Effect::Copy { secret: true, .. }
+            Effect::Copy { secret: true, keep: None, .. }
         ));
-        utilities.storage.fail_write = true;
-        let before = utilities.storage.passwords.clone();
-        assert!(utilities.execute("utility-password", None).is_err());
-        assert_eq!(utilities.storage.passwords, before);
         utilities.storage.fail_random = true;
         assert!(utilities.execute("utility-password", None).is_err());
-        assert_eq!(utilities.storage.passwords, before);
     }
     #[test]
-    fn malformed_keychain_is_preserved_and_emits_no_copy() {
-        let original = b"invalid owned entry".to_vec();
-        let mut utilities = Utilities::new(Memory {
-            passwords: Some(original.clone()),
-            ..Memory::default()
-        });
-        assert!(utilities.execute("utility-password", None).is_err());
-        assert_eq!(utilities.storage.passwords, Some(original));
+    fn every_command_that_makes_a_password_keeps_it() {
+        for builtin in rustcast_core::builtins::ALL.iter().filter(|b| matches!(b.run, Run::Utility(_))) {
+            let kept = matches!(Utilities::new(Memory::default()).execute(builtin.target, Some("text")), Ok(Effect::Copy { keep: Some(_), .. }));
+            assert_eq!(makes_password(builtin.target), kept, "{}", builtin.target);
+        }
     }
     #[test]
     fn history_selection_expires_on_same_kind_refresh_and_keeps_other_kind() {
@@ -742,8 +716,12 @@ mod tests {
     #[test]
     fn readable_generators_use_words_or_unambiguous_groups_and_conceal_passwords() {
         let mut utilities = Utilities::new(Memory::default());
-        let copy = |effect: Effect| match effect {
-            Effect::Copy { text, secret } => (text, secret),
+        let mut kept = vec![];
+        let mut copy = |effect: Effect| match effect {
+            Effect::Copy { text, secret, keep } => {
+                kept.extend(keep.map(|entry| entry.value));
+                (text, secret)
+            }
             _ => panic!("expected a copy"),
         };
         let (username, secret) = copy(utilities.execute("utility-generate-username", None).unwrap());
@@ -769,10 +747,7 @@ mod tests {
         assert_eq!(profile.username_history.len(), 1, "only the lone username: one write per operation");
         let stored = serde_json::to_string(&profile.username_history).unwrap();
         assert!(!stored.contains(&password) && !stored.contains(lines[1]));
-        let passwords: Vec<Entry> =
-            serde_json::from_slice(utilities.storage.passwords.as_ref().unwrap()).unwrap();
-        assert_eq!(passwords.len(), 3);
-        assert!(passwords[0].value == lines[1]);
+        assert!(kept == [password.as_str(), characters.as_str(), lines[1]]);
         assert!(WORDS.iter().all(|w| w.len() <= 8 && w.chars().all(|c| c.is_ascii_lowercase())));
         assert_eq!(WORDS.iter().collect::<std::collections::HashSet<_>>().len(), 256);
         for list in [&GAMER_ADJECTIVES, &GAMER_NOUNS] {
@@ -786,7 +761,6 @@ mod tests {
         let broken = Memory { profile: Some(b"broken".to_vec()), ..Memory::default() };
         let mut broken = Utilities::new(broken);
         assert!(broken.execute("utility-generate-credentials", None).is_ok());
-        assert_eq!(broken.storage.password_writes, 1);
         assert!(broken.storage.profile.as_deref() == Some(&b"broken"[..]));
     }
     #[test]
@@ -811,6 +785,7 @@ mod tests {
                 Effect::Copy {
                     text,
                     secret: actual,
+                    ..
                 } => {
                     assert!(text == expected, "copy output mismatch");
                     assert_eq!(actual, secret);
@@ -822,11 +797,7 @@ mod tests {
             value: "fixture-old-password".into(),
             created: "2000-01-01T00:00:00Z".into(),
         };
-        let memory = Memory {
-            passwords: Some(serde_json::to_vec(std::slice::from_ref(&old)).unwrap()),
-            ..Memory::default()
-        };
-        let mut utilities = Utilities::new(memory);
+        let mut utilities = Utilities::new(Memory::default());
 
         let missing = utilities.execute("utility-paste-text", None).err().unwrap();
         assert!(missing.contains("Set Text"));
@@ -851,8 +822,6 @@ mod tests {
         let persisted_profile = utilities.storage.profile.clone();
         let mut reopened = Utilities::new(Memory {
             profile: persisted_profile,
-            passwords: utilities.storage.passwords.clone(),
-            password_writes: utilities.storage.password_writes,
             ..Memory::default()
         });
         assert_paste(
@@ -860,17 +829,15 @@ mod tests {
             "second",
         );
 
-        assert_copy(
-            utilities.execute("utility-password", None).unwrap(),
-            "AAECAwQFBgcICQoLDA0ODxAREhMUFRYX",
-            true,
-        );
-        let passwords: Vec<Entry> =
-            serde_json::from_slice(utilities.storage.passwords.as_ref().unwrap()).unwrap();
-        assert_eq!(passwords.len(), 2);
-        assert!(passwords[1] == old);
-        assert_eq!(utilities.storage.password_writes, 1);
-        let password_commands = utilities.commands("password-history", "").unwrap();
+        let Effect::Copy { text, secret: true, keep: Some(entry) } =
+            utilities.execute("utility-password", None).unwrap()
+        else {
+            panic!("expected a concealed copy that is kept")
+        };
+        assert!(text == "AAECAwQFBgcICQoLDA0ODxAREhMUFRYX" && entry.value == text);
+        let stored = encode_passwords(&[entry, old]).unwrap();
+        let passwords = decode_passwords(Some(stored)).unwrap();
+        let password_commands = utilities.password_commands(passwords, "").unwrap();
         let payload = serde_json::to_string(&password_commands).unwrap();
         assert!(!payload.contains("fixture-old-password"));
         assert!(!payload.contains("AAECAwQFBgcICQoLDA0ODxAREhMUFRYX"));
@@ -895,15 +862,7 @@ mod tests {
             1
         );
 
-        utilities.storage.passwords = Some(b"malformed".to_vec());
-        let writes = utilities.storage.password_writes;
-        let malformed = utilities.execute("utility-password", None).err().unwrap();
-        assert!(malformed.contains("preserved"));
-        assert_eq!(
-            utilities.storage.passwords.as_deref(),
-            Some(b"malformed".as_slice())
-        );
-        assert_eq!(utilities.storage.password_writes, writes);
+        assert!(decode_passwords(Some(b"malformed".to_vec())).err().unwrap().contains("preserved"));
 
         let stamp = "2026-10-25T00:00:00Z";
         let imported = utilities.import_profile(json!({"savedText":"older imported text","textHistory":[{"value":"imported history","created":stamp}],"usernameHistory":[]})).unwrap();

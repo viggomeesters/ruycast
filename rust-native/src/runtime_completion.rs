@@ -129,7 +129,11 @@ pub(super) fn finish_executions(
         }
         let mut response = interpreted.response.clone();
         if let Some(changed)=state.utility.changes.remove(&context.trace){
-            crate::utility_storage::decorate_publication(&mut response,crate::utility_storage::retire_publication(&changed));
+            let phase = crate::utility_storage::retire_publication(&changed);
+            match &context.destination {
+                ExecutionDestination::Cli(_) => crate::utility_storage::answer_publication(&mut response, phase),
+                ExecutionDestination::Native { .. } => crate::utility_storage::decorate_publication(&mut response, phase),
+            }
         }
         let success = response["ok"] == true;
         remembered(state, &context, success);

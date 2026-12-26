@@ -1,7 +1,9 @@
-//! Utilities composition. All profile/Keychain I/O runs in bounded workers;
+//! Utilities composition. All profile/Keychain I/O runs in bounded workers.
+//! A generated password is copied first; keeping it can wait for macOS.
 //! actual clipboard/desktop effects reuse the existing main-owned paste tickets.
 use super::*;
 use crate::{
+    password_history::{PasswordHistory, Reading},
     utilities::Effect,
     utility_jobs::{Jobs, Operation, Output, Store},
     utility_storage::{Authority, NativeStorage},
@@ -14,6 +16,16 @@ use std::{
         Mutex,
     },
 };
+
+/// How long `ruycast run` waits for the Keychain before it says that a value
+/// was copied and is still being kept.
+const KEEP_WAIT: Duration = Duration::from_secs(30);
+/// A list that takes this long may be waiting for a question of macOS.
+const ASKED_AFTER: Duration = Duration::from_secs(2);
+/// How often a loss that has to be told looks whether the screen is unlocked.
+const LOCKED_AGAIN: Duration = Duration::from_secs(5);
+/// For an access that is under way when the app ends.
+const END_GRACE: Duration = Duration::from_millis(500);
 
 enum QueryContext {
     Cli {
@@ -35,6 +47,15 @@ pub(super) struct State {
     known: HashMap<String, rustcast_core::Command>,
     kinds: HashMap<String, String>,
     pub changes: HashMap<String, Arc<AtomicU8>>,
+    passwords: Arc<PasswordHistory>,
+    /// What could not be kept and is on its way to the screen: its number and
+    /// that of the notice.
+    offered: Option<(u64, u64)>,
+    /// When to look again whether it can be told.
+    again: Option<Instant>,
+    logged: u64,
+    /// A test has a file for this and does not depend on the screen of its Mac.
+    locked: Option<std::path::PathBuf>,
 }
 impl State {
     pub fn new(
@@ -48,17 +69,26 @@ impl State {
         } else {
             NativeStorage::production(paths.root.clone())?
         };
+        let passwords = Arc::new(PasswordHistory::new(Box::new(storage.keychain()), &paths.root, lease.clone(), wake.clone()));
         if let Some(lease) = lease {
             storage.retain_profile(lease);
         }
         let store = Arc::new(Mutex::new(crate::utilities::Utilities::new(storage)));
         Ok(Self {
-            jobs: Jobs::new(store.clone(), wake),
+            jobs: Jobs::new(store.clone(), passwords.clone(), wake),
             store,
             known: Default::default(),
             kinds: Default::default(),
             changes: Default::default(),
+            passwords,
+            offered: None,
+            again: None,
+            logged: 0,
+            locked: fixture.then(|| paths.root.join("test-screen-locked")),
         })
+    }
+    pub fn finish(&self) {
+        self.passwords.finish(END_GRACE);
     }
     pub fn command(&self, id: &str) -> Option<&rustcast_core::Command> {
         self.known.values().find(|c| command_key(&c.id) == id)
@@ -67,7 +97,15 @@ impl State {
         self.jobs.busy()
     }
     pub fn next_wake(&self) -> Option<Instant> {
-        self.jobs.next_wake()
+        self.jobs.next_wake().into_iter().chain(self.again).min()
+    }
+    fn locked(&self) -> bool {
+        self.locked.as_ref().map_or_else(crate::clipboard_pace::locked, |file| file.exists())
+    }
+    /// The run copied a password and waits for what becomes of the history.
+    pub fn keeps(&self, context: &ExecutionContext) -> bool {
+        crate::utilities::makes_password(&context.command.target)
+            && self.changes.get(&context.trace).is_some_and(|phase| phase.load(Ordering::Acquire) == 1)
     }
     fn remember(&mut self, mode: &str, rows: &[rustcast_core::Command]) {
         let kind = kind(mode).unwrap_or("");
@@ -92,7 +130,24 @@ pub(super) struct Window {
     pub mode: Option<String>,
     stamp: Option<(String, String, u64, u64, u64)>,
     pub busy: bool,
+    /// The password history was read for this view; typing uses that answer.
+    listed: Option<Reading>,
+    /// What could not be kept, for as long as this view is there.
+    unsaved: Option<String>,
+    since: Option<Instant>,
     ready: Option<Vec<rustcast_core::Command>>,
+}
+impl Window {
+    pub fn progress(&self) -> &'static str {
+        if self.asked() { crate::empty_states::KEYCHAIN } else { "Loading…" }
+    }
+    pub fn asked(&self) -> bool {
+        self.busy && self.since.is_some_and(|since| since.elapsed() >= ASKED_AFTER)
+    }
+    /// When the text of a slow list changes.
+    pub fn wake(&self) -> Option<Instant> {
+        self.since.filter(|_| self.busy && !self.asked()).map(|since| since + ASKED_AFTER)
+    }
 }
 impl Drop for Window {
     fn drop(&mut self) {
@@ -216,6 +271,10 @@ pub(super) fn refresh(state: &mut SharedState, w: &mut WindowRuntime, ui: &Arc<C
             w.stamp = None;
         }
     }
+    if !w.session.visible {
+        // Nobody looks at the passwords any more.
+        w.utility.listed = None;
+    }
     let Some(mode) = w
         .utility
         .mode
@@ -235,7 +294,14 @@ pub(super) fn refresh(state: &mut SharedState, w: &mut WindowRuntime, ui: &Arc<C
         return;
     }
     w.utility.stamp = Some(stamp);
-    w.utility.busy = true;
+    let passwords = crate::utility_jobs::passwords(&mode);
+    if !std::mem::replace(&mut w.utility.busy, true) {
+        w.utility.since = passwords.then(Instant::now);
+    }
+    if w.utility.unsaved.is_some() {
+        // It comes back below the list.
+        w.message.clear();
+    }
     w.session.set_external_results(vec![], false);
     w.stamp = None;
     let epoch = w.epoch;
@@ -261,13 +327,17 @@ pub(super) fn refresh(state: &mut SharedState, w: &mut WindowRuntime, ui: &Arc<C
         dismissal,
         revision,
     };
+    if passwords && w.utility.listed.is_none() {
+        w.utility.listed = Some(state.utility.passwords.view());
+    }
     if let Err((error, _)) = state.utility.jobs.start(
         Operation::Search {
             mode,
             query: w.session.query.clone(),
         },
         live,
-        Instant::now() + Duration::from_secs(5),
+        // A person may need any time for the question of macOS.
+        (!passwords).then(|| Instant::now() + Duration::from_secs(5)),
         context,
     ) {
         w.utility.busy = false;
@@ -309,8 +379,11 @@ pub(super) fn request(
         Operation::Search { mode, .. } => Some(mode.clone()),
         _ => None,
     };
+    if mode.as_deref().is_some_and(crate::utility_jobs::passwords) {
+        state.utility.passwords.forget();
+    }
     let context = request.context.clone();
-    let deadline = context.deadline();
+    let deadline = Some(context.deadline());
     let live = Arc::new(move || context.is_live());
     if let Err((error, QueryContext::Cli { request, .. })) = state.utility.jobs.start(
         operation,
@@ -385,6 +458,57 @@ pub(super) fn poll(state: &mut SharedState, w: &mut WindowRuntime, ui: Option<&A
         }
     }
 }
+/// Says which copied value is not in the history. A notice is dropped when the
+/// person does something at that moment, so it is offered until it was shown to
+/// somebody, and Password History says it too. Another notice has its time first.
+pub(super) fn report(state: &mut SharedState, w: &mut WindowRuntime, ui: Option<&Arc<Connection>>) {
+    state.utility.again = None;
+    if w.session.visible && w.utility.listed.is_some() && !w.utility.busy && w.message.is_empty() {
+        if w.utility.unsaved.is_none() && state.utility.passwords.has_lost() && !state.utility.locked() {
+            w.utility.unsaved = state.utility.passwords.take_lost();
+        }
+        if let Some(text) = &w.utility.unsaved {
+            w.message = text.clone();
+            w.stamp = None;
+        }
+    }
+    let Some((serial, text)) = state.utility.passwords.lost() else { return };
+    // The run says "Copied" first.
+    if state.execution.any(|c| recognizes(&c.command)) {
+        return;
+    }
+    if state.utility.logged != serial {
+        state.utility.logged = serial;
+        let trace = uuid();
+        let id = rustcast_core::builtins::find(Run::Utility(Utility::History(History::Password))).id;
+        state.activity.record_response(&trace, id, "background", 0., &json!({"ok":false,"error":text}), (&[], &state.configuration.paths.home));
+    }
+    let Some(ui) = ui else {
+        return state.utility.passwords.reported(serial);
+    };
+    if let Some((_, notice)) = state.utility.offered.filter(|(lost, _)| *lost == serial) {
+        if ui.notice_shown() == notice {
+            state.utility.offered = None;
+            return state.utility.passwords.reported(serial);
+        }
+    }
+    if state.utility.locked() {
+        state.utility.again = Some(Instant::now() + LOCKED_AGAIN);
+        return;
+    }
+    if let Some(until) = ui.notice_until().into_iter().chain(ui.peer().and_then(|peer| peer.notice_until())).max() {
+        state.utility.again = Some(until);
+        return;
+    }
+    if w.passive_notice.as_ref().is_some_and(|n| n.serial != ui.notice_shown() && n.live(ui)) {
+        return;
+    }
+    w.notify(text, false);
+    if let Some(notice) = &mut w.passive_notice {
+        (notice.epoch, notice.intent, notice.dismissal) = (ui.latest_epoch(), ui.latest_intent(), ui.latest_dismissal());
+        state.utility.offered = Some((serial, notice.serial));
+    }
+}
 
 #[allow(clippy::too_many_arguments)]
 pub(super) fn start(
@@ -440,6 +564,14 @@ pub(super) fn start(
     );
     authority.set_grant(grant);
     let changed = authority.changed.clone();
+    let keeps = crate::utilities::makes_password(&command.target);
+    let keeping = changed.clone();
+    let passwords = state.utility.passwords.clone();
+    let destination_context = match &destination {
+        ExecutionDestination::Cli(request) => Some(request.context.clone()),
+        _ => None,
+    };
+    let from_cli = destination_context.is_some();
     let logged_id =
         crate::activity::Activity::log_id(&command.id, &values, &state.configuration.paths.home);
     let context = ExecutionContext {
@@ -467,13 +599,26 @@ pub(super) fn start(
     };
     let events = state.events.clone();
     let request_trace = trace.clone();
+    // Once a password is on the clipboard, the answer to the command line only
+    // depends on the request. What the person does in the launcher, or another
+    // command there, ends the wait for the history no more.
+    let window_live = live.clone();
+    let live: crate::execution::Live = match &destination_context {
+        Some(request) if keeps => {
+            let (request, window, dispatch) = (request.clone(), live, dispatch.clone());
+            Arc::new(move || request.is_live() && (dispatch.committed() || window()))
+        }
+        _ => live,
+    };
     match state.execution.admit_snippet(
         source == "cli",
         live,
         deadline,
         dispatch,
         context,
-        move |live| {
+        move |waiting| {
+            let request_live = waiting.clone();
+            let live: crate::execution::Live = Arc::new(move || request_live() && window_live());
             let result = (|| -> Result<_, String> {
                 if !live() {
                     return Err("Utilities request expired or was cancelled.".into());
@@ -484,6 +629,10 @@ pub(super) fn start(
                 store
                     .storage_mut()
                     .set_authority(Some(authority.with_live(live.clone())));
+                if keeps && keeping.compare_exchange(0, 4, Ordering::AcqRel, Ordering::Acquire).is_err() {
+                    store.storage_mut().set_authority(None);
+                    return Err("Utilities request expired or was cancelled.".into());
+                }
                 let result = store.execute(&command.target, values["input"].as_str());
                 let warning = store.take_publication_warning();
                 store.storage_mut().set_authority(None);
@@ -495,6 +644,7 @@ pub(super) fn start(
             };
             // Paste Text and Type Text type; the other utilities copy.
             let typed_effect = matches!(effect, Effect::Paste(_) | Effect::Type(_));
+            let mut copied = None;
             let (mut outcome, notice, manual_hide) = match effect {
                 Effect::Saved(notice) => (
                     crate::paste::Outcome {
@@ -509,6 +659,7 @@ pub(super) fn start(
                 | Effect::Copy {
                     text,
                     secret: false,
+                    ..
                 } => {
                     let copy_only = !typed_effect;
                     // Paste Text is for fields that refuse paste: it types.
@@ -539,7 +690,8 @@ pub(super) fn start(
                     );
                     (result, if copy_only { "Copied" } else { "Done" }, copy_only)
                 }
-                Effect::Copy { text, secret: true } => {
+                Effect::Copy { text, secret: true, keep } => {
+                    let mut announced = keep.map(|entry| passwords.announce(entry, keeping));
                     let prepared = crate::paste::Prepared::utility(text, true, true);
                     let grant_events = events.clone();
                     let grant_trace = request_trace.clone();
@@ -561,6 +713,12 @@ pub(super) fn start(
                             )()
                         },
                     );
+                    // From here the value is on the clipboard and will be
+                    // kept, whatever happens to the window or to this request.
+                    if let Some(announced) = announced.as_mut().filter(|_| result.committed) {
+                        announced.copied();
+                    }
+                    copied = announced.filter(|_| result.committed);
                     (result, "Copied", true)
                 }
             };
@@ -579,10 +737,36 @@ pub(super) fn start(
                         .unwrap_or_else(|p| p.into_inner())
                         .clone()
                         .ok_or("Utility window changed.")?;
-                    services.hide_utility(token, deadline, live, revoked, output_dispatch.clone())
+                    services.hide_utility(token, deadline, live.clone(), revoked, output_dispatch.clone())
                 })();
-                if let Err(error) = hidden {
+                // The person did something else in the meantime, so there is
+                // nothing left to close.
+                if let Err(error) = hidden.or_else(|error| if live() { Err(error) } else { Ok(()) }) {
                     outcome.response = json!({"ok":false,"error":error,"actionCompleted":true});
+                }
+            }
+            // macOS asks its question after the launcher is gone.
+            let kept = copied.map(crate::password_history::Announced::keep);
+            // The command line reports what became of the history; everybody
+            // else is told by `report` when a value could not be kept.
+            if let Some(kept) = kept.filter(|_| from_cli && outcome.response["ok"] == true) {
+                let end = Instant::now() + KEEP_WAIT;
+                let end = deadline.and_then(|d| d.checked_sub(Duration::from_millis(100))).map_or(end, |d| end.min(d));
+                loop {
+                    match kept.recv_timeout(crate::deadline::poll(Some(end))) {
+                        Ok(Ok(())) => {}
+                        Ok(Err(error)) => {
+                            outcome.response = json!({"ok":false,"actionCompleted":true,"error":error});
+                        }
+                        Err(mpsc::RecvTimeoutError::Timeout) if waiting() && Instant::now() < end => continue,
+                        Err(mpsc::RecvTimeoutError::Disconnected) => {
+                            outcome.response = json!({"ok":false,"actionCompleted":true,"error":"Copied, but it is not certain that Password History keeps it. The Keychain worker stopped unexpectedly."});
+                        }
+                        Err(mpsc::RecvTimeoutError::Timeout) => {
+                            outcome.response["durabilityWarning"] = json!("Copied. Keeping it in Password History still waits for the Keychain; macOS may be asking for access.");
+                        }
+                    }
+                    break;
                 }
             }
             outcome.response["utilityNotice"] = json!(notice);

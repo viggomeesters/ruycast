@@ -2,6 +2,8 @@
 
 ## 0.9.0 — current development
 
+- Generate Credentials and Generate Password no longer fail when macOS asks for access to the password history. The value is copied and the launcher closes at once; the history is saved when you have answered, and other commands go on meanwhile. When a value could not be kept, a notice and Password History say so. For `ruycast run` and assistants, `ok: true` now means that the password was copied, no longer that it was kept: `utilitiesStorageOutcome` and `durabilityWarning` say that. Before, clicking an answer counted as a click outside the launcher and cancelled the command.
+
 - A quicklink with a letter such as é or a space in its address no longer encodes the search text twice.
 
 - The launcher looks new. Rows show the icon, title, kind, alias and hotkey in one line, the selection is a soft fill, and the window keeps one width and is exactly as tall as its results, also with a message. Inside Snippets, Windows, Files or another list, its name is in front of the search field; click it to go back.

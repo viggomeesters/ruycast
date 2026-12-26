@@ -100,6 +100,7 @@ pub mod system_settings;
 
 pub mod utilities;
 pub mod utility_storage;
+pub mod password_history;
 pub mod utility_jobs;
 pub mod workspace;
 pub mod window_placement;

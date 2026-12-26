@@ -515,6 +515,7 @@ pub fn run_with_services(
                 }
             }
         }
+        utilities::report(&mut state, &mut palette, ui.as_ref());
         if let Some(ui) = &ui {
             system::poll_native(&mut state,&mut palette,ui);
             palette.publish(&state, ui);
@@ -556,6 +557,7 @@ pub fn run_with_services(
         let _ = delivery.recv_timeout(reply_deadline.saturating_duration_since(Instant::now()));
     }
     clipboard::finish(&mut state);
+    state.utility.finish();
     state.diagnostics.finish();
     discovery.stop();
     observer.stop();
@@ -691,6 +693,7 @@ fn next_wake(state: &SharedState, palette: &WindowRuntime, management: &WindowRu
         .next_wake()
         .into_iter()
         .chain(state.utility.next_wake())
+        .chain(palette.utility.wake())
         .chain(management.dashboard.wake())
         .chain(Some(last_clipboard_maintenance+Duration::from_secs(60)))
         .chain(palette.clipboard_preview.as_ref().is_some_and(|p|p.loading).then(||Instant::now()+Duration::from_millis(20)))
@@ -805,7 +808,10 @@ fn retire_changed_opens(state: &mut SharedState) -> Vec<crate::execution::Finish
         let apps = &state.applications;
         let generation = state.applications_revision;
         let clipboard=state.clipboard.as_ref();
+        let utility = &state.utility;
         return state.execution.retire_open_where(|c| {
+            // Copied already; only the answer about the history is still to come.
+            if utility.keeps(c) { return false; }
             !current || if let ExecutionOrigin::Clipboard(revision)=c.origin { !clipboard.is_some_and(|s|s.revision==revision&&s.items.iter().any(|item|format!("clipboard:{}",item.id)==c.command.id)) }else{!origin_valid_parts(config, apps, generation, c)}
         });
     }

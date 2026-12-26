@@ -10,10 +10,6 @@ use ruycast_native::connected::PassiveNotice;
 use ruycast_native::theme::space;
 use std::rc::Rc;
 
-/// Time to read one line; a notice that can be undone stays longer.
-const SECONDS: f64 = 5.;
-const UNDO_SECONDS: f64 = 10.;
-
 pub struct Service {
     main: MainThreadMarker,
     seen: Option<u64>,
@@ -32,6 +28,9 @@ impl Service {
             timer: None,
             success: false,
         }
+    }
+    pub fn seen(&self) -> Option<u64> {
+        self.seen
     }
     pub fn show(
         &mut self,
@@ -78,7 +77,7 @@ impl Service {
         panel.setContentSize(size);
         panel.setContentView(Some(&toast.view));
         let later = panel.clone();
-        let timer = Timer::new_default(self.main, if notice.undo.is_some() { UNDO_SECONDS } else { SECONDS }, move || later.orderOut(None))?;
+        let timer = Timer::new_default(self.main, notice.time().as_secs_f64(), move || later.orderOut(None))?;
         if !live() {
             return Ok(());
         }

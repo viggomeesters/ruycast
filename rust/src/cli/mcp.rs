@@ -124,13 +124,20 @@ fn output(reply: &Value) -> Value {
     if failed {
         parts.push(reply["error"].as_str().unwrap_or("The command failed.").to_owned());
         parts.extend(find("stderr").map(shorten));
+        if reply["actionCompleted"] == true {
+            parts.push("It may have been carried out. Check before you run it again.".into());
+        }
     }
     // An envelope for the launcher holds its text in `detail` or `choices`.
     let choices = || reply["choices"]["items"].as_array().map(|items| {
         items.iter().filter_map(|item| item["title"].as_str()).collect::<Vec<_>>().join("\n")
     });
     parts.extend(find("detail").or_else(|| find("stdout")).or_else(choices));
-    said(if parts.is_empty() { "Done.".into() } else { parts.join("\n") }, failed)
+    if parts.is_empty() {
+        parts.push("Done.".into());
+    }
+    parts.extend(find("durabilityWarning"));
+    said(parts.join("\n"), failed)
 }
 fn said(text: String, failed: bool) -> Value {
     json!({"content":[{"type":"text","text":shorten(text)}],"isError":failed})
@@ -370,6 +377,8 @@ mod tests {
                     return Err("ended".into());
                 }
                 "mcp.call" if request["values"]["Full name"] == "fail" => json!({"ok":false,"error":"Exited with 1.","stderr":"why"}),
+                "mcp.call" if request["values"]["Full name"] == "half" => json!({"ok":false,"error":"Copied, but not kept.","actionCompleted":true}),
+                "mcp.call" if request["values"]["Full name"] == "later" => json!({"ok":true,"result":{"state":"copied"},"durabilityWarning":"Still waits."}),
                 "mcp.call" if request["values"]["Full name"] == "long" => json!({"ok":true,"result":{"stdout":"é".repeat(60_000)}}),
                 "mcp.call" if request["id"] == "a.b" => json!({"ok":true,"result":{"command":{"target":"private"}}}),
                 "mcp.call" => json!({"ok":true,"result":{"stdout":"Hello\n","stderr":"noise","exitCode":0}}),
@@ -490,6 +499,8 @@ mod tests {
         let app = fake(false);
         let call = |name: &str| one(&app, legacy(1, "tools/call", json!({"name":GREET,"arguments":{"Full_name":name}})))["result"].clone();
         assert_eq!(call("fail"), json!({"content":[{"type":"text","text":"Exited with 1.\nwhy"}],"isError":true}));
+        assert_eq!(call("half"), json!({"content":[{"type":"text","text":"Copied, but not kept.\nIt may have been carried out. Check before you run it again."}],"isError":true}));
+        assert_eq!(call("later"), json!({"content":[{"type":"text","text":"Done.\nStill waits."}],"isError":false}));
         let long = call("long")["content"][0]["text"].as_str().unwrap().to_owned();
         assert!(long.len() < TEXT_BYTES + 40 && long.ends_with("[Output shortened]"));
     }

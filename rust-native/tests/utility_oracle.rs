@@ -1,7 +1,7 @@
 //! Replay genuine frozen Swift utility results through the original Rust Memory consumer.
 use objc2::rc::autoreleasepool;
 use objc2_foundation::NSString;
-use ruycast_native::utilities::{Effect, Storage, Utilities};
+use ruycast_native::utilities::{decode_passwords, Effect, Entry, Storage, Utilities};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::{
@@ -23,7 +23,6 @@ fn hash(bytes: &[u8]) -> String {
 #[derive(Default, Clone)]
 struct Memory {
     profile: std::rc::Rc<std::cell::RefCell<Option<Vec<u8>>>>,
-    passwords: std::rc::Rc<std::cell::RefCell<Option<Vec<u8>>>>,
 }
 impl Storage for Memory {
     fn read_profile(&mut self) -> Result<Option<Vec<u8>>, String> {
@@ -31,13 +30,6 @@ impl Storage for Memory {
     }
     fn save_profile(&mut self, bytes: &[u8]) -> Result<(), String> {
         *self.profile.borrow_mut() = Some(bytes.to_vec());
-        Ok(())
-    }
-    fn read_passwords(&mut self) -> Result<Option<Vec<u8>>, String> {
-        Ok(self.passwords.borrow().clone())
-    }
-    fn save_passwords(&mut self, bytes: &[u8]) -> Result<(), String> {
-        *self.passwords.borrow_mut() = Some(bytes.to_vec());
         Ok(())
     }
     fn random(&mut self, count: usize) -> Result<Vec<u8>, String> {
@@ -73,12 +65,12 @@ fn rust_case(case: &Value) -> Value {
             profile: std::rc::Rc::new(std::cell::RefCell::new(
                 case.get("initial").map(|v| serde_json::to_vec(v).unwrap()),
             )),
-            passwords: std::rc::Rc::new(std::cell::RefCell::new(Some(
-                json!([{"value":"fixture-old-password","created":"2000-01-01T00:00:00Z"}])
-                    .to_string()
-                    .into_bytes(),
-            ))),
         };
+        let mut keychain: Vec<Entry> = decode_passwords(Some(
+            json!([{"value":"fixture-old-password","created":"2000-01-01T00:00:00Z"}])
+                .to_string()
+                .into_bytes(),
+        ))?;
         let mut utilities = Utilities::new(memory.clone());
         if case["action"] == "import" {
             let counts = utilities.import_profile(case["profile"].clone())?;
@@ -97,11 +89,13 @@ fn rust_case(case: &Value) -> Value {
         let Effect::Copy {
             text: password,
             secret,
+            keep: Some(entry),
         } = utilities.execute("utility-password", None)?
         else {
             return Err("missing copy".into());
         };
-        let passwords = utilities.commands("password-history", "")?;
+        keychain.insert(0, entry);
+        let passwords = utilities.password_commands(keychain.clone(), "")?;
         let Effect::Copy { text: username, .. } = utilities.execute("utility-username", None)?
         else {
             return Err("missing username".into());
@@ -109,8 +103,6 @@ fn rust_case(case: &Value) -> Value {
         let usernames = utilities.commands("username-history", "AMBER")?;
         let profile: Value =
             serde_json::from_slice(memory.profile.borrow().as_ref().unwrap()).unwrap();
-        let keychain: Value =
-            serde_json::from_slice(memory.passwords.borrow().as_ref().unwrap()).unwrap();
         Ok(
             json!({"texts":texts,"passwords":passwords,"usernames":usernames,"pasted":pasted,"password":password,"secret":secret,"username":username,"profile":profile,"keychain":keychain}),
         )
