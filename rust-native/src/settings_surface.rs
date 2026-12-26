@@ -103,7 +103,7 @@ pub fn update(
 ) -> Result<Option<String>, String> {
     match key {
         "launcherHotkey" | "clipboardHotkey" if value.is_string() => {}
-        "hyperKeyEnabled" | "separateCommandKeys" | "menuBarVisible" | "snippetExpansionEnabled" | "calculator" | "showSuggestions" if value.is_boolean() => {}
+        "hyperKeyEnabled" | "separateCommandKeys" | "menuBarVisible" | "snippetExpansionEnabled" | "calculator" | "showSuggestions" | "weeklyErrors" | "weeklyErrorText" if value.is_boolean() => {}
         "clipboard" if value.is_object() => {}
         "fallbacks" if value.as_array().is_some_and(|ids| ids.iter().all(Value::is_string)) => {}
         "theme"

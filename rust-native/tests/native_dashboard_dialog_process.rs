@@ -11,6 +11,7 @@ use serde_json::{json, Value};
 use std::{
     collections::BTreeSet,
     fs,
+    io::{BufRead, BufReader, Write},
     os::unix::fs::PermissionsExt,
     thread,
     time::{Duration, Instant},
@@ -649,4 +650,235 @@ fn retired_controls_and_dialog_cannot_mutate_a_reopened_dashboard() {
     );
     assert_eq!(h.rpc(&json!({"op":"analytics"}))["result"], before);
     assert!(!output.exists());
+}
+
+/// Runs of a week, with one that names a private file in its error.
+fn weekly_host(theme: &str, start_ms: u32, change: impl Fn(&mut Value)) -> Bridge {
+    let mut h = Bridge::new(Config::current(), false);
+    h.env.insert("RUYCAST_NATIVE_TEST_WEEKLY_START_MS".into(), start_ms.to_string().into());
+    let mut config = default_config();
+    config["theme"] = json!(theme);
+    config["commands"].as_array_mut().unwrap().extend([
+        json!({"id":"own.list","title":"List My Plans","kind":"script","target":"/bin/ls","arguments":["/own-private-folder/plans.txt"]}),
+        json!({"id":"own.false","title":"Sync Notes","kind":"script","target":"/usr/bin/false"}),
+        json!({"id":"own.third","title":"Third One","kind":"script","target":"/usr/bin/false"}),
+        json!({"id":"own.fine","title":"Fine One","kind":"script","target":"/usr/bin/true"}),
+    ]);
+    change(&mut config);
+    h.replace(&config, None);
+    h.start();
+    settled(&h, |_| true);
+    h
+}
+fn run(h: &Bridge, id: &str, times: usize, ok: bool) {
+    for _ in 0..times {
+        assert_eq!(h.rpc(&json!({"op":"execute","id":id}))["ok"], ok);
+    }
+}
+fn open_launcher(h: &Bridge) {
+    assert_eq!(h.rpc(&json!({"op":"show"}))["ok"], true);
+    h.settled(|s| s["nativeUI"]["visible"] == true);
+}
+fn use_launcher(h: &Bridge) {
+    open_launcher(h);
+    h.probe("hide-palette", json!({}));
+    h.settled(|s| s["nativeUI"]["visible"] == false);
+}
+/// The notice that comes within the time, on the passes that these requests give.
+fn weekly_notice(h: &Bridge, time: Duration) -> Option<Value> {
+    let end = Instant::now() + time;
+    while Instant::now() < end {
+        let notice = h.probe("notice-read", json!({}));
+        if notice["present"] == true {
+            return Some(notice);
+        }
+        thread::sleep(Duration::from_millis(25));
+    }
+    None
+}
+const SOON: Duration = Duration::from_secs(30);
+const NEVER: Duration = Duration::from_millis(1500);
+#[test]
+fn a_bad_week_gives_one_quiet_notice_that_leads_to_the_errors() {
+    for theme in ["light", "dark"] {
+        let mut h = weekly_host(theme, 0, |_| ());
+        run(&h, "own.list", 3, false);
+        run(&h, "own.false", 2, false);
+        run(&h, "own.third", 1, false);
+        // Nobody used Ruycast yet, and nothing comes in front of the launcher.
+        assert_eq!(weekly_notice(&h, NEVER), None);
+        open_launcher(&h);
+        assert_eq!(weekly_notice(&h, NEVER), None);
+        use_launcher(&h);
+        let notice = weekly_notice(&h, SOON).expect("one notice");
+        assert_eq!(notice["text"], "6 failures this week, most often “List My Plans” and “Sync Notes”.");
+        assert_eq!((&notice["button"], &notice["nonactivating"], &notice["canBecomeKey"], &notice["windowShown"]), (&json!("Show Errors"), &json!(true), &json!(false), &json!(false)));
+        assert_eq!(notice["height"], 64., "two lines have no room for a third");
+        let shot = h.probe("notice-screenshot", json!({}));
+        check(&shot["layout"], &["6 failures this week", "Show Errors"]);
+        if let Some(folder) = std::env::var_os("RUYCAST_NATIVE_EVIDENCE_DIR") {
+            fs::copy(h.profile.join("native-notice-probe.png"), std::path::PathBuf::from(folder).join(format!("weekly-notice-{theme}.png"))).unwrap();
+        }
+        let file = h.profile.join("weekly-errors.json");
+        let saved: Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+        assert_eq!(saved.as_object().unwrap().keys().collect::<Vec<_>>(), ["boot", "schema", "up", "wall"]);
+        assert_eq!(fs::metadata(&file).unwrap().permissions().mode() & 0o777, 0o600);
+        // More failures and more use do not bring another one.
+        run(&h, "own.false", 1, false);
+        use_launcher(&h);
+        thread::sleep(NEVER);
+        settled(&h, |_| true);
+        assert_eq!(h.probe("notice-read", json!({}))["serial"], notice["serial"]);
+        h.probe("notice-undo", json!({}));
+        settled(&h, |s| s["managementUI"]["tab"] == "dashboard" && s["managementUI"]["visible"] == true);
+        let page = wait(&h, |v| v["surface"]["week_errors"].as_array().is_some_and(|rows| rows.len() == 3));
+        let heading = page["fields"].as_array().unwrap().iter().find(|field| field["text"] == "Errors This Week").unwrap()["y"].as_f64().unwrap();
+        let top = page["scrollY"].as_f64().unwrap();
+        assert!(top > 0. && (0. ..200.).contains(&(heading - top)), "{top} {heading}");
+        // Not after a restart either.
+        h.stop(true);
+        h.start();
+        settled(&h, |_| true);
+        use_launcher(&h);
+        assert_eq!(weekly_notice(&h, NEVER), None);
+        h.stop(true);
+        // A week later, after a restart of the Mac.
+        let past = json!({"schema":1,"wall":saved["wall"].as_i64().unwrap() - 7 * 86400 - 60,"up":i64::MAX / 2,"boot":"earlier"});
+        fs::write(&file, past.to_string()).unwrap();
+        h.start();
+        settled(&h, |_| true);
+        use_launcher(&h);
+        assert!(weekly_notice(&h, SOON).is_some());
+    }
+}
+#[test]
+fn a_good_week_is_silent_and_so_is_one_that_is_switched_off() {
+    let h = weekly_host("light", 0, |_| ());
+    run(&h, "own.fine", 2, true);
+    use_launcher(&h);
+    assert_eq!(weekly_notice(&h, NEVER), None);
+    assert!(h.profile.join("weekly-errors.json").is_file(), "it did look");
+    drop(h);
+    let h = weekly_host("light", 0, |config| config["weeklyErrors"] = json!(false));
+    run(&h, "own.false", 2, false);
+    use_launcher(&h);
+    assert_eq!(weekly_notice(&h, NEVER), None);
+    assert!(!h.profile.join("weekly-errors.json").exists());
+    assert_eq!(h.cli(&["config", "set", "weeklyErrors", "true"])["ok"], true);
+    use_launcher(&h);
+    assert_eq!(weekly_notice(&h, SOON).unwrap()["text"], "“Sync Notes” failed 2 times this week.");
+    drop(h);
+    // Just after the start of the app.
+    let h = weekly_host("light", 60_000, |_| ());
+    run(&h, "own.false", 2, false);
+    use_launcher(&h);
+    assert_eq!(weekly_notice(&h, NEVER), None);
+}
+#[test]
+fn the_weekly_notice_has_error_text_only_when_that_is_on() {
+    for on in [false, true] {
+        let h = weekly_host("light", 0, |config| if on { config["weeklyErrorText"] = json!(true) });
+        run(&h, "own.list", 1, false);
+        use_launcher(&h);
+        let notice = weekly_notice(&h, SOON).unwrap();
+        let text = notice["text"].as_str().unwrap();
+        assert_eq!(text.starts_with("“List My Plans” failed once this week. Last error: "), on, "{text}");
+        assert_eq!(text == "“List My Plans” failed once this week.", !on, "{text}");
+        assert!(on || !notice.to_string().contains("own-private-folder"));
+    }
+}
+#[test]
+fn the_weekly_notice_waits_for_a_better_moment() {
+    // Somebody else's notice with its Undo, which gets its whole time.
+    let h = weekly_host("light", 0, |_| ());
+    run(&h, "own.false", 2, false);
+    let locked = h.profile.join("test-screen-locked");
+    fs::write(&locked, "").unwrap();
+    use_launcher(&h);
+    assert_eq!(weekly_notice(&h, NEVER), None, "nobody sees a locked screen");
+    assert_eq!(h.rpc(&json!({"op":"show","query":"third one"}))["ok"], true);
+    h.settled(|s| s["nativeUI"]["visible"] == true);
+    let until = |ready: &dyn Fn() -> bool| {
+        let end = Instant::now() + SOON;
+        while !ready() { assert!(Instant::now() < end); thread::sleep(Duration::from_millis(20)); }
+    };
+    until(&|| h.probe("read", json!({}))["selectedId"] == "own.third");
+    h.probe("key-event", json!({"code":7,"flags":1 << 18,"chars":"x","repeat":false}));
+    until(&|| h.probe("read", json!({}))["formVisible"] == true);
+    // Before it can be on screen, so a slow Mac only makes it longer.
+    let undo = Instant::now();
+    h.probe("save-editor", json!({}));
+    until(&|| h.probe("notice-read", json!({}))["undo"] == true);
+    fs::remove_file(&locked).unwrap();
+    use_launcher(&h);
+    while h.probe("notice-read", json!({}))["button"] != "Show Errors" {
+        assert!(undo.elapsed() < Duration::from_secs(60));
+        thread::sleep(Duration::from_millis(50));
+    }
+    assert!(undo.elapsed() >= Duration::from_secs(10), "Undo had {:?}", undo.elapsed());
+    drop(h);
+    // A command that runs until this test lets it end.
+    let folder = std::path::PathBuf::from(std::env::var_os("RUYCAST_NATIVE_TEST_FIXTURE_DIR").unwrap());
+    let gate = folder.join(format!("weekly-gate-{}", std::process::id()));
+    assert!(std::process::Command::new("/usr/bin/mkfifo").arg(&gate).status().unwrap().success());
+    let h = weekly_host("light", 0, |config| config["commands"].as_array_mut().unwrap().push(json!({"id":"own.slow","title":"Slow One","kind":"script","target":"/bin/cat","arguments":[gate],"timeout":300})));
+    run(&h, "own.false", 2, false);
+    let mut slow = h.connect(Duration::from_secs(60));
+    writeln!(slow, "{}", json!({"op":"execute","id":"own.slow"})).unwrap();
+    h.wait(|s| s["scriptsRunning"] == 1);
+    use_launcher(&h);
+    assert_eq!(weekly_notice(&h, NEVER), None);
+    fs::write(&gate, "").unwrap();
+    let mut answer = String::new();
+    BufReader::new(slow).read_line(&mut answer).unwrap();
+    assert!(answer.contains(r#""ok":true"#), "{answer}");
+    assert!(weekly_notice(&h, SOON).is_some());
+    fs::remove_file(&gate).unwrap();
+    drop(h);
+    // An app that has the whole screen, until the next use without one.
+    let mut h = weekly_host("light", 0, |_| ());
+    run(&h, "own.false", 2, false);
+    h.stop(true);
+    let full = h.profile.join("test-full-screen");
+    fs::write(&full, "").unwrap();
+    h.env.insert("RUYCAST_NATIVE_TEST_FULL_SCREEN".into(), full.clone().into());
+    h.start();
+    settled(&h, |_| true);
+    use_launcher(&h);
+    assert_eq!(weekly_notice(&h, NEVER), None);
+    assert!(h.profile.join("weekly-errors.json").is_file(), "it got as far as the notice");
+    fs::remove_file(&full).unwrap();
+    assert_eq!(weekly_notice(&h, NEVER), None, "it does not keep looking");
+    use_launcher(&h);
+    assert!(weekly_notice(&h, SOON).is_some());
+}
+#[test]
+fn trouble_with_the_weekly_file_costs_no_week() {
+    let mut h = weekly_host("light", 0, |_| ());
+    run(&h, "own.false", 2, false);
+    let file = h.profile.join("weekly-errors.json");
+    fs::create_dir(&file).unwrap();
+    use_launcher(&h);
+    let status = h.wait(|s| !s["weeklyNoticeError"].is_null());
+    assert!(status["weeklyNoticeError"].as_str().unwrap().starts_with("The weekly notice cannot save when it comes next"), "{status}");
+    assert_eq!(status["storageAndKeyboardHealthy"], true, "the rest of Ruycast works");
+    assert_eq!(weekly_notice(&h, NEVER), None, "rather none than one that can come again");
+    fs::remove_dir(&file).unwrap();
+    use_launcher(&h);
+    assert!(weekly_notice(&h, SOON).is_some());
+    assert!(h.rpc(&json!({"op":"status"}))["result"]["weeklyNoticeError"].is_null());
+    // A damaged one waits a week once, not again after every start.
+    h.stop(true);
+    fs::write(&file, "{").unwrap();
+    fs::set_permissions(&file, fs::Permissions::from_mode(0o600)).unwrap();
+    let saved = || serde_json::from_slice::<Value>(&fs::read(&file).unwrap()).ok();
+    h.start();
+    h.wait(|_| saved().is_some());
+    let first = saved().unwrap();
+    h.stop(true);
+    h.start();
+    settled(&h, |_| true);
+    use_launcher(&h);
+    assert_eq!(weekly_notice(&h, NEVER), None);
+    assert_eq!(saved().unwrap(), first);
 }

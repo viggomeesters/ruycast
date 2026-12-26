@@ -6,9 +6,22 @@ use objc2::{MainThreadMarker, MainThreadOnly};
 use objc2_app_kit::*;
 use objc2_foundation::{ns_string, NSPoint};
 use ruycast_native::components::{rect, Toast};
-use ruycast_native::connected::PassiveNotice;
+use ruycast_native::connected::{NoticeAction, PassiveNotice};
 use ruycast_native::theme::space;
 use std::rc::Rc;
+
+/// Whether the app in front has the whole screen, as macOS says it to every
+/// app without a permission. A notice would come behind it, or in a film.
+pub fn full_screen(fixture: bool, application: &NSApplication) -> bool {
+    if fixture {
+        return cfg!(feature = "test-tools") && std::env::var_os("RUYCAST_NATIVE_TEST_FULL_SCREEN").is_some_and(|file| std::path::Path::new(&file).exists());
+    }
+    covers(application.currentSystemPresentationOptions())
+}
+/// A menu bar that comes back at the edge of the screen is only a preference.
+fn covers(options: NSApplicationPresentationOptions) -> bool {
+    options.intersects(NSApplicationPresentationOptions::FullScreen | NSApplicationPresentationOptions::HideMenuBar)
+}
 
 pub struct Service {
     main: MainThreadMarker,
@@ -37,7 +50,7 @@ impl Service {
         notice: &PassiveNotice,
         hidden: bool,
         appearance: &NSAppearance,
-        undo: impl Fn(u64) + 'static,
+        act: impl Fn(NoticeAction) + 'static,
         live: impl Fn() -> bool,
     ) -> Result<(), String> {
         if !live() || self.seen == Some(notice.serial) {
@@ -63,16 +76,16 @@ impl Service {
         panel.setLevel(NSStatusWindowLevel);
         panel.setHasShadow(true);
         panel.setAppearance(Some(appearance));
-        let undo = notice.undo.map(|removal| {
+        let button = notice.action.map(|action| {
             let hide = panel.clone();
-            let act: Rc<dyn Fn()> = Rc::new(move || {
+            let press: Rc<dyn Fn()> = Rc::new(move || {
                 hide.orderOut(None);
-                undo(removal);
+                act(action);
             });
-            ("Undo", act)
+            (action.title(), press)
         });
-        panel.setIgnoresMouseEvents(undo.is_none());
-        let toast = Toast::new(self.main, &notice.text, notice.success, undo);
+        panel.setIgnoresMouseEvents(button.is_none());
+        let toast = Toast::new(self.main, &notice.text, notice.success, button);
         let size = toast.view.frame().size;
         panel.setContentSize(size);
         panel.setContentView(Some(&toast.view));
@@ -112,14 +125,14 @@ impl Service {
         self.timer = Some(timer);
         Ok(())
     }
-    /// What a mouse finds in the middle of the Undo button, to click on it.
+    /// What a mouse finds in the middle of the button, to click on it.
     #[cfg(feature = "test-tools")]
-    pub fn undo_under_mouse(&self) -> Result<UndoClick, String> {
+    pub fn button_under_mouse(&self) -> Result<ButtonClick, String> {
         let panel = self.panel.clone().filter(|panel| !panel.ignoresMouseEvents()).ok_or("The notice takes no clicks")?;
-        let button = self.toast.as_ref().and_then(|toast| toast.button.clone()).ok_or("The notice has no Undo")?;
+        let button = self.toast.as_ref().and_then(|toast| toast.button.clone()).ok_or("The notice has no button")?;
         let size = button.bounds().size;
         let point = button.convertPoint_toView(NSPoint::new(size.width / 2., size.height / 2.), None);
-        Ok(UndoClick { main: self.main, panel, button, point })
+        Ok(ButtonClick { main: self.main, panel, button, point })
     }
     #[cfg(feature = "test-tools")]
     pub fn probe(&self, path: Option<&std::path::Path>) -> Result<serde_json::Value, String> {
@@ -145,26 +158,26 @@ impl Service {
         }
         let layout = panel.contentView().map(|view| ruycast_native::layout_parts::read(&view, None));
         Ok(
-            serde_json::json!({"present":true,"layout":layout,"success":self.success,"text":self.toast.as_ref().map(|toast|toast.message.stringValue().to_string()),"serial":self.seen,"windowShown":panel.isVisible(),"appearance":panel.effectiveAppearance().name().to_string(),"canBecomeKey":panel.canBecomeKeyWindow(),"nonactivating":panel.styleMask().contains(NSWindowStyleMask::NonactivatingPanel),"undo":!panel.ignoresMouseEvents(),"ignoresMouse":panel.ignoresMouseEvents(),"height":panel.contentView().map(|v|v.bounds().size.height),"level":panel.level(),"timer":self.timer.as_ref().is_some_and(Timer::valid)}),
+            serde_json::json!({"present":true,"layout":layout,"success":self.success,"text":self.toast.as_ref().map(|toast|toast.message.stringValue().to_string()),"serial":self.seen,"windowShown":panel.isVisible(),"appearance":panel.effectiveAppearance().name().to_string(),"canBecomeKey":panel.canBecomeKeyWindow(),"nonactivating":panel.styleMask().contains(NSWindowStyleMask::NonactivatingPanel),"button":self.toast.as_ref().and_then(|toast| toast.button.as_ref()).map(|button| button.title().to_string()),"undo":!panel.ignoresMouseEvents(),"ignoresMouse":panel.ignoresMouseEvents(),"height":panel.contentView().map(|v|v.bounds().size.height),"level":panel.level(),"timer":self.timer.as_ref().is_some_and(Timer::valid)}),
         )
     }
 }
 /// Apart from the service, because the click can make it show another notice.
 #[cfg(feature = "test-tools")]
-pub struct UndoClick {
+pub struct ButtonClick {
     main: MainThreadMarker,
     panel: Retained<NSPanel>,
     button: Retained<ruycast_native::components::ToastButton>,
     point: NSPoint,
 }
 #[cfg(feature = "test-tools")]
-impl UndoClick {
+impl ButtonClick {
     pub fn press(self) -> Result<(), String> {
         let content = self.panel.contentView().ok_or("Notice content unavailable")?;
         let hit = content.hitTest(self.point).ok_or("Nothing under the mouse")?;
         let button: &NSView = &self.button;
         if !std::ptr::eq(&*hit, button) {
-            return Err("Something covers Undo".into());
+            return Err("Something covers the button".into());
         }
         let event = |kind, pressure| {
             NSEvent::mouseEventWithType_location_modifierFlags_timestamp_windowNumber_context_eventNumber_clickCount_pressure(kind, self.point, NSEventModifierFlags::empty(), 0., self.panel.windowNumber(), None, 1, 1, pressure).ok_or("Mouse event unavailable")
@@ -185,5 +198,16 @@ impl Drop for Service {
         if let Some(panel) = &self.panel {
             panel.orderOut(None);
         }
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn a_menu_bar_that_hides_by_itself_is_not_a_full_screen() {
+        use NSApplicationPresentationOptions as Options;
+        assert!(covers(Options::FullScreen | Options::AutoHideMenuBar | Options::AutoHideDock));
+        assert!(covers(Options::HideMenuBar | Options::HideDock));
+        assert!(!covers(Options::Default) && !covers(Options::AutoHideMenuBar | Options::AutoHideDock));
     }
 }

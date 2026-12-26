@@ -123,6 +123,16 @@ type Daily = BTreeMap<String, BTreeMap<String, [i64; 2]>>;
 fn is_failure(entry: &Value) -> bool {
     entry["success"] == false
 }
+/// What a run says that ended before it was done, because somebody stopped it
+/// or because its time was up.
+pub(crate) fn cut_short(error: &str) -> bool {
+    error.to_lowercase().ends_with("request expired or was cancelled.") || error.starts_with("Script cancelled;")
+}
+/// The user, or something else in Ruycast, stopped it before it was done. An
+/// action has a code for that; a run has one when its time was up instead.
+fn is_interrupted(entry: &Value) -> bool {
+    entry["code"] == "interrupted" || entry["code"] != "timeout" && entry["message"].as_str().is_some_and(cut_short)
+}
 fn entry_time(entry: &Value) -> Option<f64> {
     entry["date"]
         .as_str()
@@ -594,6 +604,13 @@ impl Activity {
     /// failure rate, first and last failure and the last error, most
     /// failures first. Uses only what the log already keeps.
     pub fn summary(&self, days: i64) -> Value {
+        self.summary_of(days, |_| true)
+    }
+    /// The same, but what was interrupted is no failure.
+    pub fn own_failures(&self, days: i64) -> Value {
+        self.summary_of(days, |entry| !is_interrupted(entry))
+    }
+    fn summary_of(&self, days: i64, failed: impl Fn(&Value) -> bool) -> Value {
         let days = days.clamp(1, *FAILURE_DAYS.end());
         let now = now();
         let since = now - days as f64 * 86400.;
@@ -607,7 +624,7 @@ impl Activity {
             last: Option<(f64, Value)>,
         }
         let mut rows: BTreeMap<String, Row> = BTreeMap::new();
-        for (_, commands) in self.daily.range(first_day..) {
+        for (_, commands) in self.daily.range(first_day.clone()..) {
             for (id, [runs, failures]) in commands {
                 let row = rows.entry(id.clone()).or_default();
                 row.runs += runs;
@@ -627,6 +644,14 @@ impl Activity {
             }
         }
         for entry in &self.failures {
+            if !failed(entry) {
+                // The daily counts have it as a failure.
+                let day = entry_time(entry).map(day_key).filter(|day| *day >= first_day && self.daily.contains_key(day));
+                if let Some(row) = day.and_then(|_| rows.get_mut(entry["commandID"].as_str()?)) {
+                    row.failures = (row.failures - 1).max(0);
+                }
+                continue;
+            }
             let Some(time) = entry_time(entry).filter(|t| *t >= since) else {
                 continue;
             };
@@ -749,6 +774,30 @@ impl Activity {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn what_was_interrupted_is_no_failure_of_the_command_itself() {
+        let dir = temp();
+        let mut activity = Activity::open(&dir.0).unwrap();
+        let mut log = |id: &str, response: Value| activity.record_response("trace", id, "launcher", 1., &response, (&[], &dir.0));
+        log("mixed", json!({"ok":false,"error":"No such file"}));
+        log("mixed", json!({"ok":false,"code":"interrupted","error":"Action interrupted"}));
+        log("mixed", json!({"ok":false,"error":"Request expired or was cancelled."}));
+        log("left", json!({"ok":false,"code":"interrupted","error":"Action interrupted"}));
+        log("left", json!({"ok":false,"error":"Script cancelled; execution may have already occurred."}));
+        log("slow", json!({"ok":false,"code":"timeout","error":"Request expired or was cancelled."}));
+        log("left", json!({"ok":false,"error":"Utilities request expired or was cancelled."}));
+        log("slow", json!({"ok":false,"error":"Script timed out."}));
+        log("slow", json!({"ok":false,"error":"Search cancelled or timed out. Refresh to retry."}));
+        let row = |summary: &Value, id: &str| summary["commands"].as_array().unwrap().iter().find(|row| row["commandID"] == id).cloned().unwrap();
+        // The dashboard keeps its numbers.
+        let all = activity.summary(7);
+        assert_eq!((&all["failures"], &row(&all, "mixed")["failures"], &row(&all, "left")["failures"]), (&json!(9), &json!(3), &json!(3)));
+        let own = activity.own_failures(7);
+        assert_eq!((&own["failures"], &row(&own, "mixed")["failures"], &row(&own, "slow")["failures"]), (&json!(4), &json!(1), &json!(3)));
+        assert_eq!(row(&own, "mixed")["lastFailure"]["message"], "No such file");
+        assert_eq!((&row(&own, "left")["failures"], &row(&own, "left")["lastFailure"]), (&json!(0), &Value::Null));
+        assert_eq!(own["commands"][0]["commandID"], "slow");
+    }
     #[test]
     fn interruption_reason_is_allowlisted_in_local_log() {
         let dir = temp();

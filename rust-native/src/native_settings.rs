@@ -433,7 +433,16 @@ impl Settings {
         let titles: Vec<_> = days.iter().map(|days| format!("{days} days")).collect();
         let chosen = days.iter().position(|days| *days == s.failure_days).unwrap_or(0);
         let keep = self.choice(owner, s, "failure-days", "Keep Failures", days.iter().map(|days| serde_json::json!(days)).collect(), &titles, Some(chosen));
-        page.card(&[page.row("Keep Failures", "How long the log on this Mac remembers what went wrong.", Some(&keep))]);
+        let weekly = self.toggle(owner, s, "weeklyErrors", "Weekly Notice", true);
+        let mut rows = vec![
+            page.row("Keep Failures", "How long the log on this Mac remembers what went wrong.", Some(&keep)),
+            page.row("Weekly Notice", "Once a week, a short notice when commands failed. It says nothing in a week without failures.", Some(&weekly)),
+        ];
+        if s.configuration["weeklyErrors"] != false {
+            let text = self.toggle(owner, s, "weeklyErrorText", "Error Text in Notice", false);
+            rows.push(page.row("Error Text in Notice", "Adds the last error, which can contain names of files and folders.", Some(&text)));
+        }
+        page.card(&rows);
         page.heading("About");
         let guide = self.action(owner, s, "guide-open", "Open Guide");
         let version = ui::text(owner.mtm(), &format!("Ruycast {}", rustcast_core::product_version::CURRENT), Type::Body, ui::Role::Muted);

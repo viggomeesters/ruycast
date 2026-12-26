@@ -142,6 +142,9 @@ pub struct Dashboard {
     dialog_serial: Cell<u64>,
     dialog_token: Cell<u64>,
     fixture_dialog: Cell<bool>,
+    /// Where "Errors This Week" is, and the last request to show it.
+    errors: Cell<f64>,
+    errors_asked: Cell<u64>,
     width: Cell<f64>,
     palette: Cell<ruycast_native::settings_surface::Palette>,
     #[cfg(feature = "test-tools")]
@@ -162,6 +165,8 @@ impl Dashboard {
             dialog_serial: Cell::new(0),
             dialog_token: Cell::new(0),
             fixture_dialog: Cell::new(false),
+            errors: Cell::new(0.),
+            errors_asked: Cell::new(0),
             width: Cell::new(width),
             palette: Cell::new(crate::native_settings::palette(parent, false)),
             #[cfg(feature = "test-tools")]
@@ -441,10 +446,13 @@ impl Dashboard {
         }
         let main = owner.mtm();
         let width = self.width.get();
-        let scroll = self.scroll.contentView().bounds().origin;
+        let mut scroll = self.scroll.contentView().bounds().origin;
         let mut page = Groups::new(main, &self.document, width);
         self.overview(main, &s, &controls, &suggestions, &mut page);
         self.technical(main, &s, &controls, &mut page);
+        if self.errors_asked.replace(s.errors_asked) != s.errors_asked && !s.week_errors.is_empty() {
+            scroll.y = self.errors.get();
+        }
         let visible = self.scroll.contentSize().height;
         let height = page.y.max(visible);
         self.content.replace(page.views);
@@ -613,6 +621,7 @@ impl Dashboard {
             page.card(&rows);
         }
         if !s.week_errors.is_empty() {
+            self.errors.set(page.y - space::L);
             page.heading("Errors This Week");
             let rows: Vec<_> = s.week_errors.iter().map(|row| {
                 let count = ui::text(main, &format!("{} of {} runs failed", row.failures, row.runs), Type::Secondary, ui::Role::Muted);

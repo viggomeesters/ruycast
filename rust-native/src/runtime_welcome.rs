@@ -74,6 +74,12 @@ pub(super) fn open_page(state: &mut SharedState, management: &mut WindowRuntime,
         management.notify(OPEN_FORM.into(), false);
         return Err(OPEN_FORM.into());
     }
+    let page = if page == crate::analytics_dashboard::ERRORS {
+        management.dashboard.reveal_errors();
+        "dashboard"
+    } else {
+        page
+    };
     if management.session.library.as_ref().is_some_and(|nav| nav.tab == page) {
         return Ok(());
     }

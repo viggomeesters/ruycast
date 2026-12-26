@@ -32,6 +32,8 @@ pub struct ErrorRow {
     pub reason: String,
     pub date: String,
 }
+/// The page that opens on "Errors This Week" in the dashboard.
+pub const ERRORS: &str = "errors";
 /// One command in "Errors this week", from the command log summary.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct WeekErrorRow {
@@ -60,6 +62,8 @@ pub struct Surface {
     /// Failing commands over the last 7 days, most failures first.
     pub week_errors: Vec<WeekErrorRow>,
     pub week_runs: i64,
+    /// Rises each time that somebody asks for these errors.
+    pub errors_asked: u64,
     pub insights: Report,
     /// Uses per day for the chart, today last; at least two weeks.
     pub trend: Vec<Point>,
@@ -314,6 +318,7 @@ impl Surface {
                     .collect(),
                 errors,
                 week_errors: vec![],
+                errors_asked: 0,
                 week_runs: 0,
                 insights: Report::default(),
                 trend: vec![],
@@ -402,6 +407,7 @@ pub struct Owner {
     confirmation_serial: u64,
     pending: Option<(mpsc::Receiver<()>, Instant)>,
     message: String,
+    errors_asked: u64,
     cached: Option<(CacheKey, Arc<Surface>)>,
 }
 /// Analytics version, minute, names revisions, export busy and command-log revision.
@@ -415,6 +421,7 @@ impl Default for Owner {
             confirmation_serial: 0,
             pending: None,
             message: String::new(),
+            errors_asked: 0,
             cached: None,
         }
     }
@@ -434,6 +441,10 @@ impl Owner {
         self.confirming_epoch = None;
         self.pending = None;
         self.message.clear();
+    }
+    pub fn reveal_errors(&mut self) {
+        self.errors_asked = self.errors_asked.wrapping_add(1);
+        self.cached = None;
     }
     pub fn activate(&mut self, active: bool) {
         if self.active && !active {
@@ -588,6 +599,7 @@ impl Owner {
         let mut surface = Surface::build(&d, &calendar, &commands, now, self.token, error);
         (surface.insights, surface.trend) = insights(&d, &calendar, &commands[..saved], &commands, now);
         (surface.week_errors, surface.week_runs) = week_errors(&week.1(), &commands);
+        surface.errors_asked = self.errors_asked;
         surface.busy = self.pending.is_some() || export_busy;
         surface.confirming_reset = self.confirming_epoch.is_some();
         surface.confirmation_token = self.confirming_epoch.map(|(_, serial)| serial);

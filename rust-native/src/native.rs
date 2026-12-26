@@ -539,9 +539,9 @@ impl Controller {
     pub(crate) fn hidden_fixture(&self) -> bool {
         !self.ivars().panel.ivars().ordering_allowed
     }
-    fn undo_action(&self) -> impl Fn(u64) + 'static {
+    fn notice_action(&self) -> impl Fn(ruycast_native::connected::NoticeAction) + 'static {
         let owner = Weak::new(self);
-        move |removal| if let Some(owner) = owner.load() { owner.guard_callback(|| owner.ivars().session.borrow().undo(removal)); }
+        move |action| if let Some(owner) = owner.load() { owner.guard_callback(|| owner.ivars().session.borrow().notice_action(action)); }
     }
 }
 /// This guard outlives every native operation and runs on all early returns,

@@ -1378,7 +1378,9 @@ impl Toast {
             cell.setTruncatesLastVisibleLine(true);
         }
         message.setMaximumNumberOfLines(LINES.into());
-        let own = message.frame().size;
+        // Lines break at this whole width when they are drawn. `paragraph` keeps
+        // a margin that can be a line more, with the text above the middle.
+        let own = NSSize::new(message.frame().size.width, message.sizeThatFits(NSSize::new(message.frame().size.width, 10_000.)).height.ceil());
         let tall = own.height.min(f64::from(LINES) * Type::Body.line());
         message.setFrameSize(NSSize::new(own.width, tall));
         let height = (tall + 2. * space::L).max(size::CONTROL + 2. * space::M);

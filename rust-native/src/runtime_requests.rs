@@ -507,6 +507,7 @@ pub(super) fn status(state: &SharedState, window: &WindowRuntime, observer: &Con
     response["result"]["fileIndex"] = json!(state.system.file_index().name());
     response["result"]["fileIndexWarning"] = json!(state.system.file_index().warning());
     response["result"]["clipboardEnabled"]=json!(config.clipboard.enabled);
+    response["result"]["weeklyNoticeError"] = json!(state.weekly.error);
     #[cfg(feature = "test-tools")]
     { response["result"]["lastNamedRefusal"] = json!(window.last_named_refusal.as_ref()); }
     response["result"]["clipboardPaused"]=json!(state.clipboard.as_ref().is_some_and(|s|s.paused));
