@@ -760,7 +760,6 @@ are nested inside the existing focus interval.
 In an owned AppKit process, a launcher gesture with a delayed synthetic Safari
 check opened at 490 pt on build 43 source and shrank to 72 pt upon completion.
 The candidate stayed at 72 pt with the same search-field origin throughout.
-The [compact launcher](screenshots/launcher-empty.png) shows the empty state.
 
 Two optimized test-tools hosts ran in alternating order on the same Mac in
 24 fresh processes. Each opened once, then five more times after Escape. The
@@ -808,8 +807,7 @@ A five-second main-thread sample of the build 46 host found 122 samples in
 table reloads within reconciliation, 48 in panel resizing and 37 in the
 snippet hotkey control. Reloading purges visible AppKit rows. Rows without a
 shortcut now omit the shortcut cell, which used to allocate an empty text
-field even for ordinary search results. The [Outlook result](screenshots/launcher-outlook-result.png)
-shows an unbound result from the synthetic profile.
+field even for ordinary search results.
 
 On one arm64 Mac, four fresh offscreen AppKit processes per version each
 typed and erased `outlook` three times, with 120 ms between edits and a

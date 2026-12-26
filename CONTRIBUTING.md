@@ -19,6 +19,8 @@ cargo run --locked --offline --manifest-path rust-native/Cargo.toml \
   --target-dir .build/delivery-tools --bin rust-only-policy -- --root "$(pwd -P)"
 ```
 
+The same check refuses a link or picture in a Markdown file when the file it points to does not exist.
+
 Review what each executable actually runs. A passing check or the GitHub language bar alone cannot prove that code is free of workarounds.
 
 ## Build and check

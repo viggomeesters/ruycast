@@ -120,7 +120,7 @@ fn bind_policy(root: &Path, allowlist: std::collections::BTreeSet<String>) -> Re
 }
 
 /// Writes `bytes` to `path` through a 0644 sibling, renamed into place later.
-fn stage(path: &Path, bytes: &[u8]) -> Result<PathBuf> {
+pub(super) fn stage(path: &Path, bytes: &[u8]) -> Result<PathBuf> {
     use std::os::unix::fs::PermissionsExt;
     let temporary = path.with_extension("pins-tmp");
     let _ = fs::remove_file(&temporary);
@@ -138,6 +138,10 @@ fn stage(path: &Path, bytes: &[u8]) -> Result<PathBuf> {
 /// with `check` only lists them. Nothing is written when a listed file is
 /// missing or unsafe. The oracle tables name live sources by path only.
 pub(super) fn pins(root: &Path, check: bool) -> Result<serde_json::Value> {
+    pins_of(root, check, |_| true)
+}
+/// The same for the files that `chosen` names; the others keep their digest.
+pub(super) fn pins_of(root: &Path, check: bool, chosen: impl Fn(&str) -> bool) -> Result<serde_json::Value> {
     let path = root.join("PUBLIC-SOURCE.json");
     let bytes = regular_bytes(&path)?;
     let mut manifest: Manifest = serde_json::from_slice(&bytes).map_err(error)?;
@@ -145,6 +149,9 @@ pub(super) fn pins(root: &Path, check: bool) -> Result<serde_json::Value> {
     for (name, expected) in manifest.files.iter_mut() {
         if !safe(name) {
             return Err(format!("Unsafe public-source path: {name}"));
+        }
+        if !chosen(name) {
+            continue;
         }
         let current = digest(&root.join(name)).map_err(|e| format!("{name}: {e}"))?;
         if *expected != current {
@@ -210,6 +217,9 @@ mod tests {
         let listed = pins(&f.0, true).unwrap_err();
         assert!(listed.contains("PUBLIC-SOURCE.json: config/default.json"), "{listed}");
         assert!(!listed.contains("rust/src/lib.rs"), "{listed}");
+        assert_eq!(fs::read(f.0.join("PUBLIC-SOURCE.json")).unwrap(), manifest);
+        // A command that changes other files leaves this one stale.
+        assert_eq!(pins_of(&f.0, false, |name| name != "config/default.json").unwrap()["updated"], serde_json::json!([]));
         assert_eq!(fs::read(f.0.join("PUBLIC-SOURCE.json")).unwrap(), manifest);
         let updated = pins(&f.0, false).unwrap();
         assert_eq!(updated["updated"], serde_json::json!(["PUBLIC-SOURCE.json: config/default.json"]));

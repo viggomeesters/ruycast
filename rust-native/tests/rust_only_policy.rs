@@ -122,6 +122,95 @@ fn rust_changes_and_data_remain_allowed() {
     assert_eq!(result["errors"], json!([]));
 }
 
+/// What the policy says about `text` as the guide of a small repository.
+fn missing(fixture: &Fixture, text: &str) -> Vec<String> {
+    fixture.write("docs/GUIDE.md", text);
+    let errors = verify(&fixture.0)["errors"].as_array().unwrap().clone();
+    errors.iter().map(|error| error.as_str().unwrap().strip_prefix("missing file in docs/GUIDE.md: ").unwrap().to_owned()).collect()
+}
+fn documented() -> Fixture {
+    let fixture = Fixture::new();
+    for path in ["README.md", "docs/foo_(bar).md", "docs/a b.md", "docs/caf\u{e9}.md"] {
+        fixture.write(path, "# Text\n");
+    }
+    for path in ["docs/pictures/light.svg", "docs/pictures/dark.svg"] {
+        fixture.write(path, "<svg/>");
+    }
+    fixture
+}
+#[test]
+fn documents_point_only_to_files_that_exist() {
+    let fixture = documented();
+    for (text, wanted) in [
+        ("![Dark](pictures/no.svg)", "pictures/no.svg"),
+        ("![Dark](pictures/Dark.svg)", "pictures/Dark.svg"),
+        ("[Out](../../README.md)", "../../README.md"),
+        ("[Titled](no.md \"A title\")", "no.md"),
+        ("[Titled](no.md\t'A title')", "no.md"),
+        ("[Titled](no.md\n(A title))", "no.md"),
+        ("[Spaces](<no such.md>)", "no such.md"),
+        ("[Round](no_(such).md)", "no_(such).md"),
+        ("[Code](n%C3%B3.md)", "n%C3%B3.md"),
+        ("[![Dark](pictures/dark.svg)](no.md)", "no.md"),
+        ("[Two\nlines](no.md)", "no.md"),
+        ("[Two](\nno.md)", "no.md"),
+        ("[a]: no.md", "no.md"),
+        ("[a]:no.md", "no.md"),
+        ("[b]: ../README.md\n[a]: <no.md> \"A title\"\n", "no.md"),
+        ("<a href=\"gone/\">Gone</a>", "gone/"),
+        ("<IMG SRC=no.svg>", "no.svg"),
+        ("<img alt=\"a > b\" src = 'no.svg' />", "no.svg"),
+        ("<p>\n    <img\n      src=\"no.svg\">\n</p>", "no.svg"),
+        ("<source srcset=\"pictures/dark.svg, no.svg 2x\">", "no.svg"),
+        ("<source srcset=\"no.svg 1x,pictures/dark.svg 2x\">", "no.svg"),
+        // A line of code that looks like a fence does not hide the rest.
+        ("```one``` and `two`\n\n[a](no.md)", "no.md"),
+        ("````\n```\n````\n[a](no.md)", "no.md"),
+        ("- ```sh\n  a\n  ```\n\n[a](no.md)", "no.md"),
+        ("> ```\n> a\n\n[a](no.md)", "no.md"),
+        ("> [a](no.md)", "no.md"),
+        ("A ` backtick\n\n[a](no.md) and ` more", "no.md"),
+        ("<!-- one --> [a](no.md) <!-- two -->", "no.md"),
+        ("1 < 2 [a](no.md)", "no.md"),
+    ] {
+        assert_eq!(missing(&fixture, text), [wanted], "{text}");
+    }
+}
+#[test]
+fn good_documents_raise_no_alarm() {
+    let fixture = documented();
+    for text in [
+        "[Start](../README.md) ![Light](pictures/light.svg \"In light\") [Root](/README.md#start) [Folder](pictures/) [Here](#start)",
+        "[Site](https://example.com/a.png) [Mail](mailto:a@example.com) [Same](//example.com/a.png) <https://example.com/a>",
+        "[Round](foo_(bar).md) [Escaped](foo_\\(bar\\).md) [Space](a%20b.md) [Pointed](<a b.md>) [Accent](caf%C3%A9.md)",
+        "[Tab](../README.md\t\"A title\") [Wrapped](\n../README.md\n\"A title\")",
+        "A note[^1].\n\n[^1]: no.md says so",
+        "[^1]: no.md",
+        "[Note]: this is no.md",
+        "[Note]: done.",
+        "Use `[a](no.md)`, ``[b](no.md) ` `` and `two\nlines [c](no.md)`.",
+        "```sh\n[a](no.md)\n```\n~~~\n[a](no.md)\n```\n[a](no.md)\n~~~",
+        "````md\n```\n[a](no.md)\n```\n[a](no.md)\n````",
+        "- ```\n  [a](no.md)\n  ```",
+        "> ```\n> [a](no.md)\n> ```\n\n>     [a](no.md)",
+        "Text\n\n    [a](no.md)\n\n    <img src=\"no.svg\">\n\n\t[a]: no.md",
+        "<!-- [a](no.md) --> Text <!--\n\n<img src=\"no.svg\">\n\n-->",
+        "Call arr[i](no.md), \\[a](no.md) and [a] (no.md).",
+        "[Open](no.md and [open",
+        "<img data-src=\"no.svg\" src=\"pictures/light.svg\"> x src=\"no.svg\"",
+        "<source srcset=\"data:image/png;base64,AAAA 1x, pictures/dark.svg 2x\">",
+        "<source srcset='pictures/dark.svg 1x, pictures/light.svg'>",
+    ] {
+        assert_eq!(missing(&fixture, text), [""; 0], "{text}");
+    }
+}
+#[test]
+fn a_document_in_another_encoding_is_named() {
+    let fixture = documented();
+    fs::write(fixture.0.join("docs/OLD.md"), b"caf\xe9").unwrap();
+    assert_refusal(&fixture.0, "Markdown is not UTF-8: docs/OLD.md");
+}
+
 #[test]
 fn repository_owned_inline_interpreter_programs_are_refused() {
     for (path, program) in [

@@ -47,7 +47,7 @@ cargo run --manifest-path rust-native/Cargo.toml --features test-tools --example
 
 - Add `layout_parts::read` to the window's test probe and name in the test what the screen must show in each state.
 - Only a view that is meant to cover others may overlap them: give the action menu, a submenu or an inline editor the identifier from `layout_rules::OVERLAYS`. The parts inside it are still checked against each other.
-- `tests/look_process.rs` visits every screen in each theme and with Increase Contrast. Add a new screen to it; with `RUYCAST_NATIVE_EVIDENCE_DIR` it also saves the pictures.
+- `tests/look_process.rs` visits every screen in each theme and with Increase Contrast. Add a new screen to it; with `RUYCAST_NATIVE_EVIDENCE_DIR` it also saves the pictures. The ones in the guides are made with [one command](VISUALS.md#make-the-pictures-again).
 - The texts of one row in a list that are on one line stand on one baseline.
 - Text may end in an ellipsis. Text that is cut off without one fails.
 - Check positions as relations: the same left edge, the same line, taller than the empty state, inside `SCREEN_MARGIN`. Do not write down a number from the theme.

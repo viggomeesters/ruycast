@@ -1,6 +1,8 @@
-//! Read-only policy for Rust executable source and retired Swift inputs.
+//! Read-only policy for Rust executable source and retired Swift inputs. It
+//! also refuses documentation that points to a local file that is not there.
 use serde_json::{Value, json};
 use std::{
+    collections::BTreeSet,
     fs,
     io::{self, Read},
     os::unix::fs::PermissionsExt,
@@ -46,6 +48,10 @@ const METADATA: [&str; 7] = [
 struct Scan {
     runtime_files: [usize; RUNTIME.len()],
     errors: Vec<String>,
+    /// Every file and folder of the repository, in its exact spelling: a Mac
+    /// also opens a name in other capitals, a website does not.
+    names: BTreeSet<String>,
+    documents: Vec<String>,
 }
 
 impl Scan {
@@ -69,6 +75,10 @@ impl Scan {
             }
             if OUTPUT_DIRS.contains(&name) && metadata.is_dir() {
                 continue;
+            }
+            self.names.insert(name.to_owned());
+            if metadata.is_file() && path.extension().is_some_and(|ext| ext == "md") {
+                self.documents.push(name.to_owned());
             }
             let runtime = RUNTIME
                 .iter()
@@ -391,6 +401,231 @@ fn data_file(path: &Path, name: &str, scope: &str) -> bool {
     }
 }
 
+/// Where the links and pictures of a Markdown text point to: Markdown links,
+/// link definitions and the HTML that a README uses. It is not a full parser;
+/// in doubt it leaves something out, because a false alarm blocks good text.
+fn links(text: &str) -> Vec<String> {
+    let mut found = vec![];
+    for paragraph in without_code(text).split("\n\n") {
+        let mut rest = paragraph.trim_start_matches('\n');
+        while let Some((target, after)) = definition(rest) {
+            found.push(target);
+            rest = after;
+        }
+        let mut open = vec![];
+        let mut at = 0;
+        while let Some(c) = rest[at..].chars().next() {
+            let next = at + c.len_utf8();
+            at = match c {
+                '\\' => next + rest[next..].chars().next().map_or(0, char::len_utf8),
+                '[' => {
+                    // `list[0](x)` is code that someone wrote as text.
+                    open.push(!rest[..at].ends_with(|c: char| c.is_alphanumeric() || ['_', ']', ')'].contains(&c)));
+                    next
+                }
+                ']' if open.pop() == Some(true) && rest[next..].starts_with('(') => match destination(&rest[next + 1..]) {
+                    Some((target, after)) if after.trim_start().starts_with(')') => {
+                        found.push(target);
+                        rest.len() - after.trim_start().len() + 1
+                    }
+                    _ => next,
+                },
+                '<' => tag(&rest[next..], &mut found).map_or(next, |after| rest.len() - after.len()),
+                _ => next,
+            };
+        }
+    }
+    found
+}
+
+/// The text without fenced, indented and inline code and without comments.
+fn without_code(text: &str) -> String {
+    let mut lines = String::new();
+    let mut fence: Option<(char, usize, bool)> = None;
+    let (mut blank, mut indented) = (true, false);
+    for raw in text.lines() {
+        let mut line = raw;
+        while let Some(rest) = line.trim_start().strip_prefix('>') {
+            line = rest.strip_prefix(' ').unwrap_or(rest);
+        }
+        let quoted = line.len() != raw.len();
+        // A fence in a quote ends with the quote.
+        fence = fence.filter(|open| quoted || !open.2);
+        let marks = |line: &str| {
+            let mark = line.chars().next().filter(|c| ['`', '~'].contains(c))?;
+            let count = line.chars().take_while(|c| *c == mark).count();
+            (count >= 3).then(|| (mark, count, line[count..].to_owned()))
+        };
+        if let Some((mark, count, in_quote)) = fence {
+            if marks(if in_quote { line } else { raw }.trim_start()).is_some_and(|(m, n, rest)| m == mark && n >= count && rest.trim().is_empty()) {
+                fence = None;
+            }
+            line = "";
+        } else {
+            let mut item = line.trim_start();
+            while let Some(rest) = item.trim_start_matches(|c: char| c.is_ascii_digit()).strip_prefix(['-', '*', '+', '.', ')']).filter(|rest| rest.starts_with(' ')) {
+                item = rest.trim_start();
+            }
+            // Three backticks with another one on the line are inline code.
+            if let Some((mark, count, _)) = marks(item).filter(|(mark, _, rest)| *mark == '~' || !rest.contains('`')) {
+                fence = Some((mark, count, quoted));
+                line = "";
+            }
+        }
+        indented = !line.trim().is_empty() && (blank || indented) && (line.starts_with("    ") || line.starts_with('\t'));
+        blank = line.trim().is_empty() || indented;
+        lines.push_str(if blank { "" } else { line });
+        lines.push('\n');
+    }
+    let (mut out, mut rest) = (String::new(), lines.as_str());
+    while let Some(at) = rest.find(['`', '<', '\\']) {
+        out.push_str(&rest[..at]);
+        rest = &rest[at..];
+        let ticks = rest.len() - rest.trim_start_matches('`').len();
+        let (kept, skipped) = if ticks > 0 {
+            let paragraph = &rest[..rest.find("\n\n").unwrap_or(rest.len())];
+            let mut end = ticks;
+            loop {
+                let Some(start) = paragraph[end..].find('`') else { break (&rest[..ticks], ticks) };
+                let run = &paragraph[end + start..];
+                let length = run.len() - run.trim_start_matches('`').len();
+                end += start + length;
+                if length == ticks {
+                    break (" ", end);
+                }
+            }
+        } else if let Some(end) = rest.strip_prefix("<!--").and_then(|comment| comment.find("-->")) {
+            ("", end + "<!---->".len())
+        } else {
+            let length = 1 + rest.strip_prefix('\\').and_then(|after| after.chars().next()).map_or(0, char::len_utf8);
+            (&rest[..length], length)
+        };
+        out.push_str(kept);
+        rest = &rest[skipped..];
+    }
+    out + rest
+}
+
+/// The target at the start of `text` and what follows it and its title.
+fn destination(text: &str) -> Option<(String, &str)> {
+    let text = text.trim_start();
+    let pointed = text.strip_prefix('<');
+    let text = pointed.unwrap_or(text);
+    let (mut target, mut depth, mut escaped, mut end) = (String::new(), 0, false, text.len());
+    for (at, c) in text.char_indices() {
+        if escaped {
+            if !c.is_ascii_punctuation() {
+                target.push('\\');
+            }
+        } else if c == '\\' {
+            escaped = true;
+            continue;
+        } else if if pointed.is_some() { c == '>' } else { c.is_whitespace() || (c == ')' && depth == 0) } {
+            end = at;
+            break;
+        } else {
+            depth += i32::from(c == '(') - i32::from(c == ')');
+        }
+        escaped = false;
+        target.push(c);
+    }
+    let rest = if pointed.is_some() { text[end..].strip_prefix('>')? } else { &text[end..] };
+    let title = rest.trim_start();
+    let Some(mark) = title.chars().next().filter(|c| title.len() < rest.len() && ['"', '\'', '('].contains(c)) else {
+        // A definition ends with its line.
+        return Some((target, if rest.trim_start_matches([' ', '\t']).starts_with('\n') { rest } else { title }));
+    };
+    let close = title[1..].find(if mark == '(' { ')' } else { mark })?;
+    Some((target, title[close + 2..].trim_start_matches([' ', '\t'])))
+}
+
+/// A line such as `[guide]: docs/GUIDE.md`, and the text after it. A footnote
+/// and a sentence after a word in brackets are no definitions.
+fn definition(text: &str) -> Option<(String, &str)> {
+    let (label, rest) = text.trim_start().strip_prefix('[')?.split_once("]:")?;
+    let (target, after) = destination(rest)?;
+    let path = target.contains('/') || target.trim_end_matches('.').contains('.');
+    let ends = after.is_empty() || after.starts_with('\n');
+    (path && ends && !label.starts_with('^') && !label.contains(['[', ']'])).then(|| (target, after.trim_start_matches('\n')))
+}
+
+/// Adds the files that an HTML tag names; returns the text after the tag.
+fn tag<'a>(text: &'a str, found: &mut Vec<String>) -> Option<&'a str> {
+    let name = text.find(|c: char| !c.is_ascii_alphanumeric() && c != '-').filter(|end| *end > 0)?;
+    let (mut rest, mut named) = (&text[name..], vec![]);
+    if !rest.starts_with(|c: char| c.is_whitespace() || ['/', '>'].contains(&c)) {
+        return None;
+    }
+    loop {
+        rest = rest.trim_start_matches(|c: char| c.is_whitespace() || c == '/');
+        if let Some(after) = rest.strip_prefix('>') {
+            found.append(&mut named);
+            return Some(after);
+        }
+        let end = rest.find(|c: char| c.is_whitespace() || ['=', '>', '/', '<', '"', '\''].contains(&c)).filter(|end| *end > 0)?;
+        let attribute = rest[..end].to_ascii_lowercase();
+        rest = &rest[end..];
+        let Some(value) = rest.trim_start().strip_prefix('=').map(str::trim_start) else { continue };
+        let quote = value.chars().next().filter(|c| ['"', '\''].contains(c));
+        let start = usize::from(quote.is_some());
+        let length = value[start..].find(|c: char| quote.map_or(c.is_whitespace() || c == '>', |quote| c == quote))?;
+        rest = &value[start + length + start..];
+        let value = value[start..start + length].replace("&amp;", "&");
+        if ["src", "href"].contains(&attribute.as_str()) {
+            named.push(value.trim().to_owned());
+        } else if attribute == "srcset" {
+            let mut sources = value.as_str();
+            loop {
+                sources = sources.trim_start_matches(|c: char| c.is_whitespace() || c == ',');
+                if sources.is_empty() {
+                    break;
+                }
+                let end = sources.find(char::is_whitespace).unwrap_or(sources.len());
+                let source = &sources[..end];
+                named.push(source.trim_end_matches(',').to_owned());
+                sources = &sources[end..];
+                if !source.ends_with(',') {
+                    sources = sources.split_once(',').map_or("", |(_, more)| more);
+                }
+            }
+        }
+    }
+}
+
+/// The repository path a link of `document` means, or nothing for a website
+/// and a place in the same text. A path above the repository keeps its dots,
+/// so that no file matches it.
+fn local_target(document: &str, link: &str) -> Option<String> {
+    let scheme = link
+        .split_once(':')
+        .is_some_and(|(name, _)| name.starts_with(|c: char| c.is_ascii_alphabetic()) && name.chars().all(|c| c.is_ascii_alphanumeric() || ['+', '-', '.'].contains(&c)));
+    let path = link.split(['#', '?']).next().unwrap_or("");
+    if scheme || link.starts_with("//") || path.is_empty() {
+        return None;
+    }
+    let mut bytes = vec![];
+    let mut rest = path.as_bytes();
+    while let Some((first, after)) = rest.split_first() {
+        let code = rest.get(1..3).filter(|code| *first == b'%' && code.iter().all(u8::is_ascii_hexdigit));
+        let code = code.and_then(|code| u8::from_str_radix(std::str::from_utf8(code).ok()?, 16).ok());
+        bytes.push(code.unwrap_or(*first));
+        rest = if code.is_some() { &rest[3..] } else { after };
+    }
+    let path = String::from_utf8_lossy(&bytes);
+    let mut parts: Vec<&str> = if path.starts_with('/') { vec![] } else { document.split('/').collect() };
+    parts.pop();
+    for part in path.split('/') {
+        match part {
+            "" | "." => {}
+            ".." if parts.last().is_some_and(|last| *last != "..") => {
+                parts.pop();
+            }
+            part => parts.push(part),
+        }
+    }
+    Some(parts.join("/"))
+}
+
 fn has_shebang(path: &Path) -> io::Result<bool> {
     let mut header = [0; 2];
     match fs::File::open(path)?.read_exact(&mut header) {
@@ -420,8 +655,21 @@ fn checked(root: &Path) -> io::Result<Value> {
     let mut scan = Scan {
         runtime_files: [0; RUNTIME.len()],
         errors: Vec::new(),
+        names: BTreeSet::new(),
+        documents: Vec::new(),
     };
     scan.walk(root, root)?;
+    for document in &scan.documents {
+        let Ok(text) = String::from_utf8(fs::read(root.join(document))?) else {
+            scan.errors.push(format!("Markdown is not UTF-8: {document}"));
+            continue;
+        };
+        for link in links(&text) {
+            if local_target(document, &link).is_some_and(|target| !target.is_empty() && !scan.names.contains(&target)) {
+                scan.errors.push(format!("missing file in {document}: {link}"));
+            }
+        }
+    }
     for (name, count) in RUNTIME.into_iter().zip(scan.runtime_files) {
         if count == 0 {
             scan.errors.push(format!(
@@ -432,7 +680,7 @@ fn checked(root: &Path) -> io::Result<Value> {
     Ok(result(scan.runtime_files.iter().sum(), scan.errors))
 }
 
-fn verify(root: &Path) -> Value {
+pub fn verify(root: &Path) -> Value {
     checked(root).unwrap_or_else(|error| result(0, vec![format!("Rust-only policy: {error}")]))
 }
 
@@ -446,7 +694,7 @@ fn main() {
     while let Some(arg) = args.next() {
         if arg == "--help" || arg == "-h" {
             println!(
-                "rust-only-policy [--root ROOT]\nCheck repository source for non-Rust executable and retired Swift inputs."
+                "rust-only-policy [--root ROOT]\nCheck repository source for non-Rust executable and retired Swift inputs, and its Markdown for links to missing files."
             );
             return;
         }

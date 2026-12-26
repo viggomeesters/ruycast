@@ -1,4 +1,7 @@
 use super::*;
+#[allow(dead_code, reason = "Only its check of a whole tree is used here.")]
+#[path = "../rust_only_policy.rs"]
+mod source_check;
 use std::{
     os::unix::fs::{symlink, DirBuilderExt},
     process::Command,
@@ -110,7 +113,7 @@ fn real_owned_export_is_deterministic_private_free_and_bsdtar_extracts() {
         ".github/pull_request_template.md",
         "rust-native/src/bin/ruycast-install/tests.rs",
         "rust-native/tests/library_verification.rs",
-        "assets/hero.png",
+        "docs/screenshots/launcher-results-dark.png",
     ] {
         assert!(exported_names.contains(name), "missing {name}");
     }
@@ -140,6 +143,14 @@ fn real_owned_export_is_deterministic_private_free_and_bsdtar_extracts() {
     examples.sort();
     assert_eq!(examples, ["clipboard_history_sdk_probe.rs", "component_gallery.rs", "snippet_effects_probe.rs", "ui_completion.rs"].map(std::ffi::OsString::from));
     assert!(!a.join("rust-native/examples/stage_private.rs").exists());
+}
+#[test]
+fn exported_documents_point_only_to_exported_files() {
+    // The fixture holds the files of the export and nothing else.
+    let f = Fixture::new();
+    assert_eq!(source_check::verify(&f.root)["errors"], json!([]), "add the file to policy.rs");
+    fs::remove_file(f.root.join("docs/screenshots/settings-dark.png")).unwrap();
+    assert_eq!(source_check::verify(&f.root)["errors"], json!(["missing file in docs/VISUALS.md: screenshots/settings-dark.png"]));
 }
 #[test]
 fn no_overwrite_tamper_and_source_binding() {

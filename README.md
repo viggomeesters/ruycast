@@ -4,7 +4,7 @@ Ruycast is an open-source keyboard launcher for macOS, written in Rust. Launch a
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/launcher-results-dark.png">
-  <img src="docs/screenshots/launcher-results.png" alt="Ruycast's launcher with search results">
+  <img src="docs/screenshots/launcher-results.png" alt="Ruycast's launcher with the results for the word meeting: a snippet, a folder, links and scripts">
 </picture>
 
 [More pictures](docs/VISUALS.md)

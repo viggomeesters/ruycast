@@ -319,8 +319,8 @@ fn tour(contrast: bool) {
     }
     assert!(broken.is_empty(), "{} broken:\n{}", broken.len(), broken.join("\n"));
 }
-/// The pictures of docs/screenshots, of invented commands only. The two for
-/// docs/PERFORMANCE.md show a launcher without its home list.
+/// The pictures of docs/screenshots, of invented commands only. With
+/// `ruycast-build pictures` they are made again; docs/VISUALS.md shows them.
 #[test]
 fn the_pictures_in_the_guides_follow_the_design() {
     for theme in ["light", "dark"] {
@@ -330,44 +330,61 @@ fn the_pictures_in_the_guides_follow_the_design() {
         config["commands"].as_array_mut().unwrap().extend([
             json!({"id":"own.calendar","title":"Team calendar","kind":"url","target":"https://example.com/calendar","aliases":["cal"],"hotkey":"cmd+shift+9"}),
             json!({"id":"own.trains","title":"Plan a train trip","kind":"url","target":"https://example.com/trains?from={argument name=\"From\"}&to={argument name=\"To\"}&class={argument name=\"Class\" options=\"Second, First\" default=\"Second\"}","aliases":["train"]}),
-            json!({"id":"own.folder","title":"Calendar exports","kind":"path","target":"~/Applications","aliases":[]}),
-            json!({"id":"own.script","title":"Print this week's calendar","kind":"script","target":"/usr/bin/true","aliases":[]}),
-            json!({"id":"own.snippet","title":"Calendar invitation","kind":"snippet","target":"Hello {argument name=\"Name\"},\nDoes this time work for you?","keyword":";inv","aliases":[]}),
-            json!({"id":"own.outlook","title":"Microsoft Outlook","kind":"app","target":"com.example.outlook","aliases":[]}),
+            json!({"id":"own.invitation","title":"Meeting invitation","kind":"snippet","target":"Hello {argument name=\"Name\"},\nDoes this time work for you?","keyword":";inv","aliases":[]}),
+            json!({"id":"own.notes","title":"Meeting notes","kind":"path","target":"~/Applications","aliases":["notes"]}),
+            json!({"id":"own.room","title":"Book a meeting room","kind":"url","target":"https://example.com/rooms","aliases":["room"],"hotkey":"cmd+shift+8"}),
+            json!({"id":"own.join","title":"Join the weekly meeting","kind":"url","target":"https://example.com/weekly","aliases":[]}),
+            json!({"id":"own.agenda","title":"Print the meeting agenda","kind":"script","target":"/usr/bin/true","aliases":[]}),
+            json!({"id":"own.timer","title":"Start a meeting timer","kind":"script","target":"/usr/bin/true","aliases":["timer"]}),
         ]);
-        let tour = Tour::with(Bridge::new(Config::current(), false), &config, format!("guide-{theme}"));
+        let mut host = Bridge::new(Config::current(), false);
+        // The clipboard shows yesterday's hours, written the same on every Mac.
+        host.region = Some("en_GB");
+        host.env.insert("TZ".into(), "UTC".into());
+        let tour = Tour::with(host, &config, format!("guide-{theme}"));
         tour.show("commands", "");
         tour.look("launcher-home", false);
-        tour.show("commands", "calendar");
+        tour.show("commands", "meeting");
+        // The launcher selects a query that it did not see typed.
+        tour.host.probe("end-of-text", json!({}));
         tour.look("launcher-results", false);
         tour.key(40, COMMAND, "k");
         tour.wait(false, "the menu", |view| view["actionsVisible"] == true);
         tour.look("launcher-actions", false);
         tour.key(53, 0, "");
-        tour.show("commands", "outlook");
-        tour.look("launcher-outlook-result", false);
         tour.show("commands", "plan a train");
         tour.key(36, 0, "\r");
         tour.wait(false, "the arguments", |view| view["arguments"]["visible"] == true && view["arguments"]["enabled"] == true);
-        for (index, text) in ["Utrecht", "Groningen"].iter().enumerate() {
+        for (index, text) in ["Amsterdam", "Berlin"].iter().enumerate() {
             tour.host.probe("argument-type", json!({"index":index,"text":text}));
         }
         tour.look("launcher-arguments", false);
         tour.key(53, 0, "");
         tour.wait(false, "no arguments", |view| view["arguments"]["visible"] == false);
-        let now = ruycast_native::clipboard_history::now();
-        tour.send(json!({"op":"clipboard.import","items":[
-            {"id":"raycast-guide-1","text":"Bring the projector and two extension cords to the meeting room on the second floor.","source":"Notes","date":now},
-            {"id":"raycast-guide-2","text":"https://example.com/calendar","source":"Safari","date":now},
-            {"id":"raycast-guide-3","text":"#8250DF","source":"Preview","date":now},
-        ]}));
+        let now = chrono::DateTime::parse_from_rfc3339(&ruycast_native::clipboard_history::now()).unwrap();
+        let yesterday = (now - chrono::TimeDelta::days(1)).format("%Y-%m-%d").to_string();
+        let copied: Vec<_> = [
+            ("09:12", "Bring the projector and two extension cords to the meeting room on the second floor.", "Notes"),
+            ("10:03", "https://example.com/agenda", "Safari"),
+            ("10:26", "Thank you for the quick reply. Thursday at ten works for me.", "Mail"),
+            ("11:40", "Room 2.14, next to the stairs", "Notes"),
+            ("13:05", "1520 × 980", "Preview"),
+            ("14:18", "https://example.com/meeting-notes", "Safari"),
+            ("15:31", "git switch --create new-colors", "Terminal"),
+            ("16:20", "#8250DF", "Preview"),
+        ]
+        .iter()
+        .enumerate()
+        .map(|(index, (time, text, source))| json!({"id":format!("raycast-guide-{index}"),"text":text,"source":source,"date":format!("{yesterday}T{time}:00Z")}))
+        .collect();
+        tour.send(json!({"op":"clipboard.import","items":copied}));
         tour.send(json!({"op":"show","mode":"clipboard"}));
-        tour.wait(false, "clipboard", |view| view["rows"] == 3);
-        tour.look("clipboard", false);
+        tour.wait(false, "clipboard", |view| view["rows"] == copied.len());
+        tour.look_for("clipboard", false, &["Yesterday at 16:20"]);
         tour.send(json!({"op":"show","mode":"settings"}));
-        tour.host.probe("library-tab", json!({"surface":"settings","tab":"general"}));
-        tour.host.wait(|status| status["managementUI"]["tab"] == "general" && status["managementUI"]["revision"] == status["managementUI"]["appliedRevision"]);
-        tour.host.probe("dashboard-size", json!({"surface":"settings","width":760,"height":650}));
+        tour.host.probe("library-tab", json!({"surface":"settings","tab":"quicklinks"}));
+        tour.host.wait(|status| status["managementUI"]["tab"] == "quicklinks" && status["managementUI"]["revision"] == status["managementUI"]["appliedRevision"]);
+        tour.host.probe("dashboard-size", json!({"surface":"settings","width":760,"height":560}));
         tour.look("settings", true);
         config["showSuggestions"] = json!(false);
         tour.host.replace(&config, None);
