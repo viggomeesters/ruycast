@@ -345,6 +345,10 @@ objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std"
 objc2-av-foundation = { version = "0.3.2", default-features = false, features = ["std", "block2", "objc2-quartz-core", "AVCaptureDevice", "AVCaptureInput", "AVCaptureSession", "AVCaptureSessionPreset", "AVCaptureVideoPreviewLayer", "AVMediaFormat", "AVAnimation"] }
 objc2-quartz-core = { version = "0.3.2", default-features = false, features = ["std", "objc2-core-foundation", "CALayer"] }
 
+# Tests hash whole binaries; unoptimized that took more time than the tests.
+[profile.dev.package.sha2]
+opt-level = 3
+
 [profile.release]
 lto = "thin"
 codegen-units = 1
