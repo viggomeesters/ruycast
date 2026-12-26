@@ -2,6 +2,8 @@
 //! Uses hidden windows, a private named board and synthetic target/key events.
 #![cfg(feature = "test-tools")]
 
+#[path = "support/native_probe.rs"]
+mod native_probe;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 #[path = "support/child_output.rs"]
@@ -89,11 +91,14 @@ impl Host {
         host
     }
     fn rpc(&self, value: Value) -> Value {
+        native_probe::answered(&value, native_probe::soon(), |value| Ok::<_, ()>(self.send(value))).unwrap()
+    }
+    fn send(&self, value: &Value) -> Value {
         let mut socket = child_output::connect(&self.base.join("p/control.sock"));
         socket
             .set_read_timeout(Some(Duration::from_secs(5)))
             .unwrap();
-        serde_json::to_writer(&mut socket, &value).unwrap();
+        serde_json::to_writer(&mut socket, value).unwrap();
         socket.write_all(b"\n").unwrap();
         let mut line = String::new();
         BufReader::new(socket).read_line(&mut line).unwrap();

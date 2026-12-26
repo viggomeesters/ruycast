@@ -203,6 +203,7 @@ fn configured_host(
             "rust-native/tests/support/runtime_host.rs",
             "rust-native/tests/support/native_bridge.rs",
             "rust-native/tests/support/status_rpc.rs",
+            "rust-native/tests/support/native_probe.rs",
             "rust-native/tests/support/child_output.rs",
             "rust-native/tests/fixtures/workspace_sdk.rs",
             "rust-native/tests/fixtures/snippet_effects_sdk.rs",
@@ -1229,13 +1230,17 @@ fn headless_missing_target_and_denied_ax_never_mutate_board() {
     }
 }
 
-fn copy_link(host: &Bridge) {
+fn copy_link(host: &Bridge, surface: Value) {
+    let on = |mut fields: Value| {
+        fields.as_object_mut().unwrap().extend(surface.as_object().unwrap().clone());
+        fields
+    };
     let written = || trace(host).iter().filter(|event| event["phase"] == "snippet-write").count();
     let before = written();
-    host.probe("key-event", json!({"code":40,"chars":"k","flags":1u64 << 20}));
+    host.probe("key-event", on(json!({"code":40,"chars":"k","flags":1u64 << 20})));
     let deadline = Instant::now() + Duration::from_secs(4);
     let menu = loop {
-        let view = host.probe("read", json!({}));
+        let view = host.probe("read", on(json!({})));
         if view["actionsVisible"] == true {
             break view;
         }
@@ -1248,10 +1253,15 @@ fn copy_link(host: &Bridge) {
         .iter()
         .position(|label| label == "Copy Link")
         .unwrap();
-    host.probe("action-button", json!({"index":index}));
+    host.probe("action-button", on(json!({"index":index})));
     // An earlier copy also counts as done.
     while written() == before {
-        assert!(Instant::now() < deadline, "nothing was copied");
+        assert!(
+            Instant::now() < deadline,
+            "nothing was copied: {} {}",
+            host.probe("notice-read", json!({})),
+            host.probe("read", on(json!({})))
+        );
         thread::sleep(Duration::from_millis(10));
     }
     done(host);
@@ -1270,7 +1280,7 @@ fn copy_link_copies_the_raw_quicklink_target_without_opening_it() {
     );
     show_query(&host, "copyfixture");
     let usage = host.rpc(&json!({"op":"usage"}));
-    copy_link(&host);
+    copy_link(&host, json!({}));
     let view = host.probe("read", json!({}));
     let notice = host.probe("notice-read", json!({}));
     assert!(!view.to_string().contains("unavailable"), "{view}");
@@ -1294,10 +1304,26 @@ fn copy_link_copies_the_raw_quicklink_target_without_opening_it() {
             command["enabled"] = json!(false);
         }
     }
+    let revision = |status: &Value| status["configurationRevision"].as_u64().unwrap();
+    let before = revision(&host.rpc(&json!({"op":"status"}))["result"]);
     host.replace(&config, None);
-    host.settled(|_| true);
+    host.settled(|status| revision(status) > before);
     show_query(&host, "copyfixture");
-    copy_link(&host);
+    assert_ne!(host.probe("read", json!({}))["selectedId"], "link.copy-fixture");
+    // Only Settings still lists it.
+    let settings = json!({"surface":"settings"});
+    let settled = || host.wait(|status| {
+        status["managementUI"]["revision"] == status["managementUI"]["appliedRevision"]
+            && status["managementUI"]["visible"] == true
+    });
+    host.cli(&["show", "settings"]);
+    settled();
+    host.probe("library-tab", json!({"surface":"settings","tab":"quicklinks"}));
+    settled();
+    host.probe("query", json!({"surface":"settings","query":"copyfixture"}));
+    settled();
+    assert_eq!(host.probe("read", settings.clone())["selectedId"], "link.copy-fixture");
+    copy_link(&host, settings);
     let events = trace(&host);
     let writes: Vec<_> = events
         .iter()

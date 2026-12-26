@@ -1,6 +1,31 @@
 //! Recording a hotkey.
 use super::*;
 
+/// Runs `action` on the main thread as soon as the keyboard fixture holds an
+/// SDK call, which it shows with the file `entered`. The call comes from a
+/// later request, so no fixed delay says when that is.
+fn when_held(controller: &Controller, entered: std::path::PathBuf, action: impl FnOnce(&Controller) + 'static) -> Result<(), String> {
+    let owner = Weak::new(controller);
+    let timer = crate::main_loop::Timer::new(controller.mtm(), 0.01, move || {
+        if let Some(owner) = owner.load() {
+            owner.guard_callback(|| {
+                if entered.exists() {
+                    action(&owner);
+                } else {
+                    when_held(&owner, entered, action).expect("Own keyboard hold retry");
+                }
+            });
+        }
+    })?;
+    let mut timers = controller.ivars().timers.borrow_mut();
+    timers.retain(|timer| timer.valid());
+    if timers.len() >= 16 {
+        return Err("Native scheduler is busy".into());
+    }
+    timers.push(timer);
+    Ok(())
+}
+
 pub(super) fn probe(controller: &Controller, connection: &std::sync::Arc<ruycast_native::connected::Connection>, request: &serde_json::Value) -> Result<serde_json::Value, String> {
     let state = controller.ivars();
     match request["action"].as_str() {
@@ -158,79 +183,59 @@ pub(super) fn probe(controller: &Controller, connection: &std::sync::Arc<ruycast
             if state.keyboard.borrow().is_none() {
                 return Err("Owned keyboard service required".into());
             }
-            state.timers.borrow_mut().retain(|timer| timer.valid());
-            if state.timers.borrow().len() >= 16 {
-                return Err("Native scheduler is busy".into());
-            }
             let home = std::path::PathBuf::from(
                 std::env::var_os("RUYCAST_KEYBOARD_FIXTURE_HOME")
                     .ok_or("Missing owned keyboard fixture home")?,
             );
-            let owner = Weak::new(controller);
-            let timer = crate::main_loop::Timer::new(controller.mtm(), 0.1, move || {
-                if let Some(owner) = owner.load() {
-                    owner.guard_callback(|| {
-                        owner.ivars().surface.record.begin();
-                        let status = crate::native_keyboard::fixture_emit(49,6144,None);
-                        let proof = serde_json::json!({"preparing":owner.ivars().surface.record.preparing(),"recording":owner.ivars().surface.record.recording(),"blockedCallback":status,"physicalHold":home.join("keyboard-register-entered").exists()});
-                        std::fs::write(home.join("keyboard-nested-begin.json"),proof.to_string()).expect("Own nested recorder witness");
-                        std::fs::write(home.join("keyboard-register-release"),b"release").expect("Own keyboard release");
-                    });
-                }
+            when_held(controller, home.join("keyboard-register-entered"), move |owner| {
+                owner.ivars().surface.record.begin();
+                let status = crate::native_keyboard::fixture_emit(49,6144,None);
+                let proof = serde_json::json!({"preparing":owner.ivars().surface.record.preparing(),"recording":owner.ivars().surface.record.recording(),"blockedCallback":status,"physicalHold":home.join("keyboard-register-entered").exists()});
+                std::fs::write(home.join("keyboard-nested-begin.json"),proof.to_string()).expect("Own nested recorder witness");
+                std::fs::write(home.join("keyboard-register-release"),b"release").expect("Own keyboard release");
             })?;
-            state.timers.borrow_mut().push(timer);
         }
         Some("schedule-pending-recorder") => {
             if state.keyboard.borrow().is_none() {
                 return Err("Owned keyboard service required".into());
-            }
-            state.timers.borrow_mut().retain(|timer| timer.valid());
-            if state.timers.borrow().len() >= 16 {
-                return Err("Native scheduler is busy".into());
             }
             let home = std::path::PathBuf::from(
                 std::env::var_os("RUYCAST_KEYBOARD_FIXTURE_HOME")
                     .ok_or("Missing owned keyboard fixture home")?,
             );
             let close = request["close"] == true;
-            let owner = Weak::new(controller);
-            let timer = crate::main_loop::Timer::new(controller.mtm(), 0.1, move || {
-                if let Some(owner) = owner.load() {
-                    owner.guard_callback(|| {
-                        let state = owner.ivars();
-                        let preparing = state.surface.record.preparing();
-                        let recording = state.surface.record.recording();
-                        snapshot(&owner, Some(&home.join("keyboard-pending.png")))
-                            .expect("Own pending recorder render");
-                        let text = screen_text(&owner);
-                        let accessibility = accessibility_text(&owner);
-                        let token = owner.recording_owner();
-                        let mut consumed = vec![];
-                        for (code, flags, chars) in [
-                            (36, NSEventModifierFlags::Command, "\r"),
-                            (36, NSEventModifierFlags::empty(), "\r"),
-                        ] {
-                            let event=NSEvent::keyEventWithType_location_modifierFlags_timestamp_windowNumber_context_characters_charactersIgnoringModifiers_isARepeat_keyCode(NSEventType::KeyDown,NSPoint::new(0.,0.),flags,0.,state.panel.windowNumber(),None,&NSString::from_str(chars),&NSString::from_str(chars),false,code).expect("Own pending recorder event");
-                            consumed.push(owner.route_key(&event));
-                        }
-                        let unchanged = token == owner.recording_owner()
-                            && state.surface.pending.get().is_none()
-                            && state.surface.record.preparing();
-                        let (code, flags, chars) = if close {
-                            (13, NSEventModifierFlags::Command, "w")
-                        } else {
-                            (53, NSEventModifierFlags::empty(), "")
-                        };
-                        let event=NSEvent::keyEventWithType_location_modifierFlags_timestamp_windowNumber_context_characters_charactersIgnoringModifiers_isARepeat_keyCode(NSEventType::KeyDown,NSPoint::new(0.,0.),flags,0.,state.panel.windowNumber(),None,&NSString::from_str(chars),&NSString::from_str(chars),false,code).expect("Own pending recorder cancellation");
-                        let cancelled = owner.route_key(&event)
-                            && !state.surface.record.active();
-                        let proof = serde_json::json!({"preparing":preparing,"recording":recording,"consumed":consumed,"unchanged":unchanged,"cancelled":cancelled,"physicalHold":home.join("keyboard-unregister-entered").exists(),"screenText":text,"accessibilityText":accessibility});
-                        std::fs::write(home.join("keyboard-pending.json"),proof.to_string()).expect("Own pending recorder witness");
-                        std::fs::write(home.join("keyboard-unregister-release"),b"release").expect("Own keyboard release");
-                    });
+            when_held(controller, home.join("keyboard-unregister-entered"), move |owner| {
+                let state = owner.ivars();
+                let preparing = state.surface.record.preparing();
+                let recording = state.surface.record.recording();
+                snapshot(owner, Some(&home.join("keyboard-pending.png")))
+                    .expect("Own pending recorder render");
+                let text = screen_text(owner);
+                let accessibility = accessibility_text(owner);
+                let token = owner.recording_owner();
+                let mut consumed = vec![];
+                for (code, flags, chars) in [
+                    (36, NSEventModifierFlags::Command, "\r"),
+                    (36, NSEventModifierFlags::empty(), "\r"),
+                ] {
+                    let event=NSEvent::keyEventWithType_location_modifierFlags_timestamp_windowNumber_context_characters_charactersIgnoringModifiers_isARepeat_keyCode(NSEventType::KeyDown,NSPoint::new(0.,0.),flags,0.,state.panel.windowNumber(),None,&NSString::from_str(chars),&NSString::from_str(chars),false,code).expect("Own pending recorder event");
+                    consumed.push(owner.route_key(&event));
                 }
+                let unchanged = token == owner.recording_owner()
+                    && state.surface.pending.get().is_none()
+                    && state.surface.record.preparing();
+                let (code, flags, chars) = if close {
+                    (13, NSEventModifierFlags::Command, "w")
+                } else {
+                    (53, NSEventModifierFlags::empty(), "")
+                };
+                let event=NSEvent::keyEventWithType_location_modifierFlags_timestamp_windowNumber_context_characters_charactersIgnoringModifiers_isARepeat_keyCode(NSEventType::KeyDown,NSPoint::new(0.,0.),flags,0.,state.panel.windowNumber(),None,&NSString::from_str(chars),&NSString::from_str(chars),false,code).expect("Own pending recorder cancellation");
+                let cancelled = owner.route_key(&event)
+                    && !state.surface.record.active();
+                let proof = serde_json::json!({"preparing":preparing,"recording":recording,"consumed":consumed,"unchanged":unchanged,"cancelled":cancelled,"physicalHold":home.join("keyboard-unregister-entered").exists(),"screenText":text,"accessibilityText":accessibility});
+                std::fs::write(home.join("keyboard-pending.json"),proof.to_string()).expect("Own pending recorder witness");
+                std::fs::write(home.join("keyboard-unregister-release"),b"release").expect("Own keyboard release");
             })?;
-            state.timers.borrow_mut().push(timer);
         }
         _ => return Err(UNKNOWN.into()),
     }

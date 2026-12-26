@@ -558,8 +558,18 @@ pub fn check_cache(main: objc2::MainThreadMarker) -> Result<(), String> {
     let bytes = png.to_vec();
     let path_calls = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let resolver_calls = path_calls.clone();
+    // The worker waits with its first saturated key until the queue is full.
+    let held = std::sync::Arc::new((std::sync::atomic::AtomicBool::new(false), std::sync::atomic::AtomicBool::new(false)));
+    let resolver_held = held.clone();
     LOCAL_ICONS.with(|s| *s.borrow_mut() = Some(ruycast_native::local_icons::Service::new(
-        std::sync::Arc::new(move |key| { std::thread::sleep(Duration::from_millis(100)); objc2::rc::autoreleasepool(|_| {
+        std::sync::Arc::new(move |key| { std::thread::sleep(Duration::from_millis(100));
+            if matches!(key, ruycast_native::local_icons::Key::Path(path) if path.starts_with("owned-saturated-")) {
+                let (entered, full) = &*resolver_held;
+                entered.store(true, std::sync::atomic::Ordering::SeqCst);
+                let end = Instant::now() + Duration::from_secs(5);
+                while !full.load(std::sync::atomic::Ordering::SeqCst) && Instant::now() < end { std::thread::sleep(Duration::from_millis(1)); }
+            }
+            objc2::rc::autoreleasepool(|_| {
             if matches!(key, ruycast_native::local_icons::Key::Path(path) if path == "owned-retry")
                 && resolver_calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 0 {
                 return ruycast_native::local_icons::Resolved { image: None, name: String::new() };
@@ -610,9 +620,16 @@ pub fn check_cache(main: objc2::MainThreadMarker) -> Result<(), String> {
         std::thread::sleep(Duration::from_millis(5)); poll();
     }
     require(path_image("owned-retry", false).is_some() && path_calls.load(std::sync::atomic::Ordering::SeqCst) == 2, "Recreated icon did not recover after the retry interval")?;
-    for i in 0..50 { let _ = path_image(&format!("owned-saturated-{i}"), false); }
+    let _ = path_image("owned-saturated-0", false);
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while !held.0.load(std::sync::atomic::Ordering::SeqCst) {
+        require(Instant::now() < deadline, "The worker did not take the first saturated key")?;
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    for i in 1..50 { let _ = path_image(&format!("owned-saturated-{i}"), false); }
     let dropped = ruycast_native::local_icons::Key::Path("owned-saturated-49".into());
     require(needs_retry(&dropped), "Saturation did not leave the later visible key retryable")?;
+    held.1.store(true, std::sync::atomic::Ordering::SeqCst);
     let deadline = Instant::now() + Duration::from_secs(2);
     loop {
         std::thread::sleep(Duration::from_millis(5));
@@ -620,8 +637,14 @@ pub fn check_cache(main: objc2::MainThreadMarker) -> Result<(), String> {
         if changed.keys.iter().any(|key| matches!(key, ruycast_native::local_icons::Key::Path(path) if path.starts_with("owned-saturated-"))) { break; }
         require(Instant::now() < deadline, "Saturated worker did not release capacity")?;
     }
-    let _ = path_image("owned-saturated-49", false);
-    require(LOCAL_ICONS.with(|s| s.borrow().as_ref().is_some_and(|s| s.is_pending(&dropped))), "Visible saturated key was not retried")?;
+    // The worker tells that it is done before it takes the next key.
+    let deadline = Instant::now() + Duration::from_secs(2);
+    loop {
+        let _ = path_image("owned-saturated-49", false);
+        if LOCAL_ICONS.with(|s| s.borrow().as_ref().is_some_and(|s| s.is_pending(&dropped))) { break; }
+        require(Instant::now() < deadline, "Visible saturated key was not retried")?;
+        std::thread::sleep(Duration::from_millis(5));
+    }
     let mut commands = ruycast_native::session::fixture(2);
     commands[0].title = "Alpha Owned".into(); commands[0].kind = "app".into(); commands[0].target = "owned.alpha".into();
     commands[1].title = "Beta Owned".into(); commands[1].kind = "app".into(); commands[1].target = "owned.beta".into();

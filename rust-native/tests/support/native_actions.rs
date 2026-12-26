@@ -16,6 +16,7 @@ pub fn host() -> Bridge {
     host.settled(|_| true);
     host
 }
+#[track_caller]
 pub fn probe(host: &Bridge, action: &str) -> Value {
     host.probe(action, json!({}))
 }
@@ -47,33 +48,39 @@ pub fn text_contains(value: &Value, expected: &str) -> bool {
         .iter()
         .any(|s| s.as_str().unwrap().contains(expected))
 }
+#[track_caller]
 pub fn show(host: &Bridge, query: &str) {
     assert_eq!(host.rpc(&json!({"op":"show","query":query}))["ok"], true);
     host.settled(|s| s["nativeUI"]["visible"] == true);
     view(host, |v| v["input"] == query);
 }
+#[track_caller]
 pub fn key(host: &Bridge, code: u32, flags: u64, chars: &str, repeated: bool) -> Value {
     host.probe(
         "key-event",
         json!({"code":code,"flags":flags,"chars":chars,"repeat":repeated}),
     )
 }
+#[track_caller]
 pub fn alias(host: &Bridge) -> Value {
     key(host, 43, CMD | OPT, ",", false);
     view(host, |v| {
         v["formVisible"] == true && text_contains(v, "Alias")
     })
 }
+#[track_caller]
 pub fn hotkey(host: &Bridge) -> Value {
     key(host, 43, CMD | SHIFT, ",", false);
     view(host, |v| v["formVisible"] == true && v["recording"] == true)
 }
+#[track_caller]
 pub fn saved(host: &Bridge) -> Value {
     view(host, |v| v["formVisible"] == false)
 }
 pub fn config(host: &Bridge) -> Value {
     serde_json::from_slice(&fs::read(&host.config).unwrap()).unwrap()
 }
+#[track_caller]
 pub fn command(host: &Bridge, id: &str) -> Value {
     config(host)["commands"]
         .as_array()
@@ -83,6 +90,7 @@ pub fn command(host: &Bridge, id: &str) -> Value {
         .unwrap()
         .clone()
 }
+#[track_caller]
 pub fn action(host: &Bridge, name: &str) {
     if probe(host, "read")["actionsVisible"] != true {
         key(host, 40, CMD, "k", false);

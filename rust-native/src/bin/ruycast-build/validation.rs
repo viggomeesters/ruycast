@@ -1,8 +1,18 @@
 //! The native validation matrix, with unchanged leaf validators. Compatibility
 //! artifact copies are freshly hash-bound test inputs, never delivery inputs.
 use super::*;
-use std::time::{Duration, Instant};
+use std::{
+    sync::{Mutex, OnceLock, PoisonError},
+    time::{Duration, Instant},
+};
 const DIRECTORY: &str = "rust-native/.build/verification";
+/// Every build with test-tools features.
+const TOOLS_TARGET: &str = "rust-native/.build/validation-build";
+/// Every default-feature build. A host with other features has the same file
+/// name, so both kinds can only run at once from folders of their own.
+const DEFAULT_TARGET: &str = "rust-native/.build/validation-default";
+/// The tests of the core crate, which otherwise wait for the builds above.
+const CORE_TARGET: &str = "rust-native/.build/validation-core";
 fn check_host_sdk_paths<'a>(paths: impl Iterator<Item = &'a String>) -> Result<()> {
     let expected = ["GeneralKeyboard", "NativeKeyboard"]
         .map(|name| format!("{DIRECTORY}/native-profile/host-sdks/{name}.dylib"))
@@ -315,6 +325,13 @@ struct Step {
     arguments: Vec<String>,
     copies: Vec<(String, String)>,
 }
+/// Whether a matrix command builds the native crate as users get it. Clippy
+/// compiles nothing that runs, so it shares the dependencies it checked.
+fn default_features(arguments: &[String]) -> bool {
+    arguments.iter().any(|argument| argument == "rust-native/Cargo.toml")
+        && arguments.get(1).is_some_and(|command| command != "clippy")
+        && !arguments.iter().any(|argument| argument == "--features" || argument == "--all-features")
+}
 fn matrix(target: &str) -> Result<Vec<Step>> {
     artifact_paths(target)?;
     let mut steps = vec![];
@@ -332,13 +349,20 @@ fn matrix(target: &str) -> Result<Vec<Step>> {
                 let mut args = vec!["cargo".to_owned()];
                 args.extend(fields[2].split_whitespace().map(str::to_owned));
                 let separator = args.iter().position(|v| v == "--").unwrap_or(args.len());
+                let build_root = if args.iter().any(|argument| argument == "rust/Cargo.toml") {
+                    CORE_TARGET
+                } else if default_features(&args) {
+                    DEFAULT_TARGET
+                } else {
+                    TOOLS_TARGET
+                };
                 args.splice(
                     separator..separator,
                     [
                         "--target".into(),
                         target.into(),
                         "--target-dir".into(),
-                        "rust-native/.build/validation-build".into(),
+                        build_root.into(),
                         "--offline".into(),
                     ],
                 );
@@ -357,7 +381,7 @@ fn matrix(target: &str) -> Result<Vec<Step>> {
                         && !fields[0].starts_with("temporal-contract-") {
                         copies.push((
                             format!(
-                                "rust-native/.build/validation-build/{target}/debug/{}",
+                                "{build_root}/{target}/debug/{}",
                                 pair[1]
                             ),
                             format!("rust-native/.build/debug/{}", pair[1]),
@@ -373,25 +397,26 @@ fn matrix(target: &str) -> Result<Vec<Step>> {
                 }
                 let (build_root, alias, configuration, tools) = match spec[1] {
                     "default" => (
-                        "rust-native/.build/validation-build",
+                        DEFAULT_TARGET,
                         "rust-native/.build",
                         "debug",
                         false,
                     ),
                     "tools" => (
-                        "rust-native/.build/validation-build",
+                        TOOLS_TARGET,
                         "rust-native/.build",
                         "debug",
                         true,
                     ),
+                    // The same build as `tools`, so it only adds a copy.
                     "headless" => (
-                        "rust-native/.build/validation-headless",
+                        TOOLS_TARGET,
                         "rust-native/.build/headless-tools",
                         "debug",
                         true,
                     ),
                     "native" => (
-                        "rust-native/.build/validation-native",
+                        TOOLS_TARGET,
                         "rust-native/.build/native-tools",
                         "debug",
                         true,
@@ -601,7 +626,7 @@ fn snippet_effects_environment(root: &Path, target: &str, command: &mut Command)
 const RUST_POLICY_ALIAS: &str = "rust-native/.build/debug/rust-only-policy";
 fn rust_policy_source(target: &str) -> Result<String> {
     artifact_paths(target)?;
-    Ok(format!("rust-native/.build/validation-build/{target}/debug/rust-only-policy"))
+    Ok(format!("{DEFAULT_TARGET}/{target}/debug/rust-only-policy"))
 }
 fn final_rust_policy_step(root: &Path, target: &str, copies: &BTreeMap<String, serde_json::Value>) -> Result<Step> {
     let inputs = rust_policy_inputs(root, target, copies)?;
@@ -696,45 +721,14 @@ fn check_rust_policy_pair(root: &Path, target: &str, steps: &[serde_json::Value]
     }
     Ok(())
 }
-/// Plain unit suites run on four threads; process steps share the screen,
-/// keyboard and fixtures, so they stay serial.
+/// Plain unit suites run on four threads. A process suite measures and drives
+/// the hosts it started, so its own tests stay serial. The one exception mostly
+/// sits out the launcher's own limit on links, one host and profile per test.
 const PARALLEL_UNIT_STEPS: [&str; 3] = ["unit", "lib-test-tools", "bins-test-tools"];
 fn test_threads(name: &str) -> &'static str {
-    if PARALLEL_UNIT_STEPS.contains(&name) { "--test-threads=4" } else { "--test-threads=1" }
-}
-/// Process steps that ran side by side in repeated trials without affecting
-/// each other. They load only what earlier steps built and bind nothing; a
-/// step that needs its own environment or artifact stays out. They are one
-/// unbroken part of the matrix, so a quick check never joins other pairs.
-const SIDE_BY_SIDE: &[&str] = &[
-    "utility-process",
-    "applications-discovery-process",
-    "actions-process",
-    "direct-edit-process",
-    "editor-process",
-    "creation-process",
-    "library-process",
-    "library-checkbox-process",
-    "library-drafts-process",
-    "library-navigation-process",
-    "inline-process",
-    "inline-basic-process",
-    "inline-composition-process",
-    "inline-transition-process",
-    "inline-focus-process",
-    "input-process-rust",
-    "execution-basic-process",
-    "execution-native-process",
-    "script-result-process",
-    "script-result-native-process",
-    "capture-process",
-    "capture-bytes-process",
-    "capture-cli-process",
-    "rich-process-rust",
-];
-const LANES: usize = 3;
-fn side_by_side(name: &str) -> bool {
-    SIDE_BY_SIDE.contains(&name)
+    if PARALLEL_UNIT_STEPS.contains(&name) { "--test-threads=4" }
+    else if name == "outside-process" { "--test-threads=3" }
+    else { "--test-threads=1" }
 }
 fn remove_logs(root: &Path, step: &str) -> Result<()> {
     for stream in ["stdout", "stderr"] {
@@ -745,86 +739,12 @@ fn remove_logs(root: &Path, step: &str) -> Result<()> {
     }
     Ok(())
 }
-fn test_target(step: &Step) -> Result<&str> {
-    let index = step.arguments.iter().position(|argument| argument == "--test").ok_or("A side-by-side step names no test.")?;
-    step.arguments.get(index + 1).map(String::as_str).ok_or_else(|| "A side-by-side step names no test.".into())
-}
-/// The test executables in Cargo's JSON build messages.
-fn test_executables(messages: &[u8]) -> BTreeMap<String, String> {
-    String::from_utf8_lossy(messages)
-        .lines()
-        .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
-        .filter(|message| message["reason"] == "compiler-artifact" && message["profile"]["test"] == true)
-        .filter_map(|message| Some((message["target"]["name"].as_str()?.to_owned(), message["executable"].as_str()?.to_owned())))
-        .collect()
-}
-/// Builds a group with one Cargo call and returns its steps as direct runs of
-/// the test executables. Every `cargo test` puts the host and probe binaries
-/// in place again, so none may run while another step uses them.
-fn build_group(root: &Path, lease: &BuildLock, fixture: &Path, short_tmp: &Path, group: &[&Step]) -> Result<Vec<Step>> {
-    // A build failure must not be explained by an older run's step logs.
-    for step in group {
-        remove_logs(root, &step.name)?;
-    }
-    let common: Vec<&String> = group[0].arguments.iter().take_while(|argument| *argument != "--").collect();
-    let own = test_target(group[0])?;
-    let mut command = Command::new(common[0]);
-    command.args(common[1..].iter().filter(|argument| **argument != "--test" && argument.as_str() != own));
-    for step in group {
-        command.args(["--test", test_target(step)?]);
-    }
-    command.args(["--no-run", "--message-format=json-render-diagnostics"]).current_dir(root);
-    sanitized(&mut command, root, lease, fixture, short_tmp)?;
-    let logs = |stream: &str| log(&root.join(DIRECTORY).join(format!("side-by-side-build.{stream}")));
-    let captured = process::capture_logged(command, Duration::from_secs(720), 64 * 1024 * 1024, Some((logs("stdout")?, logs("stderr")?)))
-        .map_err(|error| format!("The side-by-side tests did not build, see {DIRECTORY}/side-by-side-build.stderr. {error}"))?;
-    if !captured.status.success() {
-        return Err(format!("The side-by-side tests did not build ({}); inspect {DIRECTORY}/side-by-side-build.stderr.", captured.status));
-    }
-    let executables = test_executables(&captured.stdout);
-    group
-        .iter()
-        .map(|step| {
-            let executable = executables.get(test_target(step)?).ok_or_else(|| format!("Cargo built no executable for {}.", step.name))?;
-            Ok(Step { name: step.name.clone(), arguments: vec![executable.clone(), "--test-threads=1".into()], copies: vec![] })
-        })
-        .collect()
-}
-/// Runs the group on `LANES` threads and returns the results in group order.
-/// After a failure the running steps finish, but no new step starts.
-fn run_side_by_side(
-    group: &[Step],
-    keep_going: bool,
-    run: impl Fn(&Step) -> Result<serde_json::Value> + Sync,
-) -> Vec<(String, Result<serde_json::Value>)> {
-    use std::sync::{atomic::{AtomicBool, AtomicUsize, Ordering}, Mutex};
-    let next = AtomicUsize::new(0);
-    let failed = AtomicBool::new(false);
-    let results = Mutex::new(vec![]);
-    std::thread::scope(|scope| {
-        for _ in 0..LANES.min(group.len()) {
-            scope.spawn(|| {
-                while !failed.load(Ordering::Acquire) {
-                    let index = next.fetch_add(1, Ordering::AcqRel);
-                    let Some(entry) = group.get(index) else { return };
-                    let result = run(entry);
-                    if result.is_err() && !keep_going {
-                        failed.store(true, Ordering::Release);
-                    }
-                    results.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).push((index, entry.name.clone(), result));
-                }
-            });
-        }
-    });
-    let mut results = results.into_inner().unwrap_or_else(|poisoned| poisoned.into_inner());
-    results.sort_by_key(|(index, _, _)| *index);
-    results.into_iter().map(|(_, name, result)| (name, result)).collect()
-}
 fn step_timeout(name: &str) -> Duration {
     // The unit entry runs every default Rust test binary serially. Some tests
     // also compile a fresh fixture tool under their own shorter deadlines.
     // The full unit entry gets more room: on a busy Mac its suites passed but
-    // took longer than 720 s together.
+    // took longer than 720 s together. A step that needs more than half of its
+    // limit has to be made shorter, not given more time.
     if name == "unit" {
         Duration::from_secs(1500)
     } else if matches!(name, "lib-test-tools" | "bins-test-tools" | "provider-sdk-build") {
@@ -833,15 +753,22 @@ fn step_timeout(name: &str) -> Duration {
         Duration::from_secs(180)
     }
 }
+/// What every step of one run shares.
+#[derive(Clone, Copy)]
+struct Site<'a> {
+    root: &'a Path,
+    lease: &'a BuildLock,
+    fixture: &'a Path,
+    short_tmp: &'a Path,
+}
 fn step(
-    root: &Path,
-    lease: &BuildLock,
-    fixture: &Path,
-    short_tmp: &Path,
+    site: Site,
     entry: &Step,
+    direct: Option<&[String]>,
     receipt: &Receipt,
     copies: &mut BTreeMap<String, serde_json::Value>,
 ) -> Result<serde_json::Value> {
+    let Site { root, lease, fixture, short_tmp } = site;
     lease.validate()?;
     let start = Instant::now();
     // A step that fails before it starts must not leave an older run's logs.
@@ -851,12 +778,17 @@ fn step(
         step.name = entry.name.clone(); Some(step)
     } else { None };
     let entry = resolved_policy.as_ref().unwrap_or(entry);
-    let mut command = Command::new(&entry.arguments[0]);
-    command.args(&entry.arguments[1..]).current_dir(root);
+    let arguments = direct.unwrap_or(&entry.arguments);
+    let mut command = Command::new(&arguments[0]);
+    command.args(&arguments[1..]).current_dir(root);
     sanitized(&mut command, root, lease, fixture, short_tmp)?;
-    if side_by_side(&entry.name) && entry.arguments[0] != "cargo" {
-        // What `cargo test` gives a test at run time.
-        command.current_dir(root.join("rust-native")).env("CARGO_MANIFEST_DIR", root.join("rust-native"));
+    if direct.is_some() {
+        // What Cargo gives a program at run time; it also starts a test, but
+        // not an example, in the folder of its manifest.
+        command.env("CARGO_MANIFEST_DIR", root.join("rust-native"));
+        if schedule::test_target(entry).is_some() {
+            command.current_dir(root.join("rust-native"));
+        }
     }
     let initial_policy = if matches!(entry.name.as_str(), "rust-only-policy" | "rust-only-policy-final") {
         let inputs = rust_policy_inputs(root, &receipt.target, copies)?;
@@ -873,9 +805,6 @@ fn step(
     }
     if entry.name == "remaining-macos-process" {
         workspace_fixture_environment(root, &receipt.target, &mut command)?;
-    }
-    if entry.name == "clipboard-history-host-process" {
-        clipboard_history_compatibility_sdk(root, &receipt.target, copies)?;
     }
     clipboard_history_process_environment(root, &receipt.target, &entry.name, &mut command)?;
     if entry.name == "snippet-effects-host-process" {
@@ -969,9 +898,10 @@ fn step(
             .extend(serde_json::to_value(generated).map_err(error)?.as_object().ok_or("Invalid UI evidence bindings.")?.clone());
         check_system_ui_inputs(root, &receipt.target, receipt, inputs)?;
     }
+    if entry.name == "clipboard-history-sdk-build" { clipboard_history_compatibility_sdk(root, &receipt.target, copies)?; }
     if entry.name == "rust-only-policy-build" { prepare_rust_policy_snapshot(root, &receipt.target, copies)?; }
     lease.validate()?;
-    let mut result = serde_json::json!({"name":entry.name,"arguments":entry.arguments,"exitCode":captured.status.code(),"seconds":start.elapsed().as_secs_f64()});
+    let mut result = serde_json::json!({"name":entry.name,"arguments":arguments,"exitCode":captured.status.code(),"seconds":start.elapsed().as_secs_f64()});
     if matches!(entry.name.as_str(), "rust-only-policy-build" | "rust-only-policy" | "rust-only-policy-final") {
         let inputs = rust_policy_inputs(root, &receipt.target, copies)?;
         if initial_policy.as_ref().is_some_and(|before| *before != inputs) {
@@ -1166,7 +1096,7 @@ fn cli_contract_paths(root:&Path,target:&str)->Result<[(PathBuf,&'static str);3]
     Ok([
         (root.join(&artifact_paths(target)?[1].0),"RUYCAST_CLI_PARITY_BINARY"),
         (root.join("rust-native/.build/validation-build").join(target).join("debug/private-results-fixture"),"RUYCAST_CLI_PARITY_HOST"),
-        (root.join("rust-native/.build/validation-native").join(target).join("debug/ruycast-native"),"RUYCAST_CLI_PARITY_NATIVE"),
+        (root.join("rust-native/.build/validation-build").join(target).join("debug/ruycast-native"),"RUYCAST_CLI_PARITY_NATIVE"),
     ])
 }
 fn cli_contract_inputs(root:&Path,receipt:&Receipt,fixture:&Path)->Result<serde_json::Value> {
@@ -1236,7 +1166,7 @@ fn example_ui_inputs(root: &Path, target: &str, evidence: &Path, uses_fixture: b
     for name in EXAMPLE_UI_SOURCES { sources.insert(*name, digest(&root.join(name))?); }
     let mut artifacts = BTreeMap::new();
     let mut paths = vec![
-        root.join("rust-native/.build/validation-native").join(target).join("debug/ruycast-native"),
+        root.join("rust-native/.build/validation-build").join(target).join("debug/ruycast-native"),
         root.join("rust-native/.build/clipboard-history-effects.dylib"),
     ];
     if uses_fixture { paths.push(root.join("rust-native/.build/validation-build").join(target).join("debug/private-results-fixture")); }
@@ -1271,7 +1201,7 @@ fn example_ui_environment(root: &Path, entry: &Step, fixture: &Path, command: &m
     let uses_fixture = matches!(entry.name.as_str(), "task-date-process" | "polish-original-process");
     let uses_keyboard = entry.name == "item-binding-original-process";
     let inputs = example_ui_inputs(root, target, &evidence, uses_fixture, uses_keyboard)?;
-    let native = root.join("rust-native/.build/validation-native").join(target).join("debug/ruycast-native");
+    let native = root.join("rust-native/.build/validation-build").join(target).join("debug/ruycast-native");
     command.env("RUYCAST_NATIVE_TEST_FIXTURE_DIR", fixture).env("TMPDIR", fixture)
         .env("RUYCAST_UI_VALIDATION_HOST", &native).env("RUYCAST_UI_VALIDATION_HOST_SHA", digest(&native)?)
         .env("RUYCAST_UI_VALIDATION_EVIDENCE", &frames);
@@ -2054,6 +1984,7 @@ const SNIPPET_EFFECTS_SOURCES: &[&str] = &[
     "rust-native/tests/support/runtime_host.rs",
     "rust-native/tests/support/native_bridge.rs",
     "rust-native/tests/support/status_rpc.rs",
+    "rust-native/tests/support/native_probe.rs",
     "rust-native/tests/support/child_output.rs",
     "rust-native/tests/fixtures/workspace_sdk.rs",
     "rust-native/tests/fixtures/snippet_effects_sdk.rs",
@@ -2085,6 +2016,7 @@ const CLIPBOARD_HISTORY_SOURCES: &[&str] = &[
     "rust-native/tests/support/runtime_host.rs",
     "rust-native/tests/support/native_bridge.rs",
     "rust-native/tests/support/status_rpc.rs",
+    "rust-native/tests/support/native_probe.rs",
     "rust-native/tests/support/child_output.rs",
     "rust-native/tests/fixtures/workspace_sdk.rs",
     "rust-native/tests/fixtures/snippet_effects_sdk.rs",
@@ -2323,6 +2255,8 @@ pub(super) fn verify(root: &Path, lease: &BuildLock) -> Result<serde_json::Value
 mod quick;
 #[path = "resume.rs"]
 mod resume;
+#[path = "schedule.rs"]
+mod schedule;
 /// A quick targeted run: the selected matrix steps and the renders, without
 /// reference bindings, in a separate report that never counts as a gate pass.
 struct Quick {
@@ -2378,6 +2312,7 @@ pub(super) fn run(root: &Path, lease: &BuildLock, start: Start) -> Result<serde_
     run_selected(root, lease, start, None)
 }
 fn run_selected(root: &Path, lease: &BuildLock, start: Start, quick: Option<&Quick>) -> Result<serde_json::Value> {
+    let began = Instant::now();
     let resume = start == Start::Resume;
     let keep_going = start == Start::KeepGoing;
     lease.validate()?;
@@ -2461,39 +2396,40 @@ fn run_selected(root: &Path, lease: &BuildLock, start: Start, quick: Option<&Qui
         .filter(|command| quick.is_none_or(|quick| quick.steps.contains(&command.name)))
         .collect();
     let open: Vec<&Step> = selected.iter().filter(|command| !progress.passed.contains_key(&command.name)).collect();
-    let mut failed = vec![];
-    for group in open.chunk_by(|a, b| side_by_side(&a.name) && side_by_side(&b.name)) {
-        let results = if let [command] = group {
-            vec![(command.name.clone(), step(root, lease, &fixture, short_tmp.path(), command, &receipt, &mut copies))]
-        } else {
-            let built = match build_group(root, lease, &fixture, short_tmp.path(), group) {
-                Ok(built) => built,
-                Err(message) if keep_going => {
-                    failed.push((group[0].name.clone(), message));
-                    continue;
-                }
-                Err(message) => return Err(progress.stop(root, &target, vec![(group[0].name.clone(), message)], &copies)),
-            };
-            run_side_by_side(&built, keep_going, |command| {
-                let mut bound = BTreeMap::new();
-                let result = step(root, lease, &fixture, short_tmp.path(), command, &receipt, &mut bound)?;
-                if !bound.is_empty() {
-                    return Err(format!("{} binds an artifact, so it cannot run beside other steps.", command.name));
-                }
-                Ok(result)
-            })
+    let site = Site { root, lease, fixture: &fixture, short_tmp: short_tmp.path() };
+    let shared = Mutex::new(copies);
+    let programs = OnceLock::new();
+    let ran = schedule::run(&schedule::plan(&open), keep_going, |job| {
+        let Some(command) = job.step else {
+            let built = schedule::build(site, &target, &open)?;
+            return programs.set(built).map(|()| None).map_err(|_| "The test programs were built twice.".into());
         };
-        for (name, result) in results {
-            match result {
-                Ok(result) => {
-                    progress.passed.insert(name, result);
-                }
-                Err(message) => failed.push((name, message)),
+        let direct = match (schedule::runs_directly(command), programs.get()) {
+            (false, _) => None,
+            (true, Some(built)) => Some(schedule::program(command, built)?),
+            (true, None) => return Err("The test programs are missing.".into()),
+        };
+        // A step sees the copies of the steps before it and adds its own.
+        let before = shared.lock().unwrap_or_else(PoisonError::into_inner).clone();
+        let mut own = before.clone();
+        let result = step(site, command, direct.as_deref(), &receipt, &mut own);
+        own.retain(|alias, copy| before.get(alias) != Some(copy));
+        shared.lock().unwrap_or_else(PoisonError::into_inner).extend(own);
+        result.map(Some)
+    });
+    let mut copies = shared.into_inner().unwrap_or_else(PoisonError::into_inner);
+    let mut failed = vec![];
+    for (name, result) in ran.results {
+        match result {
+            Ok(Some(result)) => {
+                progress.passed.insert(name, result);
             }
+            Ok(None) => (),
+            Err(message) => failed.push((name, message)),
         }
-        if !failed.is_empty() && !keep_going {
-            return Err(progress.stop(root, &target, failed, &copies));
-        }
+    }
+    if !ran.skipped.is_empty() {
+        eprintln!("check-native: not run, because a step they use failed: {}", ran.skipped.join(", "));
     }
     if !failed.is_empty() {
         return Err(progress.stop(root, &target, failed, &copies));
@@ -2522,7 +2458,7 @@ fn run_selected(root: &Path, lease: &BuildLock, start: Start, quick: Option<&Qui
                 ],
                 copies: vec![],
             };
-            let rendered = step(root, lease, &fixture, short_tmp.path(), &command, &receipt, &mut copies).and_then(|result| {
+            let rendered = step(site, &command, None, &receipt, &mut copies).and_then(|result| {
                 let value: serde_json::Value =
                     serde_json::from_slice(&regular_bytes(&directory.join(format!("{name}.stdout")))?)
                         .map_err(error)?;
@@ -2542,7 +2478,7 @@ fn run_selected(root: &Path, lease: &BuildLock, start: Start, quick: Option<&Qui
         }
     }
     let last = final_rust_policy_step(root, &receipt.target, &copies)
-        .and_then(|last| step(root, lease, &fixture, short_tmp.path(), &last, &receipt, &mut copies));
+        .and_then(|last| step(site, &last, None, &receipt, &mut copies));
     match last {
         Ok(result) => steps.push(result),
         Err(message) => return Err(progress.stop(root, &target, vec![("rust-only-policy-final".into(), message)], &copies)),
@@ -2625,6 +2561,8 @@ fn run_selected(root: &Path, lease: &BuildLock, start: Start, quick: Option<&Qui
         true,
     )?;
     super::night::record(Ok(progress.inputs.repository.clone()), true, steps_of(&value), None);
+    // The steps overlap, so their seconds do not add up to this.
+    eprintln!("check-native: {} steps in {} s", steps_of(&value).len(), began.elapsed().as_secs());
     let mut result = serde_json::json!({"ok":true,"steps":value["steps"].as_array().ok_or("Missing steps.")?.len(),"report":report,"productionAccepted":false});
     if !progress.failures.is_empty() {
         result["resumedAfter"] = progress.failures.iter().map(|failure| failure.step.as_str()).collect();
@@ -2666,61 +2604,6 @@ mod tests {
                 "{name} must use the shared serial test-thread setting exactly once"
             );
         }
-    }
-    #[test]
-    fn steps_side_by_side_are_plain_tests_without_their_own_setup() {
-        let steps = matrix("aarch64-apple-darwin").unwrap();
-        let source = include_str!("validation.rs");
-        let production = &source[..source.find("#[cfg(test)]\nmod tests").unwrap()];
-        let first = steps.iter().position(|step| side_by_side(&step.name)).unwrap();
-        let part: Vec<&str> = steps[first..first + SIDE_BY_SIDE.len()].iter().map(|step| step.name.as_str()).collect();
-        assert_eq!(part, SIDE_BY_SIDE, "one unbroken part of the matrix, in its order");
-        // The group is built with the first step's arguments and run with one
-        // fixed test argument, so nothing but the test name may differ.
-        let plain = |step: &Step| {
-            let target = test_target(step).unwrap();
-            step.arguments.iter().map(|argument| if argument == target { "TARGET" } else { argument }.to_owned()).collect::<Vec<_>>()
-        };
-        let common = plain(&steps[first]);
-        assert!(common.ends_with(&["--".into(), "--test-threads=1".into()]), "{common:?}");
-        for name in SIDE_BY_SIDE {
-            let step = steps.iter().find(|step| step.name == *name).unwrap();
-            assert!(step.copies.is_empty() && step.arguments[1] == "test", "{name}");
-            assert_eq!(plain(step), common, "{name}");
-            assert!(step.arguments.windows(2).any(|pair| pair == ["--features", "test-tools"]), "{name} must not relink the host without test-tools");
-            assert_eq!(step.arguments.iter().filter(|argument| *argument == "--test").count(), 1, "{name}");
-            // Any other mention gives the step its own environment or limit.
-            assert_eq!(production.matches(&format!("{name:?}")).count(), 1, "{name} has its own setup");
-        }
-    }
-    #[test]
-    fn cargo_messages_name_each_test_executable() {
-        let messages = [
-            serde_json::json!({"reason":"compiler-artifact","target":{"name":"input_process"},"profile":{"test":true},"executable":"/t/input"}),
-            serde_json::json!({"reason":"compiler-artifact","target":{"name":"ruycast-native"},"profile":{"test":false},"executable":"/t/host"}),
-            serde_json::json!({"reason":"build-finished","success":true}),
-        ]
-        .map(|message| message.to_string())
-        .join("\n");
-        assert_eq!(test_executables(messages.as_bytes()), BTreeMap::from([("input_process".to_owned(), "/t/input".to_owned())]));
-    }
-    #[test]
-    fn a_group_reports_in_order_and_starts_nothing_after_a_failure() {
-        let steps: Vec<Step> = (0..9).map(|index| Step { name: index.to_string(), arguments: vec![], copies: vec![] }).collect();
-        let passed = run_side_by_side(&steps, false, |step| Ok(step.name.clone().into()));
-        assert_eq!(passed.iter().map(|(name, _)| name.as_str()).collect::<Vec<_>>(), ["0", "1", "2", "3", "4", "5", "6", "7", "8"]);
-        let barrier = std::sync::Barrier::new(LANES);
-        let all = run_side_by_side(&steps, true, |step| if step.name == "1" { Err("failed".into()) } else { Ok(step.name.clone().into()) });
-        assert_eq!((all.len(), all.iter().filter(|(_, result)| result.is_err()).count()), (9, 1), "keep going runs them all");
-        let failed = run_side_by_side(&steps, false, |step| {
-            // Only the first three meet, so a late lane fails instead of hanging.
-            if ["0", "1", "2"].contains(&step.name.as_str()) { barrier.wait(); }
-            if step.name == "1" { return Err("failed".into()); }
-            std::thread::sleep(Duration::from_secs(2));
-            Ok(step.name.clone().into())
-        });
-        assert_eq!(failed.len(), LANES, "the running steps finish and no new step starts");
-        assert!(failed[1].1.is_err() && failed[0].1.is_ok() && failed[2].1.is_ok());
     }
     #[test]
     fn full_unit_step_gets_a_bounded_suite_timeout() {
@@ -3265,7 +3148,7 @@ mod tests {
         }
         let sdk=sdk_dir.join("NativeKeyboard.dylib");fs::write(&sdk,b"owned nonexecutable keyboard fixture").unwrap();
         fs::write(sdk_dir.join("NativeKeyboard.json"),serde_json::to_vec(&serde_json::json!({"sources":keyboard_sources,"artifact":sdk,"sha256":digest(&sdk).unwrap()})).unwrap()).unwrap();
-        let native = root.join("rust-native/.build/validation-native/aarch64-apple-darwin/debug/ruycast-native");
+        let native = root.join("rust-native/.build/validation-build/aarch64-apple-darwin/debug/ruycast-native");
         let child = root.join("rust-native/.build/validation-build/aarch64-apple-darwin/debug/private-results-fixture");
         let shim = root.join("rust-native/.build/clipboard-history-effects.dylib");
         for file in [&native, &child, &shim] {
@@ -4206,7 +4089,11 @@ mod tests {
                 assert!(step.arguments.contains(&"--offline".into()));
                 if step.arguments[1] == "test" {
                     assert_eq!(step.arguments.iter().filter(|arg| *arg == "--").count(), 1);
-                    let threads = if PARALLEL_UNIT_STEPS.contains(&step.name.as_str()) { "--test-threads=4" } else { "--test-threads=1" };
+                    let threads = match step.name.as_str() {
+                        "unit" | "lib-test-tools" | "bins-test-tools" => "--test-threads=4",
+                        "outside-process" => "--test-threads=3",
+                        _ => "--test-threads=1",
+                    };
                     assert_eq!(step.arguments.last().unwrap(), threads, "{}", step.name);
                 }
             }

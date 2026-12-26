@@ -27,6 +27,7 @@ fn receipt(settings: &Config) {
             "rust-native/tests/support/native_bridge.rs",
             "rust-native/tests/support/runtime_host.rs",
             "rust-native/tests/support/status_rpc.rs",
+            "rust-native/tests/support/native_probe.rs",
             "rust-native/tests/support/child_output.rs",
             "rust-native/src/main.rs",
             "rust-native/src/native.rs",

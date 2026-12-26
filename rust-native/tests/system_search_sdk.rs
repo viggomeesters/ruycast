@@ -1,6 +1,8 @@
 //! Owned process integration: install the complete SDK substitute before the
 //! Rust provider can perform any application discovery or native message.
 #![cfg(feature = "test-tools")]
+#[path = "support/native_probe.rs"]
+mod native_probe;
 use sha2::{Digest, Sha256};
 use serde_json::{json,Value};
 use std::{io::{BufRead,BufReader,Read,Write},os::unix::net::UnixStream,process::{Child,Stdio},time::{Duration,Instant}};
@@ -362,7 +364,7 @@ fn rpc(socket:&Path,value:&Value)->Result<Value,String>{
 }
 struct Host{child:Child,base:PathBuf,profile:PathBuf,socket:PathBuf,stopped:bool}
 impl Host{
-    fn call(&self,value:Value)->Value{let reply=rpc(&self.socket,&value).unwrap();assert_eq!(reply["ok"],true,"{value}: {reply}");reply["result"].clone()}
+    fn call(&self,value:Value)->Value{let reply=native_probe::answered(&value,native_probe::soon(),|value|rpc(&self.socket,value)).unwrap();assert_eq!(reply["ok"],true,"{value}: {reply}");reply["result"].clone()}
     fn wait(&self,predicate:impl Fn(&Value)->bool)->Value{
         let end=Instant::now()+Duration::from_secs(8);
         loop{let status=self.call(json!({"op":"status"}));if status["configurationUpdating"]!=true && status["nativeUI"]["revision"].as_u64().unwrap_or(0)>0 && status["nativeUI"]["revision"]==status["nativeUI"]["appliedRevision"] && predicate(&status){return status}assert!(Instant::now()<end,"owned browser state did not settle: {status}");std::thread::sleep(Duration::from_millis(5));}

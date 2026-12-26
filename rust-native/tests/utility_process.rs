@@ -1,6 +1,8 @@
 //! Actual host/CLI/native responder routes with fully owned Security/AppKit
 //! substitutes. No personal profile, Keychain, pasteboard, app focus or input.
 #![cfg(feature = "test-tools")]
+#[path = "support/native_probe.rs"]
+mod native_probe;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::{
@@ -311,7 +313,7 @@ impl Host {
         rpc(&self.socket(), value)
     }
     fn rpc(&self, value: Value) -> Value {
-        self.try_rpc(value).unwrap()
+        native_probe::answered(&value, native_probe::soon(), |value| self.try_rpc(value.clone())).unwrap()
     }
     fn wait(&self, predicate: impl Fn(&Value) -> bool) -> Value {
         let end = Instant::now() + Duration::from_secs(6);
@@ -333,6 +335,7 @@ impl Host {
                 && s["nativeUI"]["utilityBusy"] != true
         })
     }
+    #[track_caller]
     fn probe(&self, action: &str, fields: Value) -> Value {
         let mut request = fields;
         request["op"] = json!("native.test");
@@ -354,6 +357,7 @@ impl Host {
         assert_eq!(response["ok"], true, "{response}");
         response["result"].clone()
     }
+    #[track_caller]
     fn key(&self, code: u16, chars: &str, flags: u64) {
         self.probe(
             "key-event",
@@ -1582,7 +1586,10 @@ fn any_answer_to_the_keychain_question_leaves_the_generated_value_copied_and_kep
                 host.probe("resign-app", json!({}));
             }
             if answer == "click" {
-                let _ = host.try_rpc(json!({"op":"native.test","action":"outside-click","route":"global-left"}));
+                let click = host.rpc(json!({"op":"native.test","action":"outside-click","route":"global-left"}));
+                // The launcher went before the question came, and so did what
+                // listens for clicks outside it.
+                assert_eq!(click, json!({"ok":false,"error":"Owned outside-click lease is not armed"}));
             }
             fs::write(host.base.join("utility-release"), b"release").unwrap();
             let end = Instant::now() + Duration::from_secs(5);

@@ -329,6 +329,7 @@ fn runtime_receipt(settings: &Config) {
         "rust-native/tests/runtime_process.rs",
         "rust-native/tests/support/runtime_host.rs",
         "rust-native/tests/support/status_rpc.rs",
+        "rust-native/tests/support/native_probe.rs",
         "rust-native/src/benchmark_host.rs",
         "rust-native/src/benchmark_host/rpc.rs",
         "rust-native/src/bin/ruycast-build/benchmark_host.rs",
