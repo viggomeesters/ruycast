@@ -50,10 +50,10 @@ pub enum Stage {
     LauncherOpenFirst,
     LauncherOpenLater,
     LauncherFieldFocus,
-    LauncherActiveSpace,
     LauncherFocusFallback,
     LauncherParkedCheck,
     LauncherParkedFallback,
+    LauncherRaise,
     ScriptCapability,
     TypingRuntimeQueue,
     TypingWorker,
@@ -126,10 +126,10 @@ impl Stage {
         Self::LauncherOpenFirst,
         Self::LauncherOpenLater,
         Self::LauncherFieldFocus,
-        Self::LauncherActiveSpace,
         Self::LauncherFocusFallback,
         Self::LauncherParkedCheck,
         Self::LauncherParkedFallback,
+        Self::LauncherRaise,
         Self::ScriptCapability,
         Self::TypingRuntimeQueue,
         Self::TypingWorker,
@@ -190,10 +190,10 @@ impl Stage {
             Self::LauncherOpenFirst => "launcher.openFirst",
             Self::LauncherOpenLater => "launcher.openLater",
             Self::LauncherFieldFocus => "launcher.fieldFocus",
-            Self::LauncherActiveSpace => "launcher.activeSpace",
             Self::LauncherFocusFallback => "launcher.focusFallback",
             Self::LauncherParkedCheck => "launcher.parkedCheck",
             Self::LauncherParkedFallback => "launcher.parkedFallback",
+            Self::LauncherRaise => "launcher.raise",
             Self::ScriptCapability => "script.writerCapability",
             Self::TypingRuntimeQueue => "typing.runtimeQueue",
             Self::TypingWorker => "typing.worker",
@@ -235,15 +235,20 @@ pub(crate) struct Run { id: Option<u64> }
 #[derive(Clone, Copy, Debug)]
 pub struct OpeningRun(pub(crate) Run);
 #[derive(Clone, Copy, Debug)]
-pub enum OpeningPhase { Layout, Reconcile, InitialOrder, Activate, Focus, FallbackOrder }
+pub enum OpeningPhase { Layout, Reconcile, InitialOrder, Raise, Activate, Focus, FallbackOrder }
+/// What was opened. Fixed names, never the text or the item in it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum OpeningSurface { Launcher, Clipboard, Scope, Search, Utility, Form, Results, Settings }
 impl OpeningPhase {
-    const ALL: [Self; 6] = [Self::Layout, Self::Reconcile, Self::InitialOrder, Self::Activate, Self::Focus, Self::FallbackOrder];
+    const ALL: [Self; 7] = [Self::Layout, Self::Reconcile, Self::InitialOrder, Self::Raise, Self::Activate, Self::Focus, Self::FallbackOrder];
 
     fn stage(self) -> Stage {
         match self {
             Self::Layout => Stage::OpenLayout,
             Self::Reconcile => Stage::OpenReconcile,
             Self::InitialOrder | Self::FallbackOrder => Stage::OpenKeyWindow,
+            Self::Raise => Stage::LauncherRaise,
             Self::Activate => Stage::OpenActivate,
             Self::Focus => Stage::OpenFocus,
         }
@@ -254,6 +259,7 @@ impl OpeningPhase {
             Self::Layout => "layout",
             Self::Reconcile => "reconcile",
             Self::InitialOrder => "initialOrder",
+            Self::Raise => "raise",
             Self::Activate => "activate",
             Self::Focus => "focus",
             Self::FallbackOrder => "fallbackOrder",
@@ -346,6 +352,7 @@ struct EditTiming {
 struct OpeningDetails {
     id: u64,
     started: Instant,
+    surface: OpeningSurface,
     layout: [Option<[f64; 2]>; OpeningLayoutPhase::ALL.len()],
     edits: [Option<EditTiming>; OPENING_EDIT_LIMIT],
     later: bool,
@@ -364,6 +371,7 @@ impl OpeningDetails {
             .collect();
         let mut opening = json!({
             "id": self.id,
+            "surface": self.surface,
             "position": if self.later {"later"} else {"first"},
             "intervalsMS": intervals,
             "layoutIntervalsMS": layout,
@@ -381,22 +389,22 @@ impl OpeningDetails {
 }
 
 #[derive(Clone, Copy, Debug)]
-pub(crate) enum RunPoint { WorkerStart, WorkerResult, OwnerHarvest, OpenPublish, OpenMainQueue, OpenAppKit, CapabilityChecked, HelperSpawned, HelperReady, Dispatched, ResponseReceived, HelperExited, FinalizeStart }
+pub(crate) enum RunPoint { WorkerStart, WorkerResult, OwnerHarvest, OpenPublish, OpenHandled, OpenMainQueue, OpenAppKit, CapabilityChecked, HelperSpawned, HelperReady, Dispatched, ResponseReceived, HelperExited, FinalizeStart }
 impl RunPoint {
     fn index(self) -> usize { self as usize }
     fn name(self) -> &'static str { match self {
         Self::WorkerStart => "workerStart", Self::WorkerResult => "workerResult", Self::OwnerHarvest => "ownerHarvest",
-        Self::OpenPublish => "ownerStart", Self::OpenMainQueue => "published", Self::OpenAppKit => "appKitStart",
+        Self::OpenPublish => "ownerStart", Self::OpenHandled => "handled", Self::OpenMainQueue => "published", Self::OpenAppKit => "appKitStart",
         Self::CapabilityChecked => "capabilityPhaseEnd", Self::HelperSpawned => "helperSpawned", Self::HelperReady => "helperReady", Self::Dispatched => "dispatched", Self::ResponseReceived => "responseReceived", Self::HelperExited => "helperExited", Self::FinalizeStart => "ownerFinalizeStart",
     } }
 }
-struct RunEntry { kind: RunKind, started: Instant, points: [Option<f64>; 13], opening: Option<OpeningDetails> }
+struct RunEntry { kind: RunKind, started: Instant, points: [Option<f64>; 14], opening: Option<OpeningDetails> }
 #[derive(Clone)]
-struct CompletedRun { kind: RunKind, outcome: RunOutcome, elapsed_ms: f64, points: [Option<f64>; 13], opening: Option<OpeningDetails> }
+struct CompletedRun { kind: RunKind, outcome: RunOutcome, elapsed_ms: f64, points: [Option<f64>; 14], opening: Option<OpeningDetails> }
 impl CompletedRun {
     fn json(&self) -> Value {
         let mut points = serde_json::Map::new();
-        for point in [RunPoint::WorkerStart, RunPoint::WorkerResult, RunPoint::OwnerHarvest, RunPoint::OpenPublish, RunPoint::OpenMainQueue, RunPoint::OpenAppKit, RunPoint::CapabilityChecked, RunPoint::HelperSpawned, RunPoint::HelperReady, RunPoint::Dispatched, RunPoint::ResponseReceived, RunPoint::HelperExited, RunPoint::FinalizeStart] {
+        for point in [RunPoint::WorkerStart, RunPoint::WorkerResult, RunPoint::OwnerHarvest, RunPoint::OpenPublish, RunPoint::OpenHandled, RunPoint::OpenMainQueue, RunPoint::OpenAppKit, RunPoint::CapabilityChecked, RunPoint::HelperSpawned, RunPoint::HelperReady, RunPoint::Dispatched, RunPoint::ResponseReceived, RunPoint::HelperExited, RunPoint::FinalizeStart] {
             if let Some(value) = self.points[point.index()] { points.insert(point.name().into(), json!(value)); }
         }
         let mut value = json!({"kind": match self.kind { RunKind::Launcher => "paletteOpen", RunKind::Script => "script" }, "outcome": match self.outcome { RunOutcome::Ready => "ready", RunOutcome::OwnerProcessed => "ownerProcessed", RunOutcome::SpawnFailed => "spawnFailed", RunOutcome::Cancelled => "cancelled", RunOutcome::Handoff => "handoff" }, "elapsedMS": self.elapsed_ms, "pointsMS": points});
@@ -603,7 +611,7 @@ impl Trace {
         let Some(id) = state.sequence.checked_add(1) else { return Run { id: None }; };
         state.sequence = id;
         if state.runs.len() >= ACTIVE_LIMIT { state.runs.pop_first(); }
-        state.runs.insert(id, RunEntry { kind, started, points: [None; 13], opening: None });
+        state.runs.insert(id, RunEntry { kind, started, points: [None; 14], opening: None });
         Run { id: Some(id) }
     }
     pub(crate) fn mark_run(&self, run: Run, point: RunPoint) {
@@ -638,14 +646,14 @@ impl Trace {
         let stage = if later { Stage::LauncherOpenLater } else { Stage::LauncherOpenFirst };
         crate::performance_signposts::prepare();
         let mut state = self.lock();
-        Self::start_opening_details(&mut state, opening, later);
+        Self::start_opening_details(&mut state, opening, later, OpeningSurface::Launcher);
         Guard { trace: self, span: state.begin(stage) }
     }
-    fn start_opening_details(state: &mut State, opening: Option<OpeningRun>, later: bool) {
+    fn start_opening_details(state: &mut State, opening: Option<OpeningRun>, later: bool, surface: OpeningSurface) {
         if let Some(id) = opening.and_then(|OpeningRun(run)| run.id) {
             if let Some(run) = state.runs.get_mut(&id).filter(|run| run.kind == RunKind::Launcher) {
                 run.opening.get_or_insert(OpeningDetails {
-                    id, started: run.started, later,
+                    id, started: run.started, surface, later,
                     layout: [None; OpeningLayoutPhase::ALL.len()],
                     edits: [None; OPENING_EDIT_LIMIT],
                     field_focus: [None; 2],
@@ -658,7 +666,13 @@ impl Trace {
     #[cfg(feature = "test-tools")]
     pub fn trace_hidden_opening(&self, opening: Option<OpeningRun>) {
         let later = self.launcher_open_seen.swap(true, Ordering::Relaxed);
-        Self::start_opening_details(&mut self.lock(), opening, later);
+        Self::start_opening_details(&mut self.lock(), opening, later, OpeningSurface::Launcher);
+    }
+    /// Everything else that opens: the phases, without the first-opening
+    /// samples, which are about the search alone.
+    pub fn describe_opening(&self, opening: Option<OpeningRun>, surface: OpeningSurface) {
+        let later = self.launcher_open_seen.load(Ordering::Relaxed);
+        Self::start_opening_details(&mut self.lock(), opening, later, surface);
     }
 
     pub fn opening_scope(&self, opening: Option<OpeningRun>, phase: OpeningPhase) -> OpeningGuard<'_> {
@@ -1210,7 +1224,10 @@ mod tests {
             let _sample = trace.launcher_open_for(opening);
             drop(trace.opening_scope(opening, OpeningPhase::Layout));
             drop(trace.opening_scope(opening, OpeningPhase::Reconcile));
-            drop(trace.opening_scope(opening, OpeningPhase::InitialOrder));
+            {
+                let _order = trace.opening_scope(opening, OpeningPhase::InitialOrder);
+                drop(trace.opening_scope(opening, OpeningPhase::Raise));
+            }
             drop(trace.opening_scope(opening, OpeningPhase::Activate));
             let _focus = trace.opening_scope(opening, OpeningPhase::Focus);
             drop(trace.opening_scope(opening, OpeningPhase::FallbackOrder));
@@ -1244,6 +1261,7 @@ mod tests {
         }
         let start = |phase: &str| phases[phase][0].as_f64().unwrap();
         let end = |phase: &str| phases[phase][1].as_f64().unwrap();
+        assert!(start("initialOrder") <= start("raise") && end("raise") <= end("initialOrder"));
         assert!(end("initialOrder") <= start("activate"));
         assert!(start("focus") <= start("fallbackOrder") && end("fallbackOrder") <= end("focus"));
         assert_eq!(report["stages"]["open.keyWindow"]["count"], 2);

@@ -232,6 +232,8 @@ impl Controller {
             #[cfg(feature = "test-tools")]
             announced: RefCell::new(vec![]),
             resident_due: Cell::new(None),
+            resident_planned: Cell::new(None),
+            opened_frame: Cell::new(None),
             keyboard: RefCell::new(None),
             run_inline_token: Cell::new(0),
             #[cfg(feature = "test-tools")]

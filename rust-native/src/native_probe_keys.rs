@@ -540,8 +540,11 @@ pub(super) fn probe(controller: &Controller, connection: &std::sync::Arc<ruycast
                 .then(|| state.table.convertRect_toView(state.table.rectOfRow(0), None));
             let in_window = |r: NSRect| [r.origin.x, r.origin.y, r.size.width, r.size.height];
             let mut layout = serde_json::json!({
-                "retainedOpeningFrame": state.last_opening_geometry.get().map(|(retained, _)| retained),
-                "openingResultLayouts": state.last_opening_geometry.get().map(|(_, count)| count),
+                "retainedOpeningFrame": state.last_opening_geometry.get().map(|(retained, ..)| retained),
+                "openingResultLayouts": state.last_opening_geometry.get().map(|(_, count, _)| count),
+                "openingClipboardText": state.last_opening_geometry.get().map(|(.., text)| text),
+                "clipboardText": state.clipboard_panel.text_length(),
+                "cellsBuilt": state.chrome.as_ref().map(|chrome| chrome.cells.1.get()),
                 "resultLayouts": state.result_panel.layout_calls.get(),
                 "width": frame.size.width,
                 "height": frame.size.height,

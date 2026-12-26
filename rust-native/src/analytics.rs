@@ -1067,6 +1067,7 @@ pub struct Span {
     client: Client,
     ticket: Option<Attempt>,
     started: Instant,
+    took: Option<Duration>,
     _active: ActiveSpan,
 }
 // Retire admission even if registration or completion unwinds. Keeping this
@@ -1094,9 +1095,17 @@ impl Span {
             client,
             ticket: None,
             started,
+            took: None,
         };
         span.ticket = span.client.attempt(id, source);
         Some(span)
+    }
+    /// Ends the time that is measured, when `finish` follows later.
+    pub fn stop(&mut self) {
+        self.took.get_or_insert_with(|| self.started.elapsed());
+    }
+    fn milliseconds(&self) -> f64 {
+        self.took.unwrap_or_else(|| self.started.elapsed()).as_secs_f64() * 1000.
     }
     pub fn finish(self, ok: bool, code: &str) {
         self.finish_with_exit(ok, code, None);
@@ -1106,7 +1115,7 @@ impl Span {
             self.client.complete(
                 ticket,
                 ok,
-                self.started.elapsed().as_secs_f64() * 1000.,
+                self.milliseconds(),
                 code,
                 exit,
             );
@@ -1122,7 +1131,7 @@ impl Drop for Span {
                 self.client.complete(
                     ticket,
                     false,
-                    self.started.elapsed().as_secs_f64() * 1000.,
+                    self.milliseconds(),
                     "interrupted",
                     None,
                 );

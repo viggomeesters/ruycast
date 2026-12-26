@@ -99,7 +99,7 @@ pub(crate) struct State {
     #[cfg(feature = "test-tools")]
     typing_full_reloads: Cell<u8>,
     #[cfg(feature = "test-tools")]
-    last_opening_geometry: Cell<Option<(bool, u64)>>,
+    last_opening_geometry: Cell<Option<(bool, u64, usize)>>,
     hidden_launcher_screen: Cell<Option<NSRect>>,
     input: Retained<NSTextField>,
     table: Retained<ResultTable>,
@@ -137,6 +137,10 @@ pub(crate) struct State {
     #[cfg(feature = "test-tools")]
     announced: RefCell<Vec<String>>,
     resident_due: Cell<Option<(u64, u64)>>,
+    /// The closing for which the parked window was planned.
+    resident_planned: Cell<Option<(u64, u64)>>,
+    /// Where the launcher last opened.
+    opened_frame: Cell<Option<NSRect>>,
     keyboard: RefCell<Option<ruycast_native::keyboard_service::Client>>,
     run_inline_token: Cell<u64>,
     run_inline_disabled: Cell<bool>,
@@ -286,11 +290,6 @@ define_class!(
                 if !marked && self.ivars().session.borrow().query()!=self.ivars().input.stringValue().to_string() {
                     self.ivars().session.borrow_mut().set_query(&self.ivars().input.stringValue().to_string());
                 }
-                let can_prepare_resident = selector == sel!(cancelOperation:)
-                    && self.ivars().panel.ivars().ordering_allowed
-                    && !self.ivars().panel.ivars().management
-                    && self.ivars().session.borrow().visible()
-                    && self.ivars().session.borrow().clipboard().is_none();
                 let handled = self
                     .ivars()
                     .session
@@ -300,9 +299,6 @@ define_class!(
                     self.reconcile();
                     if !self.ivars().session.borrow().visible() {
                         self.ivars().panel.orderOut(None);
-                        if can_prepare_resident {
-                            self.schedule_resident_launcher();
-                        }
                     }
                 }
                 handled

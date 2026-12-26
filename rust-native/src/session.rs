@@ -414,6 +414,20 @@ impl Session {
         self.actions_open = false;
         self.activated_id = None;
     }
+    /// Puts another prepared catalog in place and gives the old one back. No
+    /// row of the old one stays; the caller refreshes or sets the query.
+    pub(crate) fn change_catalog(&mut self, catalog: Catalog) -> Catalog {
+        self.external = None;
+        self.answer = None;
+        self.offers.clear();
+        self.results.clear();
+        self.library_groups.take();
+        self.pinned = None;
+        self.selection = None;
+        self.selection_explicit = false;
+        self.results_revision = self.results_revision.wrapping_add(1);
+        std::mem::replace(&mut self.catalog, catalog)
+    }
     pub fn replace_commands(&mut self, commands: Vec<Command>) {
         let selected = self.selected().map(|c| c.id.clone());
         let was_local = self.external.is_some() && selected.as_ref().is_some_and(|id| {

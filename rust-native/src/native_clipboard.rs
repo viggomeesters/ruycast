@@ -17,6 +17,59 @@ use std::cell::RefCell;
 const TOP: f64 = space::S;
 /// A color that was copied, shown large.
 const SAMPLE: f64 = size::ROW + 2. * space::L;
+/// The first part of a long text, more than the pane has room for.
+const HEAD: usize = 4000;
+/// When the rest of it follows, in seconds.
+const REST: f64 = 0.3;
+define_class!(
+    /// The text of an item, which opens with its first part. Whoever selects,
+    /// copies or reads it gets all of it, also before the rest was due.
+    #[unsafe(super = NSTextView)]
+    #[thread_kind = MainThreadOnly]
+    #[ivars = RefCell<Option<String>>]
+    struct ClipboardText;
+    impl ClipboardText {
+        #[unsafe(method(becomeFirstResponder))]
+        fn focused(&self) -> bool {
+            self.fill();
+            unsafe { msg_send![super(self), becomeFirstResponder] }
+        }
+        #[unsafe(method(mouseDown:))]
+        fn pressed(&self, event: &NSEvent) {
+            self.fill();
+            unsafe { let _: () = msg_send![super(self), mouseDown: event]; }
+        }
+        #[unsafe(method(selectAll:))]
+        fn select_all(&self, sender: Option<&NSObject>) {
+            self.fill();
+            unsafe { let _: () = msg_send![super(self), selectAll: sender]; }
+        }
+        #[unsafe(method_id(accessibilityValue))]
+        fn spoken(&self) -> Option<Retained<NSObject>> {
+            self.fill();
+            unsafe { msg_send![super(self), accessibilityValue] }
+        }
+        #[unsafe(method(accessibilityNumberOfCharacters))]
+        fn spoken_length(&self) -> objc2_foundation::NSInteger {
+            self.fill();
+            unsafe { msg_send![super(self), accessibilityNumberOfCharacters] }
+        }
+    }
+);
+impl ClipboardText {
+    fn new(main: MainThreadMarker) -> Retained<Self> {
+        let text = Self::alloc(main).set_ivars(RefCell::new(None));
+        unsafe { msg_send![super(text), init] }
+    }
+    /// Adds the rest behind what is there, which keeps a selection and the
+    /// place where somebody reads.
+    fn fill(&self) {
+        let rest = self.ivars().borrow_mut().take();
+        let Some(rest) = rest else { return };
+        let end = objc2_foundation::NSRange::new(self.string().length(), 0);
+        self.replaceCharactersInRange_withString(end, &NSString::from_str(&rest));
+    }
+}
 /// A label draws its text this far inside its frame; other text lines up.
 const LABEL_INSET: f64 = 2.;
 struct Binding {
@@ -77,7 +130,9 @@ impl ClipboardButton {
 pub struct Panel {
     root: Retained<Shape>,
     line: Retained<Shape>,
-    text: Retained<NSTextView>,
+    text: Retained<ClipboardText>,
+    /// Adds what follows after `HEAD`.
+    rest_timer: RefCell<Option<crate::main_loop::Timer>>,
     text_scroll: Retained<NSScrollView>,
     image: Retained<NSImageView>,
     swatch: RefCell<Option<Retained<NSView>>>,
@@ -110,7 +165,7 @@ impl Panel {
         text_scroll.setHasVerticalScroller(true);
         text_scroll.setAutohidesScrollers(true);
         text_scroll.setDrawsBackground(false);
-        let content = NSTextView::new(main);
+        let content = ClipboardText::new(main);
         content.setEditable(false);
         content.setSelectable(true);
         content.setDrawsBackground(false);
@@ -131,6 +186,7 @@ impl Panel {
             root,
             line,
             text: content,
+            rest_timer: RefCell::new(None),
             text_scroll,
             image,
             swatch: RefCell::new(None),
@@ -193,7 +249,7 @@ impl Panel {
         let Some(s) = surface else {
             if !self.root.isHidden() {
                 self.show_details(vec![]);
-                self.text.setString(&NSString::from_str(""));
+                self.set_text(owner, "");
                 self.image.setImage(None);
             }
             self.root.setHidden(true);
@@ -217,10 +273,48 @@ impl Panel {
         let height = beside.size.height + beside.origin.y - size::ACTION_BAR + space::XS;
         self.root.setFrame(rect(x, size::ACTION_BAR, width - x - space::GUTTER, height));
         self.line.setFrame(rect(0., 0., size::HAIRLINE, height));
-        self.show_content(s, hidden);
+        self.show_content(owner, s, hidden);
         self.place_buttons(owner, s, epoch, dismissal);
     }
-    fn show_content(&self, s: &Surface, hidden: bool) {
+    /// A text of one endless line is laid out as a whole before anything of it
+    /// can be drawn, so the window opens with the part that can be seen.
+    fn set_text(&self, owner: &Controller, shown: &str) {
+        let current = self.text.string().to_string();
+        let whole = match &*self.text.ivars().borrow() {
+            Some(rest) => shown.strip_prefix(&*current) == Some(rest.as_str()),
+            None => current == shown,
+        };
+        if whole {
+            return;
+        }
+        self.text.ivars().borrow_mut().take();
+        self.rest_timer.borrow_mut().take();
+        let cut = shown.char_indices().nth(HEAD).map_or(shown.len(), |(at, _)| at);
+        let weak = Weak::new(owner);
+        let timer = (cut < shown.len()).then(|| {
+            // Also while somebody scrolls or drags.
+            crate::main_loop::Timer::new_common(self.root.mtm(), REST, move || {
+                if let Some(owner) = weak.load() {
+                    owner.fill_clipboard_text();
+                }
+            })
+        });
+        let (head, rest) = match timer {
+            Some(Ok(timer)) => {
+                *self.rest_timer.borrow_mut() = Some(timer);
+                (&shown[..cut], Some(shown[cut..].to_owned()))
+            }
+            _ => (shown, None),
+        };
+        self.text.setString(&NSString::from_str(head));
+        *self.text.ivars().borrow_mut() = rest;
+        self.text_scroll.contentView().scrollToPoint(NSPoint::new(0., 0.));
+        self.text_scroll.reflectScrolledClipView(&self.text_scroll.contentView());
+    }
+    pub fn fill(&self) {
+        self.text.fill();
+    }
+    fn show_content(&self, owner: &Controller, s: &Surface, hidden: bool) {
         let frame = self.root.bounds().size;
         let inner = frame.width - space::L;
         let preview = s.selected_id.as_ref().and(s.preview.as_ref());
@@ -251,11 +345,7 @@ impl Panel {
         }
         self.text_scroll.setHidden(preview.is_some() && found.is_none());
         self.text_scroll.setFrame(rect(space::L + LABEL_INSET, TOP + top, inner - LABEL_INSET, (room - top).max(0.)));
-        let shown = found.unwrap_or(&message);
-        if self.text.string().to_string() != shown {
-            self.text.setString(&NSString::from_str(shown));
-            unsafe { self.text.scrollToBeginningOfDocument(None) };
-        }
+        self.set_text(owner, found.unwrap_or(&message));
         self.text.setFont(Some(&font(if content && s.kind == "text" && items::looks_like_code(&s.text) { Type::Mono } else { Type::Body })));
         self.text.setTextColor(Some(&color(if content || found.is_some() { Role::Ink } else { Role::Muted })));
         self.text.setFrameSize(objc2_foundation::NSSize::new(inner - LABEL_INSET, self.text.frame().size.height));
@@ -294,6 +384,46 @@ impl Panel {
         }
         self.key.borrow_mut().take();
     }
+    /// How much text the pane holds now, without adding the rest.
+    #[cfg(feature = "test-tools")]
+    pub fn text_length(&self) -> usize {
+        self.text.string().length()
+    }
+    /// Shows the first part again, reaches for the text in one way, and gives
+    /// its length before and after with what a copy would hold.
+    #[cfg(feature = "test-tools")]
+    pub fn reach_probe(&self, owner: &Controller, way: &str) -> Result<serde_json::Value, String> {
+        self.fill();
+        let whole = self.text.string().to_string();
+        self.text.setString(&NSString::from_str(""));
+        self.set_text(owner, &whole);
+        let before = self.text_length();
+        let window = self.root.window().ok_or("No window")?;
+        match way {
+            "select-all" => {
+                // What Command-A does, without the focus that already fills it.
+                if !unsafe { self.text.tryToPerform_with(sel!(selectAll:), None) } {
+                    return Err("Nothing was selected".into());
+                }
+            }
+            "focus" => {
+                window.makeFirstResponder(Some(&self.text));
+            }
+            "voiceover" => {
+                self.text.accessibilityNumberOfCharacters();
+            }
+            "wait" => {}
+            _ => return Err("Unknown way to reach the text".into()),
+        }
+        let after = self.text_length();
+        let board = NSPasteboard::pasteboardWithUniqueName();
+        // The types that Copy writes, on a board of our own.
+        self.text.writeSelectionToPasteboard_types(&board, &self.text.writablePasteboardTypes());
+        let copied = board.stringForType(unsafe { NSPasteboardTypeString }).map(|text| text.to_string());
+        board.clearContents();
+        unsafe { let _: () = msg_send![&*board, releaseGlobally]; }
+        Ok(serde_json::json!({"before":before,"after":after,"copied":copied}))
+    }
     #[cfg(feature = "test-tools")]
     pub fn probe(&self, action: &str) -> Result<(), String> {
         match action {
@@ -310,6 +440,7 @@ impl Panel {
         Ok(())
     }
     fn screen_text(&self) -> Vec<String> {
+        self.fill();
         let mut text = vec![];
         if !self.text_scroll.isHidden() {
             text.push(self.text.string().to_string());

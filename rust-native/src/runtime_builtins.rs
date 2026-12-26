@@ -99,13 +99,17 @@ pub(crate) fn native(
     }
     let run = run(&command).ok_or("Selection changed. Try again.")?;
     if let Run::Open(view) = run {
-        let record = record_start(state, &command, w.native_source, values);
+        let record = record_new(state, &command, w.native_source, values);
         if let Some(token) = input_token { w.editing.cancel(token); }
         let result = navigate(state, w, ui, view);
-        let mut response=match &result{Ok(())=>json!({"ok":true}),Err(error)=>json!({"ok":false,"error":error})};
-        let accounting = record_finish(state, record, &mut response, true);
+        account_later(state, w, record, result.clone(), |w, accounting| {
+            if let Err(error) = accounting {
+                w.message = format!("Action completed, but usage could not be saved: {error}");
+                w.stamp = None;
+            }
+        });
         learn(state, w, &command.id, result.is_ok());
-        return result.and_then(|_| accounting.map_err(|error| format!("Action completed, but usage could not be saved: {error}")));
+        return result;
     }
     if run == Run::Monitor {
         if let Some(token) = input_token {
@@ -116,7 +120,7 @@ pub(crate) fn native(
         return result;
     }
     if matches!(run, Run::Settings | Run::Welcome | Run::Search(_)) {
-        let record = record_start(state, &command, w.native_source, values);
+        let record = record_new(state, &command, w.native_source, values);
         let result = (|| -> Result<(), String> {
             if let Some(token) = input_token {
                 w.editing.cancel(token);
@@ -133,8 +137,7 @@ pub(crate) fn native(
             }
             Ok(())
         })();
-        let mut response=match &result{Ok(())=>json!({"ok":true}),Err(error)=>json!({"ok":false,"error":error})};
-        let _ = record_finish(state, record, &mut response, true);
+        account_later(state, w, record, result.clone(), |_, _| {});
         learn(state, w, &command.id, result.is_ok());
         return result;
     }
@@ -286,7 +289,7 @@ pub(crate) fn cli(
         }
         return Ok(());
     }
-    let record = record_start(state, &command, "cli", &values);
+    let mut record = record_new(state, &command, "cli", &values);
     let result = (|| -> Result<(), String> {
         let ui = ui.ok_or_else(|| {
             if run == Some(Run::Monitor) {
@@ -315,17 +318,32 @@ pub(crate) fn cli(
         }
         Ok(())
     })();
-    let mut response=match &result{Ok(())=>json!({"ok":true}),Err(error)=>json!({"ok":false,"error":error})};
-    let accounting = record_finish(state, record, &mut response, true);
-    let reply = match result {
-        Err(_) => response,
-        Ok(()) => match accounting {
-            Ok(()) => json!({"ok":true,"result":{"state":"opened"}}),
-            Err(error) => json!({"ok":false,"error":format!("Action completed, but usage could not be saved: {error}"),"actionCompleted":true}),
-        }
-    };
-    let _ = request.respond(
-        reply,
-    );
+    record_done(state, &mut record, result.is_ok());
+    w.after_publish(move |state, _| {
+        record_started(state, &record);
+        let mut response = outcome(&result);
+        let accounting = record_finish(state, record, &mut response, true);
+        let _ = request.respond(match (result, accounting) {
+            (Err(_), _) => response,
+            (Ok(()), Ok(())) => json!({"ok":true,"result":{"state":"opened"}}),
+            (Ok(()), Err(error)) => json!({"ok":false,"error":format!("Action completed, but usage could not be saved: {error}"),"actionCompleted":true}),
+        });
+    });
     Ok(())
+}
+fn outcome(result: &Result<(), String>) -> Value {
+    match result {
+        Ok(()) => json!({"ok":true}),
+        Err(error) => json!({"ok":false,"error":error}),
+    }
+}
+/// Writes the log and the usage of what just opened, once it is on its way to
+/// the screen: every write waits for the disk, together tens of milliseconds.
+fn account_later(state: &mut SharedState, w: &mut WindowRuntime, mut record: ActionRecord, result: Result<(), String>, then: impl FnOnce(&mut WindowRuntime, Result<(), String>) + 'static) {
+    record_done(state, &mut record, result.is_ok());
+    w.after_publish(move |state, w| {
+        record_started(state, &record);
+        let accounting = record_finish(state, record, &mut outcome(&result), true);
+        then(w, accounting);
+    });
 }

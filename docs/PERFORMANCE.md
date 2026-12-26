@@ -46,6 +46,43 @@ What still looks at intervals: the clipboard, because macOS does not announce a 
 
 These numbers cover software stages. They do not establish physical keyboard-to-display latency, energy use or a comparison with another launcher.
 
+## Opening, 25 December 2026
+
+Fourteen openings of the installed app in daily use had a median of 36 ms, and two took 60 ms ([#2123](https://github.com/viggomeesters/ruycast/issues/2123)). A hidden host with a profile of that size (about 390 commands, 160 apps, 200 copied items with long texts and images) shows where it went. Total per opening, median / p95 in ms, the range of three runs of 20 openings each, in alternating order. The table leaves out ordering the window, activating the app and real key focus, because a hidden host never does those:
+
+| Opened | Before | After | After a pause of 15 seconds, median |
+|---|---|---|---|
+| Launcher | 6.8–9.0 / 8.0–10.2 | 6.8–8.5 / 8.0–9.4 | 9.6 → 8.1 |
+| Launcher, after the clipboard history | 6.0–6.7 / 7.4–8.2 | 3.9–4.7 / 4.8–5.7 | 9.9 → 7.4 |
+| Clipboard history, a long text first | 36–50 / 49–51 | 19–22 / 22–24 | 50.7 → 20.9 |
+| Search Snippets, with its own shortcut | 45–50 / 51–53 | 9–11 / 11–12 | 49.5 → 11.8 |
+| Search Files, with its own shortcut | 46–49 / 52–54 | 11–13 / 12–15 | 51.1 → 13.1 |
+
+After pauses of two minutes, with only that one thing opened (8 openings each, no other build running), the launcher took 2.8 / 8.2 ms and the clipboard history 15.3 / 16.5 ms. The old version was not measured that way.
+
+- **Writing before showing: 36 ms.** A view that a command opens wrote the command log twice and the usage once before it was published, and every write waits for the disk. The files now follow after the view is published; the use counts at once in memory, so that the rows do not move under a click.
+- **All commands indexed again: 3 ms, 5 to 6 after a pause.** The clipboard history took the place of the prepared commands, so the next launcher made them again. In daily use this was 9 to 10 ms after each use of the clipboard history. They are now kept aside.
+- **A long text without line breaks: about 20 ms.** The preview laid out the whole paragraph before anything showed. The window now opens with the first 4,000 characters; the rest follows 0.3 seconds later, or at once for whoever clicks in it, selects it or has VoiceOver read it.
+- **The width of the same buttons, measured over and over: about 1 ms.**
+
+Two changes concern what a hidden window cannot do, so only the installed app can show their gain. The closed launcher is prepared after every way of closing it, not only after Escape: of those fourteen openings two found it ready, and those spent 1.4 and 3.2 ms on ordering the window where the others spent 2.5 to 15.5. It is also given back the size of the last opening, and the clipboard history, text history and other lists with the search field can use it too. Whether the window is on the active Space is still asked once, when the prepared window is reused, but no longer a second time after the search field has the keyboard; that second question waited up to 11 ms for the window server. A prepared window that is reused is ordered in front again, because another window of the same level, such as the webcam, may have come before it; `launcher.raise` shows what that costs.
+
+Forms and script results do not use the prepared window, because they place the keyboard focus without the check and the second attempt that the search field gets. They first take that window off the screen, and `launcher.parkedFallback` in `ruycast performance summary` shows how often and how long.
+
+Memory of that host after 100 openings one after another was 64 to 65 MB before and 67 to 82 MB after, with pauses 62 and 51 MB, and per kind of opening 6 to 9 MB less; after 600 openings it was 71 MB. It varies that much between runs and does not grow.
+
+Tried without a gain: a higher quality of service for the runtime thread. It made no difference on a quiet Mac, saved less than 1 ms on a fully loaded one, and let a stopping app close a connection before its reply was written.
+
+Measure it again with a release build:
+
+```sh
+cargo build --release --locked --manifest-path rust-native/Cargo.toml --features test-tools --example keyboard-host
+OPENING_ROUNDS=20 OPENING_PAUSE=15 cargo test --release --locked --manifest-path rust-native/Cargo.toml \
+  --features test-tools --test native_keyboard_process -- --ignored --nocapture openings_by_phase
+```
+
+`OPENING_KIND` picks kinds, such as `Clipboard` or `Launcher,Clipboard`; a name that does not exist is refused. `LauncherAfterClipboard` opens the clipboard history first, without measuring it. In the output `request` is what happens before the view is made, `view` making and publishing it, `rows` everything that brings the screen in line. The host needs the environment of the other process tests: `RUYCAST_TEST_CLI` and `RUYCAST_NATIVE_TEST_FIXTURE_DIR`.
+
 # History and tools
 
 Everything below describes earlier campaigns and the tools they used.
@@ -199,7 +236,7 @@ The historical Swift-host comparison used the pre-migration Python runner. That 
 - `open.publish`, `open.mainQueue` and `open.appKit`: show request to model publication, publication to AppKit processing, and AppKit processing through the field focus request. These stages help locate delay in the same software path as `open.ready`. A completed earlier phase may still appear when the opening is later cancelled.
 - AppKit substeps: `open.layout` applies the model and window geometry, `open.reconcile` prepares the views, `open.keyWindow` measures AppKit making the window key and ordering it front, `open.activate` measures app activation, and `open.focus` measures the explicit responder request. Hidden fixtures skip window ordering and activation.
 - Native work around launcher openings: `menu.health` measures visible menu-bar permission and app checks, `launcher.outsideMonitors` measures outside-click monitor registration. The `launcher.makeKey` and `launcher.orderFront` timings measure the AppKit requests for keyboard focus and front ordering. Use matching signpost timestamps to find them inside `open.keyWindow`. The `launcher.becomeKey` callback can itself be nested inside `launcher.makeKey`, so use interval boundaries to avoid counting it twice. These timings cover the Rust panel overrides when AppKit calls them. Hidden fixtures skip these system calls.
-- The ordinary launcher prepares its window after startup and after Escape. While closed, the prepared window is transparent and cannot take focus or mouse input. A subsequent open can reuse its order on the active Space. Ruycast uses the ordinary AppKit ordering path when the window cannot be reused, including when the Space or search focus check fails. Escape still orders the window out before delayed preparation.
+- The ordinary launcher prepares its window after startup and 0.75 seconds after it closes, however it was closed. While closed, the prepared window is transparent and cannot take focus or mouse input. A subsequent open can reuse its order on the active Space. Ruycast uses the ordinary AppKit ordering path when the window cannot be reused, including when the Space or search focus check fails. Escape still orders the window out before delayed preparation.
 - `input.model`: native text-field delegate through synchronous model publication.
 - `search.model`: the shared Rust catalog/index search and local result projection.
 - `host.drawCallback`: native palette hosting-view draw hook. Offscreen `cacheDisplay` fixtures invoke it; zero means this sample observed no callback, not that no presentation occurred.
@@ -679,10 +716,12 @@ origins.
 
 ### Per-opening launcher phases
 
-For [#1970](https://github.com/viggomeesters/ruycast/issues/1970), completed
-native search openings include `opening.position` and
+For [#1970](https://github.com/viggomeesters/ruycast/issues/1970), every
+opening includes `opening.surface` (launcher, clipboard, scope, search,
+utility, form, results or settings), `opening.position` and
 `opening.intervalsMS` in `ruycast performance summary`. Position marks
 the first search opening attempted by this process or a later one. The
+`pointsMS.handled` is where the request was done and making the view began. The
 trace separately reports whether the opening became ready or was cancelled.
 
 Each interval is a pair of start and end offsets in milliseconds from the

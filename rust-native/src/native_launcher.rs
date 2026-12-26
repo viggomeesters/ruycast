@@ -155,6 +155,9 @@ impl Controller {
             state.panel.setFrame_display(target, false);
         }
         state.launcher_height.set(wanted);
+        if !clipboard {
+            state.opened_frame.set(Some(target));
+        }
         if hidden {
             state.hidden_launcher_screen.set(visible);
         }
@@ -279,6 +282,9 @@ impl Controller {
         state.scroll.setHidden(form || detail || model.run_inline() || model.row_count() == 0);
         drop(model);
         self.speak(data, bar.as_ref());
+    }
+    pub(crate) fn fill_clipboard_text(&self) {
+        self.guard_callback(|| self.ivars().clipboard_panel.fill());
     }
     pub(crate) fn menu_typed(&self, text: &str) {
         self.guard_callback(|| {

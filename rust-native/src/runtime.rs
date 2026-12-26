@@ -147,7 +147,12 @@ impl SharedState {
             || self.system.monitor.shown() || self.reader.busy() || self.diagnostics.busy()
     }
 }
+type Afterwards = Box<dyn FnOnce(&mut SharedState, &mut WindowRuntime)>;
 struct WindowRuntime {
+    /// What may wait until the view is published, in order.
+    afterwards: Vec<Afterwards>,
+    /// The commands of the launcher, while the clipboard history has their place.
+    kept_catalog: Option<crate::catalog::Catalog>,
     inline_command_keys: InlineCommandKeys,
     clipboard_scan: Option<ClipboardScan>,
     clipboard_view: clipboard::View,
@@ -518,7 +523,11 @@ pub fn run_with_services(
             system::poll_native(&mut state,&mut management,ui);
             management.publish(&state, ui);
         }
+        // What they change is published by one more pass.
+        settle |= palette.run_afterwards(&mut state) | management.run_afterwards(&mut state);
     }
+    palette.run_afterwards(&mut state);
+    management.run_afterwards(&mut state);
     if let Some(worker) = &mut state.clipboard_queries { worker.stop(); }
     palette.retire_creation();
     management.retire_creation();

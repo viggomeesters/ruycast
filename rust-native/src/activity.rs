@@ -180,6 +180,8 @@ pub struct Activity {
     writable: bool,
     pub storage_error: Option<String>,
     pub usage_revision: u64,
+    /// Uses that `counts` has already and the file not yet.
+    noted: Vec<String>,
 }
 impl Activity {
     fn clean(value: &str, secrets: &[String], home: &Path, limit: usize) -> String {
@@ -289,6 +291,7 @@ impl Activity {
             writable,
             storage_error: usage_error.or(storage_error),
             usage_revision: 0,
+            noted: vec![],
         };
         activity.prune();
         Ok(activity)
@@ -302,7 +305,19 @@ impl Activity {
             None => Ok(HashMap::new()),
         }
     }
+    /// Counts a use before `success` writes it, so that a view published in
+    /// between has the order that it keeps.
+    pub fn note_success(&mut self, id: &str) {
+        let count = self.counts.entry(id.into()).or_default();
+        *count = count.saturating_add(1);
+        self.noted.push(id.into());
+        self.usage_revision = self.usage_revision.wrapping_add(1);
+    }
+    /// Writes a use. One that was noted is not counted again.
     pub fn success(&mut self, id: &str) -> Result<(), String> {
+        if let Some(at) = self.noted.iter().position(|noted| noted == id) {
+            self.noted.remove(at);
+        }
         let mut counts = Self::read_counts(&self.root)?;
         let count = counts
             .get(id)
@@ -320,8 +335,14 @@ impl Activity {
             &data,
             true,
         )?);
-        self.counts = counts;
-        self.usage_revision = self.usage_revision.wrapping_add(1);
+        for id in &self.noted {
+            let count = counts.entry(id.clone()).or_default();
+            *count = count.saturating_add(1);
+        }
+        if self.counts != counts {
+            self.counts = counts;
+            self.usage_revision = self.usage_revision.wrapping_add(1);
+        }
         if let Some(warning) = receipt.warning {
             return Err(warning);
         }

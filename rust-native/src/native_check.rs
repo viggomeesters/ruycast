@@ -214,6 +214,16 @@ pub fn check(
         if !controller.focus_launcher_search(None) {
             return Err("native first responder failed".into());
         }
+        // The prepared window hides its content while a view that opens in it
+        // already gives a field the keyboard. The field has to keep it.
+        let content = state.panel.contentView().ok_or("missing native content")?;
+        state.panel.makeFirstResponder(None);
+        content.setHidden(true);
+        let hidden_focus = state.panel.makeFirstResponder(Some(&state.input)) && state.input.currentEditor().is_some();
+        content.setHidden(false);
+        if !hidden_focus || state.input.currentEditor().is_none() {
+            return Err(format!("a field in the prepared window lost the keyboard (while hidden: {hidden_focus})"));
+        }
         state.session.borrow_mut().set_visible(true);
         controller.reconcile();
         let compact_frame=state.panel.frame();

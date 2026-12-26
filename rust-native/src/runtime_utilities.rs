@@ -126,6 +126,7 @@ pub(super) fn show(
     refresh(state, w, ui);
     Ok(())
 }
+/// Opens it from the app. What is written about it waits until it shows.
 pub(super) fn show_command(
     state: &mut SharedState,
     w: &mut WindowRuntime,
@@ -133,50 +134,80 @@ pub(super) fn show_command(
     command: &rustcast_core::Command,
     received: Instant,
     values: &Value,
-) -> (Result<(), String>, Option<String>) {
+) -> Result<(), String> {
+    let (result, account) = open_command(state, w, ui, command, received, values);
+    let opened = result.is_ok();
+    w.after_publish(move |state, w| {
+        if let (Err(error), _) = account(state) {
+            if opened {
+                w.message = error;
+                w.stamp = None;
+            }
+        }
+    });
+    result
+}
+/// How it went, and the ID of its log entry when it went wrong.
+pub(super) type Noted = (Result<(), String>, Option<String>);
+/// Opens it, and gives back what still has to be written: the log, the usage
+/// and the ranking. That gives the outcome with the ID of its log entry.
+pub(super) fn open_command(
+    state: &mut SharedState,
+    w: &mut WindowRuntime,
+    ui: &Arc<Connection>,
+    command: &rustcast_core::Command,
+    received: Instant,
+    values: &Value,
+) -> (Result<(), String>, impl FnOnce(&mut SharedState) -> Noted + 'static) {
     let source = w.native_source;
     let started = Instant::now();
     let trace = uuid();
-    let span = crate::analytics::Span::new(state.analytics.client(), &command.id, source);
+    let mut span = crate::analytics::Span::new(state.analytics.client(), &command.id, source);
     let logged_id = crate::activity::Activity::log_id(&command.id, values, &state.configuration.paths.home);
-    state.activity.record(&trace, &logged_id, source, None);
-    let mut result = show(state, w, ui, &command.target, None, received);
-    if result.is_ok() {
-        if let Err(error) = state.activity.success(&command.id) {
-            result = Err(format!(
-                "History opened, but usage could not be saved: {error}"
-            ));
-        }
-        if source == "launcher" {
-            if let Err(error) = state
-                .ranking
-                .record_success(&command.id, crate::activity::now())
-            {
+    let shown = show(state, w, ui, &command.target, None, received);
+    let (took, secrets, id) = (started.elapsed(), log_secrets(values), command.id.clone());
+    if let Some(span) = &mut span { span.stop(); }
+    if shown.is_ok() { system::note_use(state, &id, source); }
+    learn(state, w, &command.id, shown.is_ok());
+    let mut result = shown.clone();
+    (shown, move |state: &mut SharedState| {
+        state.activity.record(&trace, &logged_id, source, None);
+        if result.is_ok() {
+            if let Err(error) = state.activity.success(&id) {
                 result = Err(format!(
-                    "History opened, but search ranking could not be saved: {error}"
+                    "History opened, but usage could not be saved: {error}"
                 ));
             }
+            if source == "launcher" {
+                if let Err(error) = state
+                    .ranking
+                    .record_success(&id, crate::activity::now())
+                {
+                    result = Err(format!(
+                        "History opened, but search ranking could not be saved: {error}"
+                    ));
+                }
+            }
         }
-    }
-    let success = result.is_ok();
-    learn(state, w, &command.id, success);
-    let response=match &result {Ok(())=>json!({"ok":true}),Err(error)=>json!({"ok":false,"error":error})};
-    state.activity.record_response(
-        &trace,
-        &logged_id,
-        source,
-        started.elapsed().as_secs_f64() * 1000.,
-        &response,
-        (&log_secrets(values), &state.configuration.paths.home),
-    );
-    if let Some(span) = span {
-        span.finish(
-            success,
-            crate::analytics::failure_code(result.as_ref().err().map(String::as_str).unwrap_or("")),
+        let success = result.is_ok();
+        let response=match &result {Ok(())=>json!({"ok":true}),Err(error)=>json!({"ok":false,"error":error})};
+        state.activity.record_response(
+            &trace,
+            &logged_id,
+            source,
+            took.as_secs_f64() * 1000.,
+            &response,
+            (&secrets, &state.configuration.paths.home),
         );
-    }
-    let diagnostic = result.is_err().then_some(trace);
-    (result, diagnostic)
+        if let Some(span) = span {
+            span.finish(
+                success,
+                crate::analytics::failure_code(result.as_ref().err().map(String::as_str).unwrap_or("")),
+            );
+        }
+        let diagnostic = result.is_err().then_some(trace);
+        (result, diagnostic)
+    })
 }
 pub(super) fn refresh(state: &mut SharedState, w: &mut WindowRuntime, ui: &Arc<Connection>) {
     if w.editing.token().is_none() && !w.session.actions_open {
@@ -593,7 +624,7 @@ pub(super) fn start_native(
     }
     crate::management_commands::validate_input(&command, &values)?;
     if kind(&command.target).is_some() {
-        return show_command(state, w, ui, &command, Instant::now(), &values).0;
+        return show_command(state, w, ui, &command, Instant::now(), &values);
     }
     let serial = w
         .execution_serial
