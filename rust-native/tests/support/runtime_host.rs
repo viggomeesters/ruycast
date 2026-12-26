@@ -244,6 +244,8 @@ pub struct Host {
     pub config: PathBuf,
     pub applications: PathBuf,
     pub env: BTreeMap<OsString, OsString>,
+    /// A region such as `en_GB` for a hidden host, instead of the Mac's own.
+    pub region: Option<&'static str>,
     pub settings: Config,
     pub process: Option<Child>,
     drains: Option<(Drain, Drain)>,
@@ -286,6 +288,7 @@ impl Host {
             config,
             applications,
             env,
+            region: None,
             settings,
             process: None,
             drains: None,
@@ -330,6 +333,7 @@ impl Host {
         let mut child = self
             .command(&self.settings.host)
             .arg(argument)
+            .args(self.region.iter().flat_map(|region| ["-AppleLocale", region]))
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .spawn()

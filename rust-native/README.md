@@ -556,6 +556,6 @@ The historical `Sources/RuycastApp/FeedbackChecks.swift` helper and `--check-fee
 
 The historical `Sources/RuycastApp/EditCommandChecks.swift` helper and `--check-edit-commands` Swift entrypoint are retired. Its original hash and SETTINGS selector remain provenance for the existing Rust panel/menu, private-board text, field-editor, input-structure, recorder and focused-action tests. The crosswalk records mounted-input and fixture-type differences and does not claim Swift stub callback counts or physical desktop acceptance.
 
-`rust-only-policy --root ROOT` checks the current Rust source policy and refuses a restored Swift package or foreign executable sources. The integration checks in `tests/rust_only_policy.rs` cover the policy and the actual checkout.
+`rust-only-policy --root ROOT` checks the current Rust source policy and refuses a restored Swift package or foreign executable sources. It also refuses a Markdown file that points to a local file or picture that does not exist. The integration checks in `tests/rust_only_policy.rs` cover the policy and the actual checkout.
 
 The retired `Tests/LauncherCoreTests/PrivateFileChecks.swift` helper maps its complete ordered symlink replacement, regular 0600 publication, directory preservation, create-only refusal and exact five-entry cleanup sequence to `private_storage::guarded_publication_tests::original_private_file_replacement_and_create_only_sequence` through the shared public writer. Current Core build/link receipts bind fresh Rust source and artifact evidence.

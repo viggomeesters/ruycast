@@ -47,6 +47,9 @@ fn main() {
         Some("--set-config-directory") if args.len() == 2 => production_paths().and_then(|paths| relocate_config(paths, &args[1])),
         Some("--native") if args.len()==1 => production_paths().and_then(|paths|native::run(paths,false)),
         Some("--native-hidden") if args.len()==1 => explicit_paths().and_then(|paths|native::run(paths,true)),
+        // A test may choose its region; macOS itself reads these arguments.
+        #[cfg(feature = "test-tools")]
+        Some("--native-hidden") if args.len()==3 && args[1]=="-AppleLocale" => explicit_paths().and_then(|paths|native::run(paths,true)),
         Some("--headless") if args.len()==1 => production_paths().and_then(|paths| native_services::headless(paths, false)),
         #[cfg(feature = "test-tools")]
         Some("--headless-test") if args.len()==1 => explicit_paths().and_then(|paths| native_services::headless(paths, true)),
