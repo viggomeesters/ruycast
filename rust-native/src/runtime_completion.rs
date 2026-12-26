@@ -136,6 +136,12 @@ pub(super) fn finish_executions(
             }
         }
         let success = response["ok"] == true;
+        // Who asked gets the text as it is; the log can tell the two apart.
+        let logged = (!success && finished.late && response["error"].as_str().is_some_and(crate::activity::cut_short)).then(|| {
+            let mut logged = response.clone();
+            logged["code"] = json!("timeout");
+            logged
+        });
         remembered(state, &context, success);
         if matches!(&context.destination, ExecutionDestination::Native { ui, .. } if ui.upgrade().is_some_and(|ui| !ui.is_management)) {
             learn(state, palette, &context.command.id, success);
@@ -153,7 +159,7 @@ pub(super) fn finish_executions(
             &context.logged_id,
             context.source(),
             context.started.elapsed().as_secs_f64() * 1000.,
-            &response,
+            logged.as_ref().unwrap_or(&response),
             crate::activity::ResponseLog {
                 redaction: (&context.log_secrets, &state.configuration.paths.home),
                 context: work_context.as_ref().map_or(

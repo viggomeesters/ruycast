@@ -1330,7 +1330,7 @@ fn private_fixture(
     window.publish(&state, &ui);
     (temp, state, window, ui, command)
 }
-fn private_finished(
+pub(super) fn private_finished(
     state: &SharedState,
     window: &WindowRuntime,
     ui: &Arc<Connection>,
@@ -1342,6 +1342,7 @@ fn private_finished(
     capture.stdout.eof = true;
     capture.stdout.valid_utf8 = true;
     crate::execution::Finished {
+        late: false,
         id: 1,
         run: None,
         context: ExecutionContext {
@@ -2004,7 +2005,7 @@ fn a_removed_command_comes_back_in_its_place_with_its_alias_and_hotkey() {
         process_inputs(&mut state, &mut window, &ui);
         settle(&mut state, &mut window);
         assert!(!state.configuration.current().commands.iter().any(|c| c.id == command.id));
-        assert!(window.passive_notice.as_ref().is_some_and(|notice| notice.undo.is_some() && notice.success));
+        assert!(window.passive_notice.as_ref().is_some_and(|notice| matches!(notice.action, Some(crate::connected::NoticeAction::Undo(_))) && notice.success));
         if changed {
             // The same ID was added again meanwhile: it is not replaced.
             let mut value: Value = serde_json::from_slice(state.configuration.snapshot()).unwrap();
@@ -2153,7 +2154,7 @@ fn hidden_items_are_never_touched_and_one_chosen_item_counts() {
     act(&mut state, &mut window, "clipboard.delete");
     assert_eq!(texts(&state), ["three"]);
     // A notice brings back its own removal, whatever was removed later.
-    let latest = window.passive_notice.as_ref().unwrap().undo.unwrap();
+    let Some(crate::connected::NoticeAction::Undo(latest)) = window.passive_notice.as_ref().unwrap().action else { panic!("no Undo") };
     act(&mut state, &mut window, &format!("undo:{}", latest - 1));
     assert_eq!(texts(&state).len(), 2);
     assert!(texts(&state).contains(&"https://example.org".to_string()));

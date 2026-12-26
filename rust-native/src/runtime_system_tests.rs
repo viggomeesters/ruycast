@@ -1410,3 +1410,33 @@ fn browser_eight_pending_cli_requests_do_not_block_live_local_root_results() {
     assert_eq!(response["result"][0]["id"],"fixture.local");
     assert!(elapsed<Duration::from_millis(900));assert!(case.fixture.effects.lock().unwrap().is_empty());
 }
+#[test]
+fn an_action_for_the_command_line_whose_time_is_up_was_not_interrupted() {
+    use std::io::Write;
+    use std::os::unix::net::UnixStream;
+    for late in [true, false] {
+        let mut case = BrowserCase::new();
+        let (events, requests) = mpsc::sync_channel(8);
+        let limits = crate::control::Limits { dispatch: if late { Duration::from_millis(50) } else { Duration::from_secs(300) }, ..Default::default() };
+        let _server = crate::control::ControlServer::start(&case.state.configuration.paths.root, events, limits).unwrap();
+        let mut client = Some(UnixStream::connect(case.state.configuration.paths.root.join("control.sock")).unwrap());
+        writeln!(client.as_mut().unwrap(), "{}", json!({"op":"execute","id":"owned.hangs"})).unwrap();
+        let Ok(HostEvent::Request(request)) = requests.recv_timeout(Duration::from_secs(30)) else { panic!("owned request") };
+        let command: rustcast_core::Command = serde_json::from_value(json!({"id":"owned.hangs","title":"Owned","kind":"builtin","target":"analytics"})).unwrap();
+        let record = record_start(&mut case.state, &command, "cli", &json!({}));
+        let (release, wait) = mpsc::channel::<()>();
+        let pending = case.state.system.service.effect(Ticket { deadline: Instant::now() + Duration::from_secs(300), live: Arc::new(|| true) }, Arc::new(|| {}), move |_| { let _ = wait.recv(); Ok(()) }).unwrap();
+        let context = request.context.clone();
+        let revision = case.state.configuration.revision;
+        case.state.system.cli.push(Cli { request, pending: CliPending::Action(pending), scope: Scope::MainTabs, revision, record: Some(record) });
+        if !late { client = None; }
+        let end = Instant::now() + Duration::from_secs(30);
+        while context.is_live() { assert!(Instant::now() < end); std::thread::sleep(Duration::from_millis(2)); }
+        poll_cli(&mut case.state);
+        release.send(()).unwrap();
+        let log = case.state.activity.entries(&json!({"commandID":"owned.hangs","errorsOnly":true}));
+        assert_eq!((log.len(), log[0]["code"].as_str()), (1, Some(if late { "timeout" } else { "interrupted" })));
+        assert_eq!(case.state.activity.own_failures(7)["failures"], i64::from(late));
+        drop(client);
+    }
+}

@@ -26,6 +26,8 @@ mod outside;
 mod menu;
 #[path = "runtime_welcome.rs"]
 mod welcome;
+#[path = "runtime_weekly.rs"]
+mod weekly;
 #[path = "runtime_window.rs"]
 mod window;
 #[path = "runtime_inputs.rs"]
@@ -89,6 +91,7 @@ struct SharedState {
     outside: outside::State,
     permissions:crate::permissions::Source,
     welcome: welcome::Welcome,
+    weekly: weekly::Weekly,
     clipboard: Option<crate::clipboard_history::Store>,
     reader: crate::clipboard_text::Reader,
     undo: crate::undo::Stack,
@@ -456,6 +459,7 @@ pub fn run_with_services(
                 _ => true,
             };
         crate::performance_trace::shared().idle_pass(in_use);
+        let used = weekly::uses(&event, &palette, &management);
         match event {
             HostEvent::ClipboardCaptureError(error)=>{palette.message=format!("Clipboard could not be saved: {error}");palette.stamp=None;}
             HostEvent::ClipboardCapture(capture)=>{
@@ -516,6 +520,7 @@ pub fn run_with_services(
             }
         }
         utilities::report(&mut state, &mut palette, ui.as_ref());
+        weekly::tick(&mut state, &mut palette, &management, ui.as_ref(), used);
         if let Some(ui) = &ui {
             system::poll_native(&mut state,&mut palette,ui);
             palette.publish(&state, ui);
@@ -654,6 +659,7 @@ fn open_state(paths: &ProfilePaths, server: &ControlServer, tx: &mpsc::SyncSende
         recovered_files,
         outside: Default::default(),
         permissions:crate::permissions::Source::new(fixture),
+        weekly: weekly::Weekly::new(&paths.root, connected, fixture),
         welcome,
         clipboard,
         reader: crate::clipboard_text::Reader::open(&paths.root),

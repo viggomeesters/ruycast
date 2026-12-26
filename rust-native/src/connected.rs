@@ -61,13 +61,28 @@ pub struct PassiveNotice {
     pub dismissal: u64,
     pub text: String,
     pub success: bool,
-    /// The removal that this notice can bring back.
-    pub undo: Option<u64>,
+    pub action: Option<NoticeAction>,
+}
+/// What the button of a notice does.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum NoticeAction {
+    /// Brings back the removal that the notice is about.
+    Undo(u64),
+    /// Opens the errors of this week in the dashboard.
+    Errors,
+}
+impl NoticeAction {
+    pub fn title(self) -> &'static str {
+        match self {
+            Self::Undo(_) => "Undo",
+            Self::Errors => "Show Errors",
+        }
+    }
 }
 impl PassiveNotice {
-    /// Time to read one line; a notice that can be undone stays longer.
+    /// Time to read one line; a notice with a button stays longer.
     pub fn time(&self) -> Duration {
-        Duration::from_secs(if self.undo.is_some() { 10 } else { 5 })
+        Duration::from_secs(if self.action.is_some() { 10 } else { 5 })
     }
     pub fn live(&self, ui: &Connection) -> bool {
         !ui.stop_requested()
@@ -554,6 +569,7 @@ pub struct Connection {
     applied: AtomicU64,
     notice_shown: AtomicU64,
     notice_until: Mutex<Option<Instant>>,
+    notice_held: AtomicU64,
     local_hidden: Mutex<Option<Instant>>,
     stop: AtomicBool,
     stopped: AtomicBool,
@@ -609,6 +625,7 @@ impl Connection {
             applied: AtomicU64::new(0),
             notice_shown: AtomicU64::new(0),
             notice_until: Mutex::new(None),
+            notice_held: AtomicU64::new(0),
             local_hidden: Mutex::new(None),
             stop: AtomicBool::new(false),
             stopped: AtomicBool::new(false),
@@ -1327,6 +1344,15 @@ impl Connection {
             self.notify();
         }
     }
+    /// A notice that did not come on screen, because it was no moment for it.
+    pub fn notice_held(&self) -> u64 {
+        self.notice_held.load(Ordering::Acquire)
+    }
+    pub fn hold_notice(&self, serial: u64) {
+        if self.notice_held.swap(serial, Ordering::AcqRel) != serial {
+            self.notify();
+        }
+    }
     pub fn applied(&self, revision: u64) {
         self.applied.store(revision, Ordering::Release);
     }
@@ -1693,7 +1719,7 @@ mod tests {
             dismissal: 0,
             text: "Done".into(),
             success: true,
-            undo: None,
+            action: None,
         };
         assert!(notice.live(&ui));
         let mut later = View {

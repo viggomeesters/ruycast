@@ -2,6 +2,8 @@
 
 ## 0.9.0 — current development
 
+- Once a week a short notice says how many commands failed and which ones fail most, and Show Errors opens them in the Dashboard. A week without failures stays silent. It comes just after you used Ruycast, never in front of the launcher or an app in full screen, without sound and without a new permission. What you interrupted yourself does not count. Error texts are left out unless you turn on Error Text in Notice; Settings → Advanced → Weekly Notice turns it off.
+
 - Auto Quit no longer reads through the whole configuration at every app switch and every two seconds of a countdown, which could hold up opening the launcher.
 
 - Generate Credentials and Generate Password no longer fail when macOS asks for access to the password history. The value is copied and the launcher closes at once; the history is saved when you have answered, and other commands go on meanwhile. When a value could not be kept, a notice and Password History say so. For `ruycast run` and assistants, `ok: true` now means that the password was copied, no longer that it was kept: `utilitiesStorageOutcome` and `durabilityWarning` say that. Before, clicking an answer counted as a click outside the launcher and cancelled the command.

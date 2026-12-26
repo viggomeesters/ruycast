@@ -256,13 +256,23 @@ impl WindowRuntime {
             dismissal: self.dismissal,
             text,
             success,
-            undo: None,
+            action: None,
         });
+    }
+    /// A notice that belongs to this moment and not to an older view. Until it
+    /// was shown it can be dropped, so the caller compares its number.
+    pub(super) fn offer(&mut self, text: String, action: Option<crate::connected::NoticeAction>, ui: &Connection) -> u64 {
+        self.notify(text, false);
+        if let Some(notice) = &mut self.passive_notice {
+            (notice.epoch, notice.intent, notice.dismissal) = (ui.latest_epoch(), ui.latest_intent(), ui.latest_dismissal());
+            notice.action = action;
+        }
+        self.notice_serial
     }
     /// Adds Undo to the notice that was just given.
     pub(super) fn offer_undo(&mut self, removal: Option<u64>) {
         if let Some(notice) = &mut self.passive_notice {
-            notice.undo = removal;
+            notice.action = removal.map(crate::connected::NoticeAction::Undo);
         }
     }
     pub(super) fn publish(&mut self, state: &SharedState, ui: &Arc<Connection>) {

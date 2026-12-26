@@ -129,6 +129,8 @@ pub struct Finished<C> {
     pub(crate) run: Option<crate::performance_trace::Run>,
     pub context: C,
     pub result: Result<Outcome, String>,
+    /// Its time was up. What then ended has the same text as what was cancelled.
+    pub late: bool,
 }
 pub struct Manager<C> {
     jobs: Vec<Job<C>>,
@@ -491,6 +493,7 @@ impl<C> Manager<C> {
                     output.push(Finished {
                         id: job.id,
                         run: job.run.take(),
+                        late: crate::deadline::expired(job.deadline),
                         context: job.context.take().expect("undelivered context"),
                         result,
                     });
@@ -550,6 +553,7 @@ impl<C> Manager<C> {
             output.push(Finished {
                 id: job.id,
                 run: job.run.take(),
+                late: crate::deadline::expired(job.deadline),
                 context: job.context.take().expect("undelivered context"),
                 result,
             });
@@ -589,6 +593,7 @@ impl<C> Manager<C> {
                 output.push(Finished {
                     id: job.id,
                     run: job.run,
+                    late: crate::deadline::expired(job.deadline),
                     context,
                     result,
                 });
@@ -841,6 +846,7 @@ mod tests {
         let result = manager.harvest();
         assert_eq!(result.len(), 1);
         assert_eq!(result[0].context, 9);
+        assert!(result[0].late);
         assert!(matches!(&result[0].result,Ok(Outcome::Workspace(value)) if !value.committed));
         assert!(manager.next_wake().is_none());
         assert!(!manager.jobs[0].thread.is_finished());
@@ -893,6 +899,7 @@ mod tests {
         live.store(false, Ordering::Release);
         let result = manager.harvest();
         assert_eq!(result.len(), 1);
+        assert!(!result[0].late);
         assert!(matches!(&result[0].result,Ok(Outcome::Workspace(value)) if !value.committed));
         release.send(()).unwrap();
     }

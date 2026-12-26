@@ -245,6 +245,10 @@ pub(in crate::runtime) fn poll_cli(state: &mut SharedState) {
         if changes.iter().any(|(_, changed)| *changed) {
             let error = "Action interrupted; its outcome may be unknown. Check before retrying.";
             let mut response=json!({"ok":false,"code":"interrupted","cancellationReason":interruption_reason(&changes),"error":error});
+            // Nobody stopped it when its time was up.
+            if Instant::now() >= job.request.context.deadline() {
+                response = json!({"ok":false,"code":"timeout","error":"Action timed out; its outcome may be unknown. Check before retrying."});
+            }
             if let Some(record)=job.record.take(){let _=record_finish(state,record,&mut response,false);}
             let _ = job.request.respond(response);
             continue;

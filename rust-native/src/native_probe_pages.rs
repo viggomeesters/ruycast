@@ -5,7 +5,7 @@ pub(super) fn probe(controller: &Controller, connection: &std::sync::Arc<ruycast
     let state = controller.ivars();
     match request["action"].as_str() {
         Some("notice-undo") => {
-            let click = state.toast.borrow().as_ref().ok_or("Notice busy")?.undo_under_mouse()?;
+            let click = state.toast.borrow().as_ref().ok_or("Notice busy")?.button_under_mouse()?;
             click.press()?;
             return Ok(serde_json::json!({"ok":true,"result":{}}));
         }

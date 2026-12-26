@@ -169,7 +169,7 @@ fn source(file: &str) -> String {
         false => file.into(),
     }
 }
-fn boot_session() -> String {
+pub(crate) fn boot_session() -> String {
     let mut bytes = [0u8; 64];
     let mut length = bytes.len();
     let read = unsafe {

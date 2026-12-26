@@ -58,6 +58,9 @@ impl State {
     pub fn next(&mut self) -> Option<HostEvent> {
         self.ready.pop_front().map(HostEvent::Admitted)
     }
+    pub fn asks(&self) -> bool {
+        self.pending.is_some()
+    }
     /// Whether a question about a command that was started here is open.
     pub fn asks_about(&self, id: &str) -> bool {
         self.pending.as_ref().is_some_and(|pending| matches!(pending.origin, Origin::Native) && pending.command.id == id)
@@ -144,6 +147,12 @@ fn ask(state: &mut SharedState, command: Command, values: Value, reason: Reason,
     let outside = reason == Reason::Link || state.outside.guest;
     state.outside.pending = Some(Pending { question: number, command, values, reason, origin, outside, asked: Instant::now(), _dialog: dialog });
     Ok(())
+}
+/// A question that stays open.
+#[cfg(test)]
+pub(super) fn ask_something(state: &mut SharedState) {
+    let command = state.configuration.current().commands[0].clone();
+    assert!(ask(state, command, json!({}), Reason::Confirm, Origin::Native).is_ok());
 }
 fn show(state: &mut SharedState, question: Question, number: u64) -> Option<outside::Asking> {
     #[cfg(any(test, feature = "test-tools"))]

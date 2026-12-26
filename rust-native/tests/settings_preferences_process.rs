@@ -170,6 +170,30 @@ fn snippet_expansion_extra_commands_and_log_retention_are_settings() {
     assert_eq!(h.rpc(&json!({"op":"logs.retention"}))["result"]["failureDays"], 90);
 }
 #[test]
+fn the_weekly_notice_is_on_and_its_error_text_off_until_that_is_changed() {
+    let h = host();
+    let original = read_config(&h);
+    let page = nav(&h, "advanced");
+    let value = |page: &Value, label: &str| page["buttons"][button(page, label)]["value"].clone();
+    assert_eq!((value(&page, "Weekly Notice"), value(&page, "Error Text in Notice")), (json!(1), json!(0)));
+    assert_eq!(read_config(&h), original, "looking changes nothing");
+    let click = |label: &str, key: &str, on: bool| {
+        let page = nav(&h, "advanced");
+        probe(&h, "settings-control", json!({"index":button(&page, label)}));
+        let page = wait(&h, |v| v["surface"]["configuration"][key] == on && v["surface"]["busy"] == false);
+        assert_eq!(read_config(&h)[key], on);
+        page
+    };
+    click("Error Text in Notice", "weeklyErrorText", true);
+    let off = click("Weekly Notice", "weeklyErrors", false);
+    assert!(!off.to_string().contains("Error Text in Notice"), "nothing to choose without the notice");
+    let on = click("Weekly Notice", "weeklyErrors", true);
+    assert_eq!(value(&on, "Error Text in Notice"), 1);
+    let page = probe(&h, "settings-screenshot", json!({}));
+    layout_rules::check(&page["layout"], &["Keep Failures", "Weekly Notice", "Error Text in Notice"]);
+    capture(&h, "advanced-weekly-notice");
+}
+#[test]
 fn calculator_and_fallbacks_are_chosen_and_ordered_in_settings() {
     let h = host();
     let mut config = read_config(&h);

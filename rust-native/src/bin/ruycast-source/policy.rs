@@ -484,6 +484,7 @@ rust/src/product_version.rs
 rust/src/script.rs
 rust/src/script_folder.rs
 rust/src/trust.rs
+rust/src/weekly_errors.rs
 scripts/perf-probe.rs
 rust-native/src/bin/macos_effects_probe.rs
 rust-native/src/bin/private_results_fixture.rs
@@ -509,6 +510,7 @@ rust-native/src/launcher_layout.rs
 rust-native/src/open_with.rs
 rust-native/src/runtime_menu.rs
 rust-native/src/runtime_welcome.rs
+rust-native/src/runtime_weekly.rs
 rust-native/src/local_icons.rs
 rust-native/src/clipboard_queries.rs
 rust-native/src/os_command.rs

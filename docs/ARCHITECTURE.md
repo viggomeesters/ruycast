@@ -35,7 +35,7 @@ There are three kinds of threads, and one rule: only plain data crosses between 
 | `completion`, `records` | How a run ended; ranking, usage, logs and remembered values |
 | `requests`, `outside` | The command line; links, assistants and every question that comes first |
 | `configuration` | Changing the configuration and taking over the result |
-| `system`, `clipboard`, `utilities`, `builtins`, `menu`, `answers`, `private`, `welcome` | One area each |
+| `system`, `clipboard`, `utilities`, `builtins`, `menu`, `answers`, `private`, `welcome`, `weekly` | One area each |
 
 `native.rs` has the owner of a window, a `Controller`, and the loop of the app. Its parts:
 

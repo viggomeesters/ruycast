@@ -126,7 +126,7 @@ impl State {
     pub fn next_wake(&self) -> Option<Instant> {
         self.jobs.next_wake().into_iter().chain(self.again).min()
     }
-    fn locked(&self) -> bool {
+    pub fn locked(&self) -> bool {
         self.locked.as_ref().map_or_else(crate::clipboard_pace::locked, |file| file.exists())
     }
     /// The run copied a password and waits for what becomes of the history.
@@ -712,11 +712,7 @@ pub(super) fn report(state: &mut SharedState, w: &mut WindowRuntime, ui: Option<
     if w.passive_notice.as_ref().is_some_and(|n| n.serial != ui.notice_shown() && n.live(ui)) {
         return;
     }
-    w.notify(text, false);
-    if let Some(notice) = &mut w.passive_notice {
-        (notice.epoch, notice.intent, notice.dismissal) = (ui.latest_epoch(), ui.latest_intent(), ui.latest_dismissal());
-        state.utility.offered = Some((serial, notice.serial));
-    }
+    state.utility.offered = Some((serial, w.offer(text, None, ui)));
 }
 
 #[allow(clippy::too_many_arguments)]

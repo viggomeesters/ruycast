@@ -9,6 +9,7 @@ pub mod script;
 pub mod script_folder;
 pub mod link;
 pub mod trust;
+pub mod weekly_errors;
 pub mod product_version;
 use chrono::DateTime;
 use serde::{Deserialize, Serialize};
@@ -176,6 +177,12 @@ pub struct Config {
     /// when absent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub script_folder: Option<String>,
+    /// A notice once a week when commands failed; on unless set to false.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub weekly_errors: Option<bool>,
+    /// That notice also has the last error, which can contain paths.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub weekly_error_text: Option<bool>,
     pub commands: Vec<Command>,
 }
 /// Every setting that `config set` takes, by its name in config.json. A test
@@ -204,6 +211,8 @@ pub const SETTINGS: &[&str] = &[
     "favorites",
     "showSuggestions",
     "scriptFolder",
+    "weeklyErrors",
+    "weeklyErrorText",
     "commands",
 ];
 /// Names a setting that does not exist, before the reader of the types does,
@@ -1089,7 +1098,7 @@ mod tests {
             },
             snippet_expansion_enabled: true, hyper_key_enabled: true, separate_command_keys: Some(true), theme: Some("dark".into()), menu_bar_visible: Some(true),
             auto_quit: [("own.app".into(), AutoQuitSettings { allow_unverified_activity: true, enabled: true, minutes: 1 })].into(),
-            calculator: Some(true), fallbacks: Some(vec![]), favorites: Some(vec![]), show_suggestions: Some(true), script_folder: Some("~/x".into()), commands: vec![],
+            calculator: Some(true), fallbacks: Some(vec![]), favorites: Some(vec![]), show_suggestions: Some(true), script_folder: Some("~/x".into()), weekly_errors: Some(true), weekly_error_text: Some(true), commands: vec![],
         };
         let value = json!(config);
         validate(&value).unwrap();
@@ -1166,6 +1175,7 @@ mod tests {
         let mut config = default_config();
         let plain = validate(&config).unwrap();
         assert!(plain.calculator.is_none() && plain.fallbacks.is_none() && plain.favorites.is_none() && plain.show_suggestions.is_none());
+        assert!(plain.weekly_errors.is_none() && plain.weekly_error_text.is_none());
         config["favorites"] = json!(["app.safari", "no.longer.there"]);
         config["showSuggestions"] = json!(false);
         assert!(!serde_json::to_string(&plain).unwrap().contains("\"windows\""));
