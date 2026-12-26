@@ -12,7 +12,6 @@ use std::{
     time::{Duration, Instant},
 };
 
-const UNPUBLISHED_PROBE_REFUSAL: &str = "Native view changed before probe dispatch.";
 pub fn normal_host() -> PathBuf {
     let path = std::env::var_os("RUYCAST_TEST_NORMAL_HOST")
         .map(PathBuf::from)
@@ -39,6 +38,7 @@ impl Bridge {
     pub fn start(&mut self) {
         self.host.start_entry(Entry::HiddenTest);
     }
+    #[track_caller]
     pub fn settled(&self, predicate: impl Fn(&Value) -> bool) -> Value {
         self.host.wait(|s| {
             s["configurationUpdating"] != true
@@ -47,9 +47,11 @@ impl Bridge {
                 && predicate(s)
         })
     }
+    #[track_caller]
     pub fn probe(&self, action: &str, fields: Value) -> Value {
         self.probe_until(action, fields, Instant::now() + Duration::from_secs(3))
     }
+    #[track_caller]
     pub fn probe_until(&self, action: &str, fields: Value, deadline: Instant) -> Value {
         let mut request = fields.as_object().unwrap().clone();
         request.insert("op".into(), json!("native.test"));
@@ -68,7 +70,7 @@ impl Bridge {
                 return response["result"].clone();
             }
             // This exact refusal precedes native_probe; every other refusal stays terminal.
-            if response["error"].as_str() != Some(UNPUBLISHED_PROBE_REFUSAL) {
+            if response["error"].as_str() != Some(runtime_host::native_probe::UNPUBLISHED) {
                 assert_eq!(response["ok"], true, "{response}");
             }
             thread::sleep(
@@ -76,6 +78,7 @@ impl Bridge {
             );
         }
     }
+    #[track_caller]
     pub fn capture(&self, name: &str) -> Value {
         let value = self.probe("screenshot", json!({}));
         let image = self.profile.join("native-probe.png");

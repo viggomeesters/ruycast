@@ -243,6 +243,9 @@ fn work_status_host(mode: &str) -> Bridge {
     let writer = dir.join("viggo-work-writer");
     fs::copy(env!("CARGO_BIN_EXE_work-failure-fixture"), &writer).unwrap();
     fs::set_permissions(&writer, fs::Permissions::from_mode(0o700)).unwrap();
+    // macOS checks a new program at its first launch, which can take seconds on
+    // a busy Mac. That is not part of the command's own time.
+    run(std::process::Command::new(&writer).arg("--ruycast-writer-capability-v1").env_clear().env("HOME", &host.base), Duration::from_secs(20));
     let mut config = default_config();
     config["commands"].as_array_mut().unwrap().push(json!({
         "id":"task.status.todo", "title":"Owned Work Status", "aliases":["workstatusfixture"],
@@ -259,7 +262,7 @@ fn work_status_host(mode: &str) -> Bridge {
 fn work_status_cancel_before_admission_does_not_write() {
     let host = work_status_host("before");
     actions::key(&host, 36, 0, "\r", false);
-    wait_marker(&host.base.join("before-grant"), "ready");
+    wait_work_marker(&host, "before-grant", "ready");
     actions::key(&host, 53, 0, "", false);
     host.wait(|s| s["scriptsRunning"] == 0);
     assert!(!host.base.join("postimage").exists());
@@ -270,13 +273,13 @@ fn work_status_cancel_before_admission_does_not_write() {
 fn work_status_finishes_after_admission_without_reopening_stale_ui() {
     let host = work_status_host("after");
     actions::key(&host, 36, 0, "\r", false);
-    wait_marker(&host.base.join("postimage"), "written");
+    wait_work_marker(&host, "postimage", "written");
     actions::key(&host, 53, 0, "", false);
     host.wait(|s| s["nativeUI"]["visible"] == false);
     actions::show(&host, "workstatusfixture");
     fs::write(host.base.join("release-after"), b"go").unwrap();
     host.wait(|s| s["scriptsRunning"] == 0);
-    wait_marker(&host.base.join("receipt"), "committed");
+    wait_work_marker(&host, "receipt", "committed");
     assert_eq!(host.rpc(&json!({"op":"status"}))["result"]["nativeUI"]["visible"], true);
     let logs = host.rpc(&json!({"op":"logs","commandID":"task.status.todo"}));
     let entries = logs["result"].as_array().unwrap();
@@ -290,7 +293,7 @@ fn work_status_finishes_after_admission_without_reopening_stale_ui() {
 fn private_status_keeps_ordinary_cancellation() {
     let host = work_status_host("private");
     actions::key(&host, 36, 0, "\r", false);
-    wait_marker(&host.base.join("private-started"), "ready");
+    wait_work_marker(&host, "private-started", "ready");
     actions::key(&host, 53, 0, "", false);
     host.wait(|s| s["scriptsRunning"] == 0);
     assert!(!host.base.join("receipt").exists());
@@ -307,7 +310,7 @@ fn private_status_decline_keeps_success_behavior() {
 fn older_writer_falls_back_to_existing_cancellation_without_sentinel() {
     let host = work_status_host("legacy");
     actions::key(&host, 36, 0, "\r", false);
-    wait_marker(&host.base.join("legacy-started"), "ready");
+    wait_work_marker(&host, "legacy-started", "ready");
     actions::key(&host, 53, 0, "", false);
     host.wait(|s| s["scriptsRunning"] == 0);
 }
@@ -317,7 +320,7 @@ fn granted_work_status_is_still_stopped_by_host_shutdown_or_death() {
     for graceful in [true, false] {
         let mut host = work_status_host("after");
         actions::key(&host, 36, 0, "\r", false);
-        wait_marker(&host.base.join("postimage"), "written");
+        wait_work_marker(&host, "postimage", "written");
         let pid: i32 = fs::read_to_string(host.base.join("writer-pid")).unwrap().parse().unwrap();
         host.host.stop(graceful);
         let deadline = Instant::now() + Duration::from_secs(5);
@@ -355,7 +358,7 @@ fn capable_writer_without_handshake_cannot_report_success() {
 fn granted_work_status_timeout_does_not_claim_a_receipt() {
     let host = work_status_host("after");
     actions::key(&host, 36, 0, "\r", false);
-    wait_marker(&host.base.join("postimage"), "written");
+    wait_work_marker(&host, "postimage", "written");
     host.wait(|s| s["scriptsRunning"] == 0);
     assert!(!host.base.join("receipt").exists());
     let logs = host.rpc(&json!({"op":"logs","commandID":"task.status.todo","errorsOnly":true}));
@@ -517,6 +520,13 @@ fn composition_keeps_escape_until_committed() {
     assert_dead(pid);
 }
 fn wait_marker(path: &Path, expected: &str) {
+    wait_marker_or(path, expected, String::new);
+}
+/// Like `wait_marker`, and says what the host logged when there is none.
+fn wait_work_marker(host: &Bridge, name: &str, expected: &str) {
+    wait_marker_or(&host.base.join(name), expected, || host.rpc(&json!({"op":"logs","commandID":"task.status.todo"})).to_string());
+}
+fn wait_marker_or(path: &Path, expected: &str, reason: impl Fn() -> String) {
     // A busy Mac can take seconds to start the fixture script; a correct
     // marker still returns at once.
     let deadline = Instant::now() + Duration::from_secs(20);
@@ -526,7 +536,8 @@ fn wait_marker(path: &Path, expected: &str) {
         }
         assert!(
             Instant::now() < deadline,
-            "fixture marker missing or incorrect"
+            "fixture marker missing or incorrect {}",
+            reason()
         );
         thread::sleep(Duration::from_millis(10));
     }

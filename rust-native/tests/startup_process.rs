@@ -1,5 +1,7 @@
 //! Real owned headless/hidden protocol; no normal startup or actual permissions.
 #![cfg(feature = "test-tools")]
+#[path = "support/native_probe.rs"]
+mod native_probe;
 use serde_json::{json, Value};
 #[path = "support/child_output.rs"]
 mod child_output;
@@ -55,11 +57,14 @@ impl Drop for Host {
     }
 }
 fn rpc(socket: &Path, request: Value) -> Value {
+    native_probe::answered(&request, native_probe::soon(), |request| Ok::<_, ()>(send(socket, request))).unwrap()
+}
+fn send(socket: &Path, request: &Value) -> Value {
     let mut stream = child_output::connect(socket);
     stream
         .set_read_timeout(Some(Duration::from_secs(3)))
         .unwrap();
-    serde_json::to_writer(&mut stream, &request).unwrap();
+    serde_json::to_writer(&mut stream, request).unwrap();
     stream.write_all(b"\n").unwrap();
     let mut line = String::new();
     BufReader::new(stream).read_line(&mut line).unwrap();
@@ -166,7 +171,8 @@ fn host_with_mode(
         socket: profile.join("control.sock"),
     };
     let until = Instant::now() + Duration::from_secs(8);
-    while !h.socket.exists() {
+    // The file is there a moment before the host answers on it.
+    while std::os::unix::net::UnixStream::connect(&h.socket).is_err() {
         assert!(Instant::now() < until, "owned host readiness timeout");
         std::thread::sleep(Duration::from_millis(10));
     }
@@ -818,7 +824,7 @@ fn settings_disabled_dryrun_and_discovered_identity_cannot_bypass_saved_policy()
         .env("RUYCAST_NATIVE_TEST_APP_ROOTS",serde_json::to_string(&vec![h.base.join("Applications")]).unwrap())
         .stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::inherit()).spawn().unwrap();
     let deadline=Instant::now()+Duration::from_secs(8);
-    while !h.socket.exists() {assert!(Instant::now()<deadline);std::thread::sleep(Duration::from_millis(10));}
+    while std::os::unix::net::UnixStream::connect(&h.socket).is_err() {assert!(Instant::now()<deadline);std::thread::sleep(Duration::from_millis(10));}
     let discovered="discovered.dev.fixture.settings-policy";
     loop {
         let rows=h.cli(&["search","Owned Settings Discovery"],true);

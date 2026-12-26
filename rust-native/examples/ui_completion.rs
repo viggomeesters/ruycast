@@ -1,4 +1,6 @@
 //! Owned native process checks. Never opens a window or a personal profile.
+#[path = "../tests/support/native_probe.rs"]
+mod native_probe;
 use ruycast_native::layout_rules::{self, Frame};
 use ruycast_native::presentation::SCREEN_MARGIN;
 use serde_json::{json, Value};
@@ -26,7 +28,7 @@ fn ui_validation_file(root: &Path, kind: &str) -> Option<PathBuf> {
     let expected = expected.to_str().expect("UI validation hash must be UTF8");
     assert!(expected.len()==64 && expected.bytes().all(|b|b.is_ascii_hexdigit()), "Invalid UI validation hash");
     let (tree,leaf) = match kind {
-        "HOST" => ("validation-native","ruycast-native"),
+        "HOST" => ("validation-build","ruycast-native"),
         "FIXTURE" => ("validation-build","private-results-fixture"),
         _ => panic!("Unknown UI validation artifact role"),
     };
@@ -261,7 +263,8 @@ impl Host {
             out,
         };
         let end = Instant::now() + Duration::from_secs(8);
-        while !h.profile.join("control.sock").exists() {
+        // The file is there a moment before the host answers on it.
+        while UnixStream::connect(h.profile.join("control.sock")).is_err() {
             assert!(Instant::now() < end, "Own host did not start");
             thread::sleep(Duration::from_millis(20));
         }
@@ -269,6 +272,11 @@ impl Host {
         h
     }
     fn rpc(&self, value: Value) -> Value {
+        let value = native_probe::answered(&value, native_probe::soon(), |value| Ok::<_, ()>(self.send(value))).unwrap();
+        assert_eq!(value["ok"], true, "{value}");
+        value["result"].clone()
+    }
+    fn send(&self, value: &Value) -> Value {
         let mut stream = UnixStream::connect(self.profile.join("control.sock")).unwrap();
         stream
             .set_read_timeout(Some(Duration::from_secs(5)))
@@ -276,9 +284,7 @@ impl Host {
         writeln!(stream, "{value}").unwrap();
         let mut line = String::new();
         BufReader::new(stream).read_line(&mut line).unwrap();
-        let value: Value = serde_json::from_str(&line).unwrap();
-        assert_eq!(value["ok"], true, "{value}");
-        value["result"].clone()
+        serde_json::from_str(&line).unwrap()
     }
     #[track_caller]
     fn wait(&self, predicate: impl Fn(&Value) -> bool) -> Value {

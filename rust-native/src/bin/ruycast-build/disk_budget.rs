@@ -11,8 +11,9 @@ use std::{
 pub const FREE_SPACE_FLOOR: u64 = 35_000_000_000;
 pub const DEBUG_BUILD_PEAK: u64 = 2_000_000_000;
 pub const RELEASE_BUILD_PEAK: u64 = 3_000_000_000;
-pub const VALIDATION_PEAK: u64 = 8_000_000_000;
-pub const VERIFICATION_PIPELINE_PEAK: u64 = 11_000_000_000;
+/// A full gate after `clean-build-caches` took 5.4 GB.
+pub const VALIDATION_PEAK: u64 = 6_000_000_000;
+pub const VERIFICATION_PIPELINE_PEAK: u64 = VALIDATION_PEAK + RELEASE_BUILD_PEAK;
 
 const CACHE_ROOTS: &[&str] = &[
     ".build/full-rust-debug/core",
@@ -25,13 +26,20 @@ const CACHE_ROOTS: &[&str] = &[
     ".build/oracle-policy",
     "rust-native/.build",
     "rust-native/.build/validation-build",
-    "rust-native/.build/validation-headless",
-    "rust-native/.build/validation-native",
     "rust-native/.build/validation-release",
 ];
-/// Where the crates were built before their output became hidden. Nothing
-/// writes here any more, so all of it goes.
-const OLD_OUTPUT: &[&str] = &["rust-native/target", "rust/target"];
+/// Folders that go as a whole, because nothing needs a file in them later.
+const WHOLE: &[&str] = &[
+    // Where the crates were built before their output became hidden.
+    "rust-native/target",
+    "rust/target",
+    // Left behind by an older gate.
+    "rust-native/.build/validation-headless",
+    "rust-native/.build/validation-native",
+    // The gate runs these builds itself and copies what others need.
+    "rust-native/.build/validation-core",
+    "rust-native/.build/validation-default",
+];
 const CACHE_DIRECTORIES: &[&str] = &["build", "deps", "incremental", ".fingerprint"];
 const PROFILES: &[&str] = &["debug", "release", "test"];
 const TARGET_TRIPLES: &[&str] = &["aarch64-apple-darwin", "x86_64-apple-darwin"];
@@ -157,7 +165,7 @@ fn cache_bytes(path: &Path) -> Result<u64> {
 fn whole_bytes(path: &Path, device: u64) -> Result<u64> {
     let meta = fs::symlink_metadata(path).map_err(error)?;
     if meta.uid() != unsafe { libc::geteuid() } || meta.dev() != device {
-        return Err(format!("Refusing old output of another owner or disk: {}", path.display()));
+        return Err(format!("Refusing output of another owner or disk: {}", path.display()));
     }
     if !meta.is_dir() {
         return Ok(meta.len());
@@ -166,7 +174,7 @@ fn whole_bytes(path: &Path, device: u64) -> Result<u64> {
     for entry in fs::read_dir(path).map_err(error)? {
         total = total
             .checked_add(whole_bytes(&entry.map_err(error)?.path(), device)?)
-            .ok_or("Old output byte count overflowed.")?;
+            .ok_or("Output byte count overflowed.")?;
     }
     Ok(total)
 }
@@ -235,7 +243,7 @@ fn last_change(path: &Path) -> Result<i64> {
     Ok(latest)
 }
 
-/// Whether any allowlisted Cargo cache or old output exists, and if so whether none of them
+/// Whether any allowlisted Cargo cache or whole folder exists, and if so whether none of them
 /// changed in the last `seconds`.
 pub fn unused_for(root: &Path, seconds: i64, now: i64) -> Result<bool> {
     let mut latest = None;
@@ -252,7 +260,7 @@ pub fn unused_for(root: &Path, seconds: i64, now: i64) -> Result<bool> {
             }
         }
     }
-    for relative in OLD_OUTPUT {
+    for relative in WHOLE {
         if let Some(old) = checked_dir(root, Path::new(relative))? {
             latest = latest.max(Some(last_change(&old)?));
         }
@@ -309,7 +317,7 @@ pub fn clean(root: &Path, lease: &BuildLock) -> Result<serde_json::Value> {
             }
         }
     }
-    for relative in OLD_OUTPUT {
+    for relative in WHOLE {
         let Some(old) = checked_dir(root, Path::new(relative))? else {
             continue;
         };
@@ -319,7 +327,7 @@ pub fn clean(root: &Path, lease: &BuildLock) -> Result<serde_json::Value> {
         lease.validate()?;
         let current = checked_dir(root, Path::new(relative))?.map(fs::symlink_metadata);
         if !matches!(current, Some(Ok(current)) if (current.dev(), current.ino()) == (metadata.dev(), metadata.ino())) {
-            return Err(format!("Old output identity changed: {}", old.display()));
+            return Err(format!("Output identity changed: {}", old.display()));
         }
         fs::remove_dir_all(&old).map_err(error)?;
         removed_bytes = removed_bytes
@@ -504,21 +512,21 @@ mod tests {
         fs::create_dir(&outside).unwrap();
         fs::write(outside.join("keep"), b"outside").unwrap();
         let lease = BuildLock::acquire_from_environment(&root, &std::collections::BTreeMap::new()).unwrap();
-        for old in OLD_OUTPUT {
+        for old in WHOLE {
             let old = root.join(old);
             fs::create_dir_all(old.join("verification")).unwrap();
             fs::write(old.join("verification/report.json"), b"old").unwrap();
             std::os::unix::fs::symlink(&outside, old.join("evidence")).unwrap();
             fs::write(old.parent().unwrap().join("Cargo.toml"), b"source").unwrap();
         }
-        let changed = last_change(&root.join(OLD_OUTPUT[0])).unwrap();
+        let changed = last_change(&root.join(WHOLE[0])).unwrap();
         assert!(!unused_for(&root, 60, changed).unwrap() && unused_for(&root, 60, changed + 3600).unwrap());
-        assert_eq!(clean(&root, &lease).unwrap()["removedDirectories"], json!(OLD_OUTPUT));
-        for old in OLD_OUTPUT {
+        assert_eq!(clean(&root, &lease).unwrap()["removedDirectories"], json!(WHOLE));
+        for old in WHOLE {
             assert!(!root.join(old).exists() && root.join(old).with_file_name("Cargo.toml").is_file());
         }
         // The folder itself, or one above it, may not lead out of the checkout.
-        std::os::unix::fs::symlink(&outside, root.join(OLD_OUTPUT[0])).unwrap();
+        std::os::unix::fs::symlink(&outside, root.join(WHOLE[0])).unwrap();
         assert!(clean(&root, &lease).unwrap_err().contains("linked"));
         assert!(unused_for(&root, 0, i64::MAX).is_err());
         assert_eq!(fs::read(outside.join("keep")).unwrap(), b"outside");

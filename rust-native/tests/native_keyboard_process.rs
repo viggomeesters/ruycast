@@ -11,7 +11,7 @@ mod child_output;
 mod native_keyboard;
 use native_keyboard::{
     actions,
-    actions::native_bridge::{runtime_host::default_config, Bridge},
+    actions::native_bridge::{runtime_host::{self, default_config}, Bridge},
     *,
 };
 use serde_json::{json, Value};
@@ -1320,11 +1320,9 @@ fn keyword_quit_during_effect(phase: &str, rich: bool) {
     let text = if rich { "x" } else { "c" };
     let (sender, receiver) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
-        let reply = actions::native_bridge::runtime_host::status_rpc::request(
-            &socket,
-            &json!({"op":"native.test","action":"keyboard-keyword","control":"event","text":text}),
-            std::time::Instant::now() + Duration::from_secs(3),
-        );
+        let end = std::time::Instant::now() + Duration::from_secs(3);
+        let request = json!({"op":"native.test","action":"keyboard-keyword","control":"event","text":text});
+        let reply = runtime_host::native_probe::answered(&request, end, |request| runtime_host::status_rpc::request(&socket, request, end));
         let _ = sender.send(reply);
     });
     wait_file(&h.base.join(format!("keyword-{phase}-entered")));
@@ -1776,11 +1774,9 @@ fn native_hid_source_callback_failure_keeps_cleanup_and_profile_until_recovered(
     let fault = h.base.join("hid-fail-manager_close");
     fs::write(&fault, b"").unwrap();
     let cleanup = RemoveFault(fault);
-    if let Ok(reply) = actions::native_bridge::runtime_host::status_rpc::request(
-        &h.socket(),
-        &json!({"op":"native.test","action":"keyboard-source-failure"}),
-        std::time::Instant::now() + Duration::from_secs(3),
-    ) {
+    let end = std::time::Instant::now() + Duration::from_secs(3);
+    let request = json!({"op":"native.test","action":"keyboard-source-failure"});
+    if let Ok(reply) = runtime_host::native_probe::answered(&request, end, |request| runtime_host::status_rpc::request(&h.socket(), request, end)) {
         assert_eq!(reply["ok"], true, "{reply}");
     }
     std::thread::sleep(Duration::from_millis(150));

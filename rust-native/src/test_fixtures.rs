@@ -8,13 +8,19 @@ use std::{
     time::{Duration, Instant},
 };
 
+/// Built once per process: a second build puts the file in place again while
+/// another test loads it.
 pub fn fcntl(log: &Path) -> PathBuf {
-    build(
-        log,
-        "RUYCAST_TEST_FCNTL_SHIM",
-        "fcntl-sync-shim",
-        "libfcntl_sync_shim.dylib",
-    )
+    static SHIM: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+    SHIM.get_or_init(|| {
+        build(
+            log,
+            "RUYCAST_TEST_FCNTL_SHIM",
+            "fcntl-sync-shim",
+            "libfcntl_sync_shim.dylib",
+        )
+    })
+    .clone()
 }
 
 pub fn dashboard(log: &Path) -> PathBuf {

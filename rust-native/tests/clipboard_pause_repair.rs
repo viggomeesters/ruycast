@@ -1,5 +1,7 @@
 //! Real headless host with a pre-main abort guard on the general pasteboard.
 //! Disposable profiles only; no AppKit activation, keys, Keychain or user data.
+#[path = "support/native_probe.rs"]
+mod native_probe;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 #[path = "support/status_rpc.rs"]
@@ -19,11 +21,14 @@ use std::{
 #[path = "support/child_output.rs"]
 mod child_output;
 fn rpc(socket: &Path, request: Value) -> Value {
+    native_probe::answered(&request, native_probe::soon(), |request| Ok::<_, ()>(send(socket, request))).unwrap()
+}
+fn send(socket: &Path, request: &Value) -> Value {
     let mut stream = child_output::connect(socket);
     stream
         .set_read_timeout(Some(Duration::from_secs(4)))
         .unwrap();
-    serde_json::to_writer(&mut stream, &request).unwrap();
+    serde_json::to_writer(&mut stream, request).unwrap();
     stream.write_all(b"\n").unwrap();
     let mut line = String::new();
     BufReader::new(stream).read_line(&mut line).unwrap();

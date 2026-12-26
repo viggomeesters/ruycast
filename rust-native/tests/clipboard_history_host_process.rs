@@ -609,6 +609,7 @@ const SOURCES: &[&str] = &[
     "rust-native/tests/support/runtime_host.rs",
     "rust-native/tests/support/native_bridge.rs",
     "rust-native/tests/support/status_rpc.rs",
+    "rust-native/tests/support/native_probe.rs",
     "rust-native/tests/support/child_output.rs",
     "rust-native/tests/fixtures/workspace_sdk.rs",
     "rust-native/tests/fixtures/snippet_effects_sdk.rs",

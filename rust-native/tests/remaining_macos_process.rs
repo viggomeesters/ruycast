@@ -1,6 +1,8 @@
 //! Real control sockets and owned hidden AppKit surfaces. No external query,
 //! native lock/kill/global key, personal index or user window is exercised.
 #![cfg(feature = "test-tools")]
+#[path = "support/native_probe.rs"]
+mod native_probe;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 #[path = "support/child_output.rs"]
@@ -206,7 +208,7 @@ impl Host {
         serde_json::from_str(&line).map_err(|e| e.to_string())
     }
     fn rpc(&self, value: Value) -> Value {
-        self.try_rpc(value).unwrap()
+        native_probe::answered(&value, native_probe::soon(), |value| self.try_rpc(value.clone())).unwrap()
     }
     fn ok(&self, value: Value) -> Value {
         let result = self.rpc(value);

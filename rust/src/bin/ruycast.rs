@@ -599,7 +599,22 @@ fn main() {
             assert_eq!(stdout.lines().count(),1,"One complete JSON envelope per command");
             let value:Value=serde_json::from_str(&stdout).unwrap();
             assert!(matches!((output.status.code(),value["ok"]==true),(Some(0),true)|(Some(1|2),false)),"JSON/exit contract: {value}");
+            // Shown when a later assertion fails.
+            println!("{args:?}: {value}");
             value
+        };
+        // The socket file is there just before the host listens on it, so the
+        // file alone does not say that a command gets an answer.
+        let answering=|server:&mut OwnedChild| {
+            let deadline=std::time::Instant::now()+Duration::from_secs(5);
+            loop {
+                let status=run(&["status"]);
+                if status["ok"]==true {return status;}
+                assert!(status["error"].as_str().unwrap().contains("socket is unavailable"),"{status}");
+                assert!(server.0.try_wait().unwrap().is_none(),"Owned headless fixture failed to start");
+                assert!(std::time::Instant::now()<deadline,"{status}");
+                thread::sleep(Duration::from_millis(5));
+            }
         };
         assert_eq!(run(&["config","init"])["ok"],true);
         assert_eq!(run(&["config","set","theme","\"light\""])["ok"],true,"Healthy offline lock/edit path");
@@ -610,9 +625,7 @@ fn main() {
         let mut server=OwnedChild(Command::new(&host).args(["host",owned.0.to_str().unwrap()]).env_clear()
             .env("HOME",&owned.0).env("RUYCAST_NATIVE_TEST_APP_ROOTS",json!([apps]).to_string()).env("PATH","/usr/bin:/bin")
             .stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::piped()).spawn().unwrap());
-        let deadline=std::time::Instant::now()+Duration::from_secs(5);
-        while !owned.0.join("p/control.sock").exists(){assert!(server.0.try_wait().unwrap().is_none(),"Owned headless fixture failed to start");assert!(std::time::Instant::now()<deadline);thread::sleep(Duration::from_millis(5));}
-        let status=run(&["status"]);assert_eq!(status["ok"],true);assert_eq!(status["result"]["headless"],true);
+        let status=answering(&mut server);assert_eq!(status["result"]["headless"],true);
         for key in ["version","name","profile","configPath","configDirectory","snippetExpansion","keyboard","hyper","modifierTaps","theme","health"] {
             assert!(status["result"][key].is_string(),"Original status string field missing: {key}: {status}");
         }
@@ -809,10 +822,7 @@ fn main() {
             let mut restarted=OwnedChild(Command::new(&host).args(["host",owned.0.to_str().unwrap()]).env_clear()
                 .env("HOME",&owned.0).env("RUYCAST_NATIVE_TEST_APP_ROOTS",json!([apps]).to_string()).env("PATH","/usr/bin:/bin")
                 .stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::piped()).spawn().unwrap());
-            let deadline=std::time::Instant::now()+Duration::from_secs(5);
-            while !owned.0.join("p/control.sock").exists(){assert!(restarted.0.try_wait().unwrap().is_none());assert!(std::time::Instant::now()<deadline);thread::sleep(Duration::from_millis(5));}
-            let restarted_status=run(&["status"]);
-            assert_eq!(restarted_status["ok"],true);
+            let restarted_status=answering(&mut restarted);
             assert_eq!(restarted_status["result"]["pid"],restarted.0.id());
             assert_eq!(restarted_status["result"]["configPath"],relocated.join("config.json").to_string_lossy().as_ref());
             assert_eq!(restarted_status["result"]["profile"],owned.0.join("p").to_string_lossy().as_ref());

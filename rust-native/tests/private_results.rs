@@ -199,7 +199,8 @@ impl Host {
         let mut host = Self { home, child, owns_home: true };
         let end = Instant::now() + Duration::from_secs(6);
         loop {
-            if host.home.join("p/control.sock").exists()
+            // The file is there a moment before the host answers on it.
+            if UnixStream::connect(host.home.join("p/control.sock")).is_ok()
                 && host.rpc(json!({"op":"status"}))["ok"] == true
             {
                 break;
@@ -793,7 +794,7 @@ fn public_performance_cli_and_rpc_preserve_real_search_reset_schema_and_privacy(
         .unwrap();
     let mut host = Host { home, child, owns_home: false };
     let deadline = Instant::now() + Duration::from_secs(6);
-    while !host.home.join("p/control.sock").exists() {
+    while UnixStream::connect(host.home.join("p/control.sock")).is_err() {
         assert!(
             host.child.try_wait().unwrap().is_none(),
             "owned performance host exited before readiness"

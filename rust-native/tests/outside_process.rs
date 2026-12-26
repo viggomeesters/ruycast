@@ -21,6 +21,7 @@ use std::{
 };
 
 const ID: &str = "scripts/mark.sh";
+#[track_caller]
 fn until(what: &str, mut ready: impl FnMut() -> bool) {
     let end = Instant::now() + Duration::from_secs(4);
     while !ready() {
@@ -41,14 +42,17 @@ fn write(h: &Bridge, header: &str) -> PathBuf {
 fn ran(h: &Bridge) -> Vec<String> {
     fs::read_to_string(h.base.join("ran")).unwrap_or_default().lines().map(str::to_owned).collect()
 }
+#[track_caller]
 fn known(h: &Bridge) -> Option<Value> {
     let commands = h.rpc(&json!({"op":"commands"}));
     commands["result"].as_array().unwrap().iter().find(|c| c["id"] == ID).cloned()
 }
+#[track_caller]
 fn listed(h: &Bridge) -> Value {
     until("the script did not appear by itself", || known(h).is_some());
     known(h).unwrap()
 }
+#[track_caller]
 fn outside(h: &Bridge, fields: Value) -> Value {
     let mut request = json!({"op":"outside.fixture"});
     request.as_object_mut().unwrap().extend(fields.as_object().unwrap().clone());
@@ -56,26 +60,38 @@ fn outside(h: &Bridge, fields: Value) -> Value {
     assert_eq!(reply["ok"], true, "{reply}");
     reply["result"].clone()
 }
+#[track_caller]
 fn question(h: &Bridge) -> Value {
-    until("nothing was asked", || !outside(h, json!({})).is_null());
-    outside(h, json!({}))
+    let end = Instant::now() + Duration::from_secs(4);
+    loop {
+        let asked = outside(h, json!({}));
+        if !asked.is_null() {
+            return asked;
+        }
+        assert!(Instant::now() < end, "nothing was asked: {} {}", h.probe("read", json!({})), h.rpc(&json!({"op":"logs"})));
+        std::thread::sleep(Duration::from_millis(15));
+    }
 }
+#[track_caller]
 fn answer(h: &Bridge, allowed: bool) {
     question(h);
     outside(h, json!({"allowed":allowed}));
     until("the answer was not taken", || outside(h, json!({})).is_null());
 }
+#[track_caller]
 fn quiet(h: &Bridge) {
     h.settled(|_| true);
     std::thread::sleep(Duration::from_millis(150));
     h.wait(|s| s["scriptsRunning"] == 0);
 }
 /// The first key that is certainly for the launcher.
+#[track_caller]
 fn take_part(h: &Bridge) {
     std::thread::sleep(Duration::from_millis(1100));
     key(h, 125, 0, "\u{f701}", false);
     h.settled(|_| true);
 }
+#[track_caller]
 fn save(h: &Bridge, change: impl FnOnce(&mut Value)) {
     let mut config = config(h);
     change(&mut config);
@@ -126,8 +142,13 @@ fn a_script_appears_by_itself_and_runs_only_after_its_exact_bytes_are_approved()
     assert_eq!(h.cli(&["run", ID])["ok"], true);
     // A command of the user's own cannot run the file around its approval.
     save(&h, |value| value["commands"].as_array_mut().unwrap().push(json!({"id":"own.sh","title":"Own way","kind":"script","target":"/bin/sh","arguments":["~/p/scripts/mark.sh"]})));
+    let bound = || h.rpc(&json!({"op":"commands"}))["result"].as_array().unwrap().iter().find(|c| c["id"] == "own.sh").map(|c| c["boundFiles"][0]["digest"].clone()).filter(Value::is_string);
+    until("the command was not bound to the file", || bound().is_some());
+    // The binding of these bytes, not of the change before: Ruycast refuses a
+    // Return when the file changed after its row was shown.
+    let before = bound();
     write(&h, "# ruycast: subtitle = Changed again\n");
-    until("the binding was not seen", || h.rpc(&json!({"op":"commands"}))["result"].as_array().unwrap().iter().any(|c| c["id"] == "own.sh" && c["boundFiles"][0]["digest"] != before && c["boundFiles"][0]["digest"].is_string()));
+    until("the binding was not seen", || bound().is_some_and(|digest| Some(digest) != before));
     show(&h, "Own way");
     key(&h, 36, 0, "\r", false);
     let asked = question(&h);

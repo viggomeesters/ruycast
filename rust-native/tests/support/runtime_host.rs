@@ -1,6 +1,8 @@
 //! Owned headless host, explicit executables and absolute-deadline Unix RPC.
 #[path = "child_output.rs"]
 mod child_output;
+#[path = "native_probe.rs"]
+pub mod native_probe;
 #[path = "status_rpc.rs"]
 pub mod status_rpc;
 use serde_json::{json, Value};
@@ -351,12 +353,16 @@ impl Host {
             self.process.as_mut().unwrap().try_wait().unwrap().is_none()
         });
     }
+    #[track_caller]
     pub fn rpc(&self, request: &Value) -> Value {
         self.rpc_timeout(request, Duration::from_secs(3))
     }
+    #[track_caller]
     pub fn rpc_timeout(&self, request: &Value, timeout: Duration) -> Value {
-        status_rpc::request(&self.socket(), request, Instant::now() + timeout).unwrap()
+        let end = Instant::now() + timeout;
+        native_probe::answered(request, end, |request| status_rpc::request(&self.socket(), request, end)).unwrap()
     }
+    #[track_caller]
     pub fn connect(&self, timeout: Duration) -> UnixStream {
         let stream = status_rpc::connect(&self.socket(), Instant::now() + timeout).unwrap();
         stream.set_nonblocking(false).unwrap();
@@ -364,12 +370,14 @@ impl Host {
         stream.set_write_timeout(Some(timeout)).unwrap();
         stream
     }
+    #[track_caller]
     pub fn cli_output(&self, args: &[&str]) -> Output {
         run(
             self.command(&self.settings.cli).args(args),
             Duration::from_secs(6),
         )
     }
+    #[track_caller]
     pub fn cli(&self, args: &[&str]) -> Value {
         let output = self.cli_output(args);
         assert!(
@@ -380,6 +388,7 @@ impl Host {
         );
         serde_json::from_slice(&output.stdout).unwrap()
     }
+    #[track_caller]
     pub fn wait(&self, predicate: impl Fn(&Value) -> bool) -> Value {
         let deadline = Instant::now() + Duration::from_secs(7);
         loop {
@@ -411,6 +420,7 @@ impl Host {
         fs::write(&temporary, bytes).unwrap();
         fs::rename(temporary, path).unwrap();
     }
+    #[track_caller]
     pub fn wait_exit(&mut self, timeout: Duration, kill_fallback: bool) -> Output {
         let deadline = Instant::now() + timeout;
         let status = loop {

@@ -96,6 +96,7 @@ rust-native/src/bin/ruycast-build/night.rs
 rust-native/src/bin/ruycast-build/pictures.rs
 rust-native/src/bin/ruycast-build/quick.rs
 rust-native/src/bin/ruycast-build/resume.rs
+rust-native/src/bin/ruycast-build/schedule.rs
 rust-native/src/bin/ruycast-build/validation.rs
 rust-native/src/bin/ruycast-build/test_catalog.rs
 rust-native/src/bin/ruycast-build/parity_wire.rs
@@ -549,6 +550,7 @@ rust-native/tests/fixtures/benchmark_host_fixture.rs
 rust-native/tests/support/child_output.rs
 rust-native/tests/support/hid_state_goldens.rs
 rust-native/tests/support/status_rpc.rs
+rust-native/tests/support/native_probe.rs
 rust-native/tests/support/runtime_host.rs
 rust-native/tests/support/native_bridge.rs
 rust-native/tests/support/native_actions.rs

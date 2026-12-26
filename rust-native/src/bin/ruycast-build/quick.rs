@@ -55,20 +55,10 @@ const ALWAYS: &[&str] = &[
     "clippy",
     "benchmark-driver-tools",
 ];
-/// Steps that read what an earlier, unselected step left behind: the native
-/// keyboard SDK binding, the clipboard-history compatibility dylib, and the
-/// test-tools binaries every `--features test-tools --test` step builds.
-fn producers(step: &str, examples: &[&str]) -> &'static [&'static str] {
-    match step {
-        "startup-process" | "system-search-sdk" | "item-binding-original-process" => {
-            &["native-keyboard-process", "clipboard-history-host-process"]
-        }
-        "cli-contract-process" | "task-date-process" | "polish-original-process" => {
-            &["private-results-process", "clipboard-history-host-process"]
-        }
-        _ if examples.contains(&"ui_completion") => &["clipboard-history-host-process"],
-        _ => &[],
-    }
+/// The step whose keyboard SDK binding `step` reads. What the other steps load
+/// comes from the build steps, which every quick check runs.
+fn producer(step: &str) -> Option<&'static str> {
+    matches!(step, "startup-process" | "system-search-sdk" | "item-binding-original-process").then_some("native-keyboard-process")
 }
 
 pub(super) enum Plan {
@@ -308,8 +298,7 @@ fn select(root: &Path, changed: &BTreeSet<String>, steps: &[Step]) -> Result<BTr
     }
     for step in steps {
         if wanted.contains(&step.name) {
-            let (_, examples) = targets(step);
-            wanted.extend(producers(&step.name, &examples).iter().map(|name| (*name).to_owned()));
+            wanted.extend(producer(&step.name).map(str::to_owned));
         }
     }
     let known: BTreeSet<&str> = steps.iter().map(|step| step.name.as_str()).collect();
@@ -435,7 +424,7 @@ mod tests {
         let probe = pick(&["rust-native/src/bin/keyword_probe.rs"]);
         assert!(probe.contains("keyword-process") && probe.contains("bins-test-tools"));
         let ui = pick(&[UI_EXAMPLE]);
-        assert!(ui.contains("settings-ui-process") && ui.contains("clipboard-history-host-process"), "producer");
+        assert!(ui.contains("settings-ui-process") && ui.contains("clipboard-history-sdk-build") && ui.contains("native-keyboard-process"), "producers");
         let startup = pick(&["rust-native/tests/startup_process.rs"]);
         assert!(startup.contains("native-keyboard-process") && startup.contains("benchmark-contract-1"));
         assert!(steps.len() > ui.len(), "one file never selects the whole matrix");

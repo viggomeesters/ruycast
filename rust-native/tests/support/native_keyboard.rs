@@ -17,6 +17,12 @@ use std::{
     time::{Duration, Instant},
 };
 
+/// Puts a file in place at once: a reader sees the old one or the new one.
+fn publish(path: &Path, write: impl FnOnce(&Path)) {
+    let staged = path.with_extension(format!("stage-{}", std::process::id()));
+    write(&staged);
+    fs::rename(&staged, path).unwrap();
+}
 fn sdk(owner: &Bridge, role: &'static str) -> PathBuf {
     assert!(matches!(role, "NativeKeyboard" | "GeneralKeyboard"));
     let executable = PathBuf::from(env!("CARGO_BIN_EXE_ruycast-native"));
@@ -43,9 +49,10 @@ fn sdk(owner: &Bridge, role: &'static str) -> PathBuf {
         let directory = PathBuf::from(evidence).join("host-sdks");
         fs::create_dir_all(&directory).unwrap();
         let artifact = directory.join(format!("{role}.dylib"));
-        if path != artifact {
-            fs::copy(&path, &artifact).unwrap();
-        }
+        // Another suite may be loading the same SDK, so replace it whole.
+        publish(&artifact, |file| {
+            fs::copy(&path, file).unwrap();
+        });
         let root = runtime_host::root();
         let sources = [
             "rust-native/Cargo.toml",
@@ -73,12 +80,8 @@ fn sdk(owner: &Bridge, role: &'static str) -> PathBuf {
         .collect::<BTreeMap<_, _>>();
         let sha = format!("{:x}", Sha256::digest(fs::read(&artifact).unwrap()));
         assert_eq!(sha, current);
-        fs::write(
-            directory.join(format!("{role}.json")),
-            serde_json::to_vec_pretty(&json!({"sources":sources,"artifact":artifact,"sha256":sha}))
-                .unwrap(),
-        )
-        .unwrap();
+        let binding = serde_json::to_vec_pretty(&json!({"sources":sources,"artifact":artifact,"sha256":sha})).unwrap();
+        publish(&directory.join(format!("{role}.json")), |file| fs::write(file, &binding).unwrap());
         (current.clone(), role)
     });
     assert_eq!(
@@ -153,6 +156,7 @@ pub fn host_for_role(
     }
     host
 }
+#[track_caller]
 pub fn emit(host: &Bridge, code: u32, modifiers: u32, fields: Value) -> Value {
     let mut fields = fields.as_object().unwrap().clone();
     fields.insert("code".into(), json!(code));
@@ -166,6 +170,7 @@ pub fn trace(host: &Bridge) -> Vec<Value> {
         .map(|line| serde_json::from_str(line).unwrap())
         .collect()
 }
+#[track_caller]
 pub fn wait_file(path: &Path) {
     let until = Instant::now() + Duration::from_secs(4);
     while !path.exists() {
@@ -176,6 +181,7 @@ pub fn wait_file(path: &Path) {
 pub fn script(id: &str, key: &str, target: &str, args: &[String]) -> Value {
     json!({"id":id,"title":"Own keyboard command","kind":"script","target":target,"arguments":args,"aliases":["keyfixture"],"hotkey":key,"timeout":5})
 }
+#[track_caller]
 pub fn capture(host: &Bridge, name: &str) -> Value {
     let value = host.probe("screenshot", json!({}));
     assert_eq!(value["windowShown"], false);

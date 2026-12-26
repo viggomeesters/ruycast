@@ -1,5 +1,7 @@
 //! The five original export workloads, with file-backed host diagnostics.
 #![cfg(feature = "test-tools")]
+#[path = "support/native_probe.rs"]
+mod native_probe;
 use serde_json::{json, Value};
 use std::{
     fs::{self, File, OpenOptions},
@@ -125,7 +127,7 @@ impl Host {
         serde_json::from_str(&line).map_err(|e| e.to_string())
     }
     fn rpc(&self, request: Value) -> Value {
-        self.rpc_timeout(request, Duration::from_secs(3)).unwrap()
+        native_probe::answered(&request, native_probe::soon(), |request| self.rpc_timeout(request.clone(), Duration::from_secs(3))).unwrap()
     }
     fn ok(&self, request: Value) -> Value {
         let v = self.rpc(request);

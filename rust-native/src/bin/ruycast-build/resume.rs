@@ -16,8 +16,8 @@ const TARGET_ROOTS: &[&str] = &[
     "rust-native/.build/headless-tools",
     "rust-native/.build/native-tools",
     "rust-native/.build/validation-build",
-    "rust-native/.build/validation-headless",
-    "rust-native/.build/validation-native",
+    "rust-native/.build/validation-core",
+    "rust-native/.build/validation-default",
     "rust-native/.build/validation-release",
 ];
 
