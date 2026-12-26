@@ -27,6 +27,7 @@ impl Controller {
                 ordering_allowed: matches!(&session,Model::Live{connection,..} if !connection.hidden_tests),
                 resident: Cell::new(ResidentWindow::Unordered),
                 blocked_orders: Cell::new(0),
+                caret: RefCell::new(None),
                 #[cfg(feature = "test-tools")]
                 hidden_repairs: Cell::new(0),
                 #[cfg(feature = "test-tools")]

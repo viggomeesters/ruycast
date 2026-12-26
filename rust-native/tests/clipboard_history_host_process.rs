@@ -814,6 +814,130 @@ fn undo_brings_back_an_item_that_was_searched_for() {
         shown(word, left + 1);
     }
 }
+/// A click in the preview gives it the keyboard; the launcher still gets the
+/// keys that are not for the text.
+#[test]
+fn keys_reach_the_launcher_after_a_click_in_the_preview() {
+    let _serial = HOST_SCENARIOS.lock().unwrap();
+    let h = host(json!({}));
+    for text in ["own first", "own second", "other"] { fixture(&h, text); }
+    until(&h, |items| items.as_array().unwrap().len() == 3);
+    let key = |code: u32, flags: u64, chars: &str| { h.probe("key-event", json!({"code":code,"flags":flags,"chars":chars})); };
+    let click = || assert_eq!(h.probe("clipboard-keyboard", json!({"take":true}))["focused"], true);
+    let preview = || h.probe("clipboard-keyboard", json!({}));
+    let shown = |what: &str, ready: &dyn Fn(&Value) -> bool| {
+        let end = Instant::now() + Duration::from_secs(4);
+        loop {
+            let now = h.probe("read", json!({}));
+            if ready(&now) { break; }
+            assert!(Instant::now() < end, "{what}: {now}");
+            thread::sleep(Duration::from_millis(20));
+        }
+        h.settled(|_| true);
+    };
+    let open = || {
+        assert_eq!(h.rpc(&json!({"op":"show", "mode":"clipboard"}))["ok"], true);
+        shown("opened", &|now| now["input"] == "" && now["rows"] == 3 && now["selectedRow"] == 0);
+    };
+    let words = |text: &'static str| move |now: &Value| now["screenText"].as_array().unwrap().iter().any(|line| line == text);
+    open();
+    // The text keeps its own keys: Command-A, and Shift with an arrow.
+    click();
+    key(0, 1 << 20, "a");
+    assert_eq!(preview(), json!({"focused":true,"selected":"other"}));
+    key(123, 1 << 17, "\u{f702}");
+    assert_eq!(preview(), json!({"focused":true,"selected":"othe"}));
+    // The arrows choose another item, also with something selected.
+    key(125, 0, "\u{f701}");
+    shown("down", &|now| now["selectedRow"] == 1 && now["responderSearch"] == true && words("own second")(now));
+    click();
+    key(126, 0, "\u{f700}");
+    shown("up", &|now| now["selectedRow"] == 0 && words("other")(now));
+    // Typing searches, and goes on behind what was typed before.
+    for letter in ["o", "w", "n"] {
+        click();
+        key(0, 0, letter);
+    }
+    shown("typing", &|now| now["input"] == "own" && now["rows"] == 2);
+    // The caret stays where it was, and so do the shortcuts for the field.
+    key(123, 0, "\u{f702}");
+    click();
+    key(0, 0, "x");
+    shown("caret", &|now| now["input"] == "owxn");
+    click();
+    key(51, 1 << 20, "\u{7f}");
+    shown("Command-Delete", &|now| now["input"] == "n");
+    click();
+    key(0, 1 << 20, "a");
+    assert_eq!(preview()["focused"], true, "Command-A stays with the text");
+    // Back in the field, where the caret stood before the "n".
+    key(124, 0, "\u{f703}");
+    key(51, 0, "\u{7f}");
+    shown("Delete", &|now| now["input"] == "" && now["rows"] == 3 && now["selectedRow"] == 0 && words("other")(now));
+    // Command-C copies from the preview; Command-V pastes in the search field.
+    // Both use the board of this test, not the clipboard of the Mac.
+    click();
+    key(0, 1 << 20, "a");
+    key(8, 1 << 20, "c");
+    assert_eq!(preview(), json!({"focused":true,"selected":"other"}));
+    key(9, 1 << 20, "v");
+    shown("Command-V", &|now| now["input"] == "other" && now["rows"] == 1);
+    for _ in 0..5 { key(51, 0, "\u{7f}"); }
+    shown("empty again", &|now| now["input"] == "" && now["rows"] == 3 && now["selectedRow"] == 0);
+    // The same on a Russian keyboard, where the key alone gives another letter.
+    let russian = |code: u32, chars: &str, alone: &str| { h.probe("key-event", json!({"code":code,"flags":1 << 20,"chars":chars,"alone":alone})); };
+    click();
+    russian(0, "a", "ф");
+    russian(8, "c", "с");
+    assert_eq!(preview(), json!({"focused":true,"selected":"other"}));
+    russian(9, "v", "м");
+    shown("Russian Command-V", &|now| now["input"] == "other" && now["rows"] == 1);
+    for _ in 0..5 { key(51, 0, "\u{7f}"); }
+    shown("empty once more", &|now| now["input"] == "" && now["rows"] == 3 && now["selectedRow"] == 0);
+    // Control-N and Control-P walk through the list.
+    click();
+    key(45, 1 << 18, "n");
+    shown("Control-N", &|now| now["selectedRow"] == 1 && words("own second")(now));
+    click();
+    key(35, 1 << 18, "p");
+    shown("Control-P", &|now| now["selectedRow"] == 0 && words("other")(now));
+    // A removal and its undo.
+    click();
+    key(7, 1 << 18, "x");
+    shown("deleted", &|now| now["rows"] == 2 && words("own second")(now));
+    click();
+    key(6, 1 << 20, "z");
+    shown("undone", &|now| now["rows"] == 3);
+    for letter in ["o", "w", "n"] { key(0, 0, letter); }
+    shown("typed again", &|now| now["input"] == "own" && now["rows"] == 2);
+    // Typing with the actions menu open searches the menu, as always, also
+    // when there is a click between two letters.
+    key(40, 1 << 20, "k");
+    shown("menu", &|now| now["actionsVisible"] == true);
+    click();
+    key(0, 0, "d");
+    key(0, 0, "e");
+    click();
+    key(0, 0, "l");
+    shown("menu search", &|now| now["input"] == "own" && now["actionLabels"].as_array().unwrap().iter().all(|label| label.as_str().unwrap().contains("Del")));
+    key(53, 0, "\u{1b}");
+    shown("menu closed", &|now| now["actionsVisible"] == false);
+    click();
+    key(53, 0, "\u{1b}");
+    h.settled(|s| s["nativeUI"]["visible"] == false);
+    // Return pastes the selected item.
+    open();
+    click();
+    let posts = || fs::read_to_string(h.base.join("workspace-trace.jsonl")).unwrap_or_default().matches("snippet-post").count();
+    let before = posts();
+    key(36, 0, "\r");
+    let end = Instant::now() + Duration::from_secs(4);
+    while posts() == before {
+        assert!(Instant::now() < end, "Return did not paste");
+        thread::sleep(Duration::from_millis(20));
+    }
+    h.settled(|s| s["nativeUI"]["visible"] == false);
+}
 #[test]
 fn pins_filters_edits_undo_and_text_in_images_in_the_real_view() {
     let _serial = HOST_SCENARIOS.lock().unwrap();

@@ -405,6 +405,41 @@ impl Controller {
         held.events.push(event.retain());
         true
     }
+    /// A key that was typed while a text beside the list has the keyboard. The
+    /// field that it is meant for takes the keyboard back and gets the key.
+    pub(crate) fn key_to_launcher(&self, event: &NSEvent) -> bool {
+        let Some(Some(field)) = self.guard_callback(|| self.focus_typing()) else { return false };
+        field.keyDown(event);
+        true
+    }
+    /// A shortcut goes past the window before any text gets it. One that is not
+    /// for the text beside the list then finds the keyboard where it belongs.
+    pub(crate) fn leave_preview(&self, event: &NSEvent) {
+        let shortcut = NSEventModifierFlags::Command | NSEventModifierFlags::Control;
+        let beside = event.r#type() == NSEventType::KeyDown
+            && event.modifierFlags().intersects(shortcut)
+            && self.ivars().panel.firstResponder().is_some_and(|text| crate::native_clipboard::is_beside(&text, event));
+        if beside {
+            self.guard_callback(|| self.focus_typing());
+        }
+    }
+    /// Gives the keyboard to the search field, or to that of the open menu.
+    /// Taking the keyboard selects everything, and the next letter would then
+    /// replace it: the caret goes back to where it was, or behind the text.
+    fn focus_typing(&self) -> Option<Retained<NSResponder>> {
+        let state = self.ivars();
+        let menu = state.session.borrow().actions_open();
+        if !state.panel.makeFirstResponder(Some(if menu { &state.surface.actions.search } else { &state.input })) {
+            return None;
+        }
+        let field = state.panel.firstResponder()?;
+        if let Some(text) = field.downcast_ref::<NSTextView>() {
+            let now = text.string();
+            let caret = state.panel.ivars().caret.borrow_mut().take().filter(|(_, before)| **before == *now);
+            text.setSelectedRange(objc2_foundation::NSRange::new(caret.map_or(now.length(), |(at, _)| at), 0));
+        }
+        Some(field)
+    }
     /// Lets the keys go on when the list they waited for is on screen, or when
     /// something else came instead. In the launcher and in Settings.
     pub(super) fn menu_shown(&self, data: &SurfaceData) {
