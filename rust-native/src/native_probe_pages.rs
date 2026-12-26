@@ -448,6 +448,7 @@ pub(super) fn probe(controller: &Controller, connection: &std::sync::Arc<ruycast
         Some("clipboard-preferences")=>{controller.library_navigate("tab","clipboard");},
         Some("clipboard-control")=>{let model=state.session.borrow();let s=model.clipboard().ok_or("Clipboard unavailable.")?;model.clipboard_action(request["operation"].as_str().unwrap_or(""),s.selected_id.clone(),s.revision,model.epoch(),model.dismissal());},
         Some("clipboard-reach")=>{return state.clipboard_panel.reach_probe(controller,request["way"].as_str().unwrap_or("")).map(|result|serde_json::json!({"ok":true,"result":result}));},
+        Some("clipboard-keyboard")=>{return state.clipboard_panel.keyboard_probe(request["take"]==true).map(|result|serde_json::json!({"ok":true,"result":result}));},
         Some("clipboard-retained-control")=>{state.clipboard_panel.probe(request["operation"].as_str().unwrap_or("read"))?;},
         Some("dashboard-read") => return Ok(serde_json::json!({"ok":true,"result":state.dashboard.probe()})),
         Some("process-sort")=>state.process_controls.choose(request["index"].as_i64().unwrap_or(0) as isize),

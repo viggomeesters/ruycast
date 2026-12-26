@@ -21,18 +21,52 @@ const SAMPLE: f64 = size::ROW + 2. * space::L;
 const HEAD: usize = 4000;
 /// When the rest of it follows, in seconds.
 const REST: f64 = 0.3;
+struct TextState {
+    /// What still has to be added behind the first part.
+    rest: RefCell<Option<String>>,
+    owner: RefCell<Option<Weak<Controller>>>,
+}
+/// Keys for the text itself while it has the keyboard: ⌘A, ⌘C, and what moves
+/// the caret or the selection. The launcher gets all others, as if the search
+/// field had not lost the keyboard.
+fn belongs_to_text(event: &NSEvent) -> bool {
+    let all = NSEventModifierFlags::Command | NSEventModifierFlags::Control | NSEventModifierFlags::Option | NSEventModifierFlags::Shift;
+    let flags = event.modifierFlags() & all;
+    match event.keyCode() {
+        // The arrows alone choose another item.
+        123..=126 => !flags.is_empty() && !flags.contains(NSEventModifierFlags::Control),
+        // Page Up, Page Down, Home and End.
+        115 | 116 | 119 | 121 => true,
+        _ => flags == NSEventModifierFlags::Command && matches!(ruycast_native::responder_edit::shortcut(event).as_str(), "a" | "c"),
+    }
+}
+/// Whether this is the text beside the list.
+pub fn is_text(responder: &NSResponder) -> bool {
+    responder.downcast_ref::<ClipboardText>().is_some()
+}
+/// Whether that text has the keyboard, but this key is not for it.
+pub fn is_beside(responder: &NSResponder, event: &NSEvent) -> bool {
+    is_text(responder) && !belongs_to_text(event)
+}
 define_class!(
     /// The text of an item, which opens with its first part. Whoever selects,
     /// copies or reads it gets all of it, also before the rest was due.
     #[unsafe(super = NSTextView)]
     #[thread_kind = MainThreadOnly]
-    #[ivars = RefCell<Option<String>>]
+    #[ivars = TextState]
     struct ClipboardText;
     impl ClipboardText {
         #[unsafe(method(becomeFirstResponder))]
         fn focused(&self) -> bool {
             self.fill();
             unsafe { msg_send![super(self), becomeFirstResponder] }
+        }
+        #[unsafe(method(keyDown:))]
+        fn typed(&self, event: &NSEvent) {
+            let owner = self.ivars().owner.borrow().as_ref().and_then(Weak::load);
+            if belongs_to_text(event) || !owner.is_some_and(|owner| owner.key_to_launcher(event)) {
+                unsafe { let _: () = msg_send![super(self), keyDown: event]; }
+            }
         }
         #[unsafe(method(mouseDown:))]
         fn pressed(&self, event: &NSEvent) {
@@ -58,13 +92,13 @@ define_class!(
 );
 impl ClipboardText {
     fn new(main: MainThreadMarker) -> Retained<Self> {
-        let text = Self::alloc(main).set_ivars(RefCell::new(None));
+        let text = Self::alloc(main).set_ivars(TextState { rest: RefCell::new(None), owner: RefCell::new(None) });
         unsafe { msg_send![super(text), init] }
     }
     /// Adds the rest behind what is there, which keeps a selection and the
     /// place where somebody reads.
     fn fill(&self) {
-        let rest = self.ivars().borrow_mut().take();
+        let rest = self.ivars().rest.borrow_mut().take();
         let Some(rest) = rest else { return };
         let end = objc2_foundation::NSRange::new(self.string().length(), 0);
         self.replaceCharactersInRange_withString(end, &NSString::from_str(&rest));
@@ -256,6 +290,7 @@ impl Panel {
             self.cleanup();
             return;
         };
+        *self.text.ivars().owner.borrow_mut() = Some(Weak::new(owner));
         // An empty list explains itself, over the whole width.
         self.root.setHidden(list.isHidden());
         let key = (epoch, dismissal, s.revision, s.selected_id.clone());
@@ -280,14 +315,14 @@ impl Panel {
     /// can be drawn, so the window opens with the part that can be seen.
     fn set_text(&self, owner: &Controller, shown: &str) {
         let current = self.text.string().to_string();
-        let whole = match &*self.text.ivars().borrow() {
+        let whole = match &*self.text.ivars().rest.borrow() {
             Some(rest) => shown.strip_prefix(&*current) == Some(rest.as_str()),
             None => current == shown,
         };
         if whole {
             return;
         }
-        self.text.ivars().borrow_mut().take();
+        self.text.ivars().rest.borrow_mut().take();
         self.rest_timer.borrow_mut().take();
         let cut = shown.char_indices().nth(HEAD).map_or(shown.len(), |(at, _)| at);
         let weak = Weak::new(owner);
@@ -307,7 +342,7 @@ impl Panel {
             _ => (shown, None),
         };
         self.text.setString(&NSString::from_str(head));
-        *self.text.ivars().borrow_mut() = rest;
+        *self.text.ivars().rest.borrow_mut() = rest;
         self.text_scroll.contentView().scrollToPoint(NSPoint::new(0., 0.));
         self.text_scroll.reflectScrolledClipView(&self.text_scroll.contentView());
     }
@@ -416,13 +451,27 @@ impl Panel {
             _ => return Err("Unknown way to reach the text".into()),
         }
         let after = self.text_length();
+        Ok(serde_json::json!({"before":before,"after":after,"copied":self.copied()}))
+    }
+    /// What Copy would write now, by way of a board of our own.
+    #[cfg(feature = "test-tools")]
+    fn copied(&self) -> Option<String> {
         let board = NSPasteboard::pasteboardWithUniqueName();
-        // The types that Copy writes, on a board of our own.
         self.text.writeSelectionToPasteboard_types(&board, &self.text.writablePasteboardTypes());
         let copied = board.stringForType(unsafe { NSPasteboardTypeString }).map(|text| text.to_string());
         board.clearContents();
         unsafe { let _: () = msg_send![&*board, releaseGlobally]; }
-        Ok(serde_json::json!({"before":before,"after":after,"copied":copied}))
+        copied
+    }
+    /// Gives the text the keyboard, as a click does, and tells what is selected.
+    #[cfg(feature = "test-tools")]
+    pub fn keyboard_probe(&self, take: bool) -> Result<serde_json::Value, String> {
+        let window = self.root.window().ok_or("No window")?;
+        if take && !window.makeFirstResponder(Some(&self.text)) {
+            return Err("The preview does not take the keyboard".into());
+        }
+        let focused = window.firstResponder().is_some_and(|responder| std::ptr::eq(&*responder, &**self.text as &NSResponder));
+        Ok(serde_json::json!({"focused":focused,"selected":self.copied()}))
     }
     #[cfg(feature = "test-tools")]
     pub fn probe(&self, action: &str) -> Result<(), String> {

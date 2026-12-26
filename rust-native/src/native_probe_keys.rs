@@ -183,7 +183,9 @@ pub(super) fn probe(controller: &Controller, connection: &std::sync::Arc<ruycast
             let code = u16::try_from(request["code"].as_u64().ok_or("Missing key code")?)
                 .map_err(|_| "Invalid key code")?;
             let chars = NSString::from_str(request["chars"].as_str().unwrap_or(""));
-            let event=NSEvent::keyEventWithType_location_modifierFlags_timestamp_windowNumber_context_characters_charactersIgnoringModifiers_isARepeat_keyCode(if request["action"]=="flags-event"{NSEventType::FlagsChanged}else{NSEventType::KeyDown},NSPoint::new(0.,0.),flags,0.,state.panel.windowNumber(),None,&chars,&chars,request["repeat"]==true,code).ok_or("Local key allocation failed")?;
+            // What the key gives without its modifiers, on another layout.
+            let alone = request["alone"].as_str().map_or_else(|| chars.clone(), NSString::from_str);
+            let event=NSEvent::keyEventWithType_location_modifierFlags_timestamp_windowNumber_context_characters_charactersIgnoringModifiers_isARepeat_keyCode(if request["action"]=="flags-event"{NSEventType::FlagsChanged}else{NSEventType::KeyDown},NSPoint::new(0.,0.),flags,0.,state.panel.windowNumber(),None,&chars,&alone,request["repeat"]==true,code).ok_or("Local key allocation failed")?;
             if request["action"] == "flags-event" {
                 unsafe {
                     let _: () = msg_send![&*state.surface.record,flagsChanged:&*event];

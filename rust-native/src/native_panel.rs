@@ -42,6 +42,9 @@ pub(super) struct PanelState {
     pub(super) ordering_allowed: bool,
     pub(super) resident: Cell<ResidentWindow>,
     pub(super) blocked_orders: Cell<u64>,
+    /// Where the caret was in a search field, and its text, when the text beside
+    /// the list took the keyboard.
+    pub(super) caret: RefCell<Option<(usize, Retained<NSString>)>>,
     #[cfg(feature = "test-tools")]
     pub(super) hidden_repairs: Cell<u64>,
     #[cfg(feature = "test-tools")]
@@ -54,6 +57,18 @@ define_class!(
     #[ivars = PanelState]
     pub(super) struct PalettePanel;
     impl PalettePanel {
+        #[unsafe(method(makeFirstResponder:))]
+        fn focus(&self, next: Option<&NSResponder>) -> bool {
+            if next.is_some_and(crate::native_clipboard::is_text) {
+                let field = self.firstResponder().and_then(|old| old.downcast::<NSTextView>().ok()).filter(|text| text.isFieldEditor());
+                if let Some(text) = field {
+                    let range = text.selectedRange();
+                    // A new selection would not say where typing goes on.
+                    *self.ivars().caret.borrow_mut() = (range.length == 0).then(|| (range.location, objc2_foundation::NSCopying::copy(&*text.string())));
+                }
+            }
+            unsafe { msg_send![super(self), makeFirstResponder: next] }
+        }
         #[unsafe(method(orderBack:))]
         fn order_back(&self,sender:Option<&objc2::runtime::AnyObject>){
             if !self.ivars().ordering_allowed {self.ivars().blocked_orders.set(self.ivars().blocked_orders.get()+1);return;}
@@ -104,6 +119,7 @@ define_class!(
         fn edit_key(&self, event: &NSEvent) -> bool {
             if self.ivars().failed.get() { false } else { match catch_unwind(AssertUnwindSafe(|| {
                 let owner=self.ivars().owner.borrow().as_ref().and_then(Weak::load);
+                if let Some(owner)=&owner {owner.leave_preview(event);}
                 if owner.as_ref().is_some_and(|owner|owner.route_key(event)){return true;}
                 if crate::native_edit::perform(event, self.firstResponder().as_deref()) { if let Some(owner)=owner{owner.menu_edited();} true }
                 else { unsafe { msg_send![super(self), performKeyEquivalent: event] } }
