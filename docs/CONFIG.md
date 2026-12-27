@@ -43,6 +43,7 @@ The shipped version-1 example is `config/default.json`. Unknown fields, invalid 
 | `scriptFolder` | Folder whose scripts appear as commands; `scripts` next to `config.json` when absent. See [Scripts, links and assistants](OUTSIDE.md) |
 | `weeklyErrors` | A short notice once a week when commands failed; on unless `false`. See [Weekly errors](DIAGNOSTICS.md#weekly-errors) |
 | `weeklyErrorText` | That notice also shows the last error, which can contain paths; off unless `true` |
+| `pausedShortcutsNotice` | A short notice when another app keeps shortcuts paused; on unless `false`. See [When another app pauses shortcuts](#when-another-app-pauses-shortcuts) |
 | `commands` | Ordered command array; exact aliases rank first for typed searches, and usage ranks `ruycast search` without a query |
 
 `ruycast config set KEY JSON` changes any of these, also one that is not in the file yet, such as `ruycast config set calculator false`. A setting that does not exist is refused with the name that comes closest.
@@ -512,7 +513,7 @@ Without `--text`, the text comes from standard input; the newline that ends it i
 
 ## Settings and configuration keys
 
-Settings → General changes `launcherHotkey`, `clipboardHotkey`, `hyperKeyEnabled`, `separateCommandKeys`, `snippetExpansionEnabled`, `calculator`, `showSuggestions`, `fallbacks`, `theme` and `menuBarVisible`. **When Nothing Matches** lists the [fallbacks](#fallbacks) in order; it offers only commands that take one text, and leaves IDs that it does not show in the file. Settings → Clipboard changes `clipboard`: `enabled`, `limit`, `retentionDays`, `maxTextBytes`, the optional `maxAssetBytes` (default 15 MB per image, at most 100 MB) and `maxTotalAssetBytes` (default 100 MB for all images, at most 1 GB), `excludedApps`, and `recognizeText` as **Find Text in Images**. Settings → Advanced changes `scriptFolder`: **Script Folder** shows and opens it, and Use Default goes back to `scripts` next to `config.json`; **Weekly Notice** is `weeklyErrors` and **Error Text in Notice** is `weeklyErrorText`. The size fields show whole units; a value you do not change stays exactly as it is.
+Settings → General changes `launcherHotkey`, `clipboardHotkey`, `hyperKeyEnabled`, `separateCommandKeys`, `snippetExpansionEnabled`, `pausedShortcutsNotice`, `calculator`, `showSuggestions`, `fallbacks`, `theme` and `menuBarVisible`. **When Nothing Matches** lists the [fallbacks](#fallbacks) in order; it offers only commands that take one text, and leaves IDs that it does not show in the file. Settings → Clipboard changes `clipboard`: `enabled`, `limit`, `retentionDays`, `maxTextBytes`, the optional `maxAssetBytes` (default 15 MB per image, at most 100 MB) and `maxTotalAssetBytes` (default 100 MB for all images, at most 1 GB), `excludedApps`, and `recognizeText` as **Find Text in Images**. Settings → Advanced changes `scriptFolder`: **Script Folder** shows and opens it, and Use Default goes back to `scripts` next to `config.json`; **Weekly Notice** is `weeklyErrors` and **Error Text in Notice** is `weeklyErrorText`. The size fields show whole units; a value you do not change stays exactly as it is.
 
 **More Commands** in General adds built-in commands that a new configuration does not have: `kill-process`, `lock-screen`, `utility-set-text`, `utility-paste-text`, `utility-text-history`, `utility-generate-password`, `utility-generate-username`, `utility-generate-credentials`, `utility-password-history` and `utility-username-history`. Turning one off removes it again. A command that you changed, for example with a hotkey, is disabled instead and keeps your changes.
 
@@ -558,11 +559,23 @@ normal behavior. Both Command keys together do not match a single-side binding;
 key repeat launches the app once per press. Extra modifiers must match exactly.
 
 Sided hotkeys require Accessibility and Input Monitoring; keyboard status
-appears in Settings. They pause during secure input and while Raycast is running.
+appears in Settings. They pause during [secure input](#when-another-app-pauses-shortcuts) and while Raycast is running.
 Quit another hotkey manager (such as rcmd) before using overlapping bindings.
 Configure and test your replacement bindings before removing it. Ruycast opens
 or activates configured apps; it does not import rcmd bindings or assign letters.
 
+
+### When another app pauses shortcuts
+
+While you type a password, macOS turns on secure input. Caps Lock as Hyper, L⌘ and R⌘ hotkeys and taps on a modifier key then pause in every app, because no app may follow the keyboard. Normally that ends with the password field, but an app can forget to end it.
+
+- Ruycast then shows one notice, such as “Caps Lock shortcuts are paused by “Example”. Leave its password field, or quit and reopen the app.” It comes after about 10 seconds when that app is not in front, and after about a minute when it is, because then you may still be typing a password.
+- There is one notice per pause. The next one can only come after the shortcuts have worked for a minute. The notice stays for 10 seconds, or until the shortcuts work again, and does not take the keyboard from the app that you use.
+- It does not come while the screen is locked, during sleep, for the login window or a password question of macOS itself, while Raycast is running, or when none of these shortcuts is switched on. It waits while an app has the whole screen, the launcher is open or another notice is there.
+- Settings → General → Keyboard shows **Paused during secure input** with the same app, and `ruycast status` has its name in `secureInputHolder`. That is `null` when nothing is paused or macOS does not name an app; the notice then says so too.
+- Some apps keep secure input on by choice, such as Terminal with Secure Keyboard Entry. Settings → General → **Paused Shortcuts Notice** (`pausedShortcutsNotice`) turns the notice off.
+
+Ruycast only asks which app has secure input while it is on. It never quits or activates that app, and does not see or keep what you type or the title of a window.
 
 ### Snippet choices
 

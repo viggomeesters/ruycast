@@ -330,7 +330,12 @@ impl Settings {
         page.heading("Hotkeys");
         page.card(&[self.recorder_row(owner, s, page, 0), self.recorder_row(owner, s, page, 1)]);
         page.heading("Keyboard");
-        page.card(&[
+        let mut keyboard = vec![];
+        if let Some(paused) = &s.paused {
+            keyboard.push(page.row(ruycast_native::keyboard_state::SECURE_INPUT, paused, None));
+        }
+        let notice = self.toggle(owner, s, "pausedShortcutsNotice", "Paused Shortcuts Notice", true);
+        keyboard.extend([
             page.row("Caps Lock as Hyper", "Hold Caps Lock instead of Control, Option, Shift and Command together.", Some(&hyper)),
             page.row(
                 "Separate Left and Right Command",
@@ -342,7 +347,9 @@ impl Settings {
                 Some(&sides),
             ),
             page.row("Expand Snippets While Typing", "Type the keyword of a snippet in any app to insert its text.", Some(&expansion)),
+            page.row("Paused Shortcuts Notice", "Says which app it is when another app keeps these shortcuts paused.", Some(&notice)),
         ]);
+        page.card(&keyboard);
         let home = self.toggle(owner, s, "showSuggestions", "Favorites and Suggestions", true);
         self.search(owner, s, page, &home, &calculator);
         page.heading("Appearance");
@@ -477,6 +484,12 @@ impl Settings {
         if s.guide.is_some() && old.as_ref().is_some_and(|old| old.guide.is_some()) {
             self.say_allowed(permission_before, permission);
         }
+        // Another app must not end the recording of a hotkey. The page says it
+        // the next time that it changes.
+        let s = match &old {
+            Some(old) if old.paused != s.paused && self.records.iter().any(|r| r.active()) => Arc::new(Surface { paused: old.paused.clone(), ..(*s).clone() }),
+            _ => s,
+        };
         let unchanged = !permissions_changed && !colors_changed && self.width.get() == size.width;
         if unchanged && old.as_ref().is_some_and(|old| **old == *s) {
             return;
@@ -490,6 +503,7 @@ impl Settings {
                     && v.dismissal == s.dismissal
                     && v.failure_days == s.failure_days
                     && v.guide == s.guide
+                    && v.paused == s.paused
             });
         let focused = self.focused().or_else(|| self.restore_focus.borrow_mut().take());
         if same {

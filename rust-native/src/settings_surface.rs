@@ -68,6 +68,8 @@ pub struct Surface {
     pub busy: bool,
     pub message: String,
     pub clipboard: Option<ClipboardStatus>,
+    /// Who pauses the shortcuts, while secure input does.
+    pub paused: Option<String>,
     /// Days that the command log keeps failures.
     pub failure_days: i64,
     /// Chosen fallbacks in order, and what could be added; only in General.
@@ -103,7 +105,7 @@ pub fn update(
 ) -> Result<Option<String>, String> {
     match key {
         "launcherHotkey" | "clipboardHotkey" if value.is_string() => {}
-        "hyperKeyEnabled" | "separateCommandKeys" | "menuBarVisible" | "snippetExpansionEnabled" | "calculator" | "showSuggestions" | "weeklyErrors" | "weeklyErrorText" if value.is_boolean() => {}
+        "hyperKeyEnabled" | "separateCommandKeys" | "menuBarVisible" | "snippetExpansionEnabled" | "calculator" | "showSuggestions" | "weeklyErrors" | "weeklyErrorText" | "pausedShortcutsNotice" if value.is_boolean() => {}
         "clipboard" if value.is_object() => {}
         "fallbacks" if value.as_array().is_some_and(|ids| ids.iter().all(Value::is_string)) => {}
         "theme"

@@ -194,6 +194,18 @@ fn the_weekly_notice_is_on_and_its_error_text_off_until_that_is_changed() {
     capture(&h, "advanced-weekly-notice");
 }
 #[test]
+fn the_notice_about_paused_shortcuts_is_on_until_that_is_changed() {
+    let h = host();
+    let page = nav(&h, "general");
+    assert_eq!(page["buttons"][button(&page, "Paused Shortcuts Notice")]["value"], 1);
+    for on in [false, true] {
+        let page = nav(&h, "general");
+        probe(&h, "settings-control", json!({"index":button(&page, "Paused Shortcuts Notice")}));
+        wait(&h, |v| v["surface"]["configuration"]["pausedShortcutsNotice"] == on && v["surface"]["busy"] == false);
+        assert_eq!(read_config(&h)["pausedShortcutsNotice"], on);
+    }
+}
+#[test]
 fn calculator_and_fallbacks_are_chosen_and_ordered_in_settings() {
     let h = host();
     let mut config = read_config(&h);

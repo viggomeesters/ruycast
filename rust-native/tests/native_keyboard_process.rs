@@ -15,7 +15,7 @@ use native_keyboard::{
     *,
 };
 use serde_json::{json, Value};
-use std::{fs, process::Stdio, time::Duration};
+use std::{fs, process::Stdio, thread, time::{Duration, Instant}};
 
 #[path = "support/opening.rs"]
 mod opening;
@@ -1523,6 +1523,240 @@ fn native_hid_sleep_and_secure_recovery_preserve_master_generation() {
     assert!(!marker.exists());
     hid(&h, "env", json!({"value":0}));
     h.wait(|s| s["hidStatus"] == "On");
+}
+/// Lets the keyboard be looked at once at this time, in seconds, and waits
+/// until everything that follows from it is on screen.
+#[track_caller]
+fn look(h: &Bridge, time: u32) {
+    let looks = |s: &Value| s["keyboardLooks"].as_u64().unwrap();
+    hid(h, "time", json!({"value":f64::from(time)}));
+    let before = looks(&h.rpc(&json!({"op":"status"}))["result"]);
+    hid(h, "notification", json!({"name":"launch"}));
+    h.wait(|s| looks(s) > before);
+    // A notice that came on screen has to be told to the runtime as well.
+    h.settled(|_| true);
+    h.settled(|_| true);
+}
+/// Another app takes secure input, or macOS itself does.
+fn hold(h: &Bridge, name: &str, front: bool) {
+    let pid = 40 + name.len();
+    hid(h, "holder", json!({"pid":pid,"name":name,"front":front,"path":"/Applications/Own.app/Contents/MacOS/Own"}));
+}
+fn notice(h: &Bridge) -> Option<Value> {
+    Some(h.probe("notice-read", json!({}))).filter(|notice| notice["present"] == true)
+}
+fn notice_text(h: &Bridge) -> Option<String> {
+    notice(h).map(|notice| notice["text"].as_str().unwrap().to_owned())
+}
+const STUCK: &str = "Caps Lock shortcuts are paused by “Own App”. Leave its password field, or quit and reopen the app.";
+#[test]
+fn native_hid_stuck_secure_input_gives_one_notice_that_goes_when_the_shortcuts_work() {
+    let (h, _) = hid_host("right-cmd+a", true);
+    hold(&h, "Own\u{200e} App\n", false);
+    look(&h, 100);
+    let status = h.rpc(&json!({"op":"status"}))["result"].clone();
+    assert!(status.as_object().unwrap().contains_key("secureInputHolder") && status["secureInputHolder"].is_null());
+    hid(&h, "env", json!({"value":1}));
+    look(&h, 100);
+    let status = h.wait(|s| s["hidStatus"] == "Paused during secure input");
+    assert_eq!((&status["hyper"], &status["secureInputHolder"]), (&json!("Paused during secure input"), &json!("Own App")));
+    look(&h, 109);
+    assert_eq!(notice(&h), None);
+    look(&h, 110);
+    let first = notice(&h).expect("one notice");
+    assert_eq!(first["text"], STUCK);
+    assert_eq!((&first["nonactivating"], &first["canBecomeKey"], &first["ignoresMouse"], &first["button"], &first["windowShown"]), (&json!(true), &json!(false), &json!(true), &Value::Null, &json!(false)));
+    ruycast_native::layout_rules::check(&h.probe("notice-screenshot", json!({}))["layout"], &["Caps Lock shortcuts are paused by"]);
+    if let Some(folder) = std::env::var_os("RUYCAST_NATIVE_EVIDENCE_DIR") {
+        fs::copy(h.profile.join("native-notice-probe.png"), std::path::PathBuf::from(folder).join("paused-shortcuts-notice.png")).unwrap();
+    }
+    for time in [112, 700, 20_000] {
+        look(&h, time);
+        assert_eq!(notice(&h).unwrap()["serial"], first["serial"], "once");
+    }
+    hid(&h, "env", json!({"value":0}));
+    look(&h, 20_000);
+    assert_eq!(notice(&h), None, "it goes when the shortcuts work");
+    let status = h.wait(|s| s["hidStatus"] == "On");
+    assert!(status["secureInputHolder"].is_null());
+    // Half a minute of work is a flicker, and no new pause.
+    hid(&h, "env", json!({"value":1}));
+    look(&h, 20_030);
+    look(&h, 20_100);
+    assert_eq!(notice(&h), None);
+    hid(&h, "env", json!({"value":0}));
+    look(&h, 20_100);
+    look(&h, 20_160);
+    hid(&h, "env", json!({"value":1}));
+    look(&h, 20_161);
+    look(&h, 20_171);
+    assert_eq!(notice_text(&h).as_deref(), Some(STUCK), "a new pause");
+}
+#[test]
+fn native_hid_secure_input_that_moves_to_another_app_or_ends_starts_again() {
+    let (h, _) = hid_host("right-cmd+a", false);
+    hold(&h, "First", true);
+    hid(&h, "env", json!({"value":1}));
+    look(&h, 0);
+    look(&h, 59);
+    hold(&h, "Second App", true);
+    look(&h, 60);
+    look(&h, 119);
+    assert_eq!(notice(&h), None);
+    h.wait(|s| s["secureInputHolder"] == "Second App");
+    // That app quits, so macOS ends its secure input.
+    hid(&h, "env", json!({"value":0}));
+    hid(&h, "holder", json!({}));
+    look(&h, 119);
+    look(&h, 200);
+    assert_eq!(notice(&h), None);
+    // Now it stays, and macOS does not say who it is.
+    hid(&h, "env", json!({"value":1}));
+    look(&h, 200);
+    look(&h, 259);
+    assert_eq!(notice(&h), None);
+    assert!(h.wait(|s| s["hidStatus"] == "Paused during secure input")["secureInputHolder"].is_null());
+    look(&h, 260);
+    let unknown = notice(&h).unwrap();
+    assert_eq!(unknown["text"], "L⌘ and R⌘ hotkeys are paused by an app that macOS does not name. Leave any password field, or quit and reopen the app that has one.");
+    ruycast_native::layout_rules::check(&h.probe("notice-screenshot", json!({}))["layout"], &["L⌘ and R⌘ hotkeys are paused"]);
+    hold(&h, "Third", false);
+    look(&h, 262);
+    look(&h, 600);
+    assert_eq!(notice(&h).unwrap()["serial"], unknown["serial"], "one for the whole pause");
+    h.wait(|s| s["secureInputHolder"] == "Third");
+}
+#[test]
+fn native_hid_secure_input_that_nobody_is_stuck_with_is_silent() {
+    let (h, _) = hid_host("right-cmd+a", true);
+    let quiet = |h: &Bridge, from: u32, name: &str| {
+        look(h, from);
+        look(h, from + 300);
+        assert_eq!(notice(h), None, "{name}");
+    };
+    // The screen is locked.
+    hid(&h, "holder", json!({"pid":7,"name":"Own App","locked":true}));
+    hid(&h, "env", json!({"value":1}));
+    quiet(&h, 0, "locked");
+    // The login window, or a question of macOS.
+    hid(&h, "holder", json!({"pid":8,"name":"loginwindow","path":"/System/Library/CoreServices/loginwindow.app/Contents/MacOS/loginwindow"}));
+    quiet(&h, 1000, "macOS");
+    hold(&h, "Own App", false);
+    hid(&h, "notification", json!({"name":"sleep"}));
+    h.wait(|s| s["hidStatus"] == "Paused" && s["secureInputHolder"].is_null());
+    quiet(&h, 2000, "asleep");
+    hid(&h, "env", json!({"value":9}));
+    hid(&h, "notification", json!({"name":"wake"}));
+    h.wait(|s| s["hidStatus"] == "Quit Raycast to use hotkeys" && s["secureInputHolder"].is_null());
+    quiet(&h, 3000, "Raycast");
+    let config = actions::config(&h);
+    let mut off = config.clone();
+    off["hyperKeyEnabled"] = json!(false);
+    off["commands"].as_array_mut().unwrap().last_mut().unwrap()["enabled"] = json!(false);
+    h.replace(&off, None);
+    assert_eq!(h.rpc(&json!({"op":"reload"}))["ok"], true);
+    hid(&h, "env", json!({"value":1}));
+    h.wait(|s| s["hidStatus"] == "Off" && s["secureInputHolder"].is_null());
+    hid(&h, "time", json!({"value":4000}));
+    hid(&h, "notification", json!({"name":"launch"}));
+    hid(&h, "time", json!({"value":4300}));
+    hid(&h, "notification", json!({"name":"launch"}));
+    h.settled(|_| true);
+    assert_eq!(notice(&h), None, "nothing is switched on");
+    // The notice is switched off; the status still has the name.
+    let mut silent = config;
+    silent["pausedShortcutsNotice"] = json!(false);
+    h.replace(&silent, None);
+    assert_eq!(h.rpc(&json!({"op":"reload"}))["ok"], true);
+    h.wait(|s| s["secureInputHolder"] == "Own App");
+    quiet(&h, 5000, "switched off");
+    assert_eq!(h.cli(&["config", "set", "pausedShortcutsNotice", "true"])["ok"], true);
+    look(&h, 5302);
+    assert_eq!(notice_text(&h).as_deref(), Some(STUCK));
+}
+#[test]
+fn native_hid_paused_notice_waits_for_a_moment_at_which_it_is_seen() {
+    let (mut h, _) = hid_host("right-cmd+a", true);
+    h.stop(true);
+    let [full, locked] = ["test-full-screen", "test-screen-locked"].map(|name| h.profile.join(name));
+    fs::write(&full, "").unwrap();
+    h.env.insert("RUYCAST_NATIVE_TEST_FULL_SCREEN".into(), full.clone().into());
+    h.start();
+    h.wait(|s| s["hidGeneration"] == s["keyboardGeneration"] && s["hidStatus"] == "On");
+    hold(&h, "Other App", false);
+    hid(&h, "env", json!({"value":1}));
+    look(&h, 0);
+    look(&h, 20);
+    assert_eq!(notice(&h), None, "an app has the whole screen");
+    fs::write(&locked, "").unwrap();
+    fs::remove_file(&full).unwrap();
+    look(&h, 22);
+    assert_eq!(notice(&h), None, "nobody sees a locked screen");
+    assert_eq!(h.rpc(&json!({"op":"show"}))["ok"], true);
+    h.settled(|s| s["nativeUI"]["visible"] == true);
+    fs::remove_file(&locked).unwrap();
+    look(&h, 24);
+    assert_eq!(notice(&h), None, "not in front of the launcher");
+    // By then it is another app.
+    hold(&h, "Own App", false);
+    look(&h, 26);
+    h.probe("hide-palette", json!({}));
+    h.settled(|s| s["nativeUI"]["visible"] == false);
+    look(&h, 35);
+    assert_eq!(notice(&h), None);
+    look(&h, 36);
+    assert_eq!(notice_text(&h).as_deref(), Some(STUCK));
+}
+#[test]
+fn native_hid_settings_say_who_pauses_the_shortcuts() {
+    let (h, _) = hid_host("right-cmd+a", true);
+    let settings = |action: &str, fields: Value| {
+        let mut fields = fields.as_object().unwrap().clone();
+        fields.insert("surface".into(), json!("settings"));
+        h.probe(action, Value::Object(fields))
+    };
+    let shown = |text: &str| {
+        let end = Instant::now() + Duration::from_secs(60);
+        loop {
+            let page = settings("settings-read", json!({}));
+            if page["text"].to_string().contains(text) {
+                return page;
+            }
+            assert!(Instant::now() < end, "no {text}: {}", page["text"]);
+            thread::sleep(Duration::from_millis(20));
+        }
+    };
+    assert_eq!(h.rpc(&json!({"op":"show","mode":"settings"}))["ok"], true);
+    h.settled(|_| true);
+    settings("library-tab", json!({"tab":"general"}));
+    let page = shown("Caps Lock as Hyper");
+    assert!(!page["text"].to_string().contains("Paused during secure input"));
+    hold(&h, "Own App", true);
+    hid(&h, "env", json!({"value":1}));
+    let page = shown("By “Own App”. Leave its password field, or quit and reopen the app.");
+    assert!(page["text"].to_string().contains("Paused during secure input"));
+    let picture = settings("settings-screenshot", json!({}));
+    ruycast_native::layout_rules::check(&picture["layout"], &["Paused during secure input", "By “Own App”", "Paused Shortcuts Notice"]);
+    if let Some(folder) = std::env::var_os("RUYCAST_NATIVE_EVIDENCE_DIR") {
+        fs::copy(h.profile.join("native-settings-preferences-probe.png"), std::path::PathBuf::from(folder).join("paused-shortcuts-settings.png")).unwrap();
+    }
+    // Another app does not end the recording of a hotkey.
+    let recording = || settings("settings-read", json!({}))["recording"][0] == true;
+    settings("settings-record", json!({"index":0}));
+    let end = Instant::now() + Duration::from_secs(60);
+    while !recording() {
+        assert!(Instant::now() < end, "no recording");
+        thread::sleep(Duration::from_millis(20));
+    }
+    hold(&h, "Another App", true);
+    look(&h, 1);
+    h.wait(|s| s["secureInputHolder"] == "Another App" && s["managementUI"]["revision"] == s["managementUI"]["appliedRevision"]);
+    assert!(recording());
+    settings("settings-record", json!({"index":0}));
+    assert!(!recording());
+    hid(&h, "holder", json!({}));
+    look(&h, 2);
+    shown("By an app that macOS does not name.");
 }
 #[test]
 fn native_hid_refresh_timer_recovers_file_fault_without_new_input() {

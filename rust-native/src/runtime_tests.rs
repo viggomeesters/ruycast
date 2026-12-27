@@ -37,6 +37,7 @@ pub(super) fn setup() -> (
         permissions:crate::permissions::Source::new(true),
         welcome: welcome::Welcome::new(&configuration.paths, false, true),
         weekly: weekly::Weekly::new(&configuration.paths.root, false, true),
+        paused: Default::default(),
         clipboard: None,
         reader: Default::default(),
         undo: Default::default(),

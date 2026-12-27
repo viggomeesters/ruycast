@@ -28,6 +28,8 @@ mod menu;
 mod welcome;
 #[path = "runtime_weekly.rs"]
 mod weekly;
+#[path = "runtime_paused.rs"]
+mod paused;
 #[path = "runtime_window.rs"]
 mod window;
 #[path = "runtime_inputs.rs"]
@@ -92,6 +94,7 @@ struct SharedState {
     permissions:crate::permissions::Source,
     welcome: welcome::Welcome,
     weekly: weekly::Weekly,
+    paused: paused::Paused,
     clipboard: Option<crate::clipboard_history::Store>,
     reader: crate::clipboard_text::Reader,
     undo: crate::undo::Stack,
@@ -520,6 +523,7 @@ pub fn run_with_services(
             }
         }
         utilities::report(&mut state, &mut palette, ui.as_ref());
+        paused::tick(&mut state, &mut palette, ui.as_ref());
         weekly::tick(&mut state, &mut palette, &management, ui.as_ref(), used);
         if let Some(ui) = &ui {
             system::poll_native(&mut state,&mut palette,ui);
@@ -660,6 +664,7 @@ fn open_state(paths: &ProfilePaths, server: &ControlServer, tx: &mpsc::SyncSende
         outside: Default::default(),
         permissions:crate::permissions::Source::new(fixture),
         weekly: weekly::Weekly::new(&paths.root, connected, fixture),
+        paused: Default::default(),
         welcome,
         clipboard,
         reader: crate::clipboard_text::Reader::open(&paths.root),

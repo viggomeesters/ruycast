@@ -376,6 +376,10 @@ fn seen(text: &str) -> impl Iterator<Item = (char, bool)> + '_ {
 pub fn plain(text: &str, limit: usize) -> bool {
     text.chars().count() <= limit && seen(text).all(|(_, shown)| shown)
 }
+/// The text on one line without anything invisible.
+pub fn without_hidden(text: &str) -> String {
+    seen(text).filter_map(|(c, shown)| if shown { Some(c) } else { c.is_whitespace().then_some(' ') }).collect()
+}
 /// The text with everything invisible written out, on one line. Spaces that
 /// could move text out of sight become marks.
 pub fn visible(text: &str) -> String {
