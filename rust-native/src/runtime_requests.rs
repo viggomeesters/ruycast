@@ -523,7 +523,10 @@ pub(super) fn status(state: &SharedState, window: &WindowRuntime, observer: &Con
     response["result"]["hidStatus"] = json!(hooks.status);
     response["result"]["secureInputHolder"] = json!(paused::holder(state));
     #[cfg(feature = "test-tools")]
-    { response["result"]["keyboardLooks"] = json!(state.keyboard.as_ref().map(|k| k.looks())); }
+    {
+        response["result"]["keyboardLooks"] = json!(state.keyboard.as_ref().map(|k| k.looks()));
+        response["result"]["pauseWakes"] = json!(state.keyboard.as_ref().map(|k| k.pause_wakes()));
+    }
     response["result"]["hidGeneration"] = json!(hooks.generation);
     response["result"]["hidRecoveryPending"] = json!(hooks.recovering);
     response["result"]["keywordGeneration"] = json!(state

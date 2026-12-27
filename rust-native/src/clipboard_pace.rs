@@ -38,6 +38,14 @@ impl Presence {
         })
     }
 }
+/// Whether somebody most likely looks at the screen: the display is on and the
+/// keyboard, mouse or trackpad was used in the last ten seconds.
+pub fn somebody_there() -> bool {
+    there(since_input(), display_asleep)
+}
+fn there(since_input: f64, asleep: impl FnOnce() -> bool) -> bool {
+    since_input < 10. && !asleep()
+}
 #[link(name = "CoreGraphics", kind = "framework")]
 unsafe extern "C" {
     fn CGEventSourceSecondsSinceLastEventType(state: i32, event: u32) -> f64;
@@ -74,8 +82,12 @@ mod tests {
         assert_eq!(Pace::of(f64::NAN, || true), Pace::Active);
         assert_eq!(Pace::of(9000., || false), Pace::Active, "reading is not away");
         assert_eq!(Pace::of(31., || true), Pace::Away);
+        assert!(there(0., || false) && !there(0., || true));
+        for since in [10., 9000., f64::NAN] {
+            assert!(!there(since, || panic!("asked without anybody there")));
+        }
         // The real questions answer without a permission prompt.
         assert!(since_input() >= 0.);
-        let _ = (display_asleep(), locked(), Presence::default().pace());
+        let _ = (display_asleep(), locked(), Presence::default().pace(), somebody_there());
     }
 }

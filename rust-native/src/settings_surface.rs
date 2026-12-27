@@ -68,7 +68,7 @@ pub struct Surface {
     pub busy: bool,
     pub message: String,
     pub clipboard: Option<ClipboardStatus>,
-    /// Who pauses the shortcuts, while secure input does.
+    /// Who pauses the shortcuts, while secure input does; only in General.
     pub paused: Option<String>,
     /// Days that the command log keeps failures.
     pub failure_days: i64,

@@ -326,7 +326,7 @@ impl WindowRuntime {
         // An empty list is only empty when every source has answered for this
         // text, and a changing configuration ends the search before that.
         let pending = searches_system && !self.system.answered(system::search_stamp(state, self));
-        let paused = self.session.visible.then(|| paused::explanation(state)).flatten();
+        let paused = (self.session.visible && self.session.library.as_ref().is_some_and(|library| library.tab == "general")).then(|| paused::explanation(state)).flatten();
         let stamp = (
             self.session.results_revision(),
             self.session.selection,

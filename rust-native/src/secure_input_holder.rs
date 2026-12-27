@@ -28,7 +28,7 @@ impl Default for Raw {
 impl Raw {
     pub fn holder(&self) -> Option<Holder> {
         let name = text(&self.name);
-        (self.pid > 0).then(|| Holder::new(self.pid, Some(&*name).filter(|name| !name.is_empty()), self.dock && !self.front, &text(&self.path)))
+        (self.pid > 0).then(|| Holder::new(self.pid, Some(&*name).filter(|name| !name.is_empty()), self.front, self.dock, &text(&self.path)))
     }
 }
 fn text(bytes: &[u8]) -> std::borrow::Cow<'_, str> {
@@ -128,6 +128,11 @@ mod tests {
     fn only_a_good_answer_about_this_user_counts() {
         let pid = |value| ("kCGSSessionSecureInputPID", value);
         assert_eq!(look_at(&[session_of(502, &[pid(number(9))]), session_of(501, &[pid(number(7)), ("CGSSessionScreenIsLocked", number(1))])]), (Some(7), true));
+        // macOS can write it as a Boolean too.
+        for locked in [true, false] {
+            let value = Retained::into_super(Retained::into_super(Retained::into_super(NSNumber::new_bool(locked))));
+            assert_eq!(look_at(&[session_of(501, &[pid(number(7)), ("CGSSessionScreenIsLocked", value)])]), (Some(7), locked));
+        }
         assert_eq!(look_at(&[session_of(502, &[pid(number(9)), ("CGSSessionScreenIsLocked", number(1))])]), (None, false));
         for wrong in [number(0), number(-1), number(i64::MAX), word("7")] {
             assert_eq!(look_at(&[session_of(501, &[pid(wrong)])]), (None, false));

@@ -184,6 +184,16 @@ pub fn fixture_stop_before_refresh() {
     STOP_BEFORE_REFRESH.with(|stop| stop.set(true));
 }
 
+/// The notice is there for ten seconds and comes once, so not in an empty room.
+fn somebody_there(fixture: bool) -> bool {
+    if fixture {
+        #[cfg(feature = "test-tools")]
+        return !NOBODY.with(|nobody| nobody.get());
+    }
+    ruycast_native::clipboard_pace::somebody_there()
+}
+#[cfg(feature = "test-tools")]
+thread_local! { static NOBODY: std::cell::Cell<bool> = const { std::cell::Cell::new(false) }; }
 pub(crate) struct Service {
     feedback: Rc<FeedbackQueue>,
     expansions: Rc<ExpansionQueue>,
@@ -399,8 +409,10 @@ impl Service {
     fn publish_pause(&mut self) -> bool {
         let mut paused = self.hid.paused();
         if let Some(paused) = paused.as_mut().filter(|paused| paused.due) {
-            // Nobody sees it now; the next look asks again.
-            paused.due = !crate::native_notice::full_screen(self.fixture, &objc2_app_kit::NSApplication::sharedApplication(self.main));
+            // Otherwise nobody sees it now. The next look asks again, here, so
+            // that waiting does not wake the runtime every time.
+            paused.due = self.client.pause_notice() && somebody_there(self.fixture)
+                && !crate::native_notice::full_screen(self.fixture, &objc2_app_kit::NSApplication::sharedApplication(self.main));
         }
         let due = paused.as_ref().is_some_and(|paused| paused.due);
         let news = self.client.shortcut_pause().map(|(_, paused)| paused) != paused;
@@ -511,6 +523,8 @@ impl Service {
             if pause_news {
                 // When the queue is full, what is in it wakes the runtime too.
                 let _ = self.events.try_send(HostEvent::UiWake);
+                #[cfg(feature = "test-tools")]
+                self.client.note_pause_wake();
             }
             #[cfg(feature = "test-tools")]
             if refresh {
@@ -736,6 +750,9 @@ pub fn fixture_hid(request: &serde_json::Value) -> Result<serde_json::Value, Str
                     path.as_ptr(),
                 );
             }
+            "nobody" => NOBODY.with(|nobody| nobody.set(request["value"] == true)),
+            // From now on only a notification lets the keyboard be looked at.
+            "no-timer" => crate::keyboard_environment::fixture_no_timer(),
             "time" => method!("ruycast_hid_fixture_time", unsafe extern "C" fn(f64))(
                 request["value"].as_f64().ok_or("Time required.")?,
             ),

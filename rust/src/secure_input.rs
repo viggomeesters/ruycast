@@ -9,6 +9,9 @@ const BEHIND: f64 = 30.;
 /// Elsewhere it can be somebody who types or looks for a password. An app
 /// without a Dock icon can ask for it in a panel above the app in front.
 const ANYWHERE: f64 = 60.;
+/// A question of macOS itself can wait for an answer. So long it is no longer
+/// that, but for instance a login window that stayed on after unlocking.
+const SYSTEM: f64 = 300.;
 /// So long the shortcuts have to work before another pause is a new one.
 const WORKED: f64 = 60.;
 
@@ -21,17 +24,17 @@ pub struct Holder {
     /// Certainly not where somebody types: an app with a name and a Dock icon
     /// that is not in front.
     pub behind: bool,
-    /// The login window or a question of macOS itself.
+    /// The login window or a question of macOS itself. An app of macOS with a
+    /// Dock icon, such as Finder, is an app like any other.
     pub system: bool,
 }
 impl Holder {
     /// `path` is that of its program. When the process has no app, there is no
     /// name either: the name of a program would be a guess.
-    pub fn new(pid: i32, name: Option<&str>, behind: bool, path: &str) -> Self {
-        // Apps of macOS that people open are in /System/Applications.
-        let system = ["/System/Library/", "/usr/libexec/", "/usr/sbin/"].iter().any(|folder| path.starts_with(folder));
+    pub fn new(pid: i32, name: Option<&str>, front: bool, dock: bool, path: &str) -> Self {
+        let system = !dock && ["/System/Library/", "/usr/libexec/", "/usr/sbin/"].iter().any(|folder| path.starts_with(folder));
         let name = name.and_then(clean);
-        Self { pid, behind: behind && name.is_some(), name, system }
+        Self { pid, behind: dock && !front && name.is_some(), name, system }
     }
 }
 fn clean(name: &str) -> Option<String> {
@@ -52,6 +55,7 @@ pub enum Seen<'a> {
 #[derive(Clone, Copy, Debug)]
 struct Held {
     pid: Option<i32>,
+    system: bool,
     since: f64,
     behind: Option<f64>,
 }
@@ -95,19 +99,20 @@ impl Watch {
             _ => None,
         };
         let holder = match seen {
-            Seen::Paused { holder, locked: false } if !holder.is_some_and(|holder| holder.system) => holder,
+            Seen::Paused { holder, locked: false } => holder,
             _ => {
                 self.held = None;
                 return false;
             }
         };
         let pid = holder.map(|holder| holder.pid);
-        let mut held = self.held.filter(|held| held.pid.is_none() || pid.is_none() || held.pid == pid).unwrap_or(Held { pid, since: now, behind: None });
+        let mut held = self.held.filter(|held| held.pid.is_none() || pid.is_none() || held.pid == pid).unwrap_or(Held { pid, system: false, since: now, behind: None });
         // One look without an answer is not another app.
         held.pid = pid.or(held.pid);
+        held.system = holder.map_or(held.system, |holder| holder.system);
         held.behind = holder.filter(|holder| holder.behind).and(held.behind.or(Some(now)));
         self.held = Some(held);
-        !self.told && (now - held.since >= ANYWHERE || held.behind.is_some_and(|since| now - since >= BEHIND))
+        !self.told && (now - held.since >= if held.system { SYSTEM } else { ANYWHERE } || held.behind.is_some_and(|since| now - since >= BEHIND))
     }
 }
 
@@ -138,29 +143,32 @@ impl Shortcuts {
     }
 }
 /// The notice.
-pub fn message(shortcuts: Shortcuts, name: Option<&str>) -> String {
-    match name {
-        Some(name) => format!("{} are paused by “{name}”. {WAY_OUT}", shortcuts.title()),
-        None => format!("{} are paused by an app that macOS does not name. {UNKNOWN_WAY_OUT}", shortcuts.title()),
-    }
+pub fn message(shortcuts: Shortcuts, name: Option<&str>, system: bool) -> String {
+    format!("{} are paused by {}", shortcuts.title(), reason(name, system))
 }
 /// The line in Settings, below “Paused during secure input”.
 pub fn explanation(name: Option<&str>, system: bool) -> String {
+    format!("By {}", reason(name, system))
+}
+/// Who it is and what helps.
+fn reason(name: Option<&str>, system: bool) -> String {
     match name {
         // Nobody should quit that.
-        Some(name) if system => format!("By “{name}”, a part of macOS. Answer its question, or log out and back in."),
-        Some(name) => format!("By “{name}”. {WAY_OUT}"),
-        None => format!("By an app that macOS does not name. {UNKNOWN_WAY_OUT}"),
+        Some(name) if system => format!("“{name}”, a part of macOS. Answer its question, or log out and back in."),
+        None if system => "a part of macOS. Answer its question, or log out and back in.".into(),
+        Some(name) => format!("“{name}”. Leave its password field, or quit and reopen the app."),
+        None => "an app that macOS does not name. Leave any password field, or quit and reopen the app that has one.".into(),
     }
 }
-const WAY_OUT: &str = "Leave its password field, or quit and reopen the app.";
-const UNKNOWN_WAY_OUT: &str = "Leave any password field, or quit and reopen the app that has one.";
 
 #[cfg(test)]
 mod tests {
     use super::*;
     fn app(pid: i32, front: bool) -> Holder {
-        Holder::new(pid, Some("Own App"), !front, "/Applications/Own App.app/Contents/MacOS/Own App")
+        Holder::new(pid, Some("Own App"), front, true, "/Applications/Own App.app/Contents/MacOS/Own App")
+    }
+    fn login() -> Holder {
+        Holder::new(9, Some("loginwindow"), false, false, "/System/Library/CoreServices/loginwindow.app/Contents/MacOS/loginwindow")
     }
     /// Looks every two seconds, as the app does, and gives when it was time.
     struct Mac {
@@ -221,7 +229,7 @@ mod tests {
     }
     #[test]
     fn only_an_app_with_a_name_can_be_behind() {
-        let unnamed = Holder::new(7, None, true, "");
+        let unnamed = Holder::new(7, None, false, true, "");
         assert!(!unnamed.behind && app(7, false).behind && !app(7, true).behind);
         let mut mac = Mac::new();
         mac.held(300, &unnamed);
@@ -265,10 +273,9 @@ mod tests {
         assert_eq!(mac.told.len(), 2);
     }
     #[test]
-    fn a_locked_screen_sleep_and_macos_itself_are_silent_and_count_for_nothing() {
+    fn a_locked_screen_and_sleep_are_silent_and_count_for_nothing() {
         let stuck = app(7, false);
-        let login = Holder::new(9, Some("loginwindow"), true, "/System/Library/CoreServices/loginwindow.app/Contents/MacOS/loginwindow");
-        for seen in [Seen::Paused { holder: Some(&stuck), locked: true }, Seen::Paused { holder: Some(&login), locked: false }, Seen::Other] {
+        for seen in [Seen::Paused { holder: Some(&stuck), locked: true }, Seen::Paused { holder: Some(&login()), locked: true }, Seen::Other] {
             let mut mac = Mac::new();
             mac.held(28, &stuck).look(3600, seen);
             assert_eq!(mac.told, [0.; 0], "{seen:?}");
@@ -280,6 +287,21 @@ mod tests {
             mac.look(600, seen).held(600, &stuck);
             assert_eq!(mac.told.len(), 1, "{seen:?}");
         }
+    }
+    #[test]
+    fn a_part_of_macos_gets_five_minutes_of_an_unlocked_screen() {
+        let unknown = Seen::Paused { holder: None, locked: false };
+        let mut mac = Mac::new();
+        mac.held(298, &login()).works(2).held(298, &login()).look(2, Seen::Paused { holder: Some(&login()), locked: true }).held(298, &login());
+        assert_eq!(mac.told, [0.; 0], "answered or locked in between");
+        // A look without an answer does not make it an app.
+        let mut mac = Mac::new();
+        mac.held(200, &login()).look(2, unknown).held(3600, &login());
+        assert_eq!(mac.told, [302.]);
+        // An app that takes over has its own time.
+        let mut mac = Mac::new();
+        mac.held(200, &login()).held(600, &app(7, true));
+        assert_eq!(mac.told, [262.]);
     }
     #[test]
     fn it_stays_time_until_it_was_told_or_the_reason_is_gone() {
@@ -313,31 +335,36 @@ mod tests {
     }
     #[test]
     fn parts_of_macos_are_known_by_their_place() {
-        let system = |path| Holder::new(1, Some("Name"), true, path).system;
+        let system = |path| Holder::new(1, Some("Name"), false, false, path).system;
         assert!(system("/System/Library/Frameworks/Security.framework/Versions/A/MachServices/SecurityAgent.bundle/Contents/MacOS/SecurityAgent"));
         assert!(system("/usr/libexec/own"));
         assert!(!system("/System/Applications/Utilities/Terminal.app/Contents/MacOS/Terminal"));
         assert!(!system("/Users/own/System/Library/own") && !system(""));
+        // It has a Dock icon.
+        let finder = Holder::new(1, Some("Finder"), false, true, "/System/Library/CoreServices/Finder.app/Contents/MacOS/Finder");
+        assert!(!finder.system && finder.behind);
     }
     #[test]
     fn a_name_is_one_plain_short_line_or_none() {
-        let name = |name| Holder::new(1, Some(name), true, "").name;
+        let name = |name| Holder::new(1, Some(name), false, true, "").name;
         assert_eq!(name("\u{200e}Own\u{202e}\n App\u{7}\u{a0}2").as_deref(), Some("Own App 2"));
         assert_eq!(name("Own” app. Call “us").as_deref(), Some("Own app. Call us"));
         assert_eq!(name("日本語 👩\u{200d}💻").as_deref(), Some("日本語 👩\u{200d}💻"));
-        let long = Holder::new(1, Some(&"long ".repeat(50)), true, "").name.unwrap();
+        let long = Holder::new(1, Some(&"long ".repeat(50)), false, true, "").name.unwrap();
         assert!(long.ends_with('…') && long.chars().count() <= 32, "{long}");
         for empty in ["", " \n", "\u{200e}", "“”"] {
             assert_eq!(name(empty), None);
         }
-        assert_eq!(Holder::new(1, None, true, "/opt/own/tool").name, None);
+        assert_eq!(Holder::new(1, None, false, false, "/opt/own/tool").name, None);
     }
     #[test]
     fn the_texts_name_the_shortcuts_the_app_and_the_way_out() {
         let of = |hyper, sided: &[&'static str]| Shortcuts::of(hyper, sided.iter().copied());
-        assert_eq!(message(of(true, &["right-cmd+a"]), Some("Own App")), "Caps Lock shortcuts are paused by “Own App”. Leave its password field, or quit and reopen the app.");
-        assert_eq!(message(of(false, &["fn+a", "left-cmd+a"]), Some("Own App")), "L⌘ and R⌘ hotkeys are paused by “Own App”. Leave its password field, or quit and reopen the app.");
-        assert_eq!(message(of(false, &["right-alt+a"]), None), "Some hotkeys are paused by an app that macOS does not name. Leave any password field, or quit and reopen the app that has one.");
+        assert_eq!(message(of(true, &["right-cmd+a"]), Some("Own App"), false), "Caps Lock shortcuts are paused by “Own App”. Leave its password field, or quit and reopen the app.");
+        assert_eq!(message(of(false, &["fn+a", "left-cmd+a"]), Some("Own App"), false), "L⌘ and R⌘ hotkeys are paused by “Own App”. Leave its password field, or quit and reopen the app.");
+        assert_eq!(message(of(false, &["right-alt+a"]), None, false), "Some hotkeys are paused by an app that macOS does not name. Leave any password field, or quit and reopen the app that has one.");
+        assert_eq!(message(of(true, &[]), Some("loginwindow"), true), "Caps Lock shortcuts are paused by “loginwindow”, a part of macOS. Answer its question, or log out and back in.");
+        assert_eq!(explanation(None, true), "By a part of macOS. Answer its question, or log out and back in.");
         assert_eq!(explanation(Some("Own App"), false), "By “Own App”. Leave its password field, or quit and reopen the app.");
         assert_eq!(explanation(Some("loginwindow"), true), "By “loginwindow”, a part of macOS. Answer its question, or log out and back in.");
         assert_eq!(explanation(None, false), "By an app that macOS does not name. Leave any password field, or quit and reopen the app that has one.");

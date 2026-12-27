@@ -40,9 +40,10 @@ fn free(state: &SharedState, palette: &WindowRuntime, ui: &Connection) -> bool {
 /// Every pass of the runtime, before the view is published.
 pub(super) fn tick(state: &mut SharedState, palette: &mut WindowRuntime, ui: Option<&Arc<Connection>>) {
     let (Some(ui), Some(keyboard)) = (ui, state.keyboard.clone()) else { return };
+    let on = state.configuration.current().paused_shortcuts_notice != Some(false);
+    keyboard.set_pause_notice(on);
     let now = now(state);
     if now.is_none() && state.paused.offer.is_none() { return }
-    let on = state.configuration.current().paused_shortcuts_notice != Some(false);
     if let Some(offer) = &mut state.paused.offer {
         if !offer.shown && offer.serial == ui.notice_shown() {
             offer.shown = true;
@@ -63,7 +64,7 @@ pub(super) fn tick(state: &mut SharedState, palette: &mut WindowRuntime, ui: Opt
     }
     let Some((round, paused)) = now.filter(|(round, paused)| on && paused.due && *round != state.paused.round && paused.pause != keyboard.pause_told()) else { return };
     if state.paused.offer.is_none() && free(state, palette, ui) {
-        let serial = palette.offer(message(paused.shortcuts, paused.name.as_deref()), None, ui);
+        let serial = palette.offer(message(paused.shortcuts, paused.name.as_deref(), paused.system), None, ui);
         if let Some(notice) = &mut palette.passive_notice { notice.about = About::Pause; }
         state.paused = Paused { offer: Some(Offer { serial, paused, shown: false }), round };
     }

@@ -137,6 +137,8 @@ pub struct Settings {
     pub scroll: Retained<NSScrollView>,
     document: Retained<ui::Shape>,
     current: RefCell<Option<Arc<Surface>>>,
+    /// What could not be shown while a hotkey was recorded.
+    held: RefCell<Option<Arc<Surface>>>,
     buttons: RefCell<Vec<Retained<SettingButton>>>,
     popups: RefCell<Vec<Retained<ChoicePopup>>>,
     views: RefCell<Vec<Retained<NSView>>>,
@@ -167,6 +169,7 @@ impl Settings {
             scroll,
             document,
             current: RefCell::new(None),
+            held: RefCell::new(None),
             buttons: RefCell::new(vec![]),
             popups: RefCell::new(vec![]),
             views: RefCell::new(vec![]),
@@ -218,6 +221,7 @@ impl Settings {
     pub fn cleanup(&self) {
         self.clear();
         self.current.borrow_mut().take();
+        self.held.take();
         for r in &self.records {
             r.cleanup_settings();
         }
@@ -455,7 +459,18 @@ impl Settings {
         let version = ui::text(owner.mtm(), &format!("Ruycast {}", rustcast_core::product_version::CURRENT), Type::Body, ui::Role::Muted);
         page.card(&[page.row("Version", "", Some(&version)), page.row("Welcome Guide", "Hotkey, permissions and clipboard history, step by step.", Some(&guide))]);
     }
+    fn recording(&self) -> bool {
+        self.records.iter().any(|record| record.active())
+    }
+    /// Shows what had to wait for the end of a recording.
+    pub fn after_recording(&self, owner: &Controller) {
+        if self.held.borrow().is_some() && !self.recording() {
+            let held = self.held.take();
+            self.apply(owner, held);
+        }
+    }
     pub fn apply(&self, owner: &Controller, s: Option<Arc<Surface>>) {
+        self.held.take();
         let size = unsafe { self.scroll.superview() }
             .map(|v| v.bounds().size)
             .unwrap_or(NSSize::new(760., 490.));
@@ -485,9 +500,13 @@ impl Settings {
             self.say_allowed(permission_before, permission);
         }
         // Another app must not end the recording of a hotkey. The page says it
-        // the next time that it changes.
+        // after that.
         let s = match &old {
-            Some(old) if old.paused != s.paused && self.records.iter().any(|r| r.active()) => Arc::new(Surface { paused: old.paused.clone(), ..(*s).clone() }),
+            Some(old) if old.paused != s.paused && self.recording() => {
+                let shown = Arc::new(Surface { paused: old.paused.clone(), ..(*s).clone() });
+                self.held.replace(Some(s));
+                shown
+            }
             _ => s,
         };
         let unchanged = !permissions_changed && !colors_changed && self.width.get() == size.width;
