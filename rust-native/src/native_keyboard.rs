@@ -726,10 +726,11 @@ pub fn fixture_hid(request: &serde_json::Value) -> Result<serde_json::Value, Str
                 }
                 method!(
                     "ruycast_hid_fixture_set_holder",
-                    unsafe extern "C" fn(i32, bool, bool, *const libc::c_char, *const libc::c_char)
+                    unsafe extern "C" fn(i32, bool, bool, bool, *const libc::c_char, *const libc::c_char)
                 )(
                     request["pid"].as_i64().unwrap_or(0) as i32,
                     request["front"] == true,
+                    request["dock"] == true,
                     request["locked"] == true,
                     name.as_ptr(),
                     path.as_ptr(),

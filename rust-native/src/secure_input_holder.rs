@@ -4,7 +4,7 @@
 //! answer. It is only read while secure input is on, which takes microseconds.
 use crate::hid_io::Ptr;
 use objc2::rc::{autoreleasepool, Retained};
-use objc2_app_kit::NSRunningApplication;
+use objc2_app_kit::{NSApplicationActivationPolicy, NSRunningApplication};
 use objc2_foundation::{NSArray, NSDictionary, NSNumber, NSString};
 use rustcast_core::secure_input::Holder;
 
@@ -13,6 +13,8 @@ use rustcast_core::secure_input::Holder;
 pub(crate) struct Raw {
     pub locked: bool,
     pub front: bool,
+    /// The app has a Dock icon.
+    pub dock: bool,
     /// Zero when macOS does not say.
     pub pid: i32,
     pub name: [u8; 256],
@@ -20,13 +22,13 @@ pub(crate) struct Raw {
 }
 impl Default for Raw {
     fn default() -> Self {
-        Self { locked: false, front: false, pid: 0, name: [0; 256], path: [0; 1024] }
+        Self { locked: false, front: false, dock: false, pid: 0, name: [0; 256], path: [0; 1024] }
     }
 }
 impl Raw {
     pub fn holder(&self) -> Option<Holder> {
         let name = text(&self.name);
-        (self.pid > 0).then(|| Holder::new(self.pid, Some(&*name).filter(|name| !name.is_empty()), self.front, &text(&self.path)))
+        (self.pid > 0).then(|| Holder::new(self.pid, Some(&*name).filter(|name| !name.is_empty()), self.dock && !self.front, &text(&self.path)))
     }
 }
 fn text(bytes: &[u8]) -> std::borrow::Cow<'_, str> {
@@ -90,14 +92,11 @@ fn describe(raw: &mut Raw, pid: i32) {
     // SAFETY: the buffer has this length.
     let length = unsafe { libc::proc_pidpath(pid, path.as_mut_ptr().cast(), path.len() as u32) };
     put(&mut raw.path, &path[..usize::try_from(length).unwrap_or(0).min(path.len())]);
-    let Some(app) = NSRunningApplication::runningApplicationWithProcessIdentifier(pid) else {
-        // A process without an app is not somewhere behind another one.
-        raw.front = true;
-        return;
-    };
+    let Some(app) = NSRunningApplication::runningApplicationWithProcessIdentifier(pid) else { return };
     // A password for Ruycast itself is typed in the launcher, which does not
     // become the app in front.
     raw.front = app.isActive() || pid == std::process::id() as i32;
+    raw.dock = app.activationPolicy() == NSApplicationActivationPolicy::Regular;
     if let Some(name) = app.localizedName() { put(&mut raw.name, name.to_string().as_bytes()) }
 }
 
@@ -144,6 +143,10 @@ mod tests {
         assert_eq!(raw.holder().unwrap().name, None);
         put(&mut raw.name, "é".repeat(400).as_bytes());
         assert!(raw.holder().unwrap().name.unwrap().starts_with("éé"));
+        for (front, dock, behind) in [(false, true, true), (true, true, false), (false, false, false), (true, false, false)] {
+            (raw.front, raw.dock) = (front, dock);
+            assert_eq!(raw.holder().unwrap().behind, behind, "front {front}, Dock {dock}");
+        }
         raw.pid = 0;
         assert_eq!(raw.holder(), None);
     }
@@ -158,12 +161,12 @@ mod tests {
         for pid in [std::process::id() as i32, 1] {
             let mut raw = Raw::default();
             describe(&mut raw, pid);
-            assert!(raw.front && text(&raw.path).starts_with('/'), "{pid}");
+            assert!(!raw.holder().unwrap().behind && text(&raw.path).starts_with('/'), "{pid}");
             assert_eq!((raw.pid, raw.holder().unwrap().system), (pid, false));
         }
         // One that ended.
         let mut raw = Raw::default();
         describe(&mut raw, i32::MAX);
-        assert_eq!((raw.holder().unwrap().name, raw.front), (None, true));
+        assert_eq!(raw.holder().map(|holder| (holder.name, holder.behind)), Some((None, false)));
     }
 }

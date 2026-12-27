@@ -2,7 +2,7 @@
 
 ## 0.9.0 — current development
 
-- When another app keeps your shortcuts paused, Ruycast says which one. Some apps leave secure input on after a password, and Caps Lock shortcuts, L⌘ and R⌘ hotkeys and modifier taps then stop in every app. One short notice names the app and what helps; it stays away while you type a password, and goes when the shortcuts work again. Settings → General and `ruycast status` (`secureInputHolder`) name the app too. Settings → General → Paused Shortcuts Notice turns the notice off.
+- When another app keeps your shortcuts paused, Ruycast says which one. Some apps leave secure input on after a password, and Caps Lock shortcuts, L⌘ and R⌘ hotkeys and modifier taps then stop in every app. One short notice names the app and what helps; it leaves you time to type a password, also in the panel of a password manager, and goes when the shortcuts work again. Settings → General and `ruycast status` (`secureInputHolder`) name the app too. Settings → General → Paused Shortcuts Notice turns the notice off.
 
 - Once a week a short notice says how many commands failed and which ones fail most, and Show Errors opens them in the Dashboard. A week without failures stays silent. It comes just after you used Ruycast, never in front of the launcher or an app in full screen, without sound and without a new permission. What you interrupted yourself does not count. Error texts are left out unless you turn on Error Text in Notice; Settings → Advanced → Weekly Notice turns it off.
 

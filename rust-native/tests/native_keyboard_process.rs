@@ -1540,7 +1540,7 @@ fn look(h: &Bridge, time: u32) {
 /// Another app takes secure input, or macOS itself does.
 fn hold(h: &Bridge, name: &str, front: bool) {
     let pid = 40 + name.len();
-    hid(h, "holder", json!({"pid":pid,"name":name,"front":front,"path":"/Applications/Own.app/Contents/MacOS/Own"}));
+    hid(h, "holder", json!({"pid":pid,"name":name,"front":front,"dock":true,"path":"/Applications/Own.app/Contents/MacOS/Own"}));
 }
 fn notice(h: &Bridge) -> Option<Value> {
     Some(h.probe("notice-read", json!({}))).filter(|notice| notice["present"] == true)
@@ -1560,9 +1560,9 @@ fn native_hid_stuck_secure_input_gives_one_notice_that_goes_when_the_shortcuts_w
     look(&h, 100);
     let status = h.wait(|s| s["hidStatus"] == "Paused during secure input");
     assert_eq!((&status["hyper"], &status["secureInputHolder"]), (&json!("Paused during secure input"), &json!("Own App")));
-    look(&h, 109);
+    look(&h, 129);
     assert_eq!(notice(&h), None);
-    look(&h, 110);
+    look(&h, 130);
     let first = notice(&h).expect("one notice");
     assert_eq!(first["text"], STUCK);
     assert_eq!((&first["nonactivating"], &first["canBecomeKey"], &first["ignoresMouse"], &first["button"], &first["windowShown"]), (&json!(true), &json!(false), &json!(true), &Value::Null, &json!(false)));
@@ -1570,7 +1570,7 @@ fn native_hid_stuck_secure_input_gives_one_notice_that_goes_when_the_shortcuts_w
     if let Some(folder) = std::env::var_os("RUYCAST_NATIVE_EVIDENCE_DIR") {
         fs::copy(h.profile.join("native-notice-probe.png"), std::path::PathBuf::from(folder).join("paused-shortcuts-notice.png")).unwrap();
     }
-    for time in [112, 700, 20_000] {
+    for time in [132, 700, 20_000] {
         look(&h, time);
         assert_eq!(notice(&h).unwrap()["serial"], first["serial"], "once");
     }
@@ -1588,8 +1588,9 @@ fn native_hid_stuck_secure_input_gives_one_notice_that_goes_when_the_shortcuts_w
     look(&h, 20_100);
     look(&h, 20_160);
     hid(&h, "env", json!({"value":1}));
-    look(&h, 20_161);
-    look(&h, 20_171);
+    look(&h, 20_189);
+    assert_eq!(notice(&h), None);
+    look(&h, 20_190);
     assert_eq!(notice_text(&h).as_deref(), Some(STUCK), "a new pause");
 }
 #[test]
@@ -1599,6 +1600,7 @@ fn native_hid_secure_input_that_moves_to_another_app_or_ends_starts_again() {
     hid(&h, "env", json!({"value":1}));
     look(&h, 0);
     look(&h, 59);
+    hid(&h, "time", json!({"value":60}));
     hold(&h, "Second App", true);
     look(&h, 60);
     look(&h, 119);
@@ -1625,6 +1627,17 @@ fn native_hid_secure_input_that_moves_to_another_app_or_ends_starts_again() {
     look(&h, 600);
     assert_eq!(notice(&h).unwrap()["serial"], unknown["serial"], "one for the whole pause");
     h.wait(|s| s["secureInputHolder"] == "Third");
+}
+#[test]
+fn native_hid_password_panel_without_a_dock_icon_has_a_minute() {
+    let (h, _) = hid_host("right-cmd+a", true);
+    hid(&h, "holder", json!({"pid":7,"name":"Own App","front":false,"dock":false}));
+    hid(&h, "env", json!({"value":1}));
+    look(&h, 0);
+    look(&h, 59);
+    assert_eq!(notice(&h), None, "somebody can still be typing");
+    look(&h, 60);
+    assert_eq!(notice_text(&h).as_deref(), Some(STUCK));
 }
 #[test]
 fn native_hid_secure_input_that_nobody_is_stuck_with_is_silent() {
@@ -1686,25 +1699,26 @@ fn native_hid_paused_notice_waits_for_a_moment_at_which_it_is_seen() {
     hold(&h, "Other App", false);
     hid(&h, "env", json!({"value":1}));
     look(&h, 0);
-    look(&h, 20);
+    look(&h, 40);
     assert_eq!(notice(&h), None, "an app has the whole screen");
     fs::write(&locked, "").unwrap();
     fs::remove_file(&full).unwrap();
-    look(&h, 22);
+    look(&h, 42);
     assert_eq!(notice(&h), None, "nobody sees a locked screen");
     assert_eq!(h.rpc(&json!({"op":"show"}))["ok"], true);
     h.settled(|s| s["nativeUI"]["visible"] == true);
     fs::remove_file(&locked).unwrap();
-    look(&h, 24);
+    look(&h, 44);
     assert_eq!(notice(&h), None, "not in front of the launcher");
     // By then it is another app.
+    hid(&h, "time", json!({"value":46}));
     hold(&h, "Own App", false);
-    look(&h, 26);
+    look(&h, 46);
     h.probe("hide-palette", json!({}));
     h.settled(|s| s["nativeUI"]["visible"] == false);
-    look(&h, 35);
+    look(&h, 75);
     assert_eq!(notice(&h), None);
-    look(&h, 36);
+    look(&h, 76);
     assert_eq!(notice_text(&h).as_deref(), Some(STUCK));
 }
 #[test]

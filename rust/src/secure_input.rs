@@ -4,10 +4,11 @@
 //!
 //! The clock is passed in, in seconds that do not count while the Mac sleeps.
 
-/// Nobody types a password in an app that is not in front.
-const BEHIND: f64 = 10.;
-/// In front it can be somebody who looks for a password.
-const FRONT: f64 = 60.;
+/// Nobody types a password in an app with a Dock icon that is not in front.
+const BEHIND: f64 = 30.;
+/// Elsewhere it can be somebody who types or looks for a password. An app
+/// without a Dock icon can ask for it in a panel above the app in front.
+const ANYWHERE: f64 = 60.;
 /// So long the shortcuts have to work before another pause is a new one.
 const WORKED: f64 = 60.;
 
@@ -17,17 +18,20 @@ pub struct Holder {
     pub pid: i32,
     /// As macOS shows it, without anything that is invisible.
     pub name: Option<String>,
-    pub front: bool,
+    /// Certainly not where somebody types: an app with a name and a Dock icon
+    /// that is not in front.
+    pub behind: bool,
     /// The login window or a question of macOS itself.
     pub system: bool,
 }
 impl Holder {
     /// `path` is that of its program. When the process has no app, there is no
     /// name either: the name of a program would be a guess.
-    pub fn new(pid: i32, name: Option<&str>, front: bool, path: &str) -> Self {
+    pub fn new(pid: i32, name: Option<&str>, behind: bool, path: &str) -> Self {
         // Apps of macOS that people open are in /System/Applications.
         let system = ["/System/Library/", "/usr/libexec/", "/usr/sbin/"].iter().any(|folder| path.starts_with(folder));
-        Self { pid, name: name.and_then(clean), front, system }
+        let name = name.and_then(clean);
+        Self { pid, behind: behind && name.is_some(), name, system }
     }
 }
 fn clean(name: &str) -> Option<String> {
@@ -101,9 +105,9 @@ impl Watch {
         let mut held = self.held.filter(|held| held.pid.is_none() || pid.is_none() || held.pid == pid).unwrap_or(Held { pid, since: now, behind: None });
         // One look without an answer is not another app.
         held.pid = pid.or(held.pid);
-        held.behind = holder.filter(|holder| !holder.front).and(held.behind.or(Some(now)));
+        held.behind = holder.filter(|holder| holder.behind).and(held.behind.or(Some(now)));
         self.held = Some(held);
-        !self.told && (now - held.since >= FRONT || held.behind.is_some_and(|since| now - since >= BEHIND))
+        !self.told && (now - held.since >= ANYWHERE || held.behind.is_some_and(|since| now - since >= BEHIND))
     }
 }
 
@@ -156,7 +160,7 @@ const UNKNOWN_WAY_OUT: &str = "Leave any password field, or quit and reopen the 
 mod tests {
     use super::*;
     fn app(pid: i32, front: bool) -> Holder {
-        Holder::new(pid, Some("Own App"), front, "/Applications/Own App.app/Contents/MacOS/Own App")
+        Holder::new(pid, Some("Own App"), !front, "/Applications/Own App.app/Contents/MacOS/Own App")
     }
     /// Looks every two seconds, as the app does, and gives when it was time.
     struct Mac {
@@ -190,7 +194,7 @@ mod tests {
     }
     #[test]
     fn a_stuck_app_gets_one_notice_however_long_it_takes() {
-        for (front, wait) in [(false, 10.), (true, 60.)] {
+        for (front, wait) in [(false, 30.), (true, 60.)] {
             let mut mac = Mac::new();
             mac.works(2).held(6 * 3600, &app(7, front));
             assert_eq!(mac.told, [4. + wait], "front: {front}");
@@ -203,16 +207,25 @@ mod tests {
             mac.held(58, &app(7, true)).works(2);
         }
         // Somebody looks something up elsewhere and the app does not let go at once.
-        mac.held(40, &app(7, true)).held(8, &app(7, false)).works(4);
+        mac.held(40, &app(7, true)).held(16, &app(7, false)).works(4);
         assert_eq!(mac.told, [0.; 0]);
     }
     #[test]
     fn leaving_the_app_counts_from_that_moment_and_coming_back_stops_it() {
         let mut mac = Mac::new();
-        mac.held(20, &app(7, true)).held(6, &app(7, false)).held(6, &app(7, true)).held(8, &app(7, false));
+        mac.held(10, &app(7, true)).held(20, &app(7, false)).held(2, &app(7, true)).held(26, &app(7, false));
         assert_eq!(mac.told, [0.; 0]);
-        mac.held(10, &app(7, false));
-        assert_eq!(mac.told, [44.]);
+        let mut mac = Mac::new();
+        mac.held(20, &app(7, true)).held(40, &app(7, false));
+        assert_eq!(mac.told, [52.]);
+    }
+    #[test]
+    fn only_an_app_with_a_name_can_be_behind() {
+        let unnamed = Holder::new(7, None, true, "");
+        assert!(!unnamed.behind && app(7, false).behind && !app(7, true).behind);
+        let mut mac = Mac::new();
+        mac.held(300, &unnamed);
+        assert_eq!(mac.told, [62.]);
     }
     #[test]
     fn another_holder_has_its_own_time_and_the_pause_still_one_notice() {
@@ -238,31 +251,31 @@ mod tests {
     fn a_new_pause_needs_shortcuts_that_really_worked() {
         let mut mac = Mac::new();
         let stuck = app(7, false);
-        mac.held(20, &stuck);
+        mac.held(40, &stuck);
         // On and off for an hour.
         for _ in 0..60 {
-            mac.works(30).held(30, &stuck);
+            mac.works(30).held(40, &stuck);
         }
         assert_eq!(mac.told.len(), 1);
         // Asleep, or paused by another app: they did not work then.
-        mac.works(40).look(600, Seen::Other).works(40).held(30, &stuck);
+        mac.works(40).look(600, Seen::Other).works(40).held(40, &stuck);
         assert_eq!(mac.told.len(), 1);
         // The app was quit, and works for longer.
-        mac.works(62).held(30, &stuck);
+        mac.works(62).held(40, &stuck);
         assert_eq!(mac.told.len(), 2);
     }
     #[test]
     fn a_locked_screen_sleep_and_macos_itself_are_silent_and_count_for_nothing() {
         let stuck = app(7, false);
-        let login = Holder::new(9, Some("loginwindow"), false, "/System/Library/CoreServices/loginwindow.app/Contents/MacOS/loginwindow");
+        let login = Holder::new(9, Some("loginwindow"), true, "/System/Library/CoreServices/loginwindow.app/Contents/MacOS/loginwindow");
         for seen in [Seen::Paused { holder: Some(&stuck), locked: true }, Seen::Paused { holder: Some(&login), locked: false }, Seen::Other] {
             let mut mac = Mac::new();
-            mac.held(8, &stuck).look(3600, seen);
+            mac.held(28, &stuck).look(3600, seen);
             assert_eq!(mac.told, [0.; 0], "{seen:?}");
-            mac.held(10, &stuck);
+            mac.held(30, &stuck);
             assert_eq!(mac.told, [0.; 0], "{seen:?}");
             mac.held(2, &stuck);
-            assert_eq!(mac.told, [3620.], "{seen:?}");
+            assert_eq!(mac.told, [3660.], "{seen:?}");
             // Told already: the screen locks and somebody comes back.
             mac.look(600, seen).held(600, &stuck);
             assert_eq!(mac.told.len(), 1, "{seen:?}");
@@ -296,7 +309,7 @@ mod tests {
         }
         assert!(!watch.observe(seen, 100.) && !watch.idle());
         assert!(!watch.observe(seen, 50.), "a clock that goes back");
-        assert!(watch.observe(seen, 110.));
+        assert!(watch.observe(seen, 130.));
     }
     #[test]
     fn parts_of_macos_are_known_by_their_place() {

@@ -402,19 +402,20 @@ unsafe extern "C" fn ruycast_hid_fixture_raycast() -> bool {
 struct Holder {
     locked: bool,
     front: bool,
+    dock: bool,
     pid: i32,
     name: [u8; 256],
     path: [u8; 1024],
 }
-static HOLDER: Mutex<Holder> = Mutex::new(Holder { locked: false, front: false, pid: 0, name: [0; 256], path: [0; 1024] });
+static HOLDER: Mutex<Holder> = Mutex::new(Holder { locked: false, front: false, dock: false, pid: 0, name: [0; 256], path: [0; 1024] });
 #[no_mangle]
 unsafe extern "C" fn ruycast_hid_fixture_holder(holder: *mut Holder) {
     hidcall(c"holder");
     *holder = *HOLDER.lock().unwrap();
 }
 #[no_mangle]
-unsafe extern "C" fn ruycast_hid_fixture_set_holder(pid: i32, front: bool, locked: bool, name: *const libc::c_char, path: *const libc::c_char) {
-    let mut holder = Holder { locked, front, pid, name: [0; 256], path: [0; 1024] };
+unsafe extern "C" fn ruycast_hid_fixture_set_holder(pid: i32, front: bool, dock: bool, locked: bool, name: *const libc::c_char, path: *const libc::c_char) {
+    let mut holder = Holder { locked, front, dock, pid, name: [0; 256], path: [0; 1024] };
     for (bytes, text) in [(&mut holder.name[..], name), (&mut holder.path[..], path)] {
         let text = CStr::from_ptr(text).to_bytes();
         bytes[..text.len()].copy_from_slice(text);
