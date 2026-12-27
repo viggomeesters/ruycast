@@ -982,6 +982,7 @@ pub fn run(
                 for (current, _) in &windows {
                     current.ivars().surface.record.finish_pending();
                     for r in &current.ivars().settings.records {r.finish_pending();}
+                    current.ivars().settings.after_recording(current);
                 }
             },
             move || {

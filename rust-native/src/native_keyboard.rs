@@ -184,11 +184,22 @@ pub fn fixture_stop_before_refresh() {
     STOP_BEFORE_REFRESH.with(|stop| stop.set(true));
 }
 
+/// The notice is there for ten seconds and comes once, so not in an empty room.
+fn somebody_there(fixture: bool) -> bool {
+    if fixture {
+        #[cfg(feature = "test-tools")]
+        return !NOBODY.with(|nobody| nobody.get());
+    }
+    ruycast_native::clipboard_pace::somebody_there()
+}
+#[cfg(feature = "test-tools")]
+thread_local! { static NOBODY: std::cell::Cell<bool> = const { std::cell::Cell::new(false) }; }
 pub(crate) struct Service {
     feedback: Rc<FeedbackQueue>,
     expansions: Rc<ExpansionQueue>,
-    #[cfg(feature = "test-tools")]
     fixture: bool,
+    /// Counts the moments at which the runtime can give the notice.
+    pause_round: u64,
     server: keyboard_service::Server,
     registry: Registry<Carbon>,
     client: Client,
@@ -341,8 +352,8 @@ impl Service {
         Ok(Self {
             feedback,
             expansions,
-            #[cfg(feature = "test-tools")]
             fixture,
+            pause_round: 0,
             server,
             registry: Registry::new(carbon),
             client,
@@ -393,6 +404,23 @@ impl Service {
             sided: if self.sided { status } else { "Off".into() },
             recovering,
         });
+    }
+    /// Whether the runtime has to look: for news, and while a notice waits.
+    fn publish_pause(&mut self) -> bool {
+        let mut paused = self.hid.paused();
+        if let Some(paused) = paused.as_mut().filter(|paused| paused.due) {
+            // Otherwise nobody sees it now. The next look asks again, here, so
+            // that waiting does not wake the runtime every time.
+            paused.due = self.client.pause_notice() && somebody_there(self.fixture)
+                && !crate::native_notice::full_screen(self.fixture, &objc2_app_kit::NSApplication::sharedApplication(self.main));
+        }
+        let due = paused.as_ref().is_some_and(|paused| paused.due);
+        let news = self.client.shortcut_pause().map(|(_, paused)| paused) != paused;
+        if due || news {
+            self.pause_round += 1;
+            self.client.publish_shortcut_pause(paused.map(|paused| (self.pause_round, paused)));
+        }
+        due || news
     }
     fn live(&self, event: &RoutedPress) -> bool {
         self.client.running()
@@ -479,16 +507,29 @@ impl Service {
             self.environment.state().request_refresh();
         }
         let refresh = self.environment.state().take_refresh();
+        let mut pause_news = false;
         if changed || refresh || keyword_changed {
             self.publish(); // Publish the new generation before a possibly held SDK setup.
             self.hid.sleeping(self.client.paused());
+            self.hid.told(self.client.pause_told());
             self.hid.refresh();
+            pause_news = self.publish_pause();
         }
         if changed || refresh || keyword_changed || keyword_gate_changed {
             self.keywords.refresh();
             self.client
                 .publish_keyword_status(self.keywords.generation(), self.keywords.status());
             self.publish();
+            if pause_news {
+                // When the queue is full, what is in it wakes the runtime too.
+                let _ = self.events.try_send(HostEvent::UiWake);
+                #[cfg(feature = "test-tools")]
+                self.client.note_pause_wake();
+            }
+            #[cfg(feature = "test-tools")]
+            if refresh {
+                self.client.note_look();
+            }
         }
         self.keywords.pump();
         self.feedback.drain(&self.events, &self.ui);
@@ -691,6 +732,30 @@ pub fn fixture_hid(request: &serde_json::Value) -> Result<serde_json::Value, Str
                 );
                 crate::keyboard_environment::fixture_post("launch")?;
             }
+            "holder" => {
+                let text = |key: &str| CString::new(request[key].as_str().unwrap_or_default()).map_err(|_| "Invalid holder.");
+                let (name, path) = (text("name")?, text("path")?);
+                if name.as_bytes().len() > 255 || path.as_bytes().len() > 1023 {
+                    return Err("Holder is too long.".into());
+                }
+                method!(
+                    "ruycast_hid_fixture_set_holder",
+                    unsafe extern "C" fn(i32, bool, bool, bool, *const libc::c_char, *const libc::c_char)
+                )(
+                    request["pid"].as_i64().unwrap_or(0) as i32,
+                    request["front"] == true,
+                    request["dock"] == true,
+                    request["locked"] == true,
+                    name.as_ptr(),
+                    path.as_ptr(),
+                );
+            }
+            "nobody" => NOBODY.with(|nobody| nobody.set(request["value"] == true)),
+            // From now on only a notification lets the keyboard be looked at.
+            "no-timer" => crate::keyboard_environment::fixture_no_timer(),
+            "time" => method!("ruycast_hid_fixture_time", unsafe extern "C" fn(f64))(
+                request["value"].as_f64().ok_or("Time required.")?,
+            ),
             "failure" => {
                 let name = CString::new(request["name"].as_str().ok_or("Failure name required.")?)
                     .map_err(|_| "Invalid failure name.")?;

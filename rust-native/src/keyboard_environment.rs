@@ -165,6 +165,10 @@ impl Environment {
                 2.0,
                 move || {
                     tick.store(true, Ordering::Release);
+                    #[cfg(feature = "test-tools")]
+                    if NO_TIMER.with(|off| off.get()) {
+                        return;
+                    }
                     if let Some(state) = weak.upgrade() {
                         state.request_refresh();
                     }
@@ -213,6 +217,13 @@ impl Drop for Environment {
 }
 #[cfg(feature = "test-tools")]
 thread_local! {static FIXTURE:std::cell::RefCell<Option<objc2::rc::Weak<NSNotificationCenter>>>=const{std::cell::RefCell::new(None)};}
+#[cfg(feature = "test-tools")]
+thread_local! { static NO_TIMER: std::cell::Cell<bool> = const { std::cell::Cell::new(false) }; }
+/// The timer no longer asks for a look, so that a test decides when one comes.
+#[cfg(feature = "test-tools")]
+pub fn fixture_no_timer() {
+    NO_TIMER.with(|off| off.set(true));
+}
 #[cfg(feature = "test-tools")]
 pub fn fixture_post(name: &str) -> Result<(), String> {
     let center = FIXTURE

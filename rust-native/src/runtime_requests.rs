@@ -521,6 +521,12 @@ pub(super) fn status(state: &SharedState, window: &WindowRuntime, observer: &Con
     response["result"]["clipboardPauseError"]=json!(state.clipboard.as_ref().and_then(|s|s.pause_error.clone()));
     response["result"]["sidedShortcuts"] = json!(hooks.sided);
     response["result"]["hidStatus"] = json!(hooks.status);
+    response["result"]["secureInputHolder"] = json!(paused::holder(state));
+    #[cfg(feature = "test-tools")]
+    {
+        response["result"]["keyboardLooks"] = json!(state.keyboard.as_ref().map(|k| k.looks()));
+        response["result"]["pauseWakes"] = json!(state.keyboard.as_ref().map(|k| k.pause_wakes()));
+    }
     response["result"]["hidGeneration"] = json!(hooks.generation);
     response["result"]["hidRecoveryPending"] = json!(hooks.recovering);
     response["result"]["keywordGeneration"] = json!(state

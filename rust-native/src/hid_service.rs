@@ -8,6 +8,7 @@ use crate::{
     keyboard_state::{self, CommandFilter, Environment, Event, Physical},
 };
 use objc2::MainThreadMarker;
+use rustcast_core::secure_input::{Seen, Shortcuts, Watch};
 use std::{
     cell::{Cell, RefCell},
     ptr::null_mut,
@@ -486,7 +487,21 @@ impl Resources {
         self.tap.is_null() && self.source.is_null() && self.manager.is_null()
     }
 }
+/// What there is to say about shortcuts that secure input pauses.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Paused {
+    pub shortcuts: Shortcuts,
+    /// The app that does it, when macOS names one.
+    pub name: Option<String>,
+    /// It is a part of macOS itself.
+    pub system: bool,
+    /// The number of this pause, and whether it is time to tell about it.
+    pub pause: u64,
+    pub due: bool,
+}
 pub struct Service {
+    watch: RefCell<Watch>,
+    paused: RefCell<Option<Paused>>,
     callback: Rc<Callback>,
     resources: RefCell<Resources>,
     busy: Cell<bool>,
@@ -537,6 +552,8 @@ impl Service {
         let api = Api::load(main, fixture)?;
         let caps = caps_lock::Control::new(caps_io::Native::load(main, fixture)?);
         Ok(Self {
+            watch: Default::default(),
+            paused: Default::default(),
             callback: Rc::new(Callback {
                 api,
                 caps,
@@ -575,6 +592,44 @@ impl Service {
         } else {
             status
         }
+    }
+    /// None while secure input pauses nothing.
+    pub fn paused(&self) -> Option<Paused> {
+        self.paused.borrow().clone()
+    }
+    /// The notice about this pause was on screen.
+    pub fn told(&self, pause: u64) {
+        self.watch.borrow_mut().told(pause);
+    }
+    /// One look at who pauses the shortcuts. Without secure input, now or just
+    /// before, it asks macOS nothing.
+    fn watch(&self, secure: bool) {
+        let api = self.callback.api;
+        if !secure {
+            self.paused.borrow_mut().take();
+            if !self.watch.borrow().idle() {
+                let now = unsafe { (api.uptime)() };
+                let seen = if *self.status.borrow() == "On" { Seen::Working } else { Seen::Other };
+                self.watch.borrow_mut().observe(seen, now);
+            }
+            return;
+        }
+        let mut raw = crate::secure_input_holder::Raw::default();
+        let now = unsafe {
+            (api.holder)(&mut raw);
+            (api.uptime)()
+        };
+        let holder = raw.holder();
+        let mut watch = self.watch.borrow_mut();
+        let due = watch.observe(Seen::Paused { holder: holder.as_ref(), locked: raw.locked }, now);
+        let plan = self.callback.plan.borrow();
+        *self.paused.borrow_mut() = Some(Paused {
+            shortcuts: Shortcuts::of(plan.hyper, plan.sided.keys().map(String::as_str)),
+            system: holder.as_ref().is_some_and(|holder| holder.system),
+            name: holder.and_then(|holder| holder.name),
+            pause: watch.pause(),
+            due,
+        });
     }
     pub fn hyper_epoch(&self) -> u64 {
         self.callback.hyper_epoch.get()
@@ -725,6 +780,7 @@ impl Service {
             owner: self,
             value: Some(std::mem::take(&mut *self.resources.borrow_mut())),
         };
+        let secure = Cell::new(false);
         let result = (|| {
             if !Self::recover(self.main) {
                 return Err("Keyboard recovery pending".into());
@@ -747,6 +803,7 @@ impl Service {
                     environment.raycast_running = (api.raycast)();
                     if !environment.raycast_running {
                         environment.secure_input = (api.secure)() != 0;
+                        secure.set(environment.secure_input);
                         if !environment.secure_input {
                             environment.accessibility = (api.accessibility)() != 0;
                             if environment.accessibility {
@@ -874,6 +931,7 @@ impl Service {
         };
         *self.status.borrow_mut() = status;
         resources.commit();
+        self.watch(secure.get());
     }
     /// Main refresh/shutdown must keep this scheduled even when all features
     /// are Off. Retired native resources continue to own their callback context.

@@ -168,6 +168,7 @@ pub fn rewritten_flags(original: u64, held: bool, tag: i64) -> u64 {
     }
 }
 
+pub const SECURE_INPUT: &str = "Paused during secure input";
 /// A permitted environment is not an installed/healthy hook. The native owner
 /// must still acquire and enable every resource before reporting `On`.
 #[derive(Clone, Copy, Debug)]
@@ -187,7 +188,7 @@ impl Environment {
         } else if self.raycast_running {
             Some("Quit Raycast to use hotkeys")
         } else if self.secure_input {
-            Some("Paused during secure input")
+            Some(SECURE_INPUT)
         } else if !self.accessibility {
             Some("Allow Accessibility in System Settings")
         } else if !self.input_monitoring {

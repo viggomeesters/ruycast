@@ -19,7 +19,7 @@ pub(super) type Stamp = (
         bool,
         (u64, bool, u64, Option<u64>),
     ),
-    (Option<crate::connected::PassiveNotice>, Option<Arc<crate::analytics_dashboard::Surface>>, Option<(u64,u64,u64)>, bool, Option<String>, Option<String>, Option<crate::settings_surface::ClipboardStatus>, u64, u64, bool, [bool; 4], (Option<Instant>, crate::file_index::State, Option<u64>)),
+    (Option<crate::connected::PassiveNotice>, Option<Arc<crate::analytics_dashboard::Surface>>, Option<(u64,u64,u64)>, bool, Option<String>, (Option<String>, Option<String>), Option<crate::settings_surface::ClipboardStatus>, u64, u64, bool, [bool; 4], (Option<Instant>, crate::file_index::State, Option<u64>)),
 );
 impl WindowRuntime {
     /// The failure report Return copies: only while the launcher still shows
@@ -257,6 +257,7 @@ impl WindowRuntime {
             text,
             success,
             action: None,
+            about: Default::default(),
         });
     }
     /// A notice that belongs to this moment and not to an older view. Until it
@@ -325,6 +326,7 @@ impl WindowRuntime {
         // An empty list is only empty when every source has answered for this
         // text, and a changing configuration ends the search before that.
         let pending = searches_system && !self.system.answered(system::search_stamp(state, self));
+        let paused = (self.session.visible && self.session.library.as_ref().is_some_and(|library| library.tab == "general")).then(|| paused::explanation(state)).flatten();
         let stamp = (
             self.session.results_revision(),
             self.session.selection,
@@ -349,7 +351,7 @@ impl WindowRuntime {
                 executing,
                 self.results.stamp(),
             ),
-            (self.passive_notice.clone(), dashboard.clone(), self.dashboard_request, state.config_busy(), state.analytics.client().storage_error(), state.keyboard.as_ref().and_then(|k|k.error()),clipboard_status.clone(),self.session.navigation_revision, state.system.monitor.revision, state.healthy(false,None), [pending, self.session.waits(), state.welcome.holds(), self.utility.asked()], (self.session.waits_since(), self.system.index, state.undo.latest().map(|(id, _)| id))),
+            (self.passive_notice.clone(), dashboard.clone(), self.dashboard_request, state.config_busy(), state.analytics.client().storage_error(), (state.keyboard.as_ref().and_then(|k|k.error()),paused.clone()),clipboard_status.clone(),self.session.navigation_revision, state.system.monitor.revision, state.healthy(false,None), [pending, self.session.waits(), state.welcome.holds(), self.utility.asked()], (self.session.waits_since(), self.system.index, state.undo.latest().map(|(id, _)| id))),
         );
         if self.stamp.as_ref() == Some(&stamp) {
             return;
@@ -423,7 +425,7 @@ impl WindowRuntime {
                 tab:n.tab.clone(),revision:state.configuration.revision,epoch:self.epoch,dismissal:self.dismissal,
                 configuration:serde_json::from_slice(state.configuration.snapshot()).unwrap_or_default(),
                 directory:state.configuration.file.parent().map(|p|p.display().to_string()).unwrap_or_default(),
-                path:state.configuration.file.display().to_string(),busy:state.config_busy(),message:welcome::explain(&message,state.configuration.current()).unwrap_or_else(||message.clone()),clipboard:clipboard_status.clone(),failure_days:state.activity.failure_days(),
+                path:state.configuration.file.display().to_string(),busy:state.config_busy(),message:welcome::explain(&message,state.configuration.current()).unwrap_or_else(||message.clone()),clipboard:clipboard_status.clone(),failure_days:state.activity.failure_days(),paused:paused.clone(),
                 fallbacks:if n.tab=="general"{crate::fallback::choices(state.configuration.current())}else{Default::default()},
                 guide:(n.tab=="welcome").then(||state.welcome.guide(state.configuration.current())),
             }))

@@ -45,6 +45,16 @@ impl Service {
     pub fn seen(&self) -> Option<u64> {
         self.seen
     }
+    /// Takes this notice off the screen, when it is still the one there.
+    pub fn close(&mut self, serial: u64) {
+        if self.seen == Some(serial) {
+            self.timer.take();
+            self.toast.take();
+            if let Some(panel) = self.panel.take() {
+                panel.orderOut(None);
+            }
+        }
+    }
     pub fn show(
         &mut self,
         notice: &PassiveNotice,

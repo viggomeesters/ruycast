@@ -367,8 +367,17 @@ pub(super) fn apply_view(
 pub(super) fn apply_connected_view(current: &Controller, connected: &ruycast_native::connected::Connection, next: ruycast_native::connected::View, hidden: bool, application: &NSApplication) -> bool {
     let notice = next.passive_notice.clone();
     if !apply_view(current, connected, next, hidden, application) { return false; }
+    if let Some(notice) = notice.as_ref().filter(|notice| notice.about == ruycast_native::connected::About::Over) {
+        let service = current.ivars().toast.borrow_mut().take();
+        if let Some(mut service) = service {
+            service.close(notice.serial);
+            *current.ivars().toast.borrow_mut() = Some(service);
+        }
+        connected.note_notice_gone(notice.serial);
+        return true;
+    }
     if let Some(notice) = notice.filter(|n| n.live(connected) && n.serial != connected.notice_held()) {
-        if notice.action == Some(ruycast_native::connected::NoticeAction::Errors) && connected.notice_shown() != notice.serial && crate::native_notice::full_screen(hidden, application) {
+        if notice.unasked() && connected.notice_shown() != notice.serial && crate::native_notice::full_screen(hidden, application) {
             connected.hold_notice(notice.serial);
             return true;
         }

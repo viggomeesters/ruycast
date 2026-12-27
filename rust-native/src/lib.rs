@@ -92,6 +92,7 @@ pub mod menu_bar;
 pub mod script_result;
 
 pub mod script_session;
+mod secure_input_holder;
 
 pub mod app_choice;
 pub mod applications;

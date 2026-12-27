@@ -24,10 +24,11 @@ macro_rules! api {
             pub common:unsafe extern "C" fn()->Ptr,
             pub uptime:unsafe extern "C" fn()->f64,
             pub raycast:unsafe extern "C" fn()->bool,
+            pub holder:unsafe extern "C" fn(*mut crate::secure_input_holder::Raw),
         }
         impl Api {
             pub fn load(_main: MainThreadMarker, fixture:bool)->Result<Self,String> {
-                if !fixture { return Ok(Self { $($field:$native,)* dictionary,common,uptime,raycast }); }
+                if !fixture { return Ok(Self { $($field:$native,)* dictionary,common,uptime,raycast,holder:crate::secure_input_holder::look }); }
                 #[cfg(feature="test-tools")]
                 unsafe {
                     let stamp=libc::dlsym(libc::RTLD_DEFAULT,c"ruycast_hid_fixture_ready".as_ptr());
@@ -36,7 +37,7 @@ macro_rules! api {
                     }
                     $(let $field=libc::dlsym(libc::RTLD_DEFAULT,concat!("ruycast_hid_fixture_",stringify!($native),"\0").as_ptr().cast());
                       if $field.is_null() {return Err("Complete HID SDK fixture unavailable.".into());})*
-                    let helpers=[c"ruycast_hid_fixture_dictionary",c"ruycast_hid_fixture_common",c"ruycast_hid_fixture_uptime",c"ruycast_hid_fixture_raycast"]
+                    let helpers=[c"ruycast_hid_fixture_dictionary",c"ruycast_hid_fixture_common",c"ruycast_hid_fixture_uptime",c"ruycast_hid_fixture_raycast",c"ruycast_hid_fixture_holder"]
                         .map(|name|libc::dlsym(libc::RTLD_DEFAULT,name.as_ptr()));
                     if helpers.iter().any(|p|p.is_null()) {return Err("Complete HID SDK fixture unavailable.".into());}
                     Ok(Self { $($field:std::mem::transmute::<Ptr,unsafe extern "C" fn($($ty),*)->$ret>($field),)*
@@ -44,6 +45,7 @@ macro_rules! api {
                         common:std::mem::transmute::<Ptr,unsafe extern "C" fn()->Ptr>(helpers[1]),
                         uptime:std::mem::transmute::<Ptr,unsafe extern "C" fn()->f64>(helpers[2]),
                         raycast:std::mem::transmute::<Ptr,unsafe extern "C" fn()->bool>(helpers[3]),
+                        holder:std::mem::transmute::<Ptr,unsafe extern "C" fn(*mut crate::secure_input_holder::Raw)>(helpers[4]),
                     })
                 }
                 #[cfg(not(feature="test-tools"))]

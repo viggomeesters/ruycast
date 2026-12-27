@@ -39,6 +39,13 @@ struct Shared {
     keyword_status: Mutex<(u64, String)>,
     paused: AtomicBool,
     hook_health: Mutex<HookHealth>,
+    shortcut_pause: Mutex<Option<(u64, crate::hid_service::Paused)>>,
+    pause_told: AtomicU64,
+    pause_notice: AtomicBool,
+    #[cfg(feature = "test-tools")]
+    looks: AtomicU64,
+    #[cfg(feature = "test-tools")]
+    pause_wakes: AtomicU64,
     hook_epoch: AtomicU64,
     hook_available: AtomicBool,
     hook_forwarded: AtomicU64,
@@ -296,6 +303,13 @@ pub fn channel() -> (Client, Server) {
         keyword_status: Mutex::new((0, "Off".into())),
         paused: AtomicBool::new(false),
         hook_health: Mutex::new(HookHealth::default()),
+        shortcut_pause: Mutex::new(None),
+        pause_told: AtomicU64::new(0),
+        pause_notice: AtomicBool::new(false),
+        #[cfg(feature = "test-tools")]
+        looks: AtomicU64::new(0),
+        #[cfg(feature = "test-tools")]
+        pause_wakes: AtomicU64::new(0),
         hook_epoch: AtomicU64::new(0),
         hook_available: AtomicBool::new(false),
         hook_forwarded: AtomicU64::new(0),
@@ -429,6 +443,47 @@ impl Client {
             .hook_health
             .lock()
             .unwrap_or_else(|p| p.into_inner()) = health;
+    }
+    /// What secure input pauses, with a number that changes when there is a
+    /// reason to look at it again.
+    pub fn shortcut_pause(&self) -> Option<(u64, crate::hid_service::Paused)> {
+        self.shared.shortcut_pause.lock().unwrap_or_else(|p| p.into_inner()).clone()
+    }
+    pub fn publish_shortcut_pause(&self, pause: Option<(u64, crate::hid_service::Paused)>) {
+        *self.shared.shortcut_pause.lock().unwrap_or_else(|p| p.into_inner()) = pause;
+    }
+    /// The last pause that somebody was told about; they count from one.
+    pub fn pause_told(&self) -> u64 {
+        self.shared.pause_told.load(Ordering::Acquire)
+    }
+    pub fn note_pause_told(&self, pause: u64) {
+        self.shared.pause_told.store(pause, Ordering::Release);
+    }
+    /// Whether the notice is switched on, so that nobody is woken for it when
+    /// it is not.
+    pub fn pause_notice(&self) -> bool {
+        self.shared.pause_notice.load(Ordering::Acquire)
+    }
+    pub fn set_pause_notice(&self, on: bool) {
+        self.shared.pause_notice.store(on, Ordering::Release);
+    }
+    /// How often the runtime was woken for a pause, for tests.
+    #[cfg(feature = "test-tools")]
+    pub fn pause_wakes(&self) -> u64 {
+        self.shared.pause_wakes.load(Ordering::Acquire)
+    }
+    #[cfg(feature = "test-tools")]
+    pub fn note_pause_wake(&self) {
+        self.shared.pause_wakes.fetch_add(1, Ordering::AcqRel);
+    }
+    /// How often the keyboard was looked at, for tests that wait for a look.
+    #[cfg(feature = "test-tools")]
+    pub fn looks(&self) -> u64 {
+        self.shared.looks.load(Ordering::Acquire)
+    }
+    #[cfg(feature = "test-tools")]
+    pub fn note_look(&self) {
+        self.shared.looks.fetch_add(1, Ordering::AcqRel);
     }
     pub fn attach_callback_gate(&self, gate: Arc<AtomicBool>) {
         gate.store(false, Ordering::Release);

@@ -62,6 +62,18 @@ pub struct PassiveNotice {
     pub text: String,
     pub success: bool,
     pub action: Option<NoticeAction>,
+    pub about: About,
+}
+/// What a notice belongs to.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum About {
+    /// Something that was just done.
+    #[default]
+    Now,
+    /// Shortcuts that are paused.
+    Pause,
+    /// That is over, so it leaves the screen, or does not come there.
+    Over,
 }
 /// What the button of a notice does.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -80,12 +92,17 @@ impl NoticeAction {
     }
 }
 impl PassiveNotice {
-    /// Time to read one line; a notice with a button stays longer.
+    /// Time to read one line; a notice with a button or an explanation stays longer.
     pub fn time(&self) -> Duration {
-        Duration::from_secs(if self.action.is_some() { 10 } else { 5 })
+        Duration::from_secs(if self.action.is_some() || self.about != About::Now { 10 } else { 5 })
+    }
+    /// Nobody waits for it, so it stays away from a film or a presentation.
+    pub fn unasked(&self) -> bool {
+        self.action == Some(NoticeAction::Errors) || self.about == About::Pause
     }
     pub fn live(&self, ui: &Connection) -> bool {
         !ui.stop_requested()
+            && self.about != About::Over
             && self.epoch == ui.latest_epoch()
             && self.intent == ui.latest_intent()
             && self.dismissal == ui.latest_dismissal()
@@ -1344,6 +1361,12 @@ impl Connection {
             self.notify();
         }
     }
+    /// The notice left the screen before its time.
+    pub fn note_notice_gone(&self, serial: u64) {
+        if self.notice_shown() == serial {
+            self.notice_until.lock().unwrap_or_else(|p| p.into_inner()).take();
+        }
+    }
     /// A notice that did not come on screen, because it was no moment for it.
     pub fn notice_held(&self) -> u64 {
         self.notice_held.load(Ordering::Acquire)
@@ -1720,6 +1743,7 @@ mod tests {
             text: "Done".into(),
             success: true,
             action: None,
+            about: Default::default(),
         };
         assert!(notice.live(&ui));
         let mut later = View {

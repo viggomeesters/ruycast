@@ -120,7 +120,7 @@ pub fn message(summary: &Value, title: impl Fn(&str) -> Option<String>, error_te
     Some(text)
 }
 /// One line of at most `limit` characters.
-fn line(text: &str, limit: usize) -> String {
+pub(crate) fn line(text: &str, limit: usize) -> String {
     let text = text.split_whitespace().map(|word| word.chars().filter(|c| !c.is_control()).collect::<String>()).filter(|word| !word.is_empty()).collect::<Vec<_>>().join(" ");
     if text.chars().count() <= limit {
         return text;
