@@ -1669,9 +1669,9 @@ fn script_advanced(root: &Path) {
             assert!(!matches.is_empty(), "Missing expanded script-editor field {label}: {open}");
             assert!(matches.iter().any(|field| field["hidden"] == false), "Expanded script-editor field is hidden: {label}: {open}");
         }
-        for field in open["fields"].as_array().unwrap() {
-            assert_eq!(field["hidden"], false);
-        }
+        // The script has no hotkey, so there is nothing to remove; all else shows.
+        let hidden = open["fields"].as_array().unwrap().iter().filter(|field| field["hidden"] != false).collect::<Vec<_>>();
+        assert!(hidden.len() == 1 && hidden[0]["label"] == "Remove Hotkey", "{hidden:?}");
         h.probe(true, "command-scroll", json!({"y":2000.}));
         h.capture(true, &format!("script-advanced-open-{theme}"));
         let closed_again = h.probe(true, "editor-layout", json!({"advanced":"toggle"}));
@@ -2482,7 +2482,7 @@ fn actions_menu(root: &Path) {
         key(43,(1<<20)|(1<<17),",");h.wait(|_|read()["recording"]==true);
         let before_conflict=fs::read(h.profile.join("config.json")).unwrap();
         key(49,(1<<18)|(1<<19)," ");
-        h.wait(|_|{let v=read();v["formVisible"]==true&&v["recording"]==false&&v["screenText"].as_array().unwrap().iter().any(|s|s.as_str().unwrap().to_lowercase().contains("duplicate hotkey"))});
+        h.wait(|_|{let v=read();v["formVisible"]==true&&v["recording"]==false&&v["screenText"].as_array().unwrap().iter().any(|s|s=="⌃ ⌥ ␣ opens the launcher. Record another hotkey.")});
         assert_eq!(fs::read(h.profile.join("config.json")).unwrap(),before_conflict);
         h.probe(false,"record",json!({}));h.wait(|_|read()["recording"]==true);key(51,0,"");
         h.wait(|_|read()["formVisible"]==false);
