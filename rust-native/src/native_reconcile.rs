@@ -288,7 +288,7 @@ impl Controller {
         let link_open=state.surface.command.link_open();
         state.surface.cancel.setEnabled(!link_open);
         state.surface.cancel.setHidden(link_open);
-        if link_open {state.surface.save.setHidden(true);state.surface.save.setEnabled(false);state.surface.record.stop();state.surface.record.setEnabled(false);state.surface.remove.setEnabled(false);}
+        if link_open {state.surface.save.setHidden(true);state.surface.bar.offer.setHidden(true);state.surface.enable_save(false);state.surface.record.stop();state.surface.record.setEnabled(false);state.surface.remove.setEnabled(false);}
         if let Some(toolbar)=state.toolbar.as_ref(){for button in &toolbar.tabs{button.setEnabled(!link_open);}}
 
 

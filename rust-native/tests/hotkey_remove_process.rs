@@ -137,6 +137,18 @@ fn the_small_form_and_the_row_remove_it_at_once() {
     form(&h, "the recorder in the row", |v| v["recording"] == true && v["inlineVisible"] == true && v["editorId"] == "fixture.canvas");
     layout_rules::check(&settings(&h, "launcher-layout-read", json!({})), &["Press hotkey", REMOVE]);
     picture(&h, "hotkey-recording-row");
+    // Beside a refused hotkey the button is away, and the recorder has its place.
+    let cell = |name: &str| frame(&settings(&h, "launcher-layout-read", json!({})), name);
+    let (recorder, button) = (cell("Press hotkey").unwrap(), cell(REMOVE).unwrap());
+    settings_key(&h, (49, CTRL | OPT, " "));
+    form(&h, "the refusal", |v| text_contains(v, "opens the launcher. Record another hotkey."));
+    let all = cell("⌃ ⌥").unwrap();
+    assert!(cell(REMOVE).is_none());
+    assert!((all[2] - (button[0] + button[2] - recorder[0])).abs() < 1., "{recorder:?} {button:?} {all:?}");
+    settings_key(&h, (53, 0, ""));
+    form(&h, "the row closes", |v| v["inlineVisible"] == false);
+    settings(&h, "inline-hotkey", json!({"id":"fixture.canvas"}));
+    form(&h, "the recorder in the row", |v| v["recording"] == true && v["inlineVisible"] == true && v["editorId"] == "fixture.canvas");
     settings(&h, "remove-hotkey", json!({}));
     form(&h, "the row closes", |v| v["inlineVisible"] == false);
     assert_eq!(actions::config(&h), without(&before));

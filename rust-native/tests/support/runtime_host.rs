@@ -351,9 +351,11 @@ impl Host {
         let socket = self.socket();
         status_rpc::wait(&socket, timeout, || {
             let Some(status) = self.process.as_mut().unwrap().try_wait().unwrap() else { return true };
-            // Without this the reason is lost with the host.
-            if let Some((_, err)) = self.drains.take() {
-                eprintln!("owned host: {status}: {}", String::from_utf8_lossy(&err.finish().unwrap_or_default()));
+            // Without this the reason is lost with the host. It says why it
+            // does not start on stdout, as JSON.
+            if let Some((out, err)) = self.drains.take() {
+                let [out, err] = [out, err].map(|drain| drain.finish().unwrap_or_else(|error| error.to_string().into_bytes()));
+                eprintln!("owned host: {status}\nstdout: {}\nstderr: {}", String::from_utf8_lossy(&out), String::from_utf8_lossy(&err));
             }
             false
         });

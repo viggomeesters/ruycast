@@ -85,7 +85,7 @@ impl Controller {
                             {
                                 self.ivars().surface.pending.set(Some(request));
                                 self.ivars().surface.template.set_enabled(false);
-                                self.ivars().surface.save.setEnabled(false);
+                                self.ivars().surface.enable_save(false);
                             }
                         }
                         Err(error) => {
@@ -99,7 +99,7 @@ impl Controller {
                 if let Some(request) = self.ivars().session.borrow().submit_input(value) {
                     self.ivars().surface.pending.set(Some(request));
                     self.ivars().surface.command.set_enabled(false);
-                    self.ivars().surface.save.setEnabled(false);
+                    self.ivars().surface.enable_save(false);
                 }
                 return;
             }
@@ -127,7 +127,7 @@ impl Controller {
                                 .remember_focus(&self.ivars().panel);
                             self.ivars().surface.command.set_enabled(false);
                             self.ivars().surface.record.setEnabled(false);
-                            self.ivars().surface.save.setEnabled(false);
+                            self.ivars().surface.enable_save(false);
                         }
                     }
                     Err(error) => {
@@ -148,7 +148,7 @@ impl Controller {
                 self.ivars().surface.pending.set(Some(request));
                 self.ivars().surface.record.setEnabled(false);
                 self.ivars().surface.set_alias_enabled(false);
-                self.ivars().surface.save.setEnabled(false);
+                self.ivars().surface.enable_save(false);
             }
         });
     }
@@ -500,7 +500,7 @@ impl Controller {
         if self.current_template_token() != Some(token) {
             return;
         }
-        self.ivars().surface.save.setEnabled(
+        self.ivars().surface.enable_save(
             !open
                 && self.ivars().surface.pending.get().is_none()
                 && !self.ivars().session.borrow().surface().execution_running,
@@ -524,7 +524,7 @@ impl Controller {
     pub(super) fn app_save_state(&self, token: u64) {
         if self.current_app_editor_token() == Some(token) {
             let s = self.ivars();
-            s.surface.save.setEnabled(
+            s.surface.enable_save(
                 s.surface.pending.get().is_none() && !s.surface.command.app_list.is_open(),
             );
         }

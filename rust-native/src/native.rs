@@ -482,7 +482,7 @@ define_class!(
         #[unsafe(method(cancelEditor:))]
         fn cancel_action(&self,_:Option<&NSObject>){self.cancel_editor();}
         #[unsafe(method(saveEditor:))]
-        fn save_action(&self,_:Option<&NSObject>){if !self.take_hotkey(){self.save_editor();}}
+        fn save_action(&self,_:Option<&NSObject>){self.save_editor();}
         #[unsafe(method(removeHotkey:))]
         fn remove_action(&self,_:Option<&NSObject>){self.remove_hotkey();}
         #[unsafe(method(takeHotkey:))]

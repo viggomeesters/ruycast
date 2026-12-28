@@ -713,7 +713,11 @@ fn every_form_fits_at_each_width_and_theme() {
             p(&h, "save-editor");
             view(&h, |v| text_contains(v, "is used by “formlong"));
             bottom();
-            shot("quicklink-taken", &["is used by “formlong", "Remove Hotkey", "Not saved.", "Cancel", "Use Here Instead"]);
+            // Only the narrowest window has no room for the message beside three buttons.
+            shot("quicklink-taken", &["is used by “formlong", "Remove Hotkey", "Cancel", "Use Here Instead", "Save"]);
+            let layout = h.probe("launcher-layout-read", json!({}));
+            let message = layout["parts"].as_array().unwrap().iter().any(|part| part["name"].as_str().is_some_and(|name| name.starts_with("Not saved.")));
+            assert_eq!(message, width != "480", "{width}");
             p(&h, "cancel-editor");
             saved(&h);
             show(&h, "documents");

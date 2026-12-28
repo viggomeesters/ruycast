@@ -102,6 +102,23 @@ pub fn runs(h: &Bridge, expected: &str) {
     // is waited for, or this would close the one that the test opens next.
     h.settled(|s| s["nativeUI"]["visible"] == false);
 }
+/// Another app takes these keys while Ruycast records, and keeps them. Gives
+/// the file that does so: without it the keys are free again.
+pub fn lose(h: &Bridge, codes: &str) -> std::path::PathBuf {
+    let fault = h.base.join("fail-code");
+    actions::show(h, "canvasfixture");
+    actions::hotkey(h);
+    fs::write(&fault, codes).unwrap();
+    actions::probe(h, "cancel-editor");
+    actions::saved(h);
+    h.settled(|s| s["recordingShortcut"] == false && s["keyboardError"].is_string());
+    fault
+}
+/// Where the button with this name is in the window; a message is longer.
+pub fn frame(layout: &Value, name: &str) -> Option<[f64; 4]> {
+    let part = layout["parts"].as_array().unwrap().iter().filter(|part| part["name"].as_str().is_some_and(|own| own.starts_with(name))).min_by_key(|part| part["name"].as_str().map(str::len))?;
+    Some(std::array::from_fn(|index| part["frame"][index].as_f64().unwrap()))
+}
 /// Keeps a picture of Settings, when someone wants it.
 pub fn picture(h: &Bridge, name: &str) {
     if let Some(evidence) = std::env::var_os("RUYCAST_NATIVE_EVIDENCE_DIR") {

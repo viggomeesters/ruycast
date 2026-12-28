@@ -406,7 +406,7 @@ pub struct Surface {
     pub save: Retained<PushButton>,
     pub cancel: Retained<PushButton>,
     pub back: Retained<NSButton>,
-    bar: FormBar,
+    pub bar: FormBar,
     /// The ground and the note of a form with one field, and of a question.
     card: Retained<Shape>,
     note: Retained<NSTextField>,
@@ -519,6 +519,7 @@ impl Surface {
         let bar = FormBar::new(main, width);
         form.addSubview(&bar.view);
         let (save, cancel) = (bar.primary.clone(), bar.cancel.clone());
+        bar.offer.label(TAKE, TAKE_KEYS);
         let body = rect(0., size::ACTION_BAR, width, view.bounds().size.height - size::SEARCH_BAR - size::ACTION_BAR);
         let template = crate::native_template::Form::new(main, &form, body);
         let arguments = crate::native_arguments::Strip::new(main);
@@ -699,6 +700,8 @@ impl Surface {
                 self.refusals.borrow().summary(&error)
             }
         };
+        // The field says it all, and has the keyboard.
+        let shown = if shown == form_rules::MARKED && self.bar.is_full(self.form.bounds().size.width) { String::new() } else { shown };
         let mut tone = Role::Danger;
         if ["Running…", "Loading…"].contains(&shown.as_str()) {
             tone = Role::Muted;
@@ -735,18 +738,30 @@ impl Surface {
         let nothing = value.is_none() || editor.mode == Mode::Hotkey && value != editor.saved_hotkey;
         self.remove.setHidden(self.record.isHidden() || nothing);
         self.remove.setEnabled(self.record.isEnabled());
+        if self.inline_visible.get() {
+            self.place_inline_record();
+        }
     }
-    /// The button of a form with a hotkey: Save, or taking a hotkey over.
+    /// The recorder in a row. Its column has no room beside it, so the button
+    /// ends the cell, and without the button the recorder has all of it.
+    fn place_inline_record(&self) {
+        let NSRect { origin, size: cell } = self.alias.frame();
+        let own = if self.remove.isHidden() { 0. } else { size::CONTROL };
+        self.record.setFrame(rect(origin.x, origin.y, cell.width - own, cell.height));
+        self.remove.setFrameOrigin(NSPoint::new(origin.x + cell.width - size::CONTROL, origin.y));
+    }
+    /// Save, and what takes a hotkey over: both are off while the form waits.
+    pub fn enable_save(&self, enabled: bool) {
+        self.save.setEnabled(enabled);
+        self.bar.offer.setEnabled(enabled);
+    }
+    /// The button that takes a hotkey over, while there is one to take.
     fn show_offer(&self, editor: &EditorView) {
-        if ![Mode::Hotkey, Mode::Edit].contains(&editor.mode) {
-            return;
-        }
-        let offer = self.offered(editor);
-        let (action, keys) = if offer.is_some() { (TAKE, TAKE_KEYS) } else { ("Save", "⌘↵") };
-        if self.save.title().to_string() != action || self.save.keys() != keys {
-            self.save.label(action, keys);
-        }
-        self.save.setAccessibilityHelp(offer.and_then(|conflict| conflict.offer).as_deref().map(NSString::from_str).as_deref());
+        let offer = [Mode::Hotkey, Mode::Edit].contains(&editor.mode).then(|| self.offered(editor)).flatten();
+        self.bar.offer.setHidden(offer.is_none());
+        // Without Save it is the button of the form.
+        self.bar.offer.emphasize(if editor.mode == Mode::Hotkey { Emphasis::Primary } else { Emphasis::Normal });
+        self.bar.offer.setAccessibilityHelp(offer.and_then(|conflict| conflict.offer).as_deref().map(NSString::from_str).as_deref());
         self.place_form();
     }
     /// After typing in the form: what was wrong may be repaired.
@@ -836,7 +851,7 @@ impl Surface {
             Mode::Edit | Mode::Input => self.command.controls(),
             Mode::Remove | Mode::ForceQuit => vec![],
         };
-        let buttons = [view(&self.cancel), view(&self.save), view(&self.back)];
+        let buttons = [view(&self.bar.offer), view(&self.cancel), view(&self.save), view(&self.back)];
         order.extend(buttons);
         ruycast_native::form_parts::key_loop(&order);
     }
@@ -900,10 +915,7 @@ impl Surface {
                 self.inline_document.addSubview(&self.remove);
             }
             self.alias.setFrame(frame);
-            // Its own column has no room beside it, so it ends the cell.
-            let own = if editor.is_some_and(|editor| editor.hotkey.is_some()) { size::CONTROL } else { 0. };
-            self.record.setFrame(rect(frame.origin.x, frame.origin.y, frame.size.width - own, frame.size.height));
-            self.remove.setFrameOrigin(NSPoint::new(frame.origin.x + frame.size.width - size::CONTROL, frame.origin.y));
+            self.place_inline_record();
         } else {
             // CommandFields owns both the recorder's parent and its document
             // position. Generic bindings forms use the form coordinates below.
@@ -933,6 +945,7 @@ impl Surface {
             (&**self.cancel as &NSButton, objc2::sel!(cancelEditor:)),
             (&*self.back, objc2::sel!(cancelEditor:)),
             (&**self.save as &NSButton, objc2::sel!(saveEditor:)),
+            (&**self.bar.offer as &NSButton, objc2::sel!(takeHotkey:)),
             (&*self.record, objc2::sel!(recordShortcut:)),
             (&*self.remove, objc2::sel!(removeHotkey:)),
         ] {
@@ -949,7 +962,7 @@ impl Surface {
         self.arguments.cleanup();
         self.stop();
         self.record.clear_owner();
-        for b in [&*self.actions_button, &**self.cancel as &NSButton, &*self.back, &**self.save as &NSButton, &*self.record, &*self.remove] {
+        for b in [&*self.actions_button, &**self.cancel as &NSButton, &*self.back, &**self.save as &NSButton, &**self.bar.offer as &NSButton, &*self.record, &*self.remove] {
             unsafe {
                 b.setTarget(None);
                 b.setAction(None);
@@ -1058,7 +1071,7 @@ impl Surface {
             self.field_label.setHidden(simple.is_none() || self.inline_visible.get());
             self.set_alias_enabled(!pending);
             self.record.setEnabled(!pending);
-            self.save.setEnabled(
+            self.enable_save(
                 !(pending
                     || editor.mode == Mode::Input && (data.execution_running || editor.task_date.as_ref().is_some_and(|d|!d.is_valid()))
                     || self.template.choice_open()
@@ -1103,10 +1116,9 @@ impl Surface {
                 Mode::ForceQuit => ("Force Quit", "⌘↵", Emphasis::Destructive),
                 _ => ("Save", "⌘↵", Emphasis::Primary),
             };
-            self.save.setHidden(editor.mode == Mode::Hotkey && editor.offer().is_none());
-            if ![Mode::Hotkey, Mode::Edit].contains(&editor.mode) {
+            self.save.setHidden(editor.mode == Mode::Hotkey);
+            if self.save.title().to_string() != action || self.save.keys() != keys {
                 self.save.label(action, keys);
-                self.save.setAccessibilityHelp(None);
             }
             self.save.emphasize(emphasis);
             self.saved_hotkey.borrow_mut().clone_from(&editor.saved_hotkey);
@@ -1182,7 +1194,7 @@ impl Surface {
                 } else if editor.mode == Mode::Input {
                     panel.makeFirstResponder(Some(&self.command.text));
                 } else if ruycast_native::hotkey_conflict::is_refusal(&editor.error) && !self.record.isHiddenOrHasHiddenAncestor() {
-                    // Not on the button: that takes the hotkey over now.
+                    // The field that is wrong, and not Save again.
                     panel.makeFirstResponder(Some(&self.record));
                 } else {
                     self.command.restore_focus(panel);

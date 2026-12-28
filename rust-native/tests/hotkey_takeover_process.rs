@@ -128,7 +128,7 @@ fn a_full_form_saves_its_other_fields_with_the_hotkey() {
     assert_eq!(h.probe("form-focus", json!({"name":"Save"}))["focused"], "Save");
     refused_by(&h, "is used by “Sketchpad”", || press(&h, (36, CMD, "\r")));
     actions::view(&h, |v| text_contains(v, TAKE));
-    // Save became the button that takes over, so it lost the keyboard.
+    // The field that is wrong has the keyboard, and not Save.
     let focus = h.probe("form-focus", json!({}));
     assert!(focus["focused"] != TAKE && focus["help"].as_str().is_some_and(|help| help.contains("is used by “Sketchpad”")), "{focus}");
     choose((40, CMD | OPT, "k"));
@@ -311,7 +311,7 @@ fn a_refusal_by_macos_while_taking_over_leaves_both_as_they_were() {
     fs::write(&fault, J.0.to_string()).unwrap();
     press(&h, J);
     attempt(&h, "is used by “Sketchpad”");
-    h.settled(|s| s["keyboardError"].as_str().is_some_and(|error| error.contains("(-9878)")));
+    h.settled(|s| s["keyboardError"].is_string());
     let refused = refused_by(&h, "macOS or another app uses ⌥ ⌘ J. Record another hotkey.", || press(&h, TAKES));
     assert_eq!(refused["formVisible"], true, "{refused}");
     assert!(!text_contains(&refused, TAKE), "{refused}");
@@ -331,6 +331,115 @@ fn a_refusal_by_macos_while_taking_over_leaves_both_as_they_were() {
     actions::saved(&h);
     assert_eq!(actions::config(&h), taken(&before, "fixture.sketch"));
     runs(&h, "canvas");
+}
+/// What is said about the hotkey of Sketchpad, until macOS gives it back.
+const LOST: &str = "macOS or another app uses ⌥ ⌘ J of “Sketchpad”. All hotkeys are off until it is free or you change it.";
+#[test]
+fn a_hotkey_that_macos_keeps_does_not_stop_another_save() {
+    let h = host("light");
+    let mut expected = actions::config(&h);
+    let fault = lose(&h, &J.0.to_string());
+    // An alias, in the launcher.
+    actions::show(&h, "canvasfixture");
+    actions::alias(&h);
+    h.probe("alias-input", json!({"text":"canvasfixture, drawing"}));
+    actions::probe(&h, "save-editor");
+    actions::saved(&h);
+    expected["commands"].as_array_mut().unwrap().iter_mut().find(|command| command["id"] == "fixture.canvas").unwrap()["aliases"] = json!(["canvasfixture", "drawing"]);
+    assert_eq!(actions::config(&h), expected);
+    // The file, from outside.
+    expected["theme"] = json!("dark");
+    h.replace(&expected, None);
+    let reloaded = h.rpc(&json!({"op":"reload"}));
+    assert!(reloaded["ok"] == true || reloaded["error"].as_str().is_some_and(|error| error.contains("is being updated")), "{reloaded}");
+    h.settled(|_| true);
+    actions::view(&h, |v| v["explicitAppearance"].as_str().is_some_and(|name| name.contains("Dark")));
+    // A setting.
+    assert_eq!(h.rpc(&json!({"op":"show","mode":"settings"}))["ok"], true);
+    let read = || settings(&h, "settings-read", json!({}));
+    until("Settings", || status(&h), |s| s["managementUI"]["visible"] == true);
+    settings(&h, "library-tab", json!({"tab":"general"}));
+    until("General", read, |v| v["visible"] == true && v["surface"]["tab"] == "general" && v["surface"]["busy"] == false);
+    settings(&h, "settings-theme", json!({"index":1}));
+    until("the theme", || actions::config(&h), |config| config["theme"] == "light");
+    // Another hotkey, that macOS does give out.
+    record(&h, "canvasfixture", (40, CMD | OPT, "k"));
+    actions::saved(&h);
+    assert_eq!(actions::command(&h, "fixture.canvas")["hotkey"], "alt+cmd+k");
+    // The error stays, and says which command it is about.
+    h.settled(|s| s["keyboardError"] == LOST && s["configError"].is_null());
+    actions::view(&h, |v| text_contains(v, LOST));
+    fs::remove_file(fault).unwrap();
+    h.settled(|s| s["keyboardError"].is_null());
+    actions::view(&h, |v| !text_contains(v, "macOS or another app"));
+    runs(&h, "sketch");
+}
+#[test]
+fn two_hotkeys_that_macos_keeps_can_be_removed_one_by_one() {
+    let h = host_with("dark", |_, config| {
+        config["commands"].as_array_mut().unwrap().iter_mut().find(|command| command["id"] == "fixture.notes").unwrap()["hotkey"] = json!("alt+cmd+k");
+    });
+    lose(&h, &format!("{} 40", J.0));
+    let remove = |alias: &str, id: &str| {
+        actions::show(&h, alias);
+        actions::hotkey(&h);
+        h.probe("remove-hotkey", json!({}));
+        actions::saved(&h);
+        assert!(actions::command(&h, id).get("hotkey").is_none());
+    };
+    remove("notesfixture", "fixture.notes");
+    h.settled(|s| s["keyboardError"] == LOST);
+    remove("sketchfixture", "fixture.sketch");
+    h.settled(|s| s["keyboardError"].is_null());
+    assert_eq!(emit(&h, J.0, J_SYSTEM, json!({})), json!([-9874]));
+}
+#[test]
+fn a_hotkey_that_macos_keeps_can_be_removed_after_an_outside_edit() {
+    let h = host("dark");
+    lose(&h, &J.0.to_string());
+    actions::show(&h, "sketchfixture");
+    actions::hotkey(&h);
+    let mut expected = actions::config(&h);
+    expected["theme"] = json!("light");
+    h.replace(&expected, None);
+    h.probe("remove-hotkey", json!({}));
+    actions::saved(&h);
+    expected["commands"].as_array_mut().unwrap().iter_mut().find(|command| command["id"] == "fixture.sketch").unwrap().as_object_mut().unwrap().remove("hotkey");
+    assert_eq!(actions::config(&h), expected);
+    h.settled(|s| s["keyboardError"].is_null());
+}
+#[test]
+fn a_second_click_on_the_same_place_takes_nothing() {
+    let h = host("light");
+    let layout = || h.probe("launcher-layout-read", json!({}));
+    let apart = |a: [f64; 4], b: [f64; 4]| a[0] + a[2] <= b[0] || b[0] + b[2] <= a[0];
+    let bytes = fs::read(&h.config).unwrap();
+    actions::show(&h, "canvasfixture");
+    actions::hotkey(&h);
+    let cancel = frame(&layout(), "Cancel").unwrap();
+    press(&h, J);
+    attempt(&h, "is used by “Sketchpad”");
+    assert_eq!(frame(&layout(), "Cancel").unwrap(), cancel);
+    assert!(apart(frame(&layout(), TAKE).unwrap(), cancel));
+    actions::probe(&h, "cancel-editor");
+    actions::saved(&h);
+    // The form with Save, and that button pressed twice.
+    actions::action(&h, "Edit");
+    actions::view(&h, |v| v["formVisible"] == true && text_contains(v, "Save"));
+    actions::probe(&h, "record");
+    actions::view(&h, |v| v["recording"] == true);
+    press(&h, J);
+    actions::view(&h, |v| v["recording"] == false);
+    let (save, cancel) = (frame(&layout(), "Save").unwrap(), frame(&layout(), "Cancel").unwrap());
+    refused_by(&h, "is used by “Sketchpad”", || { actions::probe(&h, "save-editor"); });
+    let after = layout();
+    assert_eq!((frame(&after, "Save"), frame(&after, "Cancel")), (Some(save), Some(cancel)));
+    assert!(apart(frame(&after, TAKE).unwrap(), save) && apart(frame(&after, TAKE).unwrap(), cancel));
+    refused_by(&h, "is used by “Sketchpad”", || { actions::probe(&h, "save-editor"); });
+    assert_eq!(fs::read(&h.config).unwrap(), bytes);
+    press(&h, TAKES);
+    actions::saved(&h);
+    assert_eq!(actions::command(&h, "fixture.canvas")["hotkey"], "alt+cmd+j");
 }
 #[test]
 fn a_built_in_command_with_a_taken_hotkey_is_not_turned_on() {
