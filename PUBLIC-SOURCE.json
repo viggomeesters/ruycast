@@ -492,7 +492,7 @@
     "rust-native/tests/library_checkbox_process.rs": "5f9c6a687290d3f516d4b08f7c733652e582ee9c10a3dd222c4abdb2e4e80557",
     "rust-native/tests/library_drafts_process.rs": "b8a7fd73c2aa59b9a4e1fe263ba28e05e90125cc9ca057e693596c394bae5e95",
     "rust-native/tests/library_lifecycle_process.rs": "4f3d417117826cd22f64e233a5c27609402a4a41f5029b1e54ce6de6907c92ad",
-    "rust-native/tests/library_navigation_process.rs": "a1661e4f49a0fda9cff9d437a2019c1b180ddcc90229ec28f009d86d7388f757",
+    "rust-native/tests/library_navigation_process.rs": "f06ef3f75076a82c734921dbe48a57e846c3dad2b4a8bbc444709e2c7295b559",
     "rust-native/tests/library_verification.rs": "664593d14757174290908363e370821c627729ac48ed74ab4a57066026d4af4f",
     "rust-native/tests/look_process.rs": "484eb46979928bbf76d13035389b27a59f020db6442f14108d6b530d15eeb5bf",
     "rust-native/tests/manager_process.rs": "621b1707bc78dd0a0d743c8801e4bdee596f8ee11d83a411f53e19fd5cd2e57c",
