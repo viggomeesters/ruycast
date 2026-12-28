@@ -489,11 +489,11 @@ fn an_old_refusal_does_not_return_and_a_new_one_does() {
     };
     record(46, "m");
     p(&h, "save-editor");
-    view(&h, |v| text_contains(v, "Duplicate hotkey"));
+    view(&h, |v| text_contains(v, "⌃ ⌥ M is used by “"));
     let focus = h.probe("form-focus", json!({"name":"Control + Option + m"}));
-    assert!(focus["help"].as_str().unwrap().contains("Duplicate hotkey"), "{focus}");
+    assert!(focus["help"].as_str().unwrap().contains("⌃ ⌥ M is used by “"), "{focus}");
     record(45, "n");
-    view(&h, |v| !text_contains(v, "Duplicate hotkey") && !text_contains(v, "Check the marked field"));
+    view(&h, |v| !text_contains(v, "is used by") && !text_contains(v, "Check the marked field"));
 }
 #[test]
 fn the_keyboard_never_ends_up_nowhere() {
@@ -593,7 +593,7 @@ fn every_form_fits_at_each_width_and_theme() {
     let commands = json!([
         {"id":"form.snippet","title":"formsnippet","kind":"snippet","target":"Dear {argument name=\"Name\"},\n\nThank you for your message of {date}.\n{cursor}\n\nKind regards","keyword":";ty","aliases":["thanks"]},
         {"id":"form.url","title":"formurl","kind":"url","target":"https://example.com/search?q={query}","aliases":[],"applicationID":"dev.fixture.a"},
-        {"id":"form.long","title":format!("formlong {long}"),"kind":"url","target":format!("https://example.com/{}", "a-long-path/".repeat(12)),"aliases":[]},
+        {"id":"form.long","title":format!("formlong {long}"),"kind":"url","target":format!("https://example.com/{}", "a-long-path/".repeat(12)),"aliases":[],"hotkey":"ctrl+alt+shift+m"},
         {"id":"form.script","title":"formscript","kind":"script","target":"~/bin/own","arguments":["{input}","second\nline"],"inputPrompt":"Text","aliases":[],"timeout":12.5},
         {"id":"form.one","title":"formone","kind":"url","target":format!("https://example.com/{}{{argument name=\"Size\" options=\"Small, Large\"}}", ""),"aliases":[]},
         {"id":"form.three","title":"formthree","kind":"url","target":format!("https://example.com/{}/{{argument name=\"Colour\" options=\"{many}\"}}", fields(2)),"aliases":[]},
@@ -667,7 +667,11 @@ fn every_form_fits_at_each_width_and_theme() {
             close();
             show(&h, "formlong");
             edit(&h);
-            shot("quicklink-long", &["Back", "Website", "Save"]);
+            shot("quicklink-long", &["Back", "Website", "Remove Hotkey", "Save"]);
+            bottom();
+            p(&h, "record");
+            view(&h, |v| v["recording"] == true);
+            shot("quicklink-recording", &["Press the keys. Esc cancels, Delete removes the hotkey."]);
             close();
             show(&h, "formscript");
             edit(&h);
@@ -684,6 +688,33 @@ fn every_form_fits_at_each_width_and_theme() {
             show(&h, "documents");
             hotkey(&h);
             shot("hotkey", &["Hotkey for", "Press hotkey", "Esc cancels", "Cancel"]);
+            key(&h, 46, CMD | OPT, "m", false);
+            saved(&h);
+            show(&h, "documents");
+            hotkey(&h);
+            shot("hotkey-set", &["Press hotkey", "Remove Hotkey", "Delete removes the hotkey"]);
+            key(&h, 46, CTRL | OPT | SHIFT, "m", false);
+            view(&h, |v| text_contains(v, "is used by “formlong"));
+            shot("hotkey-taken", &["is used by “formlong", "Remove Hotkey", "Not saved.", "Cancel", "Use Here Instead"]);
+            p(&h, "cancel-editor");
+            saved(&h);
+            show(&h, "formurl");
+            edit(&h);
+            p(&h, "record");
+            view(&h, |v| v["recording"] == true);
+            key(&h, 46, CTRL | OPT | SHIFT, "m", false);
+            p(&h, "save-editor");
+            view(&h, |v| text_contains(v, "is used by “formlong"));
+            bottom();
+            shot("quicklink-taken", &["is used by “formlong", "Remove Hotkey", "Not saved.", "Cancel", "Use Here Instead"]);
+            p(&h, "cancel-editor");
+            saved(&h);
+            show(&h, "documents");
+            hotkey(&h);
+            h.probe("remove-hotkey", json!({}));
+            saved(&h);
+            show(&h, "documents");
+            hotkey(&h);
             p(&h, "cancel-editor");
             saved(&h);
             show(&h, "formurl");

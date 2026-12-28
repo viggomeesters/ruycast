@@ -536,7 +536,7 @@ fn failed_registration_does_not_publish_editor_save_and_old_routes_survive() {
     actions::hotkey(&h);
     actions::key(&h, 11, actions::CMD, "b", false);
     actions::view(&h, |v| {
-        v["saveEnabled"] == true && actions::text_contains(v, "unavailable (-9878)")
+        v["saveEnabled"] == true && actions::text_contains(v, "macOS or another app uses")
     });
     h.settled(|_| true);
     assert_eq!(fs::read(&h.config).unwrap(), before);
@@ -718,7 +718,7 @@ fn current_native_copy_and_recorder_error_renders_in_both_themes() {
         fs::write(h.base.join("fail-code"), "11").unwrap();
         actions::key(&h, 11, actions::CMD, "b", false);
         actions::view(&h, |v| {
-            v["saveEnabled"] == true && actions::text_contains(v, "unavailable (-9878)")
+            v["saveEnabled"] == true && actions::text_contains(v, "macOS or another app uses")
         });
         capture(&h, &format!("registration-error-{theme}"));
         actions::probe(&h, "cancel-editor");

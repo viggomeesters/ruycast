@@ -281,7 +281,7 @@ fn hotkey_conflict_and_solo_modifiers() {
     hotkey(&h);
     let before = fs::read(&h.config).unwrap();
     k(&h, 9, CTRL | OPT, "v");
-    view(&h, |v| text_contains(v, "Duplicate hotkey"));
+    view(&h, |v| text_contains(v, "opens Clipboard History."));
     assert_eq!(fs::read(&h.config).unwrap(), before);
     assert_eq!(probe(&h, "read")["recording"], false);
     h.capture("hotkey-conflict");

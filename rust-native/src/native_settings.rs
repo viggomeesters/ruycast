@@ -78,7 +78,11 @@ define_class!(
 /// The area of a settings page: below the tab bar, above the bar at the bottom.
 /// The bar is only there when it has something to say.
 pub(crate) fn page_frame(window: NSSize, message: &str) -> NSRect {
-    let bar = if message.is_empty() { 0. } else { bar_height(message, window.width) };
+    page_frame_beside(window, message, 0.)
+}
+/// The same with this much room taken right of the message.
+fn page_frame_beside(window: NSSize, message: &str, beside: f64) -> NSRect {
+    let bar = if message.is_empty() { 0. } else { bar_height(message, window.width - beside) };
     rect(0., bar, window.width, (window.height - size::TAB_BAR - bar).max(1.))
 }
 /// Tall enough for all of a message.
@@ -474,7 +478,7 @@ impl Settings {
         let size = unsafe { self.scroll.superview() }
             .map(|v| v.bounds().size)
             .unwrap_or(NSSize::new(760., 490.));
-        let mut frame = page_frame(size, s.as_ref().map_or("", |s| &s.message));
+        let mut frame = page_frame_beside(size, s.as_ref().map_or("", |s| &s.message), if s.as_ref().is_some_and(|s| s.offer.is_some()) { crate::native_library::offer_room() } else { 0. });
         if s.as_ref().is_some_and(|s| s.guide.is_some()) {
             frame.origin.y += welcome::BAR;
             frame.size.height = (frame.size.height - welcome::BAR).max(1.);

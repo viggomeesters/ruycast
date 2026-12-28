@@ -32,6 +32,7 @@ pub mod execution;
 mod hid_io;
 pub mod hid_service;
 pub mod hotkeys;
+pub mod hotkey_conflict;
 pub mod keyboard_service;
 pub mod keyboard_state;
 pub mod keyword_capture;

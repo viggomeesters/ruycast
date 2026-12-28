@@ -190,6 +190,8 @@ struct WindowRuntime {
     visibility_intent: Option<Instant>,
     query_intent: Option<Instant>,
     message: String,
+    /// The last refused hotkey of Ruycast itself; shown while `message` is about it.
+    hotkey_offer: Option<crate::settings_surface::Offer>,
     /// The failed script's command id, the query and epoch it failed in, and
     /// the report Return copies while that row is still the one showing.
     failure_report: Option<(String, String, u64, String)>,

@@ -221,6 +221,7 @@ impl Controller {
             }
             if (flags & !NSEventModifierFlags::NumericPad).is_empty() && [36,76].contains(&event.keyCode()) && self.ivars().settings.surface().is_some_and(|s|s.tab=="welcome") {if !event.isARepeat() {self.ivars().settings.guide_return();}return true;}
             if event.keyCode()==53 {self.ivars().session.borrow_mut().hide_palette();self.reconcile();self.ivars().panel.orderOut(None);return true;}
+            if takes_hotkey(event,flags) && self.take_hotkey() {return true;}
             if [36,76].contains(&event.keyCode()) || flags.contains(NSEventModifierFlags::Command)&&event.charactersIgnoringModifiers().is_some_and(|s|s.to_string().eq_ignore_ascii_case("k")){return true;}
         }
         false
@@ -400,6 +401,9 @@ impl Controller {
             }
             return true;
         }
+        if takes_hotkey(event, flags) && self.take_hotkey() {
+            return true;
+        }
         if (event.keyCode() == 36 || event.keyCode() == 76)
             && (flags == NSEventModifierFlags::Command
                 || ([ruycast_native::actions::Mode::Remove, ruycast_native::actions::Mode::ForceQuit].contains(&editor.mode)
@@ -508,4 +512,8 @@ fn shortcut_action<'a>(items: &'a [ruycast_native::action_menu::Item], event: &N
                 parts.pop() == Some(key) && parts.len() == mods.len() && parts.iter().all(|p| mods.contains(p))
             })
         })
+}
+/// The keys that `hotkey_conflict::TAKE_KEYS` shows.
+fn takes_hotkey(event: &NSEvent, flags: NSEventModifierFlags) -> bool {
+    [36, 76].contains(&event.keyCode()) && flags & !NSEventModifierFlags::NumericPad == NSEventModifierFlags::Command | NSEventModifierFlags::Shift
 }

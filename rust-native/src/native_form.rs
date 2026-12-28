@@ -29,6 +29,8 @@ pub(crate) struct Line {
     pub place: Place,
     pub label: Option<Retained<NSTextField>>,
     pub control: Retained<NSView>,
+    /// A smaller control right after one with a width of its own.
+    pub after: Option<Retained<NSView>>,
     /// Smaller controls that end at the right edge of the line.
     pub beside: Vec<Retained<NSView>>,
     pub hint: String,
@@ -45,6 +47,7 @@ impl Line {
             place,
             label: (!title.is_empty()).then(|| parts::label(main, title)),
             control: control.retain(),
+            after: None,
             beside: vec![],
             hint: String::new(),
             card: 0,
@@ -60,6 +63,7 @@ impl Line {
     fn views(&self) -> Vec<Retained<NSView>> {
         let mut views: Vec<Retained<NSView>> = self.label.iter().map(|label| label.clone().into_super().into_super()).collect();
         views.push(self.control.clone());
+        views.extend(self.after.iter().cloned());
         views.extend(self.beside.iter().cloned());
         views.extend(self.note.borrow().iter().map(|note| note.clone().into_super().into_super()));
         views
@@ -235,6 +239,9 @@ impl Page {
                 Place::Own => {
                     let own = line.control.frame().size.width.min(grid.field);
                     line.control.setFrame(rect(field, y, own, size::CONTROL));
+                    if let Some(after) = &line.after {
+                        after.setFrameOrigin(NSPoint::new(field + own + space::XS, y));
+                    }
                     y += size::CONTROL;
                     (field, grid.field)
                 }
@@ -294,7 +301,7 @@ impl Page {
         for line in self.lines.borrow().iter() {
             // A control above a wide box comes before it.
             let (first, last): (Vec<_>, Vec<_>) = if matches!(line.place, Place::Wide(_)) { (line.beside.iter().collect(), vec![]) } else { (vec![], line.beside.iter().collect()) };
-            controls.extend(first.into_iter().chain([&line.control]).chain(last).map(inside));
+            controls.extend(first.into_iter().chain([&line.control]).chain(&line.after).chain(last).map(inside));
         }
         controls
     }

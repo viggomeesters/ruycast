@@ -3,6 +3,7 @@
 use rustcast_core::Command;
 use ruycast_native::{
     connected::{Action, Connection, View},
+    hotkey_conflict::Conflict,
     presentation,
     session::Session,
 };
@@ -663,6 +664,13 @@ impl Model {
         } else {
             None
         }
+    }
+    /// Saves again, and takes the hotkey of this conflict over. A full form
+    /// sends its other fields along.
+    pub fn save_taking(&self, command: Option<serde_json::Value>, conflict: Conflict) -> Option<(u64, u64)> {
+        let Self::Live { view, connection } = self else { return None };
+        let editor = view.editor.as_ref().filter(|editor| !editor.saving && editor.offer() == Some(&conflict))?;
+        Some((editor.token, connection.save_editor_taking(editor.token, None, None, command, Some(conflict))))
     }
     pub fn save_command(&self, command: serde_json::Value) -> Option<(u64, u64)> {
         if self.editor_saving() {

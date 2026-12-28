@@ -1,6 +1,8 @@
 //! Settings share the configuration writer and its keyboard staging transaction.
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use crate::hotkey_conflict::{self, Conflict};
+use rustcast_core::hotkey_owner::Owner;
 /// The frozen SettingsTheme colors, shared by native management surfaces.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Palette {
@@ -67,6 +69,9 @@ pub struct Surface {
     pub path: String,
     pub busy: bool,
     pub message: String,
+    /// The hotkey that was refused, while `message` is about that and it can
+    /// be taken over.
+    pub offer: Option<Offer>,
     pub clipboard: Option<ClipboardStatus>,
     /// Who pauses the shortcuts, while secure input does; only in General.
     pub paused: Option<String>,
@@ -85,16 +90,41 @@ impl Surface {
             .map(|setting| rustcast_core::script_folder::named(setting, std::path::Path::new(&self.path), &home))
     }
 }
+/// A hotkey of Ruycast itself that a command has now.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Offer {
+    /// The setting that gets it.
+    pub key: String,
+    pub conflict: Conflict,
+}
 #[derive(Clone, Debug)]
 pub enum Operation {
     ClipboardPause(bool),
     FailureDays(i64),
     Set { key: String, value: Value },
+    /// The user takes over the hotkey that was offered.
+    Take(Offer),
     Reload,
     Directory(String),
     Feedback(String),
     /// Another step of the guide, or only a new look at what it shows.
     Guide(Option<usize>),
+}
+/// A new hotkey for the launcher or the clipboard history. Gives the conflict
+/// back when a command has it, unless the user `accepted` exactly that one.
+pub fn set_hotkey(store: &mut crate::profile::ConfigStore, key: &str, value: &str, accepted: Option<&Conflict>) -> Result<Result<Option<String>, Conflict>, String> {
+    let own = match key {
+        "launcherHotkey" => Owner::Launcher,
+        "clipboardHotkey" => Owner::Clipboard,
+        _ => return Err("Invalid setting.".into()),
+    };
+    store.reload_limited(Some(32_000_000))?;
+    let mut document: Value = serde_json::from_slice(store.snapshot()).map_err(|_| "Configuration could not be read.")?;
+    document[key] = value.into();
+    if let Err(conflict) = hotkey_conflict::settle(&mut document, &own, accepted) {
+        return Ok(Err(conflict));
+    }
+    store.save(&document).map(|receipt| Ok(receipt.warning)).map_err(|error| hotkey_conflict::refused(error, Some(value)))
 }
 /// Only these fields are writable from General. Preserve unknown fields and
 /// commands from the latest accepted snapshot rather than serializing Config.
@@ -104,7 +134,6 @@ pub fn update(
     value: Value,
 ) -> Result<Option<String>, String> {
     match key {
-        "launcherHotkey" | "clipboardHotkey" if value.is_string() => {}
         "hyperKeyEnabled" | "separateCommandKeys" | "menuBarVisible" | "snippetExpansionEnabled" | "calculator" | "showSuggestions" | "weeklyErrors" | "weeklyErrorText" | "pausedShortcutsNotice" if value.is_boolean() => {}
         "clipboard" if value.is_object() => {}
         "fallbacks" if value.as_array().is_some_and(|ids| ids.iter().all(Value::is_string)) => {}

@@ -1,0 +1,295 @@
+//! A hotkey that something else has: what is said about it, and taking it over
+//! in the document that is about to be saved. `hotkey_owner` finds who has it.
+use crate::presentation::{kind_label, shortcut};
+use rustcast_core::{
+    hotkey_owner::{holders, same, shown_name, Holder, Owner},
+    Command, Config,
+};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+/// The button that takes a hotkey over, and its own keys.
+pub const TAKE: &str = "Use Here Instead";
+pub const TAKE_KEYS: &str = "⇧⌘↵";
+/// How every refusal of a recorded hotkey ends.
+const ANOTHER: &str = "ecord another hotkey.";
+/// A longer name does not fit in the lines of a message.
+const NAME: usize = 40;
+
+/// What was on screen when the user chose to take a hotkey over.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Conflict {
+    /// The hotkey that was asked for.
+    pub key: String,
+    holders: Vec<Holder>,
+    pub text: String,
+    /// What VoiceOver says at the button, or nothing when Ruycast itself
+    /// needs the hotkey.
+    pub offer: Option<String>,
+}
+/// Whether this is a refusal of a recorded hotkey.
+pub fn is_refusal(error: &str) -> bool {
+    error.ends_with(ANOTHER)
+}
+/// The hotkey field of `owner`: its object in the document, and its name.
+fn field<'a>(document: &'a mut Value, owner: &Owner) -> Option<(&'a mut serde_json::Map<String, Value>, &'static str)> {
+    match owner {
+        Owner::Launcher => Some((document.as_object_mut()?, "launcherHotkey")),
+        Owner::Clipboard => Some((document.as_object_mut()?, "clipboardHotkey")),
+        Owner::Command(id) => {
+            let command = document["commands"].as_array_mut()?.iter_mut().find(|command| command["id"] == id.as_str())?;
+            Some((command.as_object_mut()?, "hotkey"))
+        }
+    }
+}
+/// Refuses the new hotkey of `own` in this document when something else has
+/// it. When the user `accepted` exactly this conflict, the others lose it
+/// here, so that one save changes all of them. Only their hotkey goes.
+pub fn settle(document: &mut Value, own: &Owner, accepted: Option<&Conflict>) -> Result<(), Conflict> {
+    let Some(found) = find(document, own) else { return Ok(()) };
+    if found.offer.is_none() || accepted != Some(&found) {
+        return Err(found);
+    }
+    for holder in &found.holders {
+        if let Some((fields, name)) = field(document, &holder.owner) {
+            fields.remove(name);
+        }
+        // Another spelling of the same press stays as macOS knows it: it
+        // cannot give the hotkey out again before the old one is gone.
+        if same(&holder.hotkey, &found.key) {
+            if let Some((fields, name)) = field(document, own) {
+                fields.insert(name.into(), holder.hotkey.clone().into());
+            }
+        }
+    }
+    Ok(())
+}
+fn find(document: &mut Value, own: &Owner) -> Option<Conflict> {
+    let key = field(document, own).and_then(|(fields, name)| fields.get(name)?.as_str().map(str::to_owned))?;
+    // A document that cannot be read is refused by the save itself.
+    let config: Config = serde_json::from_value(document.clone()).ok()?;
+    if let Owner::Command(id) = own {
+        config.commands.iter().find(|command| command.id == *id && command.enabled != Some(false))?;
+    }
+    let holders = holders(&config, &key, own);
+    let clash = sentence(&config, &key, &holders)?;
+    let names = commands(&config, &holders).map(|command| name(&config, command)).collect::<Vec<_>>();
+    let ruycast = names.len() < holders.len();
+    let names = listed(&names);
+    let lose = if holders.len() == 1 { "loses its hotkey" } else { "lose their hotkeys" };
+    let text = if ruycast { format!("{clash} R{ANOTHER}") } else { format!("{clash} Use it here and {names} {lose}, or r{ANOTHER}") };
+    let offer = (!ruycast).then(|| format!("{names} {lose}."));
+    Some(Conflict { key, holders, text, offer })
+}
+/// Why a command cannot be turned on or come back with the hotkey it has.
+pub fn blocked(document: &mut Value, id: &str) -> Option<String> {
+    let found = find(document, &Owner::Command(id.into()))?;
+    let config: Config = serde_json::from_value(document.clone()).ok()?;
+    let clash = sentence(&config, &found.key, &found.holders)?;
+    Some(format!("{clash} Change one of the two hotkeys first."))
+}
+/// Turns the refusal of macOS for the hotkey that was just recorded into one
+/// about its field. Another hotkey is not for this form to repair.
+pub fn refused(error: String, key: Option<&str>) -> String {
+    let Some(key) = key else { return error };
+    let Some(status) = rustcast_core::shortcut(key).ok().and_then(|key| error.strip_prefix(&format!("Hotkey {key} is unavailable ("))?.split_once(')')).map(|(status, _)| status) else {
+        return error;
+    };
+    let shown = shortcut(key).0;
+    // The one status that says who: something else registered it first.
+    if status == "-9878" {
+        format!("macOS or another app uses {shown}. R{ANOTHER}")
+    } else {
+        format!("macOS does not give out {shown} ({status}). R{ANOTHER}")
+    }
+}
+fn commands<'a>(config: &'a Config, holders: &'a [Holder]) -> impl Iterator<Item = &'a Command> {
+    holders.iter().filter_map(|holder| match &holder.owner {
+        Owner::Command(id) => config.commands.iter().find(|command| command.id == *id),
+        _ => None,
+    })
+}
+/// Who has the key. What Ruycast needs itself goes first: that decides.
+fn sentence(config: &Config, key: &str, holders: &[Holder]) -> Option<String> {
+    let ruycast = holders.iter().find(|holder| !matches!(holder.owner, Owner::Command(_)));
+    let first = ruycast.or(holders.first())?;
+    let shown = shortcut(key).0;
+    let pressed = same(key, &first.hotkey);
+    // The other tap, or the same hotkey.
+    let subject = if pressed { shown } else { format!("{shown} cannot be used next to {}, which", shortcut(&first.hotkey).0) };
+    Some(match first.owner {
+        Owner::Launcher => format!("{subject} opens the launcher."),
+        Owner::Clipboard => format!("{subject} opens Clipboard History."),
+        Owner::Command(_) => format!("{subject} is used by {}.", listed(&commands(config, holders).map(|command| name(config, command)).collect::<Vec<_>>())),
+    })
+}
+fn listed(names: &[String]) -> String {
+    match names {
+        [] => String::new(),
+        [one] => one.clone(),
+        [others @ .., last] => format!("{} and {last}", others.join(", ")),
+    }
+}
+/// The name of a command, with what tells it from others with that name.
+fn name(config: &Config, command: &Command) -> String {
+    let title = short(&shown_name(&command.title));
+    let namesakes: Vec<_> = config.commands.iter().filter(|other| other.id != command.id && short(&shown_name(&other.title)).to_lowercase() == title.to_lowercase()).collect();
+    if namesakes.is_empty() {
+        return format!("“{title}”");
+    }
+    let kind = |command: &Command| kind_label(&command.kind);
+    let alias = |command: &Command| command.aliases.first().cloned();
+    // The text of a snippet can be private or long; its keyword is neither.
+    let place = |command: &Command| if command.kind == "snippet" { command.keyword.clone() } else { Some(command.target.clone()) };
+    let detail = if namesakes.iter().all(|other| kind(other) != kind(command)) {
+        kind(command).to_owned()
+    } else if let Some(own) = alias(command) {
+        own
+    } else if let Some(own) = place(command).filter(|own| own.chars().count() <= NAME && namesakes.iter().all(|other| place(other).as_ref() != Some(own))) {
+        own
+    } else {
+        command.id.clone()
+    };
+    format!("“{title}” ({})", short(&shown_name(&detail)))
+}
+fn short(name: &str) -> String {
+    if name.chars().count() <= NAME {
+        return name.to_owned();
+    }
+    format!("{}…", name.chars().take(NAME - 1).collect::<String>().trim_end())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn command(id: &str, title: &str, key: &str) -> Value {
+        json!({"id":id,"title":title,"kind":"app","target":format!("com.example.{id}"),"hotkey":key,"aliases":[format!("{id}-alias")],"keywordNote":null})
+    }
+    fn document(commands: Vec<Value>) -> Value {
+        let mut value = rustcast_core::default_config();
+        value["commands"] = commands.into_iter().map(|mut command| {
+            command.as_object_mut().unwrap().remove("keywordNote");
+            command
+        }).collect();
+        value
+    }
+    fn own() -> Owner {
+        Owner::Command("own".into())
+    }
+    fn refusal(value: &Value) -> Conflict {
+        settle(&mut value.clone(), &own(), None).unwrap_err()
+    }
+    #[test]
+    fn the_other_command_is_named_and_loses_only_its_hotkey_when_that_was_chosen() {
+        let mut value = document(vec![command("other", "Sketchpad", "right-cmd+v"), command("own", "Own", "right-cmd+v")]);
+        let before = value.clone();
+        let conflict = refusal(&value);
+        assert_eq!(conflict.text, "R⌘ V is used by “Sketchpad”. Use it here and “Sketchpad” loses its hotkey, or record another hotkey.");
+        assert_eq!(conflict.offer.as_deref(), Some("“Sketchpad” loses its hotkey."));
+        assert!(is_refusal(&conflict.text));
+        assert_eq!(settle(&mut value, &own(), None), Err(conflict.clone()));
+        assert_eq!(value, before, "asking changes nothing");
+        settle(&mut value, &own(), Some(&conflict)).unwrap();
+        let mut expected = before;
+        expected["commands"][0].as_object_mut().unwrap().remove("hotkey");
+        assert_eq!(value, expected);
+        rustcast_core::validate(&value).unwrap();
+        settle(&mut value, &own(), None).unwrap();
+    }
+    #[test]
+    fn an_answer_about_another_situation_takes_nothing() {
+        let first = document(vec![command("other", "Sketchpad", "cmd+j"), command("own", "Own", "cmd+j")]);
+        let conflict = refusal(&first);
+        for (id, title) in [("third", "Third"), ("third", "Sketchpad"), ("other", "Renamed")] {
+            let mut value = document(vec![command(id, title, "cmd+j"), command("own", "Own", "cmd+j")]);
+            let before = value.clone();
+            let now = settle(&mut value, &own(), Some(&conflict)).unwrap_err();
+            assert_ne!(now, conflict);
+            assert_eq!(value, before);
+        }
+        // Nobody has it any more: the choice is a normal save.
+        let mut free = document(vec![command("other", "Sketchpad", "cmd+k"), command("own", "Own", "cmd+j")]);
+        let before = free.clone();
+        settle(&mut free, &own(), Some(&conflict)).unwrap();
+        assert_eq!(free, before);
+    }
+    #[test]
+    fn the_hotkeys_of_ruycast_are_named_and_never_offered() {
+        let config = rustcast_core::default_config();
+        for (key, words) in [("launcherHotkey", "opens the launcher. Record another hotkey."), ("clipboardHotkey", "opens Clipboard History. Record another hotkey.")] {
+            let mut value = document(vec![command("own", "Own", config[key].as_str().unwrap())]);
+            let conflict = refusal(&value);
+            assert!(conflict.text.ends_with(words) && conflict.offer.is_none(), "{}", conflict.text);
+            assert_eq!(settle(&mut value, &own(), Some(&conflict)), Err(conflict.clone()));
+        }
+        // The launcher may take one from a command, not from the clipboard.
+        let mut value = document(vec![command("other", "Sketchpad", "cmd+j")]);
+        value["launcherHotkey"] = json!("cmd+j");
+        let conflict = settle(&mut value.clone(), &Owner::Launcher, None).unwrap_err();
+        settle(&mut value, &Owner::Launcher, Some(&conflict)).unwrap();
+        assert!(value["commands"][0].get("hotkey").is_none());
+        value["launcherHotkey"] = value["clipboardHotkey"].clone();
+        assert!(settle(&mut value, &Owner::Launcher, None).unwrap_err().offer.is_none());
+    }
+    #[test]
+    fn a_single_and_a_double_tap_name_each_other() {
+        let mut value = document(vec![command("a", "Left", "double:left-ctrl"), command("b", "Both", "double:ctrl"), command("own", "Own", "ctrl+left-control")]);
+        let conflict = refusal(&value);
+        assert_eq!(conflict.text, "⌃ cannot be used next to 2× ⌃, which is used by “Left” and “Both”. Use it here and “Left” and “Both” lose their hotkeys, or record another hotkey.");
+        settle(&mut value, &own(), Some(&conflict)).unwrap();
+        rustcast_core::validate(&value).unwrap();
+        assert_eq!(value["commands"][2]["hotkey"], "ctrl+left-control");
+    }
+    #[test]
+    fn another_spelling_of_one_press_keeps_the_registered_one() {
+        let mut value = document(vec![command("other", "Sketchpad", "cmd+backspace"), command("own", "Own", "cmd+delete")]);
+        let conflict = refusal(&value);
+        settle(&mut value, &own(), Some(&conflict)).unwrap();
+        assert_eq!(value["commands"][1]["hotkey"], "cmd+backspace");
+    }
+    #[test]
+    fn a_command_that_is_off_or_on_the_other_side_is_no_conflict() {
+        let mut value = document(vec![command("other", "Sketchpad", "cmd+j"), command("own", "Own", "cmd+j")]);
+        for index in [0, 1] {
+            let mut off = value.clone();
+            off["commands"][index]["enabled"] = json!(false);
+            settle(&mut off, &own(), None).unwrap();
+            assert!(off["commands"][0].get("hotkey").is_some());
+        }
+        value["commands"][1]["hotkey"] = json!("right-cmd+j");
+        settle(&mut value, &own(), None).unwrap();
+        value["commands"][1]["hotkey"] = json!("cmd+j");
+        assert_eq!(blocked(&mut value, "own").unwrap(), "⌘ J is used by “Sketchpad”. Change one of the two hotkeys first.");
+        assert!(blocked(&mut document(vec![command("own", "Own", "cmd+j")]), "own").is_none());
+    }
+    #[test]
+    fn commands_with_one_name_are_told_apart_and_odd_names_stay_readable() {
+        let text = |others: Vec<Value>| {
+            let mut commands = others;
+            commands.push(command("own", "Own", "cmd+j"));
+            refusal(&document(commands)).text
+        };
+        let snippet = |id: &str, extra: Value| {
+            let mut value = json!({"id":id,"title":"Tool","kind":"snippet","target":"private text"});
+            value.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+            value
+        };
+        let first = |text: String| text.split(". Use it").next().unwrap().to_owned();
+        assert_eq!(first(text(vec![command("a", "Tool", "cmd+j"), snippet("b", json!({}))])), "⌘ J is used by “Tool” (Application)");
+        assert_eq!(first(text(vec![command("a", "Tool", "cmd+j"), command("b", "tool", "cmd+k")])), "⌘ J is used by “Tool” (a-alias)");
+        assert_eq!(first(text(vec![snippet("a", json!({"hotkey":"cmd+j","keyword":";a"})), snippet("b", json!({}))])), "⌘ J is used by “Tool” (;a)");
+        assert_eq!(first(text(vec![snippet("snippet.a", json!({"hotkey":"cmd+j"})), snippet("b", json!({}))])), "⌘ J is used by “Tool” (snippet.a)");
+        let long = text(vec![command("a", &format!("\u{202e}Line\none {}", "é".repeat(200)), "cmd+j")]);
+        assert!(long.contains("“Line one éé") && long.contains("…”") && long.chars().count() < 190, "{long}");
+    }
+    #[test]
+    fn macos_is_named_only_for_the_hotkey_of_this_form() {
+        let error = || "Hotkey right-cmd+v is unavailable (-9878); choose another binding.".to_owned();
+        assert_eq!(refused(error(), Some("Right-Cmd+V")), "macOS or another app uses R⌘ V. Record another hotkey.");
+        assert_eq!(refused(error(), Some("cmd+v")), error());
+        assert_eq!(refused(error(), None), error());
+        assert_eq!(refused(error().replace("-9878", "-50"), Some("right-cmd+v")), "macOS does not give out R⌘ V (-50). Record another hotkey.");
+    }
+}

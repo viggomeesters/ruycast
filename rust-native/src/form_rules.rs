@@ -53,18 +53,7 @@ pub fn choice_frame(button: [f64; 4], region: [f64; 4], count: usize) -> [f64; 4
     }
 }
 
-/// A name in a question or a title, with nothing in it that is not seen: no
-/// marks that turn the text around, and on one line.
-pub fn shown_name(title: &str) -> String {
-    let hidden = |c: char| matches!(c, '\u{ad}' | '\u{34f}' | '\u{61c}' | '\u{115f}' | '\u{1160}' | '\u{180e}' | '\u{2061}'..='\u{2064}' | '\u{206a}'..='\u{206f}' | '\u{e0000}'..='\u{e007f}');
-    let text: String = rustcast_core::clean_title(title)
-        .chars()
-        .filter(|c| !hidden(*c))
-        .map(|c| if c.is_control() || matches!(c, '\u{2028}' | '\u{2029}') { ' ' } else { c })
-        .collect();
-    let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
-    if text.is_empty() { "Unnamed".into() } else { text }
-}
+pub use rustcast_core::hotkey_owner::shown_name;
 /// The question before something is lost: what it is about, and what happens.
 pub fn question(editor: &EditorView) -> (String, &'static str) {
     let name = shown_name(&editor.title);
@@ -74,6 +63,10 @@ pub fn question(editor: &EditorView) -> (String, &'static str) {
     } else {
         (format!("“{name}”"), "It disappears from Ruycast, with its aliases and hotkey. Undo brings it back.")
     }
+}
+/// What the keys do while a hotkey is recorded.
+pub fn recording_hint(set: bool) -> &'static str {
+    if set { "Press the keys. Esc cancels, Delete removes the hotkey." } else { "Press the keys. Esc cancels." }
 }
 /// Extra lines for a text of which one line holds about this many letters.
 fn more_lines(text: &str, letters: usize, free: usize) -> f64 {
@@ -217,8 +210,8 @@ pub fn problem(error: &str, kind: &str, value: impl Fn(&str) -> String) -> Optio
             format!("Duplicate alias “{name}”: another command has it. Choose another one.")
         });
     }
-    if let Some(keys) = after("Duplicate hotkey:") {
-        return at("hotkey", format!("Duplicate hotkey {}: it is already used. Record another one.", crate::presentation::shortcut(keys).0));
+    if crate::hotkey_conflict::is_refusal(error) {
+        return at("hotkey", error.into());
     }
     if error.starts_with("Commands need id, title and target") {
         return if value("title").trim().is_empty() { at("title", "Enter a name.".into()) } else { at("target", format!("Enter {place}.")) };
@@ -331,7 +324,7 @@ mod tests {
         let filled = |key: &str| if key == "target" { "~/bin/own".to_owned() } else { "Own".into() };
         for (error, kind, field) in [
             ("Empty or duplicate command id/alias: safari", "url", "aliases"),
-            ("Duplicate hotkey: cmd+a", "url", "hotkey"),
+            ("⌘ A opens the launcher. Record another hotkey.", "url", "hotkey"),
             ("Commands need id, title and target.", "url", "target"),
             ("Duplicate or non-snippet keyword.", "snippet", "keyword"),
             ("Snippet keywords must be 1–64 characters without spaces.", "snippet", "keyword"),

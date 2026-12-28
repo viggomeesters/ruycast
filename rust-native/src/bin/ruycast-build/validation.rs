@@ -152,6 +152,8 @@ welcome-process|c|test --manifest-path rust-native/Cargo.toml --features test-to
 look-process|c|test --manifest-path rust-native/Cargo.toml --features test-tools --test look_process --locked
 native-keyboard-sdk-build|c|build --manifest-path rust-native/Cargo.toml --features test-tools --example keyboard-host --locked
 settings-keyboard-process|c|test --manifest-path rust-native/Cargo.toml --features test-tools --test settings_keyboard_process --locked
+hotkey-takeover-process|c|test --manifest-path rust-native/Cargo.toml --features test-tools --test hotkey_takeover_process --locked
+hotkey-remove-process|c|test --manifest-path rust-native/Cargo.toml --features test-tools --test hotkey_remove_process --locked
 clipboard-text-process|c|test --manifest-path rust-native/Cargo.toml --features test-tools --test clipboard_text_process --locked
 native-keyboard-process|c|test --manifest-path rust-native/Cargo.toml --features test-tools --test native_keyboard_process --locked
 native-choice-host-process|c|test --manifest-path rust-native/Cargo.toml --features test-tools --test native_choice_host_process --locked
@@ -3826,7 +3828,7 @@ mod tests {
         assert!(policy.arguments.windows(2).any(|pair|pair==["--test","rust_only_policy"]));
         assert!(!steps.iter().any(|step| step.arguments.iter().any(|arg| arg.ends_with("rust_only_policy.py"))));
         assert_eq!(steps.last().unwrap().name, "release-build");
-        assert_eq!(steps.len(), 177);
+        assert_eq!(steps.len(), 179);
         assert!(steps.iter().all(|step| matches!(
             step.arguments.first().map(String::as_str),
             Some("cargo") | Some(RUST_POLICY_ALIAS)

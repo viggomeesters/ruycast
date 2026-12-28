@@ -22,7 +22,9 @@ pub(super) fn change_setting(state: &mut SharedState, window: &mut WindowRuntime
                     }
                 }else{Err("Clipboard settings are unavailable.".into())}
             },
+            Operation::Set{key,value:serde_json::Value::String(value)} if ["launcherHotkey","clipboardHotkey"].contains(&key.as_str())=>start_hotkey(state,window,ui,input.deadline,key,value,None),
             Operation::Set{key,value}=>start_configuration_edit(state,window,ui,input.deadline,move |store,_,_,_|Ok((crate::settings_surface::update(store,&key,value)?,ConfigAfter::None))),
+            Operation::Take(offer)=>start_hotkey(state,window,ui,input.deadline,offer.key,offer.conflict.key.clone(),Some(offer.conflict)),
             Operation::Reload=>start_configuration_edit(state,window,ui,input.deadline,move |store,_,_,_|{store.reload()?;Ok((store.problem(),ConfigAfter::None))}),
             Operation::Directory(directory)=>start_configuration_edit(state,window,ui,input.deadline,move |store,_,_,_|Ok((store.relocate(&directory)?.warning,ConfigAfter::None))),
             Operation::FailureDays(days)=>state.activity.set_failure_days(days).map(|()|{window.message.clear();window.stamp=None;}),
@@ -31,6 +33,15 @@ pub(super) fn change_setting(state: &mut SharedState, window: &mut WindowRuntime
         };
         if let Err(error)=result{window.message=error;}
     }
+}
+/// A new hotkey for the launcher or the clipboard history.
+fn start_hotkey(state: &mut SharedState, window: &mut WindowRuntime, ui: &Arc<Connection>, deadline: Instant, key: String, value: String, accepted: Option<crate::hotkey_conflict::Conflict>) -> Result<(), String> {
+    start_configuration_edit(state, window, ui, deadline, move |store, _, _, _| {
+        Ok(match crate::settings_surface::set_hotkey(store, &key, &value, accepted.as_ref())? {
+            Ok(warning) => (warning, ConfigAfter::None),
+            Err(conflict) => (Some(conflict.text.clone()), ConfigAfter::Offer(crate::settings_surface::Offer { key, conflict })),
+        })
+    })
 }
 /// A choice in the dashboard.
 pub(super) fn use_dashboard(state: &mut SharedState, window: &mut WindowRuntime, ui: &Arc<Connection>, input: &Input) {

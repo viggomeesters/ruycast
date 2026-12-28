@@ -7,6 +7,8 @@ pub(super) enum ConfigAfter {
     Navigate { kind: String, value: String },
     Named { name: String, origin: Option<u64> },
     Select(String),
+    /// A hotkey was refused, and can be taken over.
+    Offer(crate::settings_surface::Offer),
     /// Says that it worked, and which removal can be undone.
     Notify(String, Option<u64>),
 }
@@ -356,9 +358,12 @@ pub(super) fn finish_configuration(
                                 if uncertain {
                                     window.message=format!("Changes may have been saved. Check configuration before trying again. {}",window.message);
                                 }
+                                if let ConfigAfter::Offer(offer) = &payload.after {
+                                    window.hotkey_offer = Some(offer.clone());
+                                }
                                 if origin.live() {
                                     let result = match payload.after {
-                                        ConfigAfter::None => Ok(None),
+                                        ConfigAfter::None | ConfigAfter::Offer(_) => Ok(None),
                                         ConfigAfter::Navigate { kind, value } => {
                                             window.session.actions_open = false;
                                             let r = window.navigate_library(state, &kind, &value);

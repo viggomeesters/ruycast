@@ -83,6 +83,7 @@ impl WindowRuntime {
             visibility_intent: None,
             query_intent: None,
             message: String::new(),
+            hotkey_offer: None,
             failure_report: None,
             #[cfg(feature = "test-tools")]
             last_named_refusal: None,
@@ -425,7 +426,7 @@ impl WindowRuntime {
                 tab:n.tab.clone(),revision:state.configuration.revision,epoch:self.epoch,dismissal:self.dismissal,
                 configuration:serde_json::from_slice(state.configuration.snapshot()).unwrap_or_default(),
                 directory:state.configuration.file.parent().map(|p|p.display().to_string()).unwrap_or_default(),
-                path:state.configuration.file.display().to_string(),busy:state.config_busy(),message:welcome::explain(&message,state.configuration.current()).unwrap_or_else(||message.clone()),clipboard:clipboard_status.clone(),failure_days:state.activity.failure_days(),paused:paused.clone(),
+                path:state.configuration.file.display().to_string(),busy:state.config_busy(),offer:self.hotkey_offer.clone().filter(|offer|offer.conflict.text==message && offer.conflict.offer.is_some()),message:message.clone(),clipboard:clipboard_status.clone(),failure_days:state.activity.failure_days(),paused:paused.clone(),
                 fallbacks:if n.tab=="general"{crate::fallback::choices(state.configuration.current())}else{Default::default()},
                 guide:(n.tab=="welcome").then(||state.welcome.guide(state.configuration.current())),
             }))

@@ -179,6 +179,63 @@ impl Controller {
             }
         });
     }
+    /// The recorder of a form listens now, or stopped.
+    pub(crate) fn recording_changed(&self, record: &crate::native_surface::RecordButton) {
+        let surface = &self.ivars().surface;
+        if std::ptr::eq(&*surface.record, record) {
+            surface.command.recording_changed();
+        }
+    }
+    /// The button beside the recorder. The same as Delete while recording: a
+    /// form with Save removes the hotkey when it is saved.
+    pub(crate) fn remove_hotkey(&self) {
+        self.guard_callback(|| {
+            let surface = &self.ivars().surface;
+            if self.repeats() || surface.pending.get().is_some() || surface.remove.isHidden() || !self.ivars().session.borrow().visible() {
+                return;
+            }
+            surface.record.stop();
+            // The button goes away with the hotkey.
+            self.ivars().panel.makeFirstResponder(Some(&surface.record));
+            self.save_hotkey(None);
+            // A form without Save closes, and says it when that fails.
+            if surface.pending.get().is_none() {
+                ruycast_native::form_parts::announce(&surface.form, "Hotkey removed");
+            }
+        });
+    }
+    /// The user takes the refused hotkey over from the command that has it.
+    /// Only this button and its own keys do that. True when there was an offer.
+    pub(crate) fn take_hotkey(&self) -> bool {
+        self.guard_callback(|| {
+            let state = self.ivars();
+            // The key or the click that caused the refusal may still go on.
+            let again = self.repeats() || NSApplication::sharedApplication(self.mtm()).currentEvent().is_some_and(|event| {
+                [NSEventType::LeftMouseDown, NSEventType::LeftMouseUp].contains(&event.r#type()) && event.clickCount() > 1
+            });
+            let data = state.session.borrow().surface();
+            if let Some(editor) = data.editor {
+                let Some(conflict) = state.surface.offered(&editor).filter(|_| data.visible) else { return false };
+                if !again && state.surface.pending.get().is_none() {
+                    state.surface.record.stop();
+                    self.save_form(Some(conflict));
+                }
+                return true;
+            }
+            let Some(surface) = state.settings.surface().filter(|_| state.settings.visible()) else { return false };
+            let Some(offer) = surface.offer.clone() else { return false };
+            if !again && !surface.busy && !state.settings.dialog_open() && self.settings_live(&surface) {
+                state.settings.stop_recording();
+                if let Model::Live { connection, .. } = &*state.session.borrow() {
+                    connection.action(ruycast_native::connected::Action::Setting {
+                        revision: surface.revision, navigation_revision: surface.navigation_revision,
+                        operation: ruycast_native::settings_surface::Operation::Take(offer),
+                    });
+                }
+            }
+            true
+        }).unwrap_or(false)
+    }
     pub(crate) fn save_hotkey(&self, value: Option<String>) {
         self.guard_callback(|| {
             if self.ivars().settings.recording_token().is_some(){

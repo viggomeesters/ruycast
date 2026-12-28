@@ -713,6 +713,12 @@ pub(super) fn probe(controller: &Controller, connection: &std::sync::Arc<ruycast
         Some("save-editor") => unsafe {
             state.surface.save.performClick(None);
         },
+        Some("remove-hotkey") => {
+            if state.surface.remove.isHiddenOrHasHiddenAncestor() || !state.surface.remove.isEnabled() {
+                return Err("There is no hotkey to remove".into());
+            }
+            unsafe { state.surface.remove.performClick(None); }
+        }
         Some("cancel-editor") => unsafe {
             state.surface.cancel.performClick(None);
         },

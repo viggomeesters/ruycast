@@ -1,5 +1,6 @@
 //! Forms, edits in a row of Settings and the input of a command.
 use super::*;
+use ruycast_native::hotkey_conflict::Conflict;
 
 impl Controller {
     pub(crate) fn snippet_link_changed(&self){self.guard_callback(||self.reconcile());}
@@ -40,6 +41,10 @@ impl Controller {
         }
     }
     pub(crate) fn save_editor(&self) {
+        self.save_form(None);
+    }
+    /// Sends the open form. `take` is the conflict whose hotkey it takes over.
+    pub(super) fn save_form(&self, take: Option<Conflict>) {
         self.guard_callback(|| {
             if self.ivars().surface.command.finish_link(true){return;}
             if self.ivars().surface.template.choice_open()
@@ -110,7 +115,11 @@ impl Controller {
                     .value(self.ivars().surface.record.value())
                 {
                     Ok(value) => {
-                        if let Some(request) = self.ivars().session.borrow().save_command(value) {
+                        let request = match take.clone() {
+                            Some(conflict) => self.ivars().session.borrow().save_taking(Some(value), conflict),
+                            None => self.ivars().session.borrow().save_command(value),
+                        };
+                        if let Some(request) = request {
                             self.ivars().surface.pending.set(Some(request));
                             self.ivars()
                                 .surface
@@ -131,8 +140,13 @@ impl Controller {
                 .editor
                 .filter(|e| e.mode == ruycast_native::actions::Mode::Alias)
                 .map(|_| self.ivars().surface.alias.stringValue().to_string());
-            if let Some(request) = self.ivars().session.borrow().save_editor(aliases, None) {
+            let request = match take.clone() {
+                Some(conflict) => self.ivars().session.borrow().save_taking(None, conflict),
+                None => self.ivars().session.borrow().save_editor(aliases, None),
+            };
+            if let Some(request) = request {
                 self.ivars().surface.pending.set(Some(request));
+                self.ivars().surface.record.setEnabled(false);
                 self.ivars().surface.set_alias_enabled(false);
                 self.ivars().surface.save.setEnabled(false);
             }
