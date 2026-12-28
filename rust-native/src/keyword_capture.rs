@@ -1354,10 +1354,16 @@ pub fn fixture(request: &serde_json::Value) -> Result<serde_json::Value, String>
             "state" => {}
             _ => return Err("Unsupported own keyword operation".into()),
         }
-        serde_json::from_slice(
+        let mut state: serde_json::Value = serde_json::from_slice(
             CStr::from_ptr(method!("state", unsafe extern "C" fn() -> *const i8)()).to_bytes(),
         )
-        .map_err(|e| e.to_string())
+        .map_err(|e| e.to_string())?;
+        // Whether a paste still has its cursor to move.
+        state["cursorPending"] = FIXTURE_SERVICE
+            .with(|slot| slot.borrow().upgrade())
+            .map(|service| service.callback.cursor.borrow().is_some())
+            .into();
+        Ok(state)
     }
 }
 

@@ -10,16 +10,9 @@ pub(super) fn probe(controller: &Controller, connection: &std::sync::Arc<ruycast
             }
             let steps = request["steps"]
                 .as_array()
-                .filter(|s| s.len() <= 8)
+                .filter(|s| (1..=8).contains(&s.len()))
                 .ok_or("Invalid own keyboard steps.")?
                 .clone();
-            if steps.iter().any(|s| {
-                s["after"]
-                    .as_f64()
-                    .is_none_or(|v| !(0.0..=2.0).contains(&v))
-            }) {
-                return Err("Invalid keyboard step time.".into());
-            }
             let home = std::path::PathBuf::from(
                 std::env::var_os("RUYCAST_KEYBOARD_FIXTURE_HOME")
                     .ok_or("Owned keyboard home required.")?,
@@ -33,6 +26,7 @@ pub(super) fn probe(controller: &Controller, connection: &std::sync::Arc<ruycast
             schedule_keyboard_fixture(
                 controller,
                 std::sync::Arc::new(steps),
+                0,
                 home,
                 profile,
                 std::time::Instant::now() + std::time::Duration::from_secs(3),
