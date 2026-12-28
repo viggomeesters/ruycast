@@ -8,6 +8,8 @@
 
 - Every form with a hotkey has a button to remove it, beside the recorded keys. While recording, the form says that Delete removes the hotkey and Escape cancels. With Save, the hotkey goes when you save. Tab now leaves the recorder.
 
+- A command that was already answered no longer reports an incomplete reply when Ruycast stops at that moment. The answer is sent first.
+
 - When another app keeps your shortcuts paused, Ruycast says which one. Some apps leave secure input on after a password, and Caps Lock shortcuts, L⌘ and R⌘ hotkeys and modifier taps then stop in every app. One short notice names the app and what helps; it leaves you time to type a password, also in the panel of a password manager, waits until you are at the Mac, and goes when the shortcuts work again. A login window that stays on after unlocking is named too. Settings → General and `ruycast status` (`secureInputHolder`) name the app too. Settings → General → Paused Shortcuts Notice turns the notice off.
 
 - Once a week a short notice says how many commands failed and which ones fail most, and Show Errors opens them in the Dashboard. A week without failures stays silent. It comes just after you used Ruycast, never in front of the launcher or an app in full screen, without sound and without a new permission. What you interrupted yourself does not count. Error texts are left out unless you turn on Error Text in Notice; Settings → Advanced → Weekly Notice turns it off.
