@@ -824,12 +824,15 @@ impl Server {
         }
         let recording_at_entry = self.shared.recorders.load(Ordering::Acquire) != 0;
         let recording_epoch = self.shared.recording_epoch.load(Ordering::Acquire);
-        let result = registry.stage_if(std::mem::take(&mut request.plan), || {
+        let live = || {
             request.decision.phase.load(Ordering::Acquire) == 0
                 && self.shared.running.load(Ordering::Acquire)
                 && (recording_at_entry
                     || self.shared.recording_epoch.load(Ordering::Acquire) == recording_epoch)
-        });
+        };
+        let plan = std::mem::take(&mut request.plan);
+        // Without a recorder the hotkeys are only off when macOS refused one.
+        let result = if recording_at_entry { registry.stage_if(plan, live) } else { registry.revive_if(plan, live) };
         // A nested SDK call may have started a recorder. Retire physical keys
         // before publishing prepare/activation readiness or reopening the gate.
         self.sync_recorders(registry);

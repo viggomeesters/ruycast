@@ -130,6 +130,8 @@ struct Staged<H> {
     generation: u64,
     plan: Plan,
     added: BTreeMap<String, Registration<H>>,
+    /// Staged while no hotkey was active; see `revive_if`.
+    revives: bool,
 }
 pub struct Registry<P: Platform> {
     platform: P,
@@ -251,11 +253,25 @@ impl<P: Platform> Registry<P> {
             generation,
             plan,
             added,
+            revives: false,
         });
         Ok(generation)
     }
+    /// Stages like `stage_if` when nobody records any more, but the hotkeys
+    /// did not come back because macOS refused one. The new plan is asked for
+    /// then: otherwise it would be saved with a hotkey that does not work.
+    pub fn revive_if(&mut self, plan: Plan, live: impl Fn() -> bool) -> Result<u64, String> {
+        let lost = std::mem::replace(&mut self.suspended, false);
+        let result = self.stage_if(plan, live);
+        self.suspended = lost && result.is_err();
+        if let Some(pending) = &mut self.pending {
+            pending.revives = lost;
+        }
+        result
+    }
     pub fn rollback(&mut self) {
         if let Some(staged) = self.pending.take() {
+            self.suspended |= staged.revives;
             for reg in staged.added.into_values() {
                 self.release(reg.handle);
             }
@@ -414,6 +430,32 @@ mod tests {
                 .collect(),
             ..Plan::default()
         }
+    }
+    #[test]
+    fn a_plan_is_asked_for_when_the_old_one_did_not_come_back() {
+        let state = Rc::new(RefCell::new(State::default()));
+        let mut registry = Registry::new(Fake(state.clone()));
+        registry.stage(plan(&[("j", 38, "old"), ("k", 40, "other")])).unwrap();
+        registry.commit();
+        registry.suspend();
+        state.borrow_mut().fail_code = Some(38);
+        assert!(registry.resume().unwrap_err().contains("(-9878)"));
+        assert!(registry.revive_if(plan(&[("j", 38, "new")]), || true).unwrap_err().contains("(-9878)"));
+        assert!(registry.suspended && state.borrow().live.is_empty());
+        // Another plan works, and an unpublished one leaves the old to come back.
+        registry.revive_if(plan(&[("k", 40, "new")]), || true).unwrap();
+        registry.rollback();
+        assert!(registry.suspended && state.borrow().live.is_empty());
+        state.borrow_mut().fail_code = None;
+        registry.resume().unwrap();
+        assert_eq!(state.borrow().routes.values().map(|press| press.action.clone()).collect::<Vec<_>>(), ["old", "other"]);
+        registry.suspend();
+        state.borrow_mut().fail_code = Some(38);
+        registry.resume().unwrap_err();
+        registry.revive_if(plan(&[("k", 40, "new")]), || true).unwrap();
+        registry.commit();
+        assert!(!registry.suspended);
+        assert_eq!(state.borrow().routes.values().map(|press| press.action.clone()).collect::<Vec<_>>(), ["new"]);
     }
     #[test]
     fn staged_additions_preserve_old_routes_until_commit_and_failures_rollback() {
