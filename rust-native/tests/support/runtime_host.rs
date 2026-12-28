@@ -350,7 +350,12 @@ impl Host {
         self.drains = Some((out, err));
         let socket = self.socket();
         status_rpc::wait(&socket, timeout, || {
-            self.process.as_mut().unwrap().try_wait().unwrap().is_none()
+            let Some(status) = self.process.as_mut().unwrap().try_wait().unwrap() else { return true };
+            // Without this the reason is lost with the host.
+            if let Some((_, err)) = self.drains.take() {
+                eprintln!("owned host: {status}: {}", String::from_utf8_lossy(&err.finish().unwrap_or_default()));
+            }
+            false
         });
     }
     #[track_caller]
@@ -391,11 +396,12 @@ impl Host {
     #[track_caller]
     pub fn wait(&self, predicate: impl Fn(&Value) -> bool) -> Value {
         let deadline = Instant::now() + Duration::from_secs(7);
+        let mut last = Value::Null;
         loop {
             let remaining = deadline.saturating_duration_since(Instant::now());
             assert!(
                 !remaining.is_zero(),
-                "Owned configuration did not reach expected state"
+                "Owned configuration did not reach expected state: {last}"
             );
             let value = self.rpc_timeout(
                 &json!({"op":"status"}),
@@ -405,6 +411,7 @@ impl Host {
             if predicate(&value) {
                 return value;
             }
+            last = value;
             thread::sleep(
                 Duration::from_millis(30).min(deadline.saturating_duration_since(Instant::now())),
             );

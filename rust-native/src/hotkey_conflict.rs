@@ -2,7 +2,7 @@
 //! in the document that is about to be saved. `hotkey_owner` finds who has it.
 use crate::presentation::{kind_label, shortcut};
 use rustcast_core::{
-    hotkey_owner::{holders, same, shown_name, Holder, Owner},
+    hotkey_owner::{holders, same, short_name, Holder, Owner, NAME},
     Command, Config,
 };
 use serde::{Deserialize, Serialize};
@@ -13,8 +13,6 @@ pub const TAKE: &str = "Use Here Instead";
 pub const TAKE_KEYS: &str = "⇧⌘↵";
 /// How every refusal of a recorded hotkey ends.
 const ANOTHER: &str = "ecord another hotkey.";
-/// A longer name does not fit in the lines of a message.
-const NAME: usize = 40;
 
 /// What was on screen when the user chose to take a hotkey over.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -45,14 +43,20 @@ fn field<'a>(document: &'a mut Value, owner: &Owner) -> Option<(&'a mut serde_js
 /// Refuses the new hotkey of `own` in this document when something else has
 /// it. When the user `accepted` exactly this conflict, the others lose it
 /// here, so that one save changes all of them. Only their hotkey goes.
-pub fn settle(document: &mut Value, own: &Owner, accepted: Option<&Conflict>) -> Result<(), Conflict> {
-    let Some(found) = find(document, own) else { return Ok(()) };
+/// `shown` are the commands as the list has them.
+pub fn settle(document: &mut Value, own: &Owner, accepted: Option<&Conflict>, shown: &[Command]) -> Result<(), Conflict> {
+    let Some((found, _)) = find(document, own, shown) else { return Ok(()) };
     if found.offer.is_none() || accepted != Some(&found) {
         return Err(found);
     }
     for holder in &found.holders {
         if let Some((fields, name)) = field(document, &holder.owner) {
             fields.remove(name);
+            // The same one from an import would show as inactive, and be in the
+            // way when the imported hotkeys are turned on.
+            if fields.get("importedHotkey").and_then(Value::as_str).is_some_and(|imported| same(imported, &holder.hotkey)) {
+                fields.remove("importedHotkey");
+            }
         }
         // Another spelling of the same press stays as macOS knows it: it
         // cannot give the hotkey out again before the old one is gone.
@@ -64,28 +68,43 @@ pub fn settle(document: &mut Value, own: &Owner, accepted: Option<&Conflict>) ->
     }
     Ok(())
 }
-fn find(document: &mut Value, own: &Owner) -> Option<Conflict> {
+fn find(document: &mut Value, own: &Owner, shown: &[Command]) -> Option<(Conflict, String)> {
     let key = field(document, own).and_then(|(fields, name)| fields.get(name)?.as_str().map(str::to_owned))?;
     // A document that cannot be read is refused by the save itself.
-    let config: Config = serde_json::from_value(document.clone()).ok()?;
+    let mut config: Config = serde_json::from_value(document.clone()).ok()?;
     if let Owner::Command(id) = own {
         config.commands.iter().find(|command| command.id == *id && command.enabled != Some(false))?;
     }
     let holders = holders(&config, &key, own);
+    if holders.is_empty() {
+        return None;
+    }
+    as_shown(&mut config, shown);
     let clash = sentence(&config, &key, &holders)?;
     let names = commands(&config, &holders).map(|command| name(&config, command)).collect::<Vec<_>>();
     let ruycast = names.len() < holders.len();
     let names = listed(&names);
-    let lose = if holders.len() == 1 { "loses its hotkey" } else { "lose their hotkeys" };
-    let text = if ruycast { format!("{clash} R{ANOTHER}") } else { format!("{clash} Use it here and {names} {lose}, or r{ANOTHER}") };
+    let (they, lose) = if holders.len() == 1 { ("it", "loses its hotkey") } else { ("they", "lose their hotkeys") };
+    let text = if ruycast { format!("{clash} R{ANOTHER}") } else { format!("{clash} Use it here and {they} {lose}, or r{ANOTHER}") };
     let offer = (!ruycast).then(|| format!("{names} {lose}."));
-    Some(Conflict { key, holders, text, offer })
+    Some((Conflict { key, holders, text, offer }, clash))
+}
+/// Gives the commands the names of the list: a file in the script folder has
+/// its own, and the configuration can hold an older one.
+fn as_shown(config: &mut Config, shown: &[Command]) {
+    for command in shown {
+        match config.commands.iter_mut().find(|saved| saved.id == command.id) {
+            Some(saved) => {
+                saved.title.clone_from(&command.title);
+                saved.aliases.clone_from(&command.aliases);
+            }
+            None => config.commands.push(command.clone()),
+        }
+    }
 }
 /// Why a command cannot be turned on or come back with the hotkey it has.
-pub fn blocked(document: &mut Value, id: &str) -> Option<String> {
-    let found = find(document, &Owner::Command(id.into()))?;
-    let config: Config = serde_json::from_value(document.clone()).ok()?;
-    let clash = sentence(&config, &found.key, &found.holders)?;
+pub fn blocked(document: &mut Value, id: &str, shown: &[Command]) -> Option<String> {
+    let (_, clash) = find(document, &Owner::Command(id.into()), shown)?;
     Some(format!("{clash} Change one of the two hotkeys first."))
 }
 /// Turns the refusal of macOS for the hotkey that was just recorded into one
@@ -132,8 +151,8 @@ fn listed(names: &[String]) -> String {
 }
 /// The name of a command, with what tells it from others with that name.
 fn name(config: &Config, command: &Command) -> String {
-    let title = short(&shown_name(&command.title));
-    let namesakes: Vec<_> = config.commands.iter().filter(|other| other.id != command.id && short(&shown_name(&other.title)).to_lowercase() == title.to_lowercase()).collect();
+    let title = short_name(&command.title);
+    let namesakes: Vec<_> = config.commands.iter().filter(|other| other.id != command.id && short_name(&other.title).to_lowercase() == title.to_lowercase()).collect();
     if namesakes.is_empty() {
         return format!("“{title}”");
     }
@@ -150,13 +169,7 @@ fn name(config: &Config, command: &Command) -> String {
     } else {
         command.id.clone()
     };
-    format!("“{title}” ({})", short(&shown_name(&detail)))
-}
-fn short(name: &str) -> String {
-    if name.chars().count() <= NAME {
-        return name.to_owned();
-    }
-    format!("{}…", name.chars().take(NAME - 1).collect::<String>().trim_end())
+    format!("“{title}” ({})", short_name(&detail))
 }
 
 #[cfg(test)]
@@ -164,6 +177,12 @@ mod tests {
     use super::*;
     use serde_json::json;
 
+    fn settle(document: &mut Value, own: &Owner, accepted: Option<&Conflict>) -> Result<(), Conflict> {
+        super::settle(document, own, accepted, &[])
+    }
+    fn blocked(document: &mut Value, id: &str) -> Option<String> {
+        super::blocked(document, id, &[])
+    }
     fn command(id: &str, title: &str, key: &str) -> Value {
         json!({"id":id,"title":title,"kind":"app","target":format!("com.example.{id}"),"hotkey":key,"aliases":[format!("{id}-alias")],"keywordNote":null})
     }
@@ -186,7 +205,7 @@ mod tests {
         let mut value = document(vec![command("other", "Sketchpad", "right-cmd+v"), command("own", "Own", "right-cmd+v")]);
         let before = value.clone();
         let conflict = refusal(&value);
-        assert_eq!(conflict.text, "R⌘ V is used by “Sketchpad”. Use it here and “Sketchpad” loses its hotkey, or record another hotkey.");
+        assert_eq!(conflict.text, "R⌘ V is used by “Sketchpad”. Use it here and it loses its hotkey, or record another hotkey.");
         assert_eq!(conflict.offer.as_deref(), Some("“Sketchpad” loses its hotkey."));
         assert!(is_refusal(&conflict.text));
         assert_eq!(settle(&mut value, &own(), None), Err(conflict.clone()));
@@ -234,10 +253,34 @@ mod tests {
         assert!(settle(&mut value, &Owner::Launcher, None).unwrap_err().offer.is_none());
     }
     #[test]
+    fn an_imported_hotkey_goes_when_it_is_the_one_that_is_taken() {
+        for (imported, stays) in [("cmd+delete", false), ("cmd+k", true)] {
+            let mut value = document(vec![command("other", "Sketchpad", "cmd+backspace"), command("own", "Own", "cmd+delete")]);
+            value["commands"][0]["importedHotkey"] = json!(imported);
+            let conflict = refusal(&value);
+            settle(&mut value, &own(), Some(&conflict)).unwrap();
+            assert!(value["commands"][0].get("hotkey").is_none());
+            assert_eq!(value["commands"][0].get("importedHotkey").is_some(), stays, "{imported}");
+        }
+    }
+    #[test]
+    fn a_command_has_the_name_of_the_list() {
+        let value = document(vec![command("script", "Old name", "cmd+j"), command("own", "Own", "cmd+j")]);
+        let config: Config = serde_json::from_value(value.clone()).unwrap();
+        let mut shown = config.commands;
+        shown[0].title = "New name".into();
+        let conflict = super::settle(&mut value.clone(), &own(), None, &shown).unwrap_err();
+        assert!(conflict.text.starts_with("⌘ J is used by “New name”.") && conflict.offer.as_deref() == Some("“New name” loses its hotkey."), "{conflict:?}");
+        assert!(super::blocked(&mut value.clone(), "own", &shown).unwrap().contains("“New name”"));
+        // One that has no entry in the file can still have the same name.
+        shown.push(Command { id: "found".into(), title: "New name".into(), kind: "script".into(), ..shown[0].clone() });
+        assert!(super::settle(&mut value.clone(), &own(), None, &shown).unwrap_err().text.contains("“New name” (Application)"));
+    }
+    #[test]
     fn a_single_and_a_double_tap_name_each_other() {
         let mut value = document(vec![command("a", "Left", "double:left-ctrl"), command("b", "Both", "double:ctrl"), command("own", "Own", "ctrl+left-control")]);
         let conflict = refusal(&value);
-        assert_eq!(conflict.text, "⌃ cannot be used next to 2× ⌃, which is used by “Left” and “Both”. Use it here and “Left” and “Both” lose their hotkeys, or record another hotkey.");
+        assert_eq!(conflict.text, "⌃ cannot be used next to 2× ⌃, which is used by “Left” and “Both”. Use it here and they lose their hotkeys, or record another hotkey.");
         settle(&mut value, &own(), Some(&conflict)).unwrap();
         rustcast_core::validate(&value).unwrap();
         assert_eq!(value["commands"][2]["hotkey"], "ctrl+left-control");

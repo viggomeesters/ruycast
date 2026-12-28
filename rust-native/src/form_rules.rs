@@ -64,6 +64,8 @@ pub fn question(editor: &EditorView) -> (String, &'static str) {
         (format!("“{name}”"), "It disappears from Ruycast, with its aliases and hotkey. Undo brings it back.")
     }
 }
+/// What a hotkey is for, while nothing is recorded.
+pub const HOTKEY_HINT: &str = "Runs it from any app.";
 /// What the keys do while a hotkey is recorded.
 pub fn recording_hint(set: bool) -> &'static str {
     if set { "Press the keys. Esc cancels, Delete removes the hotkey." } else { "Press the keys. Esc cancels." }

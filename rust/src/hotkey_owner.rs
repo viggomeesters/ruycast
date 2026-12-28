@@ -64,7 +64,7 @@ pub(crate) fn twice(config: &Config, keys: &[&str]) -> String {
             Owner::Clipboard => "clipboard history".to_owned(),
             Owner::Command(id) => {
                 let title = config.commands.iter().find(|command| command.id == id).map_or("", |command| &command.title);
-                format!("“{}” ({id})", shown_name(title))
+                format!("“{}” ({})", short_name(title), shown_name(&id))
             }
         })
         .collect();
@@ -83,6 +83,17 @@ pub fn shown_name(title: &str) -> String {
         .collect();
     let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
     if text.is_empty() { "Unnamed".into() } else { text }
+}
+
+/// A longer name does not fit in the lines of a message.
+pub const NAME: usize = 40;
+/// The same, short enough for a sentence.
+pub fn short_name(title: &str) -> String {
+    let name = shown_name(title);
+    if name.chars().count() <= NAME {
+        return name;
+    }
+    format!("{}…", name.chars().take(NAME - 1).collect::<String>().trim_end())
 }
 
 #[cfg(test)]
@@ -127,6 +138,10 @@ mod tests {
     fn a_refused_configuration_names_everyone_who_has_the_hotkey() {
         let refusal = |value: &Value| crate::validate(value).unwrap_err();
         assert_eq!(refusal(&document(&[("a", "right-cmd+v"), ("b", "right-cmd+v")])), "Duplicate hotkey: right-cmd+v is used by “Tool a” (a) and “Tool b” (b).");
+        let mut odd = document(&[("a", "cmd+j"), ("b\u{1b}[2J\nc", "cmd+j")]);
+        odd["commands"][0]["title"] = json!(format!("Tool {}", "é".repeat(300)));
+        let refused = refusal(&odd);
+        assert!(refused.contains("“Tool éé") && refused.contains("…” (a) and “Tool b") && refused.ends_with("(b [2J c).") && refused.chars().count() < 140, "{refused:?}");
         let mut value = document(&[]);
         value["clipboardHotkey"] = value["launcherHotkey"].clone();
         assert!(refusal(&value).ends_with("is used by the launcher and clipboard history."), "{}", refusal(&value));

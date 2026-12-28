@@ -695,7 +695,14 @@ fn every_form_fits_at_each_width_and_theme() {
             shot("hotkey-set", &["Press hotkey", "Remove Hotkey", "Delete removes the hotkey"]);
             key(&h, 46, CTRL | OPT | SHIFT, "m", false);
             view(&h, |v| text_contains(v, "is used by “formlong"));
-            shot("hotkey-taken", &["is used by “formlong", "Remove Hotkey", "Not saved.", "Cancel", "Use Here Instead"]);
+            shot("hotkey-taken", &["is used by “formlong", "Not saved.", "Cancel", "Use Here Instead"]);
+            // The other hotkey, that this command keeps, is not on screen. A
+            // message of two lines stands in the middle of its bar.
+            let layout = h.probe("launcher-layout-read", json!({}));
+            let parts = layout["parts"].as_array().unwrap();
+            assert!(!parts.iter().any(|part| part["name"] == "Remove Hotkey"));
+            let message = &parts.iter().find(|part| part["name"].as_str().is_some_and(|name| name.starts_with("Not saved."))).unwrap()["frame"];
+            assert!(message[1].as_f64().unwrap() >= 10., "{message}");
             p(&h, "cancel-editor");
             saved(&h);
             show(&h, "formurl");

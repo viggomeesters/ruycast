@@ -121,7 +121,7 @@ pub fn set_hotkey(store: &mut crate::profile::ConfigStore, key: &str, value: &st
     store.reload_limited(Some(32_000_000))?;
     let mut document: Value = serde_json::from_slice(store.snapshot()).map_err(|_| "Configuration could not be read.")?;
     document[key] = value.into();
-    if let Err(conflict) = hotkey_conflict::settle(&mut document, &own, accepted) {
+    if let Err(conflict) = hotkey_conflict::settle(&mut document, &own, accepted, &store.current().commands) {
         return Ok(Err(conflict));
     }
     store.save(&document).map(|receipt| Ok(receipt.warning)).map_err(|error| hotkey_conflict::refused(error, Some(value)))
@@ -150,7 +150,10 @@ pub fn update(
         serde_json::from_slice(store.snapshot()).map_err(|_| "Configuration could not be read.")?;
     if key == "optionalCommand" {
         let target = value["target"].as_str().unwrap_or_default();
-        crate::optional_commands::set(&mut document, target, value["enabled"] == true)?;
+        let on = crate::optional_commands::set(&mut document, target, value["enabled"] == true)?;
+        if let Some(reason) = on.and_then(|id| hotkey_conflict::blocked(&mut document, &id, &store.current().commands)) {
+            return Err(reason);
+        }
     } else if value.is_null() {
         document.as_object_mut().ok_or("Configuration could not be read.")?.remove(key);
     } else {

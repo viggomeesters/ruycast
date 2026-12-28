@@ -411,6 +411,8 @@ pub struct Surface {
     card: Retained<Shape>,
     note: Retained<NSTextField>,
     simple: Cell<Option<Mode>>,
+    /// The saved hotkey of the command in the small form.
+    saved_hotkey: RefCell<Option<String>>,
     refusals: RefCell<form_rules::Refusals>,
     /// The message in the bar.
     said: RefCell<String>,
@@ -448,10 +450,11 @@ fn edit_title(editor: &EditorView) -> String {
 /// The width of the button that records a shortcut.
 const RECORDER: f64 = 200.;
 /// What to know about the one field of a small form.
-fn simple_hint(mode: Mode, hotkey: bool) -> &'static str {
+/// `recording` tells whether Delete removes a hotkey, while it listens.
+fn simple_hint(mode: Mode, recording: Option<bool>) -> &'static str {
     match mode {
         Mode::Alias => "Other words to find it with, separated by commas.",
-        Mode::Hotkey => form_rules::recording_hint(hotkey),
+        Mode::Hotkey => recording.map_or(form_rules::HOTKEY_HINT, form_rules::recording_hint),
         _ => "",
     }
 }
@@ -562,6 +565,7 @@ impl Surface {
             card,
             note,
             simple: Cell::new(None),
+            saved_hotkey: RefCell::default(),
             refusals: RefCell::default(),
             said: RefCell::default(),
             heading,
@@ -654,10 +658,19 @@ impl Surface {
     /// The hint of a small form, or what is wrong with its field.
     fn simple_note(&self, mode: Mode) {
         let refusals = self.refusals.borrow();
-        let (text, role) = refusals.marked().map_or((simple_hint(mode, self.record.value().is_some()), Role::Muted), |problem| (problem.text.as_str(), Role::Danger));
+        let recording = self.record.active().then(|| self.saved_hotkey.borrow().is_some());
+        let (text, role) = refusals.marked().map_or((simple_hint(mode, recording), Role::Muted), |problem| (problem.text.as_str(), Role::Danger));
         parts::write_note(&self.note, text, role);
         let help = NSString::from_str(text);
         if mode == Mode::Alias { self.alias.setAccessibilityHelp(Some(&help)) } else { self.record.setAccessibilityHelp(Some(&help)) }
+    }
+    /// The recorder started or stopped listening.
+    pub fn recording_changed(&self) {
+        self.command.recording_changed();
+        if self.simple.get() == Some(Mode::Hotkey) && !self.inline_visible.get() {
+            self.simple_note(Mode::Hotkey);
+            self.place_form();
+        }
     }
     /// Shows a message in the bar of the open form. What is about one field is
     /// said at that field, and the bar only points there. `checked` is true
@@ -715,10 +728,11 @@ impl Surface {
         // A full form keeps the refused save while another hotkey is chosen.
         editor.offer().filter(|conflict| editor.mode == Mode::Hotkey || self.record.value().as_ref() == Some(&conflict.key)).cloned()
     }
-    /// Only a hotkey that is there can be removed. The small form saves at
-    /// once, so there a hotkey that was refused does not count.
+    /// Only a hotkey that is there can be removed. The small form and a row save
+    /// at once, so there it is not beside another hotkey, that was refused.
     pub fn show_remove(&self, editor: &EditorView) {
-        let nothing = self.record.value().is_none() || editor.mode == Mode::Hotkey && !editor.bound;
+        let value = self.record.value();
+        let nothing = value.is_none() || editor.mode == Mode::Hotkey && value != editor.saved_hotkey;
         self.remove.setHidden(self.record.isHidden() || nothing);
         self.remove.setEnabled(self.record.isEnabled());
     }
@@ -1095,10 +1109,11 @@ impl Surface {
                 self.save.setAccessibilityHelp(None);
             }
             self.save.emphasize(emphasis);
+            self.saved_hotkey.borrow_mut().clone_from(&editor.saved_hotkey);
             if self.simple.replace(simple) != simple {
                 *self.refusals.borrow_mut() = Default::default();
                 if !asks {
-                    parts::write_note(&self.note, simple.map_or("", |mode| simple_hint(mode, editor.hotkey.is_some())), Role::Muted);
+                    parts::write_note(&self.note, simple.map_or("", |mode| simple_hint(mode, Some(editor.saved_hotkey.is_some()))), Role::Muted);
                 }
             }
             self.place_form();
@@ -1166,6 +1181,9 @@ impl Surface {
                     self.template.restore_focus();
                 } else if editor.mode == Mode::Input {
                     panel.makeFirstResponder(Some(&self.command.text));
+                } else if ruycast_native::hotkey_conflict::is_refusal(&editor.error) && !self.record.isHiddenOrHasHiddenAncestor() {
+                    // Not on the button: that takes the hotkey over now.
+                    panel.makeFirstResponder(Some(&self.record));
                 } else {
                     self.command.restore_focus(panel);
                 }

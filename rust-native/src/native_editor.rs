@@ -235,7 +235,7 @@ fn field_hint(kind: &str, key: &str) -> &'static str {
         (_, "label") => "The title in Text History, and found by searching. Leave it empty to remove it.",
         (_, "keyword") => "Type it in most apps to insert the text.",
         (_, "aliases") => "Other words to find it with, separated by commas.",
-        (_, "hotkey") => "Runs it from any app.",
+        (_, "hotkey") => form_rules::HOTKEY_HINT,
         (_, "inputPrompt") => "Asks for text before running and passes it as {input}.",
         (_, "arguments") => "One value per box, without shell expansion. {argument name=\"Name\"} asks for a value.",
         (_, "timeout") => "0.1 to 300; 30 when empty.",

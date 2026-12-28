@@ -47,6 +47,7 @@ pub(super) fn read(controller: &Controller, connection: &std::sync::Arc<ruycast_
     let lifecycle = serde_json::json!({"availableActions":state.session.borrow().surface().items.iter().map(|item|item.title.clone()).collect::<Vec<_>>(),"releasedWhenClosed":state.panel.isReleasedWhenClosed(),"panelOpaque":state.panel.isOpaque(),"panelHasShadow":state.panel.hasShadow(),"panelBackgroundAlpha":state.panel.backgroundColor().alphaComponent(),"panelLevel":state.panel.level(),"movableByWindowBackground":state.panel.isMovableByWindowBackground(),"collectionBehavior":state.panel.collectionBehavior().0,"outsideGeneration":state.outside_generation.get(),"outsideArmed":state.outside.borrow().is_some(),"outsideGlobalInstalled":state.outside.borrow().as_ref().is_some_and(|m|m.global.is_some()),"outsideLocalInstalled":state.outside.borrow().as_ref().is_some_and(|m|m.local.is_some())});
     response["result"].as_object_mut().expect("Native read object").extend(lifecycle.as_object().expect("Lifecycle read object").clone());
     response["result"]["arguments"] = state.surface.arguments.inspect();
+    response["result"]["editorAttempt"] = serde_json::json!(state.session.borrow().surface().editor.map(|editor| editor.attempt));
     response["result"]["announced"] = serde_json::json!(state.announced.take());
     Ok(response)
 }

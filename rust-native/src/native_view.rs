@@ -431,7 +431,7 @@ mod tests {
         };
         let editor = actions::EditorView {
             saving: false, template_fields: None, token: 1, id: "own".into(), title: String::new(), mode: actions::Mode::Alias,
-            aliases: String::new(), hotkey: None, bound: false, conflict: None, error: String::new(), attempt: 0, command: Default::default(), is_new: false,
+            aliases: String::new(), hotkey: None, saved_hotkey: None, conflict: None, error: String::new(), attempt: 0, command: Default::default(), is_new: false,
             origin_menu: None, origin_inline: None, inline: false, run_inline: false, input_menu_attempt: None,
             resumed_input_from: None, suspended_input_token: None, input_disabled: false, task_date: None,
         };

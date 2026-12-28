@@ -408,7 +408,7 @@ impl FormBar {
         let room = self.room(width);
         let own = note_height(message, room).min(bar);
         let middle = ((bar - own) / 2.).round();
-        let line = control_baseline(&self.primary).filter(|_| own < 2. * Type::Secondary.line());
+        let line = control_baseline(&self.primary).filter(|_| own < 1.5 * Type::Secondary.line());
         let y = line.map_or(middle, |line| {
             let below = own - message.firstBaselineOffsetFromTop();
             (bar - self.primary.frame().origin.y - line - below).round()

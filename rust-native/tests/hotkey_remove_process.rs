@@ -5,7 +5,7 @@
 #[path = "support/hotkey_host.rs"]
 mod hotkey_host;
 use hotkey_host::{
-    native_keyboard::{actions::{self, native_bridge::Bridge, text_contains, CMD}, emit},
+    native_keyboard::{actions::{self, native_bridge::Bridge, text_contains, CMD, CTRL, OPT}, emit},
     *,
 };
 use ruycast_native::layout_rules;
@@ -109,6 +109,20 @@ fn the_small_form_and_the_row_remove_it_at_once() {
     actions::hotkey(&h);
     actions::view(&h, |v| text_contains(v, HINT));
     layout_rules::check(&h.probe("launcher-layout-read", json!({})), &["Press hotkey", REMOVE]);
+    // After Tab it does not listen any more, and does not say so either.
+    press(&h, (48, 0, "\t"));
+    actions::view(&h, |v| v["recording"] == false && text_contains(v, "Runs it from any app.") && !text_contains(v, HINT));
+    assert_eq!(h.probe("form-focus", json!({}))["focused"], REMOVE);
+    // Beside a refused hotkey it would remove another one, that is not shown.
+    actions::probe(&h, "record");
+    actions::view(&h, |v| v["recording"] == true);
+    refused_by(&h, "opens the launcher. Record another hotkey.", || press(&h, (49, CTRL | OPT, " ")));
+    assert!(!h.probe("launcher-layout-read", json!({})).to_string().contains(REMOVE));
+    assert_eq!(actions::config(&h), before);
+    actions::probe(&h, "cancel-editor");
+    actions::saved(&h);
+    actions::show(&h, "sketchfixture");
+    actions::hotkey(&h);
     h.probe("remove-hotkey", json!({}));
     actions::saved(&h);
     assert_eq!(actions::config(&h), without(&before));
@@ -122,6 +136,7 @@ fn the_small_form_and_the_row_remove_it_at_once() {
     settings(&h, "inline-hotkey", json!({"id":"fixture.canvas"}));
     form(&h, "the recorder in the row", |v| v["recording"] == true && v["inlineVisible"] == true && v["editorId"] == "fixture.canvas");
     layout_rules::check(&settings(&h, "launcher-layout-read", json!({})), &["Press hotkey", REMOVE]);
+    picture(&h, "hotkey-recording-row");
     settings(&h, "remove-hotkey", json!({}));
     form(&h, "the row closes", |v| v["inlineVisible"] == false);
     assert_eq!(actions::config(&h), without(&before));
@@ -158,4 +173,39 @@ fn a_removed_hotkey_stays_away_after_a_restart_and_the_launcher_keeps_its_own() 
     settings_key(&h, DELETE);
     until("not recording", || settings(&h, "settings-read", json!({})), |v| v["recording"][0] == false);
     assert_eq!(actions::config(&h), after);
+}
+#[test]
+fn a_found_app_without_its_hotkey_does_not_get_it_back() {
+    let mut h = app_host("dark");
+    right_c(&h, Some(APP));
+    let before = actions::config(&h);
+    let edit = |h: &Bridge| {
+        row(h, "atlasfixture", APP);
+        settings_key(h, (36, 0, "\r"));
+        form(h, "the form", |v| v["formVisible"] == true && v["editorId"] == APP);
+    };
+    edit(&h);
+    assert!(has_button(&h));
+    settings(&h, "remove-hotkey", json!({}));
+    form(&h, "no hotkey", |v| text_contains(v, "Record Hotkey"));
+    assert_eq!(actions::config(&h), before, "Save decides");
+    settings_key(&h, (36, CMD, "\r"));
+    form(&h, "the form closes", |v| v["formVisible"] == false);
+    let mut after = before;
+    let app = after["commands"].as_array_mut().unwrap().iter_mut().find(|command| command["id"] == APP).unwrap().as_object_mut().unwrap();
+    app.remove("hotkey").unwrap();
+    app.remove("importedHotkey").unwrap();
+    assert_eq!(actions::config(&h), after);
+    right_c(&h, None);
+    restart_and_discover(&mut h);
+    right_c(&h, None);
+    edit(&h);
+    assert!(!has_button(&h));
+    settings_key(&h, (53, 0, ""));
+    form(&h, "the form closes", |v| v["formVisible"] == false);
+    // The hotkey is free for another command.
+    record(&h, "linkfixture", C);
+    actions::saved(&h);
+    assert_eq!(actions::command(&h, LINK)["hotkey"], "right-cmd+c");
+    right_c(&h, Some(LINK));
 }

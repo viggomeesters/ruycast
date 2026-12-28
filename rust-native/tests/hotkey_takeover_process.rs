@@ -29,7 +29,7 @@ fn the_form_names_the_owner_and_takes_over_only_when_asked() {
     let h = host("dark");
     record(&h, "canvasfixture", J);
     let refused = attempt(&h, "⌥ ⌘ J is used by “Sketchpad”.");
-    assert!(text_contains(&refused, "“Sketchpad” loses its hotkey") && text_contains(&refused, TAKE), "{refused}");
+    assert!(text_contains(&refused, "Use it here and it loses its hotkey, or record another hotkey.") && text_contains(&refused, TAKE), "{refused}");
     assert!(!h.probe("launcher-layout-read", json!({})).to_string().contains("Remove Hotkey"), "this command has no hotkey to remove");
     let bytes = fs::read(&h.config).unwrap();
     let generation = status(&h)["keyboardGeneration"].clone();
@@ -42,32 +42,24 @@ fn the_form_names_the_owner_and_takes_over_only_when_asked() {
     assert_eq!((&button["focused"], &button["help"]), (&json!(TAKE), &json!("“Sketchpad” loses its hotkey.")));
     // Saving again and a key that is still down do not take anything over.
     actions::key(&h, 36, CMD | SHIFT, "\r", true);
-    press(&h, (36, CMD, "\r"));
-    attempt(&h, "is used by “Sketchpad”");
-    actions::probe(&h, "record");
-    actions::view(&h, |v| v["recording"] == true);
-    press(&h, J);
-    attempt(&h, "is used by “Sketchpad”");
+    refused_by(&h, "is used by “Sketchpad”", || press(&h, (36, CMD, "\r")));
+    let again = |key, text: &str| {
+        actions::probe(&h, "record");
+        actions::view(&h, |v| v["recording"] == true);
+        refused_by(&h, text, || press(&h, key))
+    };
+    again(J, "is used by “Sketchpad”");
     assert_eq!(fs::read(&h.config).unwrap(), bytes);
     assert_eq!(status(&h)["keyboardGeneration"], generation);
     // Another hotkey takes the offer away, also when that one is refused.
-    actions::probe(&h, "record");
-    actions::view(&h, |v| v["recording"] == true);
-    press(&h, (49, CTRL | OPT, " "));
-    let launcher = attempt(&h, "opens the launcher. Record another hotkey.");
+    let launcher = again((49, CTRL | OPT, " "), "opens the launcher. Record another hotkey.");
     assert!(!text_contains(&launcher, TAKE), "{launcher}");
     press(&h, TAKES);
     h.settled(|_| true);
     assert!(text_contains(&actions::probe(&h, "read"), "opens the launcher"));
-    actions::probe(&h, "record");
-    actions::view(&h, |v| v["recording"] == true);
-    press(&h, (9, CTRL | OPT, "v"));
-    assert!(!text_contains(&attempt(&h, "opens Clipboard History. Record another hotkey."), TAKE));
+    assert!(!text_contains(&again((9, CTRL | OPT, "v"), "opens Clipboard History. Record another hotkey."), TAKE));
     assert_eq!(fs::read(&h.config).unwrap(), bytes);
-    actions::probe(&h, "record");
-    actions::view(&h, |v| v["recording"] == true);
-    press(&h, J);
-    attempt(&h, "is used by “Sketchpad”");
+    again(J, "is used by “Sketchpad”");
     press(&h, TAKES);
     actions::saved(&h);
     h.settled(|_| true);
@@ -89,11 +81,8 @@ fn an_owner_that_changed_in_between_is_shown_before_anything_is_taken() {
     }
     h.replace(&other, None);
     let bytes = fs::read(&h.config).unwrap();
-    // Not asleep: whether the app saw the new file already does not matter.
-    until("the new owner is shown", || {
-        press(&h, TAKES);
-        attempt(&h, "")
-    }, |v| text_contains(v, "is used by “Notebook”"));
+    // Pressed once, whether the app saw the new file already or not.
+    refused_by(&h, "is used by “Notebook”", || press(&h, TAKES));
     assert_eq!(fs::read(&h.config).unwrap(), bytes);
     actions::view(&h, |v| text_contains(v, TAKE) && v["saveEnabled"] == true);
     press(&h, TAKES);
@@ -136,20 +125,21 @@ fn a_full_form_saves_its_other_fields_with_the_hotkey() {
         actions::view(&h, |v| v["recording"] == false);
     };
     choose(J);
-    press(&h, (36, CMD, "\r"));
-    attempt(&h, "is used by “Sketchpad”");
+    assert_eq!(h.probe("form-focus", json!({"name":"Save"}))["focused"], "Save");
+    refused_by(&h, "is used by “Sketchpad”", || press(&h, (36, CMD, "\r")));
     actions::view(&h, |v| text_contains(v, TAKE));
+    // Save became the button that takes over, so it lost the keyboard.
+    let focus = h.probe("form-focus", json!({}));
+    assert!(focus["focused"] != TAKE && focus["help"].as_str().is_some_and(|help| help.contains("is used by “Sketchpad”")), "{focus}");
     choose((40, CMD | OPT, "k"));
     let other = actions::view(&h, |v| !text_contains(v, "is used by"));
     assert!(!text_contains(&other, TAKE) && text_contains(&other, "Save"), "{other}");
     // Its keys do nothing without the offer.
     press(&h, TAKES);
     choose(J);
-    press(&h, (36, CMD, "\r"));
-    attempt(&h, "is used by “Sketchpad”");
+    refused_by(&h, "is used by “Sketchpad”", || press(&h, (36, CMD, "\r")));
     assert_eq!(actions::config(&h), before);
-    press(&h, (36, CMD, "\r"));
-    attempt(&h, "is used by “Sketchpad”");
+    refused_by(&h, "is used by “Sketchpad”", || press(&h, (36, CMD, "\r")));
     assert_eq!(actions::config(&h), before);
     press(&h, TAKES);
     actions::saved(&h);
@@ -277,4 +267,96 @@ fn the_launcher_hotkey_can_come_from_a_command_but_not_from_the_clipboard() {
         h.settled(|s| s["nativeUI"]["visible"] == true);
         assert!(!h.base.join("sketch").exists());
     }
+}
+#[test]
+fn a_found_app_loses_its_hotkey_to_a_quicklink_for_good() {
+    let mut h = app_host("light");
+    right_c(&h, Some(APP));
+    let mut after = actions::config(&h);
+    record(&h, "linkfixture", C);
+    attempt(&h, "R⌘ C is used by “Atlas”. Use it here and it loses its hotkey, or record another hotkey.");
+    assert_eq!(actions::config(&h), after);
+    press(&h, TAKES);
+    actions::saved(&h);
+    for command in after["commands"].as_array_mut().unwrap() {
+        if command["id"] == APP {
+            command.as_object_mut().unwrap().remove("hotkey").unwrap();
+            command.as_object_mut().unwrap().remove("importedHotkey").unwrap();
+        } else if command["id"] == LINK {
+            command["hotkey"] = json!("right-cmd+c");
+        }
+    }
+    assert_eq!(actions::config(&h), after, "one hotkey moved and nothing else changed");
+    right_c(&h, Some(LINK));
+    restart_and_discover(&mut h);
+    right_c(&h, Some(LINK));
+    // The link gives it up, and a third command gets it.
+    actions::show(&h, "linkfixture");
+    actions::hotkey(&h);
+    h.probe("remove-hotkey", json!({}));
+    actions::saved(&h);
+    right_c(&h, None);
+    record(&h, "notesfixture", C);
+    actions::saved(&h);
+    right_c(&h, Some("fixture.notes"));
+}
+#[test]
+fn a_refusal_by_macos_while_taking_over_leaves_both_as_they_were() {
+    let h = host("dark");
+    let bytes = fs::read(&h.config).unwrap();
+    // While Ruycast records it holds no hotkeys, and another app takes this one.
+    actions::show(&h, "canvasfixture");
+    actions::hotkey(&h);
+    let fault = h.base.join("fail-code");
+    fs::write(&fault, J.0.to_string()).unwrap();
+    press(&h, J);
+    attempt(&h, "is used by “Sketchpad”");
+    h.settled(|s| s["keyboardError"].as_str().is_some_and(|error| error.contains("(-9878)")));
+    let refused = refused_by(&h, "macOS or another app uses ⌥ ⌘ J. Record another hotkey.", || press(&h, TAKES));
+    assert_eq!(refused["formVisible"], true, "{refused}");
+    assert!(!text_contains(&refused, TAKE), "{refused}");
+    assert_eq!(fs::read(&h.config).unwrap(), bytes);
+    // The other app lets go: Sketchpad still has it.
+    fs::remove_file(fault).unwrap();
+    actions::probe(&h, "cancel-editor");
+    actions::saved(&h);
+    h.settled(|s| s["keyboardError"].is_null() && s["recordingShortcut"] == false);
+    runs(&h, "sketch");
+    assert_eq!(fs::read(&h.config).unwrap(), bytes);
+    // And it can be taken over now.
+    let before = actions::config(&h);
+    record(&h, "canvasfixture", J);
+    attempt(&h, "is used by “Sketchpad”");
+    press(&h, TAKES);
+    actions::saved(&h);
+    assert_eq!(actions::config(&h), taken(&before, "fixture.sketch"));
+    runs(&h, "canvas");
+}
+#[test]
+fn a_built_in_command_with_a_taken_hotkey_is_not_turned_on() {
+    let h = host_with("light", |_, config| {
+        config["commands"].as_array_mut().unwrap().push(json!({"id":"builtin.lock-screen","title":"Lock Screen","kind":"builtin","target":"lock-screen","aliases":[],"hotkey":"alt+cmd+j","enabled":false}));
+    });
+    let before = actions::config(&h);
+    assert_eq!(h.rpc(&json!({"op":"show","mode":"settings"}))["ok"], true);
+    let read = || settings(&h, "settings-read", json!({}));
+    until("Settings", || status(&h), |s| s["managementUI"]["visible"] == true);
+    settings(&h, "library-tab", json!({"tab":"general"}));
+    let page = until("General", read, |v| v["visible"] == true && v["surface"]["tab"] == "general" && v["surface"]["busy"] == false);
+    let index = page["buttons"].as_array().unwrap().iter().position(|button| button["label"] == "Lock Screen").unwrap();
+    settings(&h, "settings-control", json!({"index":index}));
+    until("the reason", read, |v| v["surface"]["busy"] == false && v["surface"]["message"] == "⌥ ⌘ J is used by “Sketchpad”. Change one of the two hotkeys first.");
+    assert_eq!(actions::config(&h), before);
+}
+#[test]
+fn a_script_of_the_folder_is_named_as_in_the_list() {
+    let h = host_with("dark", |h, config| {
+        let folder = h.profile.join("scripts");
+        fs::create_dir(&folder).unwrap();
+        fs::write(folder.join("tidy.sh"), "#!/bin/sh\n# ruycast: title = Tidy the desktop\nprintf done\n").unwrap();
+        fs::set_permissions(folder.join("tidy.sh"), std::os::unix::fs::PermissionsExt::from_mode(0o700)).unwrap();
+        config["commands"].as_array_mut().unwrap().push(json!({"id":"scripts/tidy.sh","title":"Older name","kind":"script","target":folder.join("tidy.sh"),"aliases":[],"hotkey":"alt+cmd+k"}));
+    });
+    record(&h, "canvasfixture", (40, CMD | OPT, "k"));
+    attempt(&h, "⌥ ⌘ K is used by “Tidy the desktop”. Use it here and it loses its hotkey, or record another hotkey.");
 }

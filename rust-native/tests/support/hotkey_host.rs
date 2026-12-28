@@ -29,20 +29,28 @@ pub fn commands(h: &Bridge) -> Value {
     json!([command("sketch", "Sketchpad", Some("alt+cmd+j")), command("canvas", "Canvas", None), command("notes", "Notebook", None)])
 }
 pub fn host(theme: &str) -> Bridge {
+    host_with(theme, |_, _| {})
+}
+/// The same, after `change` had the folder and the configuration.
+pub fn host_with(theme: &str, change: impl FnOnce(&Bridge, &mut Value)) -> Bridge {
     let mut h = host_for_role(&[], false, true, true, None, "NativeKeyboard");
     let mut config = default_config();
     config["theme"] = json!(theme);
     let own = commands(&h);
     config["commands"].as_array_mut().unwrap().extend(own.as_array().unwrap().iter().cloned());
+    change(&h, &mut config);
     h.replace(&config, None);
     h.start();
     h.settled(|s| s["keyboardGeneration"].as_u64().unwrap_or(0) > 0);
     h
 }
+#[track_caller]
 pub fn settings(h: &Bridge, action: &str, fields: Value) -> Value {
     let mut fields = fields;
     fields["surface"] = json!("settings");
-    h.probe(action, fields)
+    // The first look at a page waits until it is drawn, which takes seconds on
+    // a busy Mac.
+    h.probe_until(action, fields, Instant::now() + Duration::from_secs(10))
 }
 pub fn until(what: &str, read: impl Fn() -> Value, wanted: impl Fn(&Value) -> bool) -> Value {
     let deadline = Instant::now() + Duration::from_secs(8);
@@ -63,6 +71,7 @@ pub fn status(h: &Bridge) -> Value {
     h.rpc(&json!({"op":"status"}))["result"].clone()
 }
 /// Opens the hotkey form of the command with this alias and records a hotkey.
+#[track_caller]
 pub fn record(h: &Bridge, query: &str, key: (u32, u64, &str)) {
     actions::show(h, query);
     actions::hotkey(h);
@@ -71,7 +80,15 @@ pub fn record(h: &Bridge, query: &str, key: (u32, u64, &str)) {
 pub fn attempt(h: &Bridge, text: &str) -> Value {
     actions::view(h, |v| text_contains(v, text) && v["editorSaving"] == false && v["editorRequestPending"] == false)
 }
+/// Does something that the form refuses again, and waits for that new answer:
+/// the text of the last one can still be there.
+pub fn refused_by(h: &Bridge, text: &str, act: impl FnOnce()) -> Value {
+    let before = actions::view(h, |v| v["editorAttempt"].is_u64())["editorAttempt"].as_u64().unwrap();
+    act();
+    actions::view(h, |v| v["editorAttempt"].as_u64() > Some(before) && text_contains(v, text) && v["editorSaving"] == false && v["editorRequestPending"] == false)
+}
 /// Presses the hotkey as macOS would, and tells which command that ran.
+#[track_caller]
 pub fn runs(h: &Bridge, expected: &str) {
     for name in ["sketch", "canvas", "notes"] {
         let _ = fs::remove_file(h.base.join(name));
@@ -81,6 +98,9 @@ pub fn runs(h: &Bridge, expected: &str) {
     until("the hotkey runs its command", || json!(["sketch", "canvas", "notes"].map(|name| h.base.join(name).exists())), |ran| {
         ran == &json!(["sketch", "canvas", "notes"].map(|name| name == expected))
     });
+    // The command closes the launcher when it is done. A launcher that was open
+    // is waited for, or this would close the one that the test opens next.
+    h.settled(|s| s["nativeUI"]["visible"] == false);
 }
 /// Keeps a picture of Settings, when someone wants it.
 pub fn picture(h: &Bridge, name: &str) {
@@ -88,4 +108,73 @@ pub fn picture(h: &Bridge, name: &str) {
         settings(h, "screenshot", json!({}));
         fs::copy(h.profile.join("native-settings-probe.png"), std::path::PathBuf::from(evidence).join(format!("{name}.png"))).unwrap();
     }
+}
+/// An installed app that Ruycast finds, and that the user gave right ⌘ C.
+pub const APP: &str = "app.dev.fixture.atlas";
+pub const LINK: &str = "fixture.link";
+/// Right ⌘ C, as a key press in a window.
+pub const C: (u32, u64, &str) = (8, CMD | 0x10, "c");
+pub fn install(h: &Bridge, id: &str, title: &str) {
+    let contents = h.applications.join(format!("{title}.app/Contents"));
+    fs::create_dir_all(&contents).unwrap();
+    // The folder is there before the file, which comes whole.
+    let staged = contents.join("Info.candidate");
+    fs::write(&staged, format!("<?xml version=\"1.0\" encoding=\"UTF-8\"?><plist version=\"1.0\"><dict><key>CFBundleIdentifier</key><string>{id}</string><key>CFBundlePackageType</key><string>APPL</string><key>CFBundleName</key><string>{title}</string></dict></plist>")).unwrap();
+    fs::rename(staged, contents.join("Info.plist")).unwrap();
+}
+/// That app and a quicklink, with the Command keys apart.
+pub fn app_host(theme: &str) -> Bridge {
+    let h = host_with(theme, |h, config| {
+        install(h, "dev.fixture.atlas", "Atlas");
+        config["separateCommandKeys"] = json!(true);
+        config["commands"].as_array_mut().unwrap().extend([
+            json!({"id":APP,"title":"Atlas","kind":"app","target":"dev.fixture.atlas","aliases":["atlasfixture"],"hotkey":"right-cmd+c","importedHotkey":"right-cmd+c"}),
+            json!({"id":LINK,"title":"Handbook","kind":"url","target":"https://example.invalid/","aliases":["linkfixture"]}),
+        ]);
+    });
+    found(&h);
+    h
+}
+/// The apps are read, and macOS has the hotkeys of the configuration.
+fn found(h: &Bridge) {
+    h.settled(|s| s["appDiscoveryPending"] == false && s["keyboardGeneration"].as_u64().unwrap_or(0) > 0 && s["hidGeneration"] == s["keyboardGeneration"] && s["recordingShortcut"] == false && s["keyboardError"].is_null());
+}
+fn titles(h: &Bridge, query: &str) -> Value {
+    h.rpc(&json!({"op":"search","query":query,"limit":0}))["result"].as_array().unwrap().iter().filter(|row| row["kind"] == "app").map(|row| row["title"].clone()).collect()
+}
+/// Restarts, and then finds an app that was installed while Ruycast runs. The
+/// configuration stays, and so do the apps in the list.
+pub fn restart_and_discover(h: &mut Bridge) {
+    let before = actions::config(h);
+    h.stop(true);
+    h.start();
+    found(h);
+    assert_eq!(titles(h, "atlas"), json!(["Atlas"]));
+    install(h, "dev.fixture.meridian", "Meridian");
+    let deadline = Instant::now() + Duration::from_secs(25);
+    while titles(h, "meridian") != json!(["Meridian"]) {
+        assert!(Instant::now() < deadline, "the new app was not found");
+        thread::sleep(Duration::from_millis(50));
+    }
+    found(h);
+    assert_eq!(titles(h, "atlas"), json!(["Atlas"]), "not a second one without the override");
+    assert_eq!(actions::config(h), before);
+}
+/// Presses right ⌘ C in any app, and tells which command it ran.
+pub fn right_c(h: &Bridge, expected: Option<&str>) {
+    found(h);
+    let ran = || -> Vec<Value> {
+        h.rpc(&json!({"op":"logs"}))["result"].as_array().unwrap().iter().filter(|row| row["source"] == "hotkey" && row["phase"] == "command.start").map(|row| row["commandID"].clone()).collect()
+    };
+    let before = ran();
+    for kind in [10, 11] {
+        let event = h.probe("keyboard-hid", json!({"control":"event","type":kind,"key":8,"flags":(1u32 << 20) | 16}));
+        assert_eq!(event["event"]["consumed"], expected.is_some(), "{event}");
+    }
+    if let Some(id) = expected {
+        until("the hotkey runs its command", || json!(ran()), |now| now.as_array().unwrap().len() > before.len());
+        assert_eq!(ran().iter().filter(|row| **row == json!(id)).count(), before.iter().filter(|row| **row == json!(id)).count() + 1);
+    }
+    h.settled(|_| true);
+    assert_eq!(ran().len(), before.len() + usize::from(expected.is_some()));
 }

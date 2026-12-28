@@ -35,8 +35,8 @@ pub struct EditorView {
     pub mode: Mode,
     pub aliases: String,
     pub hotkey: Option<String>,
-    /// Whether the saved command has a hotkey. `hotkey` may be a refused one.
-    pub bound: bool,
+    /// The hotkey of the saved command. `hotkey` may be a refused one.
+    pub saved_hotkey: Option<String>,
     /// What has the refused hotkey, while `error` is about that.
     pub conflict: Option<Conflict>,
     pub error: String,
@@ -263,7 +263,7 @@ impl Editing {
                 mode,
                 aliases: command.aliases.join(", "),
                 hotkey: command.hotkey.clone(),
-                bound: command.hotkey.is_some(),
+                saved_hotkey: command.hotkey.clone(),
                 conflict: None,
                 error: String::new(),
                 attempt: 0,
@@ -792,8 +792,8 @@ impl Editing {
         let mut conflict = None;
         draft.view.conflict = None;
         let own = Owner::Command(draft.base.id.clone());
-        let mut settle = |value: &mut Value| {
-            hotkey_conflict::settle(value, &own, take).map_err(|found| conflict.insert(found).text.clone())
+        let mut settle = |value: &mut Value, store: &ConfigStore| {
+            hotkey_conflict::settle(value, &own, take, &store.current().commands).map_err(|found| conflict.insert(found).text.clone())
         };
         let result = (|| {
             store.reload_limited(Some(32_000_000))?;
@@ -833,7 +833,7 @@ impl Editing {
                     .as_array_mut()
                     .ok_or("Invalid command configuration")?
                     .push(edited);
-                settle(&mut value)?;
+                settle(&mut value, store)?;
                 let key = value["commands"].as_array().and_then(|commands| commands.last()?["hotkey"].as_str());
                 return store.save(&value).map_err(|error| hotkey_conflict::refused(error, key));
             }
@@ -957,7 +957,7 @@ impl Editing {
             // An unchanged hotkey was accepted before, and is not this edit.
             let new = value["commands"][index]["hotkey"].as_str().filter(|key| current.hotkey.as_deref() != Some(key)).map(str::to_owned);
             if new.is_some() {
-                settle(&mut value)?;
+                settle(&mut value, store)?;
             }
             store.save(&value).map_err(|error| hotkey_conflict::refused(error, new.as_deref()))
         })();
@@ -1048,7 +1048,7 @@ pub fn restore(store: &mut ConfigStore, file: &std::path::Path, index: usize, co
     }
     let id = command["id"].as_str().unwrap_or_default().to_owned();
     commands.insert(index.min(commands.len()), command);
-    if let Some(reason) = hotkey_conflict::blocked(&mut value, &id) {
+    if let Some(reason) = hotkey_conflict::blocked(&mut value, &id, &store.current().commands) {
         return Err(reason);
     }
     store.save(&value)
@@ -1299,7 +1299,7 @@ fn set_enabled_inner(
         return Err("Command was removed. Reopen it before editing.".into());
     };
     rows[index]["enabled"] = json!(enabled);
-    if let Some(reason) = enabled.then(|| hotkey_conflict::blocked(&mut value, &command.id)).flatten() {
+    if let Some(reason) = enabled.then(|| hotkey_conflict::blocked(&mut value, &command.id, &store.current().commands)).flatten() {
         return Err(reason);
     }
     store.save(&value)

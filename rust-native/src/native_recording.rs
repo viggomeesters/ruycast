@@ -183,7 +183,7 @@ impl Controller {
     pub(crate) fn recording_changed(&self, record: &crate::native_surface::RecordButton) {
         let surface = &self.ivars().surface;
         if std::ptr::eq(&*surface.record, record) {
-            surface.command.recording_changed();
+            surface.recording_changed();
         }
     }
     /// The button beside the recorder. The same as Delete while recording: a

@@ -64,7 +64,7 @@ impl Bridge {
             );
             let response = self.host.rpc_timeout(
                 &Value::Object(request.clone()),
-                remaining.min(Duration::from_secs(3)),
+                remaining,
             );
             if response["ok"] == true {
                 return response["result"].clone();
