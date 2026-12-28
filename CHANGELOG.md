@@ -4,7 +4,7 @@
 
 - A hotkey that is already used names its command, and you can take it over. The form says for example “R⌘ V is used by “Sketchpad””, and Use Here Instead (⇧⌘↵) gives the hotkey to this command and takes it from the other in one save. Nothing changes until you choose that. The hotkeys of the launcher and Clipboard History, and those that macOS or another app holds, are named too, but cannot be taken. It works the same in every form and in Settings; `ruycast config` names both users.
 
-- When macOS refuses a hotkey after recording, the form now says so and nothing is saved. Before, it could be saved without working.
+- When macOS refuses a hotkey after recording, the form now says so and nothing is saved. Before, it could be saved without working. When another app takes a hotkey that you already had, Ruycast names the command, and everything else can still be saved.
 
 - Every form with a hotkey has a button to remove it, beside the recorded keys. While recording, the form says that Delete removes the hotkey and Escape cancels. With Save, the hotkey goes when you save. Tab now leaves the recorder.
 

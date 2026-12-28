@@ -540,7 +540,7 @@ pub(super) fn status(state: &SharedState, window: &WindowRuntime, observer: &Con
     response["result"]["hotkeyEventsDropped"] =
         json!(state.keyboard.as_ref().map(|k| k.dropped()).unwrap_or(0));
     response["result"]["keyboardError"] =
-        json!(state.keyboard.as_ref().and_then(|k| k.error()));
+        json!(state.lost_hotkeys().or_else(|| state.keyboard.as_ref().and_then(|k| k.error())));
     response["result"]["recordingShortcut"] =
         json!(state.keyboard.as_ref().is_some_and(|k| k.recording()));
     response

@@ -41,7 +41,7 @@ fn clash(a: &str, b: &str) -> bool {
     a == b || TAPS.iter().any(|(single, doubles)| (a == *single && doubles.contains(&b)) || (b == *single && doubles.contains(&a)))
 }
 /// All that have a hotkey now, without commands that are turned off.
-fn all(config: &Config) -> impl Iterator<Item = (Owner, &str)> {
+pub fn all(config: &Config) -> impl Iterator<Item = (Owner, &str)> {
     [(Owner::Launcher, config.launcher_hotkey.as_str()), (Owner::Clipboard, config.clipboard_hotkey.as_str())]
         .into_iter()
         .chain(config.commands.iter().filter(|command| command.enabled != Some(false)).filter_map(|command| Some((Owner::Command(command.id.clone()), command.hotkey.as_deref()?))))
@@ -64,7 +64,7 @@ pub(crate) fn twice(config: &Config, keys: &[&str]) -> String {
             Owner::Clipboard => "clipboard history".to_owned(),
             Owner::Command(id) => {
                 let title = config.commands.iter().find(|command| command.id == id).map_or("", |command| &command.title);
-                format!("“{}” ({})", short_name(title), shown_name(&id))
+                format!("“{}” ({})", short_name(title), shortened(&id, ID))
             }
         })
         .collect();
@@ -87,13 +87,18 @@ pub fn shown_name(title: &str) -> String {
 
 /// A longer name does not fit in the lines of a message.
 pub const NAME: usize = 40;
+/// An ID is typed again on the command line, so it is cut later.
+const ID: usize = 80;
 /// The same, short enough for a sentence.
 pub fn short_name(title: &str) -> String {
+    shortened(title, NAME)
+}
+fn shortened(title: &str, limit: usize) -> String {
     let name = shown_name(title);
-    if name.chars().count() <= NAME {
+    if name.chars().count() <= limit {
         return name;
     }
-    format!("{}…", name.chars().take(NAME - 1).collect::<String>().trim_end())
+    format!("{}…", name.chars().take(limit - 1).collect::<String>().trim_end())
 }
 
 #[cfg(test)]
@@ -142,6 +147,8 @@ mod tests {
         odd["commands"][0]["title"] = json!(format!("Tool {}", "é".repeat(300)));
         let refused = refusal(&odd);
         assert!(refused.contains("“Tool éé") && refused.contains("…” (a) and “Tool b") && refused.ends_with("(b [2J c).") && refused.chars().count() < 140, "{refused:?}");
+        odd["commands"][1]["id"] = json!("b".repeat(300));
+        assert!(refusal(&odd).contains("bbb…).") && refusal(&odd).chars().count() < 220, "{}", refusal(&odd));
         let mut value = document(&[]);
         value["clipboardHotkey"] = value["launcherHotkey"].clone();
         assert!(refusal(&value).ends_with("is used by the launcher and clipboard history."), "{}", refusal(&value));

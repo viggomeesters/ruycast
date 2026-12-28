@@ -2,7 +2,7 @@
 //! in the document that is about to be saved. `hotkey_owner` finds who has it.
 use crate::presentation::{kind_label, shortcut};
 use rustcast_core::{
-    hotkey_owner::{holders, same, short_name, Holder, Owner, NAME},
+    hotkey_owner::{all, holders, same, short_name, Holder, Owner, NAME},
     Command, Config,
 };
 use serde::{Deserialize, Serialize};
@@ -121,6 +121,27 @@ pub fn refused(error: String, key: Option<&str>) -> String {
     } else {
         format!("macOS does not give out {shown} ({status}). R{ANOTHER}")
     }
+}
+/// What is wrong when macOS did not give back the hotkeys of this
+/// configuration, or nothing when the error is about something else.
+pub fn lost(config: &Config, error: &str) -> Option<String> {
+    let refused: Vec<_> = all(config)
+        .filter_map(|(owner, key)| {
+            let canonical = rustcast_core::shortcut(key).ok()?;
+            let status = error.split_once(&format!("Hotkey {canonical} is unavailable ("))?.1.split_once(')')?.0;
+            let name = match &owner {
+                Owner::Launcher => "the launcher".to_owned(),
+                Owner::Clipboard => "Clipboard History".to_owned(),
+                Owner::Command(id) => config.commands.iter().find(|command| command.id == *id).map(|command| name(config, command))?,
+            };
+            Some((format!("{} of {name}", shortcut(key).0), status))
+        })
+        .collect();
+    let (_, status) = refused.first()?;
+    let names = listed(&refused.iter().map(|(name, _)| name.clone()).collect::<Vec<_>>());
+    let who = if refused.iter().all(|(_, status)| *status == "-9878") { format!("macOS or another app uses {names}.") } else { format!("macOS does not give out {names} ({status}).") };
+    let until = if refused.len() == 1 { "it is free or you change it" } else { "they are free or you change them" };
+    Some(format!("{who} All hotkeys are off until {until}."))
 }
 fn commands<'a>(config: &'a Config, holders: &'a [Holder]) -> impl Iterator<Item = &'a Command> {
     holders.iter().filter_map(|holder| match &holder.owner {
@@ -326,6 +347,17 @@ mod tests {
         assert_eq!(first(text(vec![snippet("snippet.a", json!({"hotkey":"cmd+j"})), snippet("b", json!({}))])), "⌘ J is used by “Tool” (snippet.a)");
         let long = text(vec![command("a", &format!("\u{202e}Line\none {}", "é".repeat(200)), "cmd+j")]);
         assert!(long.contains("“Line one éé") && long.contains("…”") && long.chars().count() < 190, "{long}");
+    }
+    #[test]
+    fn hotkeys_that_did_not_come_back_name_their_commands() {
+        let config: Config = serde_json::from_value(document(vec![command("a", "Sketchpad", "alt+cmd+j"), command("b", "Notebook", "cmd+k")])).unwrap();
+        let error = |key: &str, status: i32| format!("Hotkey {key} is unavailable ({status}); choose another binding.");
+        assert_eq!(lost(&config, &error("alt+cmd+j", -9878)).unwrap(), "macOS or another app uses ⌥ ⌘ J of “Sketchpad”. All hotkeys are off until it is free or you change it.");
+        assert_eq!(lost(&config, &format!("{} {}", error("alt+cmd+j", -9878), error("cmd+k", -9878))).unwrap(), "macOS or another app uses ⌥ ⌘ J of “Sketchpad” and ⌘ K of “Notebook”. All hotkeys are off until they are free or you change them.");
+        assert_eq!(lost(&config, &error("cmd+k", -50)).unwrap(), "macOS does not give out ⌘ K of “Notebook” (-50). All hotkeys are off until it is free or you change it.");
+        let launcher = rustcast_core::shortcut(&config.launcher_hotkey).unwrap();
+        assert!(lost(&config, &error(&launcher, -9878)).unwrap().contains(" of the launcher."));
+        assert!(lost(&config, "Keyboard configuration is pending.").is_none());
     }
     #[test]
     fn macos_is_named_only_for_the_hotkey_of_this_form() {

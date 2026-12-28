@@ -142,7 +142,12 @@ impl SharedState {
     }
     /// Shown in the launcher until it is solved.
     fn problem(&self) -> Option<String> {
-        self.configuration.problem().or_else(|| crate::background::message(&self.background_failures()))
+        self.configuration.problem().or_else(|| self.lost_hotkeys()).or_else(|| crate::background::message(&self.background_failures()))
+    }
+    /// Says which command has a hotkey that macOS does not give back.
+    fn lost_hotkeys(&self) -> Option<String> {
+        let error = self.keyboard.as_ref()?.error()?;
+        crate::hotkey_conflict::lost(self.configuration.current(), &error)
     }
     fn background_failures(&self) -> Vec<crate::background::Failure> {
         self.services.as_ref().map(|s| s.background.failures()).unwrap_or_default()

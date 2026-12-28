@@ -750,7 +750,11 @@ impl Server {
                 && self.shared.running.load(Ordering::Acquire)
                 && self.shared.recorders.load(Ordering::Acquire) == 0;
             self.shared.gate(ready);
-            *self.shared.error.lock().unwrap_or_else(|e| e.into_inner()) = result.err();
+            let mut error = self.shared.error.lock().unwrap_or_else(|e| e.into_inner());
+            // While a save is prepared, the hotkeys are not asked for again.
+            if result.is_ok() || !registry.is_staged() || error.is_none() {
+                *error = result.err();
+            }
         }
     }
     pub fn pump<P: Platform>(&mut self, registry: &mut Registry<P>) {
