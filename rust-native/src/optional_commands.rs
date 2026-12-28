@@ -11,7 +11,7 @@ pub fn enabled(builtin: &Builtin, configuration: &Value) -> bool {
 }
 /// Adds or removes one command. Only a command that is exactly what this adds
 /// is removed; any other is turned off, so that turning it on brings it back.
-pub fn set(configuration: &mut Value, target: &str, on: bool) -> Result<(), String> {
+pub fn set(configuration: &mut Value, target: &str, on: bool) -> Result<Option<String>, String> {
     let optional = builtins::switches().find(|item| item.target == target).ok_or("Unknown command.")?;
     let commands = configuration["commands"].as_array_mut().ok_or("Invalid command configuration.")?;
     if on {
@@ -20,8 +20,9 @@ pub fn set(configuration: &mut Value, target: &str, on: bool) -> Result<(), Stri
             let on = commands.iter().any(|c| matches(optional, c) && c["enabled"] != false);
             if let Some(first) = commands.iter_mut().find(|c| !on && matches(optional, c)) {
                 first.as_object_mut().ok_or("Invalid command configuration.")?.remove("enabled");
+                return Ok(first["id"].as_str().map(str::to_owned));
             }
-            return Ok(());
+            return Ok(None);
         }
         let taken: Vec<String> = commands
             .iter()
@@ -33,8 +34,9 @@ pub fn set(configuration: &mut Value, target: &str, on: bool) -> Result<(), Stri
             return Err(format!("Another command already uses the ID {}. Change it in Commands first.", optional.id));
         }
         command["aliases"].as_array_mut().expect("aliases").retain(|alias| !taken.iter().any(|name| alias == name.as_str()));
+        let id = command["id"].as_str().map(str::to_owned);
         commands.push(command);
-        return Ok(());
+        return Ok(id);
     }
     let added = optional.saved();
     commands.retain_mut(|command| {
@@ -47,7 +49,7 @@ pub fn set(configuration: &mut Value, target: &str, on: bool) -> Result<(), Stri
         }
         !plain
     });
-    Ok(())
+    Ok(None)
 }
 
 #[cfg(test)]

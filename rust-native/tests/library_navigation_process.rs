@@ -226,7 +226,11 @@ fn library_has_no_launcher_hundred_item_cap() {
             .count(),
         5000
     );
-    let cost = settings(&h, "library-cost", json!({"steps":40}));
+    // One request draws the list 80 times, so it gets a quarter of a second for
+    // each time instead of the three seconds of a request that does one thing.
+    let cost = h.rpc_timeout(&json!({"op":"native.test","surface":"settings","action":"library-cost","steps":40}), Duration::from_secs(20));
+    assert_eq!(cost["ok"], true, "{cost}");
+    let cost = &cost["result"];
     assert!(cost["rows"].as_u64().unwrap() > 5000, "{cost}");
     println!("microseconds for each step in a list of 5,000: {cost}");
     settings(&h, "query", json!({"query":"alias4999"}));

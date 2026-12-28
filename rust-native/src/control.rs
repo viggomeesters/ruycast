@@ -19,7 +19,7 @@ use std::{
     sync::{
         atomic::{AtomicBool, Ordering},
         mpsc::{self, Receiver, SyncSender, TryRecvError},
-        Arc, Mutex, Weak,
+        Arc, Condvar, Mutex, Weak,
     },
     thread::{self, JoinHandle},
     time::{Duration, Instant},
@@ -257,9 +257,36 @@ impl serde::Serialize for ReplyBody {
         }
     }
 }
+/// The answers that were given and still have to reach their client.
+#[derive(Default)]
+struct Answers {
+    count: Mutex<usize>,
+    gone: Condvar,
+}
+impl Answers {
+    fn wait(&self, limit: Duration) {
+        let count = self.count.lock().unwrap_or_else(|p| p.into_inner());
+        let _ = self.gone.wait_timeout_while(count, limit, |count| *count > 0);
+    }
+}
+/// One of them, until it is written or its client is gone.
+struct Answer(Arc<Answers>);
+impl Answer {
+    fn new(answers: &Arc<Answers>) -> Self {
+        *answers.count.lock().unwrap_or_else(|p| p.into_inner()) += 1;
+        Self(answers.clone())
+    }
+}
+impl Drop for Answer {
+    fn drop(&mut self) {
+        *self.0.count.lock().unwrap_or_else(|p| p.into_inner()) -= 1;
+        self.0.gone.notify_all();
+    }
+}
 struct Reply {
     value: ReplyBody,
     delivered: SyncSender<bool>,
+    _answer: Answer,
 }
 pub struct Envelope {
     pub value: Value,
@@ -276,12 +303,13 @@ impl Envelope {
         let _ = self.reply.as_ref().expect("reply sender").try_send(Reply {
             value: ReplyBody::Json(value),
             delivered: tx,
+            _answer: Answer::new(&self.wake.1),
         });
         rx
     }
     pub(crate) fn respond_clipboard(self, items: Arc<Vec<rustcast_core::Clip>>, indices: Vec<usize>) -> Receiver<bool> {
         let (tx, rx) = mpsc::sync_channel(1);
-        let _ = self.reply.as_ref().expect("reply sender").try_send(Reply { value: ReplyBody::Clipboard { items, indices }, delivered: tx });
+        let _ = self.reply.as_ref().expect("reply sender").try_send(Reply { value: ReplyBody::Clipboard { items, indices }, delivered: tx, _answer: Answer::new(&self.wake.1) });
         rx
     }
 }
@@ -294,9 +322,9 @@ impl Drop for Envelope {
 // EVFILT_WRITE reports the peer's read-side close. Unlike read EOF/poll HUP,
 // this preserves a legitimate client shutdown(SHUT_WR) awaiting its reply.
 // Reply publication/drop uses EVFILT_USER; no recurring response polling.
-struct ReplyWake(File);
+struct ReplyWake(File, Arc<Answers>);
 impl ReplyWake {
-    fn new(stream: &UnixStream) -> io::Result<Self> {
+    fn new(stream: &UnixStream, answers: Arc<Answers>) -> io::Result<Self> {
         let fd = unsafe { libc::kqueue() };
         if fd < 0 {
             return Err(io::Error::last_os_error());
@@ -327,7 +355,7 @@ impl ReplyWake {
         {
             return Err(io::Error::last_os_error());
         }
-        Ok(Self(file))
+        Ok(Self(file, answers))
     }
     fn event(ident: usize, filter: i16, flags: u16, fflags: u32) -> libc::kevent {
         libc::kevent {
@@ -409,6 +437,7 @@ impl Drop for Lease {
 }
 struct Shared {
     running: Arc<AtomicBool>,
+    answers: Arc<Answers>,
     clients: Mutex<HashMap<i32, Arc<UnixStream>>>,
     #[cfg(test)]
     reply_encoding_thread: Mutex<Option<thread::ThreadId>>,
@@ -468,6 +497,7 @@ pub struct ControlServer {
     shared: Arc<Shared>,
     wake: UnixStream,
     worker: Option<JoinHandle<()>>,
+    write_limit: Duration,
 }
 /// Opaque descriptor lease: writers keep the profile locked without keeping
 /// the listener/socket alive after normal server shutdown.
@@ -549,6 +579,7 @@ impl ControlServer {
         wake.set_nonblocking(true).map_err(|e| e.to_string())?;
         let shared = Arc::new(Shared {
             running: Arc::new(AtomicBool::new(true)),
+            answers: Arc::default(),
             clients: Mutex::new(HashMap::new()),
             #[cfg(test)]
             reply_encoding_thread: Mutex::new(None),
@@ -645,6 +676,7 @@ impl ControlServer {
             shared,
             wake,
             worker: Some(worker),
+            write_limit: limits.write,
         })
     }
     pub fn is_running(&self) -> bool {
@@ -663,7 +695,12 @@ impl ControlServer {
             .unwrap_or_else(|p| p.into_inner())
             .len()
     }
+    /// Closes every connection. An answer that was already given is written
+    /// first: its command is done, so its client may not see a failure.
     pub fn stop(&mut self) {
+        if self.worker.is_some() && self.is_running() {
+            self.shared.answers.wait(self.write_limit);
+        }
         self.shared.running.store(false, Ordering::Release);
         self.shared.shutdown_clients();
         if let Some(worker) = self.worker.take() {
@@ -794,7 +831,7 @@ fn receive_request(client: Client, events: SyncSender<HostEvent>, limits: Limits
         native_dispatch: Arc::new(Mutex::new(None)),
     };
     let (tx, rx) = mpsc::sync_channel(1);
-    let wake = match ReplyWake::new(&client.stream) {
+    let wake = match ReplyWake::new(&client.stream, client.shared.answers.clone()) {
         Ok(wake) => Arc::new(wake),
         Err(_) => return,
     };
@@ -1254,6 +1291,41 @@ mod tests {
         assert!(late.recv_timeout(Duration::from_millis(100)).is_err());
         next.stop();
         server.stop();
+    }
+    #[test]
+    fn stop_first_writes_an_answer_that_was_already_given() {
+        let temp = Temp::new();
+        let (tx, rx) = mpsc::sync_channel(32);
+        let mut options = limits();
+        options.reply_bytes = 8 * 1024 * 1024;
+        options.write = Duration::from_secs(5);
+        let mut server = ControlServer::start(&temp.0, tx, options).unwrap();
+        let mut stream = client(&temp.0);
+        stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        stream.write_all(b"{}\n").unwrap();
+        // More than a socket holds, so it cannot be gone before the stop.
+        let text = "x".repeat(4 * 1024 * 1024);
+        let delivered = request(&rx).respond(json!({"ok":true,"text":text}));
+        let reader = thread::spawn(move || read(stream));
+        server.stop();
+        assert!(delivered.recv_timeout(Duration::from_secs(1)).unwrap());
+        assert_eq!(reader.join().unwrap()["text"].as_str().unwrap().len(), text.len());
+    }
+    #[test]
+    fn stop_does_not_wait_longer_for_an_answer_than_one_may_take() {
+        let temp = Temp::new();
+        let (tx, rx) = mpsc::sync_channel(32);
+        let mut options = limits();
+        options.reply_bytes = 8 * 1024 * 1024;
+        options.write = Duration::from_millis(200);
+        let mut server = ControlServer::start(&temp.0, tx, options).unwrap();
+        // This client never reads.
+        let mut stream = client(&temp.0);
+        stream.write_all(b"{}\n").unwrap();
+        let delivered = request(&rx).respond(json!({"ok":true,"text":"x".repeat(4 * 1024 * 1024)}));
+        server.stop();
+        assert!(!delivered.recv_timeout(Duration::from_secs(1)).unwrap());
+        drop(stream);
     }
     #[test]
     fn request_deadlines_are_absolute_and_dropped_envelopes_wake_waiters() {

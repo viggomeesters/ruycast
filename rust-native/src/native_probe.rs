@@ -47,6 +47,7 @@ pub(super) fn read(controller: &Controller, connection: &std::sync::Arc<ruycast_
     let lifecycle = serde_json::json!({"availableActions":state.session.borrow().surface().items.iter().map(|item|item.title.clone()).collect::<Vec<_>>(),"releasedWhenClosed":state.panel.isReleasedWhenClosed(),"panelOpaque":state.panel.isOpaque(),"panelHasShadow":state.panel.hasShadow(),"panelBackgroundAlpha":state.panel.backgroundColor().alphaComponent(),"panelLevel":state.panel.level(),"movableByWindowBackground":state.panel.isMovableByWindowBackground(),"collectionBehavior":state.panel.collectionBehavior().0,"outsideGeneration":state.outside_generation.get(),"outsideArmed":state.outside.borrow().is_some(),"outsideGlobalInstalled":state.outside.borrow().as_ref().is_some_and(|m|m.global.is_some()),"outsideLocalInstalled":state.outside.borrow().as_ref().is_some_and(|m|m.local.is_some())});
     response["result"].as_object_mut().expect("Native read object").extend(lifecycle.as_object().expect("Lifecycle read object").clone());
     response["result"]["arguments"] = state.surface.arguments.inspect();
+    response["result"]["editorAttempt"] = serde_json::json!(state.session.borrow().surface().editor.map(|editor| editor.attempt));
     response["result"]["announced"] = serde_json::json!(state.announced.take());
     Ok(response)
 }
@@ -409,37 +410,46 @@ pub(super) fn alias_gap_taken(gap: &AliasProbeGap, controller: &Controller, conn
     if requests.len()!=1 || alias!=1 {return Err("Owned gap did not take exactly one live Alias probe.".into());}
     Ok(())
 }
+/// Runs `steps` one after another while the runtime thread is held. A step waits
+/// until the app reached the state in its `when`, not for a time.
 pub(super) fn schedule_keyboard_fixture(
     controller: &Controller,
     steps: std::sync::Arc<Vec<serde_json::Value>>,
+    index: usize,
     home: std::path::PathBuf,
     profile: std::path::PathBuf,
     deadline: std::time::Instant,
 ) -> Result<(), String> {
     let owner = Weak::new(controller);
-    let timer = crate::main_loop::Timer::new(controller.mtm(), 0.01, move || {
-        if let Some(owner) = owner.load() {
-            owner.guard_callback(||{
-            if !profile.join("owner-delay-started").exists(){
-                if std::time::Instant::now()<deadline{schedule_keyboard_fixture(&owner,steps,home,profile,deadline).expect("Own keyboard barrier retry");}
-                return;
+    let timer = crate::main_loop::Timer::new(controller.mtm(), 0.005, move || {
+        let Some(owner) = owner.load() else { return };
+        owner.guard_callback(|| {
+            let client = owner.ivars().keyboard.borrow().as_ref().cloned().expect("Own keyboard client");
+            let (step, health) = (&steps[index], client.hook_health());
+            let when = &step["when"];
+            let ready = profile.join("owner-delay-started").exists()
+                && when["forwarded"].as_u64().is_none_or(|count| client.hook_forwarded() >= count)
+                && when["on"].as_bool().is_none_or(|on| (health.status == "On") == on);
+            let mut next = index;
+            if ready {
+                let release = step["control"] == "release-owner";
+                let result = match step["control"].as_str() {
+                    Some("release-owner") => Ok(serde_json::Value::Null),
+                    Some("carbon") => crate::native_keyboard::fixture_emit(step["key"].as_u64().unwrap_or(11) as u32, step["modifiers"].as_u64().unwrap_or(256) as u32, None).map(|status| serde_json::json!({"status":status})),
+                    _ => crate::native_keyboard::fixture_hid(step),
+                };
+                let proof = serde_json::json!({"ownerEntered":true,"ownerStillHeld":!profile.join("owner-delay-finished").exists(),"forwarded":client.hook_forwarded(),"hookEpoch":client.hook_epoch(),"health":health,"result":result});
+                std::fs::write(home.join(format!("hid-schedule-{index}.json")), proof.to_string()).expect("Own HID schedule witness");
+                if release {
+                    std::fs::write(profile.join("owner-delay-release"), b"release").expect("Own owner release");
+                }
+                next += 1;
             }
-            for (index,step) in steps.iter().enumerate(){
-                let weak=Weak::new(&*owner);let step=step.clone();let home=home.clone();let profile=profile.clone();
-                let timer=crate::main_loop::Timer::new(owner.mtm(),step["after"].as_f64().unwrap_or(0.02),move||{
-                    if let Some(owner)=weak.load(){owner.guard_callback(||{
-                        let client=owner.ivars().keyboard.borrow().as_ref().cloned().expect("Own keyboard client");
-                        let release=step["control"]=="release-owner";
-                        let result=if release{Ok(serde_json::Value::Null)}else if step["control"]=="carbon"{crate::native_keyboard::fixture_emit(step["key"].as_u64().unwrap_or(11) as u32,step["modifiers"].as_u64().unwrap_or(256) as u32,None).map(|status|serde_json::json!({"status":status}))}else{crate::native_keyboard::fixture_hid(&step)};
-                        let proof=serde_json::json!({"ownerEntered":profile.join("owner-delay-started").exists(),"ownerStillHeld":!profile.join("owner-delay-finished").exists(),"forwarded":client.hook_forwarded(),"hookEpoch":client.hook_epoch(),"health":client.hook_health(),"result":result});
-                        std::fs::write(home.join(format!("hid-schedule-{index}.json")),proof.to_string()).expect("Own HID schedule witness");
-                        if release{std::fs::write(profile.join("owner-delay-release"),b"release").expect("Own owner release");}
-                    });}
-                }).expect("Own keyboard step timer");
-                owner.ivars().timers.borrow_mut().push(timer);
+            // A step that never gets its state leaves no file; the test names it.
+            if next < steps.len() && std::time::Instant::now() < deadline {
+                schedule_keyboard_fixture(&owner, steps.clone(), next, home.clone(), profile.clone(), deadline).expect("Own keyboard step timer");
             }
         });
-        }
     })?;
     controller.ivars().timers.borrow_mut().push(timer);
     Ok(())

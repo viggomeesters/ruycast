@@ -192,6 +192,8 @@ rust-native/src/native_form.rs
 rust-native/src/native_placeholder.rs
 rust-native/src/form_parts.rs
 rust-native/src/form_rules.rs
+rust-native/src/hotkey_conflict.rs
+rust/src/hotkey_owner.rs
 rust-native/src/system_hotkeys.rs
 rust-native/src/empty_states.rs
 rust-native/src/first_run.rs
@@ -416,6 +418,9 @@ rust-native/tests/script_result_basic_process.rs
 rust-native/tests/outside_process.rs
 rust-native/tests/script_result_native_process.rs
 rust-native/tests/settings_keyboard_process.rs
+rust-native/tests/hotkey_takeover_process.rs
+rust-native/tests/hotkey_remove_process.rs
+rust-native/tests/support/hotkey_host.rs
 rust-native/tests/settings_preferences_process.rs
 rust-native/tests/welcome_process.rs
 rust-native/tests/look_process.rs

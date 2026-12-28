@@ -120,7 +120,7 @@ impl Controller {
         );
         let columns = if management {
             vec![
-                ("title", crate::native_library::list_frame(NSSize::new(width, height), "").size.width - 5. * ui::TABLE_GAP - 366.),
+                ("title", crate::native_library::list_frame(NSSize::new(width, height), "", false).size.width - 5. * ui::TABLE_GAP - 366.),
                 ("aliases", 112.),
                 ("shortcut", 112.),
                 ("kind", 86.),

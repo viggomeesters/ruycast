@@ -875,7 +875,7 @@ fn settings_reenable_conflict_then_alias_preservation_and_retention_fourteen_rel
     let deadline=Instant::now()+Duration::from_secs(5);
     loop {
         let view=rpc(&h.socket,json!({"op":"native.test","surface":"settings","action":"read"}));assert_eq!(view["ok"],true,"{view}");
-        if view["result"]["screenText"].as_array().unwrap().iter().any(|s|s.as_str().is_some_and(|s|s.to_lowercase().contains("duplicate hotkey"))){break;}
+        if view["result"]["screenText"].as_array().unwrap().iter().any(|s|s=="⌥ ⌘ G is used by “Owned conflict”. Change one of the two hotkeys first."){break;}
         assert!(Instant::now()<deadline,"conflicting enable did not show its real error: {view}");
         std::thread::sleep(Duration::from_millis(10));
     }

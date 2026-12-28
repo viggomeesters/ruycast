@@ -124,13 +124,3 @@ pub(super) fn step(state: &mut SharedState, window: &mut WindowRuntime, step: Op
     }
     Ok(())
 }
-/// Names the command that already has a refused hotkey.
-pub(super) fn explain(message: &str, config: &rustcast_core::Config) -> Option<String> {
-    let hotkey = message.strip_prefix("Duplicate hotkey: ")?;
-    let shown = crate::presentation::shortcut(hotkey).0;
-    let same = |other: &str| rustcast_core::shortcut(other).ok() == rustcast_core::shortcut(hotkey).ok();
-    let owner = config.commands.iter().find(|command| command.hotkey.as_deref().is_some_and(same)).map(|command| format!("“{}”", command.title))
-        .or_else(|| same(&config.launcher_hotkey).then(|| "the launcher".into()))
-        .or_else(|| same(&config.clipboard_hotkey).then(|| "clipboard history".into()))?;
-    Some(format!("{shown} is already the hotkey of {owner}. Record another one."))
-}

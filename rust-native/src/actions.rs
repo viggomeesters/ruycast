@@ -1,10 +1,11 @@
 //! Worker-owned action/editor state. Drafts bind to identity/base, never the
 //! later palette selection. Only validated field edits reach the private writer.
 use crate::{
+    hotkey_conflict::{self, Conflict},
     profile::{ConfigStore, SaveReceipt},
     session::Session,
 };
-use rustcast_core::Command;
+use rustcast_core::{hotkey_owner::Owner, Command};
 use serde_json::{json, Value};
 use std::path::PathBuf;
 
@@ -34,6 +35,10 @@ pub struct EditorView {
     pub mode: Mode,
     pub aliases: String,
     pub hotkey: Option<String>,
+    /// The hotkey of the saved command. `hotkey` may be a refused one.
+    pub saved_hotkey: Option<String>,
+    /// What has the refused hotkey, while `error` is about that.
+    pub conflict: Option<Conflict>,
     pub error: String,
     pub attempt: u64,
     pub command: Value,
@@ -47,6 +52,12 @@ pub struct EditorView {
     pub suspended_input_token: Option<u64>,
     pub input_disabled: bool,
     pub task_date: Option<crate::task_date::TaskDate>,
+}
+impl EditorView {
+    /// What is lost when the user takes over the hotkey that was refused.
+    pub fn offer(&self) -> Option<&Conflict> {
+        self.conflict.as_ref().filter(|conflict| matches!(self.mode, Mode::Hotkey | Mode::Edit) && conflict.offer.is_some())
+    }
 }
 #[derive(Clone, Debug)]
 pub struct InlineSubmission {
@@ -252,6 +263,8 @@ impl Editing {
                 mode,
                 aliases: command.aliases.join(", "),
                 hotkey: command.hotkey.clone(),
+                saved_hotkey: command.hotkey.clone(),
+                conflict: None,
                 error: String::new(),
                 attempt: 0,
                 is_new: false,
@@ -719,6 +732,9 @@ impl Editing {
     }
     pub fn fail(&mut self, error: String) {
         if let Some(d) = &mut self.editor {
+            if d.view.conflict.as_ref().is_some_and(|conflict| conflict.text != error) {
+                d.view.conflict = None;
+            }
             d.view.error = error;
         }
     }
@@ -729,7 +745,7 @@ impl Editing {
         aliases: Option<String>,
         hotkey: Option<Option<String>>,
     ) -> Result<SaveReceipt, String> {
-        self.save_inner(store, token, aliases, hotkey, None)
+        self.save_inner(store, token, aliases, hotkey, None, None)
     }
     pub fn save_with_apps(
         &mut self,
@@ -739,7 +755,12 @@ impl Editing {
         hotkey: Option<Option<String>>,
         apps: &crate::app_choice::Choices,
     ) -> Result<SaveReceipt, String> {
-        self.save_inner(store, token, aliases, hotkey, Some(apps))
+        self.save_inner(store, token, aliases, hotkey, Some(apps), None)
+    }
+    /// Saves the draft. `take` is the conflict on screen when the user chose
+    /// to take its hotkey over; without it such a hotkey is refused.
+    pub fn save_taking(&mut self, store: &mut ConfigStore, token: u64, apps: &crate::app_choice::Choices, take: Option<&Conflict>) -> Result<SaveReceipt, String> {
+        self.save_inner(store, token, None, None, Some(apps), take)
     }
     fn save_inner(
         &mut self,
@@ -748,6 +769,7 @@ impl Editing {
         aliases: Option<String>,
         hotkey: Option<Option<String>>,
         apps: Option<&crate::app_choice::Choices>,
+        take: Option<&Conflict>,
     ) -> Result<SaveReceipt, String> {
         let draft = self
             .editor
@@ -767,6 +789,12 @@ impl Editing {
             draft.view.hotkey = hotkey;
         }
         let mut removed = None;
+        let mut conflict = None;
+        draft.view.conflict = None;
+        let own = Owner::Command(draft.base.id.clone());
+        let mut settle = |value: &mut Value, store: &ConfigStore| {
+            hotkey_conflict::settle(value, &own, take, &store.current().commands).map_err(|found| conflict.insert(found).text.clone())
+        };
         let result = (|| {
             store.reload_limited(Some(32_000_000))?;
             if store.file != draft.file {
@@ -805,7 +833,9 @@ impl Editing {
                     .as_array_mut()
                     .ok_or("Invalid command configuration")?
                     .push(edited);
-                return store.save(&value);
+                settle(&mut value, store)?;
+                let key = value["commands"].as_array().and_then(|commands| commands.last()?["hotkey"].as_str());
+                return store.save(&value).map_err(|error| hotkey_conflict::refused(error, key));
             }
             let current = store
                 .current()
@@ -916,7 +946,20 @@ impl Editing {
                     value["autoQuit"][key] = edited.clone();
                 }
             }
-            store.save(&value)
+            if matches!(draft.view.mode, Mode::Alias | Mode::Remove) {
+                return store.save(&value);
+            }
+            // A removed hotkey must not come back as the inactive one of an
+            // earlier import.
+            if current.hotkey.is_some() && value["commands"][index].get("hotkey").is_none() {
+                value["commands"][index].as_object_mut().ok_or("Invalid command")?.remove("importedHotkey");
+            }
+            // An unchanged hotkey was accepted before, and is not this edit.
+            let new = value["commands"][index]["hotkey"].as_str().filter(|key| current.hotkey.as_deref() != Some(key)).map(str::to_owned);
+            if new.is_some() {
+                settle(&mut value, store)?;
+            }
+            store.save(&value).map_err(|error| hotkey_conflict::refused(error, new.as_deref()))
         })();
         match result {
             Ok(receipt) => {
@@ -985,6 +1028,7 @@ impl Editing {
                 Ok(receipt)
             }
             Err(error) => {
+                draft.view.conflict = conflict;
                 draft.view.error = error.clone();
                 Err(error)
             }
@@ -1002,7 +1046,11 @@ pub fn restore(store: &mut ConfigStore, file: &std::path::Path, index: usize, co
     if commands.iter().any(|other| other["id"] == command["id"]) {
         return Err("A command with this ID exists again.".into());
     }
+    let id = command["id"].as_str().unwrap_or_default().to_owned();
     commands.insert(index.min(commands.len()), command);
+    if let Some(reason) = hotkey_conflict::blocked(&mut value, &id, &store.current().commands) {
+        return Err(reason);
+    }
     store.save(&value)
 }
 const EXECUTION_FIELDS: [&str; 8] = [
@@ -1251,6 +1299,9 @@ fn set_enabled_inner(
         return Err("Command was removed. Reopen it before editing.".into());
     };
     rows[index]["enabled"] = json!(enabled);
+    if let Some(reason) = enabled.then(|| hotkey_conflict::blocked(&mut value, &command.id, &store.current().commands)).flatten() {
+        return Err(reason);
+    }
     store.save(&value)
 }
 

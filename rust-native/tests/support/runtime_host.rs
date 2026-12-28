@@ -350,7 +350,14 @@ impl Host {
         self.drains = Some((out, err));
         let socket = self.socket();
         status_rpc::wait(&socket, timeout, || {
-            self.process.as_mut().unwrap().try_wait().unwrap().is_none()
+            let Some(status) = self.process.as_mut().unwrap().try_wait().unwrap() else { return true };
+            // Without this the reason is lost with the host. It says why it
+            // does not start on stdout, as JSON.
+            if let Some((out, err)) = self.drains.take() {
+                let [out, err] = [out, err].map(|drain| drain.finish().unwrap_or_else(|error| error.to_string().into_bytes()));
+                eprintln!("owned host: {status}\nstdout: {}\nstderr: {}", String::from_utf8_lossy(&out), String::from_utf8_lossy(&err));
+            }
+            false
         });
     }
     #[track_caller]
@@ -391,11 +398,12 @@ impl Host {
     #[track_caller]
     pub fn wait(&self, predicate: impl Fn(&Value) -> bool) -> Value {
         let deadline = Instant::now() + Duration::from_secs(7);
+        let mut last = Value::Null;
         loop {
             let remaining = deadline.saturating_duration_since(Instant::now());
             assert!(
                 !remaining.is_zero(),
-                "Owned configuration did not reach expected state"
+                "Owned configuration did not reach expected state: {last}"
             );
             let value = self.rpc_timeout(
                 &json!({"op":"status"}),
@@ -405,6 +413,7 @@ impl Host {
             if predicate(&value) {
                 return value;
             }
+            last = value;
             thread::sleep(
                 Duration::from_millis(30).min(deadline.saturating_duration_since(Instant::now())),
             );

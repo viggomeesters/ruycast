@@ -617,7 +617,19 @@ Interaction diagnostics use schema 2 from 0.7.16: `input.reconcile` ends when th
 
 ### Set an item's alias or hotkey
 
-Select a result and press **Command–Option–comma** for **Set Alias…**, or **Command–Shift–comma** for **Set Hotkey…**. Both actions also appear in the Actions menu with their shortcuts. Alias input is focused immediately; Return saves the comma-separated aliases. Hotkey recording starts immediately and saves the combination you press. Escape cancels; Delete while recording clears the hotkey. Existing validation and conflict errors apply; other command fields are preserved.
+Select a result and press **Command–Option–comma** for **Set Alias…**, or **Command–Shift–comma** for **Set Hotkey…**. Both actions also appear in the Actions menu with their shortcuts. Alias input is focused immediately; Return saves the comma-separated aliases. Hotkey recording starts immediately and saves the combination you press. Escape cancels; Delete while recording removes the hotkey. Other command fields are preserved.
+
+#### A hotkey that is already used
+
+The form names the command that uses the hotkey. **Use Here Instead** (**⇧⌘↵**) moves it: that command loses its hotkey and keeps everything else, and this one gets it, in one save. An `importedHotkey` of that command goes too when it is the same hotkey. Nothing changes until you choose that, and Return never does it. If the configuration changed meanwhile, the form shows the new situation instead; if the save fails or macOS refuses the hotkey, both commands keep what they had. In a form with Save the button stands beside it, so Save stays where it was. This works in every place that records a hotkey, also for the launcher and Clipboard History in Settings → General. The hotkeys of the launcher and Clipboard History themselves are named but cannot be taken, and the same goes for a hotkey that macOS or another app holds.
+
+While you record, Ruycast lets go of its hotkeys, and another app can take one in that time. All hotkeys are then off until macOS gives it back, and the launcher names the command it belongs to. Other changes are still saved. Change or remove that hotkey, or quit the other app. Only a save that gives a refused hotkey to a command that did not have it is refused.
+
+A command that is off does not hold its hotkey. Turning it on is refused while another command uses that hotkey. On the command line, `config` commands name both users and never take a hotkey over.
+
+#### Remove a hotkey
+
+The button beside the recorded keys, **Remove Hotkey**, does the same as Delete while recording. Where it saves at once, it is not shown beside a hotkey that was refused. A form with Save removes the hotkey when you save, and Cancel keeps it; **Set Hotkey…** and a row in Settings save at once. The hotkey is then free for another command and does not come back after a restart: an `importedHotkey` goes with it. The launcher and Clipboard History always have a hotkey, so you can only change theirs.
 
 
 ### App menu actions

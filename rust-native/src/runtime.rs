@@ -142,7 +142,12 @@ impl SharedState {
     }
     /// Shown in the launcher until it is solved.
     fn problem(&self) -> Option<String> {
-        self.configuration.problem().or_else(|| crate::background::message(&self.background_failures()))
+        self.configuration.problem().or_else(|| self.lost_hotkeys()).or_else(|| crate::background::message(&self.background_failures()))
+    }
+    /// Says which command has a hotkey that macOS does not give back.
+    fn lost_hotkeys(&self) -> Option<String> {
+        let error = self.keyboard.as_ref()?.error()?;
+        crate::hotkey_conflict::lost(self.configuration.current(), &error)
     }
     fn background_failures(&self) -> Vec<crate::background::Failure> {
         self.services.as_ref().map(|s| s.background.failures()).unwrap_or_default()
@@ -190,6 +195,8 @@ struct WindowRuntime {
     visibility_intent: Option<Instant>,
     query_intent: Option<Instant>,
     message: String,
+    /// The last refused hotkey of Ruycast itself; shown while `message` is about it.
+    hotkey_offer: Option<crate::settings_surface::Offer>,
     /// The failed script's command id, the query and epoch it failed in, and
     /// the report Return copies while that row is still the one showing.
     failure_report: Option<(String, String, u64, String)>,

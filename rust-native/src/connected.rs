@@ -448,6 +448,8 @@ pub enum Action {
         aliases: Option<String>,
         hotkey: Option<Option<String>>,
         command: Option<serde_json::Value>,
+        /// The conflict whose hotkey the user takes over with this save.
+        take: Option<crate::hotkey_conflict::Conflict>,
     },
     CancelEditor {
         token: u64,
@@ -1129,6 +1131,16 @@ impl Connection {
         hotkey: Option<Option<String>>,
         command: Option<serde_json::Value>,
     ) -> u64 {
+        self.save_editor_taking(token, aliases, hotkey, command, None)
+    }
+    pub fn save_editor_taking(
+        &self,
+        token: u64,
+        aliases: Option<String>,
+        hotkey: Option<Option<String>>,
+        command: Option<serde_json::Value>,
+        take: Option<crate::hotkey_conflict::Conflict>,
+    ) -> u64 {
         let attempt = self.submit_serial.fetch_add(1, Ordering::AcqRel) + 1;
         self.action(Action::SaveEditor {
             token,
@@ -1136,6 +1148,7 @@ impl Connection {
             aliases,
             hotkey,
             command,
+            take,
         });
         attempt
     }

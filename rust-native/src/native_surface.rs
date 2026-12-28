@@ -8,6 +8,7 @@ use objc2_foundation::{ns_string, NSPoint, NSRect, NSSize, NSString, NSObject, N
 use ruycast_native::{
     action_menu::Item,
     actions::{EditorView, Mode},
+    hotkey_conflict::{Conflict, TAKE, TAKE_KEYS},
     presentation,
     recorder::{Recorded, Recorder},
 };
@@ -77,6 +78,12 @@ define_class!(
     pub(crate) struct InlineDocument;
     impl InlineDocument { #[unsafe(method(isFlipped))] fn flipped(&self)->bool{true} }
 );
+/// A message that shows all of its lines.
+pub(crate) fn wrap(notice: &NSTextField) {
+    notice.setUsesSingleLineMode(false);
+    notice.setLineBreakMode(NSLineBreakMode::ByWordWrapping);
+    notice.setMaximumNumberOfLines(0);
+}
 pub(crate) struct RecordState {
     lease: RefCell<Option<ruycast_native::keyboard_service::RecorderLease>>,
     beginning: Cell<bool>,
@@ -87,6 +94,8 @@ pub(crate) struct RecordState {
     pub value: RefCell<Option<String>>,
     pub separate: Cell<bool>,
     menu_generation: Cell<u64>,
+    /// A hotkey that Ruycast cannot do without, so it cannot be removed.
+    required: bool,
 }
 define_class!(
     #[unsafe(super=ruycast_native::components::FocusButton)]
@@ -105,6 +114,11 @@ define_class!(
         #[unsafe(method(keyDown:))]
         fn key(&self,event:&NSEvent){
             if self.preparing(){if let Some(owner)=self.owner(){owner.preparing_record_key(event);}return;}
+            // Tab leaves the recorder, so that the keyboard is not held in it.
+            if self.recording()&&event.keyCode()==48&&(event.modifierFlags()&(NSEventModifierFlags::Command|NSEventModifierFlags::Option|NSEventModifierFlags::Control|NSEventModifierFlags::Shift)).is_empty(){
+                if !event.isARepeat(){self.stop();self.leave();}
+                return;
+            }
             if self.recording(){if let Some(owner)=self.owner(){owner.guard_callback(||{let result=self.ivars().parse.borrow_mut().key(event.keyCode(),event.modifierFlags().0 as u64,event.isARepeat(),self.ivars().separate.get());self.deliver(&owner,result);});}}
             else{unsafe{let _:()=msg_send![super(self),keyDown:event];}}
         }
@@ -120,7 +134,7 @@ define_class!(
 );
 impl RecordButton {
     pub fn settings(main:MainThreadMarker)->Retained<Self>{
-        let b=Self::alloc(main).set_ivars(RecordState{owner:RefCell::new(None),lease:RefCell::new(None),beginning:Cell::new(false),token:Cell::new(0),recording:Cell::new(false),parse:RefCell::new(Recorder::default()),value:RefCell::new(None),separate:Cell::new(true),menu_generation:Cell::new(1)});
+        let b=Self::alloc(main).set_ivars(RecordState{owner:RefCell::new(None),lease:RefCell::new(None),beginning:Cell::new(false),token:Cell::new(0),recording:Cell::new(false),parse:RefCell::new(Recorder::default()),value:RefCell::new(None),separate:Cell::new(true),menu_generation:Cell::new(1),required:true});
         let b:Retained<Self>=unsafe{msg_send![super(b),initWithFrame:rect(0.,0.,RECORDER,size::CONTROL)]};
         b.setBordered(false);b
     }
@@ -128,6 +142,21 @@ impl RecordButton {
     pub fn cleanup_settings(&self){self.stop();self.clear_owner();unsafe{self.setTarget(None);self.setAction(None);}}
 
 
+    /// To the next control in the form, also when macOS lets Tab skip buttons:
+    /// from here Tab is the only way on.
+    fn leave(&self) {
+        let mut next = unsafe { self.nextKeyView() };
+        for _ in 0..64 {
+            let Some(view) = next else { return };
+            let own: &NSView = self;
+            if std::ptr::eq(&*view, own) { return; }
+            if !view.isHiddenOrHasHiddenAncestor() && view.acceptsFirstResponder() {
+                if let Some(window) = self.window() { window.makeFirstResponder(Some(&view)); }
+                return;
+            }
+            next = unsafe { view.nextKeyView() };
+        }
+    }
     fn invalidate_menu(&self) {
         let current = self.ivars().menu_generation.get();
         self.ivars().menu_generation.set(if current == 0 { 0 } else { current.checked_add(1).unwrap_or(0) });
@@ -270,11 +299,13 @@ impl RecordButton {
                 self.ivars().parse.borrow_mut().reset();
                 self.setTitle(ns_string!("Press hotkey…"));
                 self.setAccessibilityLabel(Some(ns_string!("Press hotkey")));
-                self.setToolTip(Some(ns_string!("Escape to cancel · Delete to clear")));
+                self.setToolTip(Some(if self.ivars().required { ns_string!("Escape to cancel") } else { ns_string!("Escape to cancel · Delete to remove the hotkey") }));
+                owner.recording_changed(self);
             }
         }
     }
     pub fn stop(&self) {
+        let recorded = self.recording();
         if self.active() || self.ivars().token.get() != 0 { self.invalidate_menu(); }
         self.ivars().beginning.set(false);
         self.ivars().token.set(0);
@@ -284,6 +315,9 @@ impl RecordButton {
         self.ivars().parse.borrow_mut().reset();
         let value = self.ivars().value.borrow().clone();
         self.configure(value);
+        if let Some(owner) = self.owner().filter(|_| recorded) {
+            owner.recording_changed(self);
+        }
     }
     pub fn configure(&self, value: Option<String>) {
         if *self.ivars().value.borrow() != value { self.invalidate_menu(); }
@@ -366,15 +400,19 @@ pub struct Surface {
     pub form: Retained<SurfaceBackground>,
     pub actions_button: Retained<NSButton>,
     pub alias: Retained<NSTextField>,
+    /// Beside the recorder, while there is a hotkey.
+    pub remove: Retained<NSButton>,
     pub record: Retained<RecordButton>,
     pub save: Retained<PushButton>,
     pub cancel: Retained<PushButton>,
     pub back: Retained<NSButton>,
-    bar: FormBar,
+    pub bar: FormBar,
     /// The ground and the note of a form with one field, and of a question.
     card: Retained<Shape>,
     note: Retained<NSTextField>,
     simple: Cell<Option<Mode>>,
+    /// The saved hotkey of the command in the small form.
+    saved_hotkey: RefCell<Option<String>>,
     refusals: RefCell<form_rules::Refusals>,
     /// The message in the bar.
     said: RefCell<String>,
@@ -412,10 +450,11 @@ fn edit_title(editor: &EditorView) -> String {
 /// The width of the button that records a shortcut.
 const RECORDER: f64 = 200.;
 /// What to know about the one field of a small form.
-fn simple_hint(mode: Mode) -> &'static str {
+/// `recording` tells whether Delete removes a hotkey, while it listens.
+fn simple_hint(mode: Mode, recording: Option<bool>) -> &'static str {
     match mode {
         Mode::Alias => "Other words to find it with, separated by commas.",
-        Mode::Hotkey => "Press the keys. Esc cancels, Delete removes the hotkey.",
+        Mode::Hotkey => recording.map_or(form_rules::HOTKEY_HINT, form_rules::recording_hint),
         _ => "",
     }
 }
@@ -468,14 +507,19 @@ impl Surface {
                 value: RefCell::new(None),
                 separate: Cell::new(true),
                 menu_generation: Cell::new(1),
+                required: false,
             });
             msg_send![super(b),initWithFrame:rect(0.,0.,RECORDER,size::CONTROL)]
         };
         record.setBordered(false);
         form.addSubview(&record);
+        let remove = parts::symbol_button(main, "minus.circle", "Remove Hotkey");
+        remove.setHidden(true);
+        form.addSubview(&remove);
         let bar = FormBar::new(main, width);
         form.addSubview(&bar.view);
         let (save, cancel) = (bar.primary.clone(), bar.cancel.clone());
+        bar.offer.label(TAKE, TAKE_KEYS);
         let body = rect(0., size::ACTION_BAR, width, view.bounds().size.height - size::SEARCH_BAR - size::ACTION_BAR);
         let template = crate::native_template::Form::new(main, &form, body);
         let arguments = crate::native_arguments::Strip::new(main);
@@ -514,6 +558,7 @@ impl Surface {
             actions_button,
             alias,
             record,
+            remove,
             save,
             cancel,
             back,
@@ -521,6 +566,7 @@ impl Surface {
             card,
             note,
             simple: Cell::new(None),
+            saved_hotkey: RefCell::default(),
             refusals: RefCell::default(),
             said: RefCell::default(),
             heading,
@@ -602,6 +648,7 @@ impl Surface {
         if unsafe { self.alias.superview() }.is_some_and(|parent| std::ptr::eq::<NSView>(&*parent, &**self.form)) {
             self.alias.setFrame(field);
             self.record.setFrame(rect(x, line, RECORDER, size::CONTROL));
+            self.remove.setFrameOrigin(NSPoint::new(x + RECORDER + space::XS, line));
         }
         self.note.setFrame(rect(x - form_rules::INK, line - note, grid.field + form_rules::INK, (note - space::XS).max(0.)));
     }
@@ -612,10 +659,19 @@ impl Surface {
     /// The hint of a small form, or what is wrong with its field.
     fn simple_note(&self, mode: Mode) {
         let refusals = self.refusals.borrow();
-        let (text, role) = refusals.marked().map_or((simple_hint(mode), Role::Muted), |problem| (problem.text.as_str(), Role::Danger));
+        let recording = self.record.active().then(|| self.saved_hotkey.borrow().is_some());
+        let (text, role) = refusals.marked().map_or((simple_hint(mode, recording), Role::Muted), |problem| (problem.text.as_str(), Role::Danger));
         parts::write_note(&self.note, text, role);
         let help = NSString::from_str(text);
         if mode == Mode::Alias { self.alias.setAccessibilityHelp(Some(&help)) } else { self.record.setAccessibilityHelp(Some(&help)) }
+    }
+    /// The recorder started or stopped listening.
+    pub fn recording_changed(&self) {
+        self.command.recording_changed();
+        if self.simple.get() == Some(Mode::Hotkey) && !self.inline_visible.get() {
+            self.simple_note(Mode::Hotkey);
+            self.place_form();
+        }
     }
     /// Shows a message in the bar of the open form. What is about one field is
     /// said at that field, and the bar only points there. `checked` is true
@@ -644,6 +700,8 @@ impl Surface {
                 self.refusals.borrow().summary(&error)
             }
         };
+        // The field says it all, and has the keyboard.
+        let shown = if shown == form_rules::MARKED && self.bar.is_full(self.form.bounds().size.width) { String::new() } else { shown };
         let mut tone = Role::Danger;
         if ["Running…", "Loading…"].contains(&shown.as_str()) {
             tone = Role::Muted;
@@ -658,9 +716,7 @@ impl Surface {
         notice.setHidden(shown.is_empty());
         notice.setFont(Some(&ui::font(Type::Secondary)));
         notice.setTextColor(Some(&ui::color(tone)));
-        notice.setUsesSingleLineMode(false);
-        notice.setLineBreakMode(NSLineBreakMode::ByWordWrapping);
-        notice.setMaximumNumberOfLines(0);
+        wrap(notice);
         let width = self.form.bounds().size.width;
         self.bar.view.setFrameSize(NSSize::new(width, self.bar.height(&shown, width)));
         self.place_form();
@@ -670,9 +726,51 @@ impl Surface {
     pub fn note_text(&self) -> Option<String> {
         (!self.note.isHidden()).then(|| self.note.stringValue().to_string())
     }
+    /// The conflict that can be solved now by taking its hotkey over.
+    pub fn offered(&self, editor: &EditorView) -> Option<Conflict> {
+        // A full form keeps the refused save while another hotkey is chosen.
+        editor.offer().filter(|conflict| editor.mode == Mode::Hotkey || self.record.value().as_ref() == Some(&conflict.key)).cloned()
+    }
+    /// Only a hotkey that is there can be removed. The small form and a row save
+    /// at once, so there it is not beside another hotkey, that was refused.
+    pub fn show_remove(&self, editor: &EditorView) {
+        let value = self.record.value();
+        let nothing = value.is_none() || editor.mode == Mode::Hotkey && value != editor.saved_hotkey;
+        self.remove.setHidden(self.record.isHidden() || nothing);
+        self.remove.setEnabled(self.record.isEnabled());
+        if self.inline_visible.get() {
+            self.place_inline_record();
+        }
+    }
+    /// The recorder in a row. Its column has no room beside it, so the button
+    /// ends the cell, and without the button the recorder has all of it.
+    fn place_inline_record(&self) {
+        let NSRect { origin, size: cell } = self.alias.frame();
+        let own = if self.remove.isHidden() { 0. } else { size::CONTROL };
+        self.record.setFrame(rect(origin.x, origin.y, cell.width - own, cell.height));
+        self.remove.setFrameOrigin(NSPoint::new(origin.x + cell.width - size::CONTROL, origin.y));
+    }
+    /// Save, and what takes a hotkey over: both are off while the form waits.
+    pub fn enable_save(&self, enabled: bool) {
+        self.save.setEnabled(enabled);
+        self.bar.offer.setEnabled(enabled);
+    }
+    /// The button that takes a hotkey over, while there is one to take.
+    fn show_offer(&self, editor: &EditorView) {
+        let offer = [Mode::Hotkey, Mode::Edit].contains(&editor.mode).then(|| self.offered(editor)).flatten();
+        self.bar.offer.setHidden(offer.is_none());
+        // Without Save it is the button of the form.
+        self.bar.offer.emphasize(if editor.mode == Mode::Hotkey { Emphasis::Primary } else { Emphasis::Normal });
+        self.bar.offer.setAccessibilityHelp(offer.and_then(|conflict| conflict.offer).as_deref().map(NSString::from_str).as_deref());
+        self.place_form();
+    }
     /// After typing in the form: what was wrong may be repaired.
     pub fn edited(&self, notice: &NSTextField, editor: Option<&EditorView>) {
         self.command.edited();
+        if let Some(editor) = editor {
+            self.show_offer(editor);
+            self.show_remove(editor);
+        }
         let shown = notice.stringValue().to_string();
         let repaired = editor.is_some_and(|editor| match editor.mode {
             Mode::Alias | Mode::Hotkey if !editor.inline => {
@@ -740,7 +838,7 @@ impl Surface {
         })
     }
     pub fn change_argument(&self, main: MainThreadMarker, remove: Option<usize>) -> Result<(), String> {
-        self.command.change_argument(main, remove, &self.record)?;
+        self.command.change_argument(main, remove, &self.record, &self.remove)?;
         self.key_loop(Mode::Edit);
         Ok(())
     }
@@ -749,11 +847,11 @@ impl Surface {
         let view = |view: &NSView| view.retain();
         let mut order = match mode {
             Mode::Alias => vec![view(&self.alias)],
-            Mode::Hotkey => vec![view(&self.record)],
+            Mode::Hotkey => vec![view(&self.record), view(&self.remove)],
             Mode::Edit | Mode::Input => self.command.controls(),
             Mode::Remove | Mode::ForceQuit => vec![],
         };
-        let buttons = [view(&self.cancel), view(&self.save), view(&self.back)];
+        let buttons = [view(&self.bar.offer), view(&self.cancel), view(&self.save), view(&self.back)];
         order.extend(buttons);
         ruycast_native::form_parts::key_loop(&order);
     }
@@ -814,9 +912,10 @@ impl Surface {
             {
                 self.inline_document.addSubview(&self.alias);
                 self.inline_document.addSubview(&self.record);
+                self.inline_document.addSubview(&self.remove);
             }
             self.alias.setFrame(frame);
-            self.record.setFrame(frame);
+            self.place_inline_record();
         } else {
             // CommandFields owns both the recorder's parent and its document
             // position. Generic bindings forms use the form coordinates below.
@@ -828,6 +927,7 @@ impl Surface {
             {
                 self.form.addSubview(&self.alias);
                 self.form.addSubview(&self.record);
+                self.form.addSubview(&self.remove);
             }
             if editor.is_some() {
                 self.place_form();
@@ -845,7 +945,9 @@ impl Surface {
             (&**self.cancel as &NSButton, objc2::sel!(cancelEditor:)),
             (&*self.back, objc2::sel!(cancelEditor:)),
             (&**self.save as &NSButton, objc2::sel!(saveEditor:)),
+            (&**self.bar.offer as &NSButton, objc2::sel!(takeHotkey:)),
             (&*self.record, objc2::sel!(recordShortcut:)),
+            (&*self.remove, objc2::sel!(removeHotkey:)),
         ] {
             unsafe {
                 b.setTarget(Some(owner));
@@ -860,7 +962,7 @@ impl Surface {
         self.arguments.cleanup();
         self.stop();
         self.record.clear_owner();
-        for b in [&*self.actions_button, &**self.cancel as &NSButton, &*self.back, &**self.save as &NSButton, &*self.record] {
+        for b in [&*self.actions_button, &**self.cancel as &NSButton, &*self.back, &**self.save as &NSButton, &**self.bar.offer as &NSButton, &*self.record, &*self.remove] {
             unsafe {
                 b.setTarget(None);
                 b.setAction(None);
@@ -969,7 +1071,7 @@ impl Surface {
             self.field_label.setHidden(simple.is_none() || self.inline_visible.get());
             self.set_alias_enabled(!pending);
             self.record.setEnabled(!pending);
-            self.save.setEnabled(
+            self.enable_save(
                 !(pending
                     || editor.mode == Mode::Input && (data.execution_running || editor.task_date.as_ref().is_some_and(|d|!d.is_valid()))
                     || self.template.choice_open()
@@ -1007,7 +1109,6 @@ impl Surface {
             self.alias.setHidden(editor.mode != Mode::Alias);
             self.record
                 .setHidden(![Mode::Hotkey, Mode::Edit].contains(&editor.mode));
-            self.save.setHidden(editor.mode == Mode::Hotkey);
             let (action, keys, emphasis) = match editor.mode {
                 Mode::Input if editor.command["captureInput"] == true => ("Save", "↵", Emphasis::Primary),
                 Mode::Input => ("Run", "⌘↵", Emphasis::Primary),
@@ -1015,12 +1116,16 @@ impl Surface {
                 Mode::ForceQuit => ("Force Quit", "⌘↵", Emphasis::Destructive),
                 _ => ("Save", "⌘↵", Emphasis::Primary),
             };
-            self.save.label(action, keys);
+            self.save.setHidden(editor.mode == Mode::Hotkey);
+            if self.save.title().to_string() != action || self.save.keys() != keys {
+                self.save.label(action, keys);
+            }
             self.save.emphasize(emphasis);
+            self.saved_hotkey.borrow_mut().clone_from(&editor.saved_hotkey);
             if self.simple.replace(simple) != simple {
                 *self.refusals.borrow_mut() = Default::default();
                 if !asks {
-                    parts::write_note(&self.note, simple.map_or("", simple_hint), Role::Muted);
+                    parts::write_note(&self.note, simple.map_or("", |mode| simple_hint(mode, Some(editor.saved_hotkey.is_some()))), Role::Muted);
                 }
             }
             self.place_form();
@@ -1050,11 +1155,12 @@ impl Surface {
                     panel.makeFirstResponder(Some(&self.command.text));
                 } else if editor.mode == Mode::Edit {
                     self.command
-                        .load(self.form.mtm(), &editor.command, &self.record);
+                        .load(self.form.mtm(), &editor.command, &self.record, &self.remove);
                     // A small editor (Rename, Auto Quit) has no binding fields:
                     // keep the recorder and alias field from an earlier form out.
                     if editor.command.get("_editScope").is_some() {
                         self.record.removeFromSuperview();
+                        self.remove.removeFromSuperview();
                         self.alias.removeFromSuperview();
                     }
                     if let Some(field) = self.command.fields.borrow().first() {
@@ -1064,6 +1170,7 @@ impl Surface {
                     }
                 } else if !editor.inline {
                     self.form.addSubview(&self.record);
+                    self.form.addSubview(&self.remove);
                     self.place_form();
                 }
                 if !editor.inline && editor.template_fields.is_none() {
@@ -1086,11 +1193,18 @@ impl Surface {
                     self.template.restore_focus();
                 } else if editor.mode == Mode::Input {
                     panel.makeFirstResponder(Some(&self.command.text));
+                } else if ruycast_native::hotkey_conflict::is_refusal(&editor.error) && !self.record.isHiddenOrHasHiddenAncestor() {
+                    // The field that is wrong, and not Save again.
+                    panel.makeFirstResponder(Some(&self.record));
                 } else {
                     self.command.restore_focus(panel);
                 }
             } else if !self.record.recording() && editor.mode != Mode::Edit {
                 self.record.configure(editor.hotkey.clone());
+                // Tab goes from a refused hotkey to what can be done about it.
+                if !pending && (acknowledged || save_finished) && editor.mode == Mode::Hotkey && !editor.error.is_empty() && !self.record.active() && (panel.isKeyWindow() || data.allow_hidden) {
+                    panel.makeFirstResponder(Some(&self.record));
+                }
                 if !pending
                     && (acknowledged || save_finished)
                     && editor.mode == Mode::Alias
@@ -1115,6 +1229,8 @@ impl Surface {
             self.command
                 .update_apps(data.app_choices.clone(), data.app_choices_pending);
             self.command.update_date_preview(editor.task_date.as_ref());
+            self.show_offer(editor);
+            self.show_remove(editor);
         } else {
             self.form.setHidden(true);
             self.simple.set(None);

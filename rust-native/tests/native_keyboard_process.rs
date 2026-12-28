@@ -536,7 +536,7 @@ fn failed_registration_does_not_publish_editor_save_and_old_routes_survive() {
     actions::hotkey(&h);
     actions::key(&h, 11, actions::CMD, "b", false);
     actions::view(&h, |v| {
-        v["saveEnabled"] == true && actions::text_contains(v, "unavailable (-9878)")
+        v["saveEnabled"] == true && actions::text_contains(v, "macOS or another app uses")
     });
     h.settled(|_| true);
     assert_eq!(fs::read(&h.config).unwrap(), before);
@@ -718,7 +718,7 @@ fn current_native_copy_and_recorder_error_renders_in_both_themes() {
         fs::write(h.base.join("fail-code"), "11").unwrap();
         actions::key(&h, 11, actions::CMD, "b", false);
         actions::view(&h, |v| {
-            v["saveEnabled"] == true && actions::text_contains(v, "unavailable (-9878)")
+            v["saveEnabled"] == true && actions::text_contains(v, "macOS or another app uses")
         });
         capture(&h, &format!("registration-error-{theme}"));
         actions::probe(&h, "cancel-editor");
@@ -1013,24 +1013,33 @@ fn native_keyword_failed_registration_retains_last_good_catalog() {
     assert_eq!(keyword_type(&h, "abc").last(), Some(&json!(true)));
     fs::remove_file(fault).unwrap();
 }
+/// The keys that moved the cursor to the left, once the app is done with that.
+fn cursor_moves(h: &Bridge) -> (usize, Value) {
+    let until = Instant::now() + Duration::from_secs(4);
+    loop {
+        let state = keyword(h, "state", json!({}));
+        if state["cursorPending"] == false {
+            let moves = state["output"].as_array().unwrap().iter().filter(|e| e["key"] == 123 && e["down"] == true).count();
+            return (moves, state);
+        }
+        assert!(Instant::now() < until, "The cursor still has to move: {state}");
+        thread::sleep(Duration::from_millis(5));
+    }
+}
 #[test]
 fn native_keyword_new_input_cancels_rich_cursor_before_timer() {
     let h = rich_keyword_host();
-    assert_eq!(keyword_type(&h, "x"), vec![json!(true)]);
-    keyword(&h, "event", json!({"text":"z"}));
-    std::thread::sleep(Duration::from_millis(150));
+    // Both keys in one turn of the main thread: the timer cannot be first.
+    assert_eq!(keyword(&h, "event-burst", json!({"text":"xz"}))["consumed"], json!([true, false]));
     let state = keyword(&h, "state", json!({}));
-    assert_eq!(state["pasteIssues"], 1);
-    assert!(!h.base.join("keyword-cursor-entered").exists());
-    assert_eq!(
-        state["output"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .filter(|e| e["key"] == 123 && e["down"] == true)
-            .count(),
-        0
-    );
+    assert_eq!((&state["pasteIssues"], &state["cursorPending"]), (&json!(1), &json!(false)));
+    // A second paste has the same delay. When its cursor has moved, that of the
+    // first would have too.
+    keyword(&h, "event", json!({"text":""}));
+    assert_eq!(keyword_type(&h, "x"), vec![json!(true)]);
+    let (moves, state) = cursor_moves(&h);
+    assert_eq!(state["pasteIssues"], 2);
+    assert_eq!(moves, 2, "{state}");
 }
 #[test]
 fn native_keyword_partial_rich_write_suppresses_effect_but_passes_trigger() {
@@ -1066,8 +1075,9 @@ fn native_keyword_rich_write_uses_real_cursor_timer_and_retires() {
     for mode in ["html", "teams"] {
         let mut h = rich_keyword_host_for(mode);
         assert_eq!(keyword_type(&h, "x"), vec![json!(true)]);
-        wait_file(&h.base.join("keyword-cursor-entered"));
-        let state = keyword(&h, "state", json!({}));
+        // The app moves the cursor in short turns, so wait for the last one.
+        let (moves, state) = cursor_moves(&h);
+        assert!(h.base.join("keyword-cursor-entered").exists());
         let bytes: Vec<u8> = state["pasteText"]
             .as_array()
             .unwrap()
@@ -1076,15 +1086,7 @@ fn native_keyword_rich_write_uses_real_cursor_timer_and_retires() {
             .collect();
         assert_eq!(String::from_utf8(bytes).unwrap(), "ABC");
         assert_eq!(state["pasteIssues"], 1);
-        assert_eq!(
-            state["output"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .filter(|e| e["key"] == 123 && e["down"] == true)
-                .count(),
-            2
-        );
+        assert_eq!(moves, 2);
         assert_eq!(h.probe("read", json!({}))["windowShown"], false);
         assert_eq!(h.rpc(&json!({"op":"quit"}))["ok"], true);
         let output = h.wait_exit(Duration::from_secs(5), false);
@@ -2230,7 +2232,15 @@ fn native_hid_forwarded_event_revoked_during_recovery_carbon_preserved() {
         h.replace(&config, None);
         h.start();
         h.wait(|s| s["hidStatus"] == "On");
-        let steps = json!([{ "after":0.02,"control":"event","type":10,"key":0,"flags":HID_CMD|16 },{"after":0.04,"control":"carbon","key":11,"modifiers":256},{"after":0.08,"control":"env","value":blocked},{"after":0.14,"control":"state"},{"after":0.18,"control":"env","value":0},{"after":0.24,"control":"state"},{"after":0.28,"control":"release-owner"}]);
+        let steps = json!([
+            {"control":"event","type":10,"key":0,"flags":HID_CMD|16},
+            {"when":{"forwarded":1},"control":"carbon","key":11,"modifiers":256},
+            {"control":"env","value":blocked},
+            {"when":{"on":false},"control":"state"},
+            {"control":"env","value":0},
+            {"when":{"on":true},"control":"state"},
+            {"control":"release-owner"},
+        ]);
         h.probe("keyboard-schedule", json!({"steps":steps}));
         let socket = h.socket();
         let (tx, rx) = std::sync::mpsc::channel();
@@ -2243,7 +2253,9 @@ fn native_hid_forwarded_event_revoked_during_recovery_carbon_preserved() {
             let _ = tx.send(result);
         });
         let release = Release(h.profile.join("owner-delay-release"));
-        wait_file(&h.base.join("hid-schedule-6.json"));
+        for step in 0..7 {
+            wait_file(&h.base.join(format!("hid-schedule-{step}.json")));
+        }
         drop(release);
         assert_eq!(
             rx.recv_timeout(Duration::from_secs(3)).unwrap().unwrap()["ok"],

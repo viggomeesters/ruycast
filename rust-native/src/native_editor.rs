@@ -209,7 +209,7 @@ pub(crate) fn field_help(kind: &str, key: &str) -> Option<&'static str> {
         (_, "label") => "The name of this text in Text History. A masked text is only found by its name.",
         (_, "keyword") => "Type this in most apps to insert the snippet, for example ;sig. Case-sensitive, no spaces, at most 64 characters. Requires snippet expansion in Settings.",
         (_, "aliases") => "Extra search terms, separated by commas. An exact alias ranks this command first.",
-        (_, "hotkey") => "A key combination that runs this command from any app. Click, then press the keys. Escape cancels; Delete clears.",
+        (_, "hotkey") => "A key combination that runs this command from any app. Click, then press the keys. Escape cancels; Delete removes the hotkey.",
         (_, "applicationID") => "The application that opens this item. Leave it unset to use the macOS default.",
         (_, "autoQuitMinutes") => "With Auto Quit on, quit the application after it has been in the background this many minutes without detected activity.",
         (_, "inputPrompt") => "When set, Ruycast asks for text before running this command and uses this as the label. Scripts receive the text as {input}. Leave empty to run without asking.",
@@ -235,7 +235,7 @@ fn field_hint(kind: &str, key: &str) -> &'static str {
         (_, "label") => "The title in Text History, and found by searching. Leave it empty to remove it.",
         (_, "keyword") => "Type it in most apps to insert the text.",
         (_, "aliases") => "Other words to find it with, separated by commas.",
-        (_, "hotkey") => "Runs it from any app.",
+        (_, "hotkey") => form_rules::HOTKEY_HINT,
         (_, "inputPrompt") => "Asks for text before running and passes it as {input}.",
         (_, "arguments") => "One value per box, without shell expansion. {argument name=\"Name\"} asks for a value.",
         (_, "timeout") => "0.1 to 300; 30 when empty.",
@@ -443,8 +443,10 @@ impl CommandFields {
             Check::Asks(asked) if asked.is_empty() => None,
             Check::Asks(asked) => Some((format!("Asks for {}.", asked.join(", ")), Role::Muted)),
         };
+        let recorder = self.record.borrow().as_ref().and_then(|record| record.load()).filter(|record| record.recording());
         for key in ["title", "target", "keyword", "aliases", "hotkey", "timeout", "autoQuitMinutes", "arguments"] {
             let status = match &marked {
+                _ if key == "hotkey" && recorder.is_some() => recorder.as_ref().map(|record| (form_rules::recording_hint(record.value().is_some()).to_owned(), Role::Muted)),
                 Some((field, text)) if *field == key => Some((text.clone(), Role::Danger)),
                 _ if key == "arguments" && kind == "script" => {
                     let arguments: Vec<_> = self.arguments.borrow().iter().map(|text| text.string().to_string()).collect();
@@ -460,6 +462,12 @@ impl CommandFields {
         }
         if changed {
             self.arrange();
+        }
+    }
+    /// The recorder of this page started or stopped listening.
+    pub fn recording_changed(&self) {
+        if self.page.control("hotkey").is_some() {
+            self.annotate();
         }
     }
     /// Every control of the page, from top to bottom.
@@ -816,6 +824,7 @@ impl CommandFields {
         main: MainThreadMarker,
         remove: Option<usize>,
         record: &crate::native_surface::RecordButton,
+        remove_hotkey: &NSView,
     ) -> Result<(), String> {
         let mut value = self.value(record.value())?;
         let args = value["arguments"]
@@ -830,7 +839,7 @@ impl CommandFields {
             args.push(json!(""));
         }
         let place = self.scroll.contentView().bounds().origin;
-        self.load(main, &value, record);
+        self.load(main, &value, record, remove_hotkey);
         // The page is built again: go on where the change was made.
         let next = {
             let arguments = self.arguments.borrow();
@@ -899,7 +908,7 @@ impl CommandFields {
             self.arrange();
         }
     }
-    pub fn load(&self, main: MainThreadMarker, command: &Value, record: &crate::native_surface::RecordButton) {
+    pub fn load(&self, main: MainThreadMarker, command: &Value, record: &crate::native_surface::RecordButton, remove_hotkey: &NSView) {
         let advanced_expanded = self.base.borrow()["id"] == command["id"]
             && self
                 .advanced
@@ -988,7 +997,9 @@ impl CommandFields {
             // help as accessibility help only.
             set_help(record, field_help(kind, "hotkey"));
             record.setFrameSize(NSSize::new(RECORDER, size::CONTROL));
-            self.page.add(self.line(main, "hotkey", "Hotkey", record, Place::Own));
+            let mut line = self.line(main, "hotkey", "Hotkey", record, Place::Own);
+            line.after = Some(remove_hotkey.retain());
+            self.page.add(line);
         }
         if full && kind == "script" {
             self.script_lines(main, command, advanced_expanded);

@@ -1,5 +1,6 @@
 //! Forms, edits in a row of Settings and the input of a command.
 use super::*;
+use ruycast_native::hotkey_conflict::Conflict;
 
 impl Controller {
     pub(crate) fn snippet_link_changed(&self){self.guard_callback(||self.reconcile());}
@@ -40,6 +41,10 @@ impl Controller {
         }
     }
     pub(crate) fn save_editor(&self) {
+        self.save_form(None);
+    }
+    /// Sends the open form. `take` is the conflict whose hotkey it takes over.
+    pub(super) fn save_form(&self, take: Option<Conflict>) {
         self.guard_callback(|| {
             if self.ivars().surface.command.finish_link(true){return;}
             if self.ivars().surface.template.choice_open()
@@ -80,7 +85,7 @@ impl Controller {
                             {
                                 self.ivars().surface.pending.set(Some(request));
                                 self.ivars().surface.template.set_enabled(false);
-                                self.ivars().surface.save.setEnabled(false);
+                                self.ivars().surface.enable_save(false);
                             }
                         }
                         Err(error) => {
@@ -94,7 +99,7 @@ impl Controller {
                 if let Some(request) = self.ivars().session.borrow().submit_input(value) {
                     self.ivars().surface.pending.set(Some(request));
                     self.ivars().surface.command.set_enabled(false);
-                    self.ivars().surface.save.setEnabled(false);
+                    self.ivars().surface.enable_save(false);
                 }
                 return;
             }
@@ -110,7 +115,11 @@ impl Controller {
                     .value(self.ivars().surface.record.value())
                 {
                     Ok(value) => {
-                        if let Some(request) = self.ivars().session.borrow().save_command(value) {
+                        let request = match take.clone() {
+                            Some(conflict) => self.ivars().session.borrow().save_taking(Some(value), conflict),
+                            None => self.ivars().session.borrow().save_command(value),
+                        };
+                        if let Some(request) = request {
                             self.ivars().surface.pending.set(Some(request));
                             self.ivars()
                                 .surface
@@ -118,7 +127,7 @@ impl Controller {
                                 .remember_focus(&self.ivars().panel);
                             self.ivars().surface.command.set_enabled(false);
                             self.ivars().surface.record.setEnabled(false);
-                            self.ivars().surface.save.setEnabled(false);
+                            self.ivars().surface.enable_save(false);
                         }
                     }
                     Err(error) => {
@@ -131,10 +140,15 @@ impl Controller {
                 .editor
                 .filter(|e| e.mode == ruycast_native::actions::Mode::Alias)
                 .map(|_| self.ivars().surface.alias.stringValue().to_string());
-            if let Some(request) = self.ivars().session.borrow().save_editor(aliases, None) {
+            let request = match take.clone() {
+                Some(conflict) => self.ivars().session.borrow().save_taking(None, conflict),
+                None => self.ivars().session.borrow().save_editor(aliases, None),
+            };
+            if let Some(request) = request {
                 self.ivars().surface.pending.set(Some(request));
+                self.ivars().surface.record.setEnabled(false);
                 self.ivars().surface.set_alias_enabled(false);
-                self.ivars().surface.save.setEnabled(false);
+                self.ivars().surface.enable_save(false);
             }
         });
     }
@@ -486,7 +500,7 @@ impl Controller {
         if self.current_template_token() != Some(token) {
             return;
         }
-        self.ivars().surface.save.setEnabled(
+        self.ivars().surface.enable_save(
             !open
                 && self.ivars().surface.pending.get().is_none()
                 && !self.ivars().session.borrow().surface().execution_running,
@@ -510,7 +524,7 @@ impl Controller {
     pub(super) fn app_save_state(&self, token: u64) {
         if self.current_app_editor_token() == Some(token) {
             let s = self.ivars();
-            s.surface.save.setEnabled(
+            s.surface.enable_save(
                 s.surface.pending.get().is_none() && !s.surface.command.app_list.is_open(),
             );
         }

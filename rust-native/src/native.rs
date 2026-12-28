@@ -483,6 +483,10 @@ define_class!(
         fn cancel_action(&self,_:Option<&NSObject>){self.cancel_editor();}
         #[unsafe(method(saveEditor:))]
         fn save_action(&self,_:Option<&NSObject>){self.save_editor();}
+        #[unsafe(method(removeHotkey:))]
+        fn remove_action(&self,_:Option<&NSObject>){self.remove_hotkey();}
+        #[unsafe(method(takeHotkey:))]
+        fn take_action(&self,_:Option<&NSObject>){self.take_hotkey();}
         #[unsafe(method(managementResized:))]
         fn management_resized(&self,_:&NSNotification){self.guard_callback(||{if !self.ivars().reconciling.get(){self.reconcile();}});}
         #[unsafe(method(guideUncovered:))]

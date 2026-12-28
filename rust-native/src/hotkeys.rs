@@ -122,6 +122,10 @@ pub trait Platform {
         true
     }
 }
+/// What `hotkey_conflict` reads and puts in the words of the user.
+fn refusal(refused: &[(String, i32)]) -> String {
+    refused.iter().map(|(key, status)| format!("Hotkey {key} is unavailable ({status}); choose another binding.")).collect::<Vec<_>>().join(" ")
+}
 struct Registration<H> {
     id: u32,
     handle: H,
@@ -130,6 +134,8 @@ struct Staged<H> {
     generation: u64,
     plan: Plan,
     added: BTreeMap<String, Registration<H>>,
+    /// Staged while no hotkey was active; see `revive_if`.
+    revives: bool,
 }
 pub struct Registry<P: Platform> {
     platform: P,
@@ -142,6 +148,8 @@ pub struct Registry<P: Platform> {
     current_generation: u64,
     suspended: bool,
     warnings: Vec<String>,
+    /// The hotkeys that macOS refused at the last attempt, and its reason.
+    refused: Vec<(String, i32)>,
 }
 impl<P: Platform> Registry<P> {
     pub fn new(platform: P) -> Self {
@@ -156,6 +164,7 @@ impl<P: Platform> Registry<P> {
             current_generation: 0,
             suspended: false,
             warnings: vec![],
+            refused: vec![],
         }
     }
     pub fn generation(&self) -> u64 {
@@ -166,6 +175,10 @@ impl<P: Platform> Registry<P> {
     }
     pub fn warnings(&self) -> &[String] {
         &self.warnings
+    }
+    /// A plan is prepared, and its writer has not decided yet.
+    pub fn is_staged(&self) -> bool {
+        self.pending.is_some()
     }
     pub fn suspension_clean(&mut self) -> bool {
         self.suspended
@@ -200,6 +213,7 @@ impl<P: Platform> Registry<P> {
             .checked_add(1)
             .ok_or("Keyboard generation exhausted.")?;
         self.warnings.clear();
+        self.refused.clear();
         self.retry_retired();
         if !self.warnings.is_empty() {
             return Err(self.warnings.join(" "));
@@ -229,9 +243,7 @@ impl<P: Platform> Registry<P> {
                     Ok(handle) => {
                         added.insert(key.clone(), Registration { id, handle });
                     }
-                    Err(status) => self.warnings.push(format!(
-                        "Hotkey {key} is unavailable ({status}); choose another binding."
-                    )),
+                    Err(status) => self.refused.push((key.clone(), status)),
                 }
             }
         }
@@ -241,21 +253,48 @@ impl<P: Platform> Registry<P> {
             }
             return Err("Keyboard configuration was cancelled.".into());
         }
-        if !self.warnings.is_empty() {
+        if !self.refused.is_empty() {
             for reg in added.into_values() {
                 self.release(reg.handle);
             }
-            return Err(self.warnings.join(" "));
+            return Err(refusal(&self.refused));
         }
         self.pending = Some(Staged {
             generation,
             plan,
             added,
+            revives: false,
         });
         Ok(generation)
     }
+    /// Stages like `stage_if` when nobody records any more, but the hotkeys
+    /// did not come back because macOS refused one. The new plan is asked for
+    /// then: otherwise it would be saved with a new hotkey that does not work.
+    /// A refused hotkey that does what it did is no reason to refuse the plan.
+    /// That one is staged as it was, without any hotkey, until macOS gives in.
+    pub fn revive_if(&mut self, plan: Plan, live: impl Fn() -> bool) -> Result<u64, String> {
+        if !self.suspended {
+            return self.stage_if(plan, live);
+        }
+        self.suspended = false;
+        let result = self.stage_if(plan.clone(), &live);
+        self.suspended = result.is_err();
+        if let Some(pending) = &mut self.pending {
+            pending.revives = true;
+        }
+        if self.pending.is_some() || self.refused.is_empty() || !live() {
+            return result;
+        }
+        let action = |plan: &Plan, key: &str| plan.carbon.get(key).map(|binding| binding.action.clone());
+        let new: Vec<_> = self.refused.iter().filter(|(key, _)| action(&plan, key) != action(&self.current, key)).cloned().collect();
+        if new.is_empty() {
+            return self.stage_if(plan, live);
+        }
+        Err(refusal(&new))
+    }
     pub fn rollback(&mut self) {
         if let Some(staged) = self.pending.take() {
+            self.suspended |= staged.revives;
             for reg in staged.added.into_values() {
                 self.release(reg.handle);
             }
@@ -359,7 +398,7 @@ mod tests {
         trace: Vec<String>,
         live: BTreeMap<usize, (u32, u32, u32)>,
         routes: BTreeMap<u32, Press>,
-        fail_code: Option<u32>,
+        fail_code: Vec<u32>,
         fail_release: bool,
     }
     struct Fake(Rc<RefCell<State>>);
@@ -369,7 +408,7 @@ mod tests {
             let mut s = self.0.borrow_mut();
             s.trace.push(format!("register:{id}"));
             assert!(!s.routes.contains_key(&id), "staged IDs cannot dispatch");
-            if s.fail_code == Some(code) || s.live.values().any(|&(c, m, _)| c == code && m == mods)
+            if s.fail_code.contains(&code) || s.live.values().any(|&(c, m, _)| c == code && m == mods)
             {
                 return Err(-9878);
             }
@@ -416,6 +455,65 @@ mod tests {
         }
     }
     #[test]
+    fn a_plan_is_asked_for_when_the_old_one_did_not_come_back() {
+        let state = Rc::new(RefCell::new(State::default()));
+        let mut registry = Registry::new(Fake(state.clone()));
+        registry.stage(plan(&[("j", 38, "old"), ("k", 40, "other")])).unwrap();
+        registry.commit();
+        registry.suspend();
+        state.borrow_mut().fail_code = vec![38];
+        assert!(registry.resume().unwrap_err().contains("(-9878)"));
+        assert!(registry.revive_if(plan(&[("j", 38, "new")]), || true).unwrap_err().contains("(-9878)"));
+        assert!(registry.suspended && state.borrow().live.is_empty());
+        // Another plan works, and an unpublished one leaves the old to come back.
+        registry.revive_if(plan(&[("k", 40, "new")]), || true).unwrap();
+        registry.rollback();
+        assert!(registry.suspended && state.borrow().live.is_empty());
+        state.borrow_mut().fail_code.clear();
+        registry.resume().unwrap();
+        assert_eq!(state.borrow().routes.values().map(|press| press.action.clone()).collect::<Vec<_>>(), ["old", "other"]);
+        registry.suspend();
+        state.borrow_mut().fail_code = vec![38];
+        registry.resume().unwrap_err();
+        registry.revive_if(plan(&[("k", 40, "new")]), || true).unwrap();
+        registry.commit();
+        assert!(!registry.suspended);
+        assert_eq!(state.borrow().routes.values().map(|press| press.action.clone()).collect::<Vec<_>>(), ["new"]);
+    }
+    #[test]
+    fn a_refused_hotkey_that_stays_what_it_was_does_not_stop_another_change() {
+        let state = Rc::new(RefCell::new(State::default()));
+        let mut registry = Registry::new(Fake(state.clone()));
+        let save = |registry: &mut Registry<Fake>, keys: &[(&str, u32, &str)]| {
+            let result = registry.revive_if(plan(keys), || true);
+            registry.commit();
+            result
+        };
+        save(&mut registry, &[("j", 38, "sketch"), ("k", 40, "notes"), ("l", 37, "canvas")]).unwrap();
+        registry.suspend();
+        state.borrow_mut().fail_code = vec![38, 40];
+        registry.resume().unwrap_err();
+        // Something else changes, also a hotkey that macOS does give out.
+        let first = save(&mut registry, &[("j", 38, "sketch"), ("k", 40, "notes"), ("m", 46, "canvas")]).unwrap();
+        assert!(registry.suspended && state.borrow().live.is_empty() && state.borrow().routes.is_empty());
+        assert_eq!(registry.generation(), first);
+        assert_eq!(registry.current().carbon["m"].action, "canvas");
+        // One of the two goes, and the other one is still told.
+        save(&mut registry, &[("j", 38, "sketch")]).unwrap();
+        let error = registry.resume().unwrap_err();
+        assert!(error.contains("Hotkey j ") && !error.contains("Hotkey k "), "{error}");
+        // For another command it is a new hotkey, and only that one is told.
+        state.borrow_mut().fail_code = vec![38, 40];
+        let error = save(&mut registry, &[("j", 38, "sketch"), ("k", 40, "canvas")]).unwrap_err();
+        assert!(error.contains("Hotkey k ") && !error.contains("Hotkey j "), "{error}");
+        assert_eq!(registry.current().carbon.len(), 1);
+        save(&mut registry, &[("j", 38, "canvas")]).unwrap_err();
+        // It comes back by itself, with what was saved in the meantime.
+        state.borrow_mut().fail_code.clear();
+        registry.resume().unwrap();
+        assert_eq!(state.borrow().routes.values().map(|press| press.action.clone()).collect::<Vec<_>>(), ["sketch"]);
+    }
+    #[test]
     fn staged_additions_preserve_old_routes_until_commit_and_failures_rollback() {
         let state = Rc::new(RefCell::new(State::default()));
         let mut r = Registry::new(Fake(state.clone()));
@@ -429,13 +527,13 @@ mod tests {
         r.rollback();
         assert_eq!(state.borrow().routes, old);
         assert_eq!(state.borrow().live.len(), 1);
-        state.borrow_mut().fail_code = Some(2);
+        state.borrow_mut().fail_code = vec![2];
         let c = plan(&[("cmd+s", 1, "stage"), ("cmd+d", 2, "conflict")]);
         assert!(r.stage(c).is_err());
         assert_eq!(r.current(), &a);
         assert_eq!(state.borrow().live.len(), 1);
         assert_eq!(state.borrow().routes, old);
-        state.borrow_mut().fail_code = None;
+        state.borrow_mut().fail_code.clear();
         r.stage(b).unwrap();
         r.commit();
         let snapshot = state.borrow();
@@ -479,10 +577,10 @@ mod tests {
         assert_eq!(press.generation, gen2);
         assert_eq!(press.action, "latest");
         r.suspend();
-        state.borrow_mut().fail_code = Some(1);
+        state.borrow_mut().fail_code = vec![1];
         assert!(r.resume().is_err());
         assert!(state.borrow().routes.is_empty());
-        state.borrow_mut().fail_code = None;
+        state.borrow_mut().fail_code.clear();
         r.resume().unwrap();
         assert_eq!(
             state.borrow().routes.values().next().unwrap().generation,

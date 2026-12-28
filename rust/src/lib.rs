@@ -3,6 +3,7 @@ pub mod builtins;
 pub mod first_run;
 pub mod calculator;
 pub mod favorites;
+pub mod hotkey_owner;
 pub mod placeholder;
 pub mod placeholder_check;
 pub mod script;
@@ -419,7 +420,7 @@ pub fn validate(value: &Value) -> Result<Config, String> {
     let mut keywords = HashSet::new();
     for k in [&c.launcher_hotkey, &c.clipboard_hotkey] {
         if !keys.insert(shortcut(k)?) {
-            return Err(format!("Duplicate hotkey: {k}"));
+            return Err(duplicate_hotkey(&c, k));
         }
     }
     for cmd in &c.commands {
@@ -444,7 +445,7 @@ pub fn validate(value: &Value) -> Result<Config, String> {
         if let Some(k) = &cmd.hotkey {
             let canonical = shortcut(k)?;
             if cmd.enabled != Some(false) && !keys.insert(canonical) {
-                return Err(format!("Duplicate hotkey: {k}"));
+                return Err(duplicate_hotkey(&c, k));
             }
         }
         if let Some(k) = &cmd.imported_hotkey {
@@ -528,16 +529,17 @@ pub fn validate(value: &Value) -> Result<Config, String> {
             _ => return Err(format!("Unknown command kind: {}", cmd.kind)),
         }
     }
-    for (single, doubles) in [
-        ("ctrl+left-control", ["double:ctrl", "double:left-ctrl"]),
-        ("alt+left-option", ["double:alt", "double:left-alt"]),
-        ("fn", ["double:fn", "double:fn"]),
-    ] {
+    for (single, doubles) in hotkey_owner::TAPS {
         if keys.contains(single) && doubles.iter().any(|key| keys.contains(*key)) {
-            return Err(format!("Choose a single or double tap for {single}."));
+            let both = hotkey_owner::twice(&c, &[single, doubles[0], doubles[1]]);
+            return Err(format!("Choose a single or double tap for {single}. Both are {both}"));
         }
     }
     Ok(c)
+}
+fn duplicate_hotkey(config: &Config, key: &str) -> String {
+    let canonical = shortcut(key).unwrap_or_default();
+    format!("Duplicate hotkey: {key} is {}", hotkey_owner::twice(config, &[&canonical]))
 }
 /// Immutable normalized catalog. Rebuilt only when commands change.
 pub struct SearchIndex {

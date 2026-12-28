@@ -344,6 +344,7 @@ fn process_input(state: &mut SharedState, window: &mut WindowRuntime, ui: &Arc<C
         aliases,
         hotkey,
         command,
+        take: _,
     } = &input.action
     {
         if window.editing.token() != Some(*token) || window.editing.cancelled(ui) {
@@ -803,6 +804,7 @@ fn save_editor(state: &mut SharedState, window: &mut WindowRuntime, ui: &Arc<Con
     hotkey: _,
     attempt: _,
     command: _,
+    take,
 } = input.action else { return };
     if window.editing.cancelled(ui) {
         return;
@@ -835,7 +837,7 @@ fn save_editor(state: &mut SharedState, window: &mut WindowRuntime, ui: &Arc<Con
         ui,
         input.deadline,
         move |store, editing, apps, _| {
-            let receipt = editing.save_with_apps(store, token, None, None, apps)?;
+            let receipt = editing.save_taking(store, token, apps, take.as_ref())?;
             let after = editing.removed.take().map_or(ConfigAfter::None, |(index, value)| {
                 let title = format!("“{}”", value["title"].as_str().unwrap_or("Command"));
                 let removed = crate::undo::Removed::Command { file: store.file.clone(), index, value };

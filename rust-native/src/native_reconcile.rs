@@ -23,13 +23,14 @@ impl Controller {
         if management {
             if let Some(parent)=state.panel.contentView(){
                 let size=parent.bounds().size;
+                let offer = inline_offer(state).is_some();
                 let has_filter = !matches!(library_tab.as_deref(), Some("snippets" | "quicklinks"));
                 state.input.setFrame(crate::native_library::search_frame(size, has_filter));
-                state.footer.setFrame(crate::native_library::status_frame(size, ""));
+                state.footer.setFrame(crate::native_library::status_frame(size, "", false));
                 state.footer.setFont(Some(&ui::font(Type::Secondary)));
                 state.footer.setTextColor(Some(&ui::color(ui::Role::Muted)));
                 state.notice.setFrame(notice_frame(state, size.width));
-                state.scroll.setFrame(crate::native_library::list_frame(size, state.session.borrow().message()));
+                state.scroll.setFrame(crate::native_library::list_frame(size, state.session.borrow().message(), offer));
             }
         }
         if let Some(surface)=state.session.borrow().monitor(){
@@ -194,6 +195,8 @@ impl Controller {
             state.notice.setTextColor(Some(&ui::color(if progress { ui::Role::Muted } else { ui::Role::Danger })));
             state.notice.setStringValue(&NSString::from_str(&message));
             state.notice.setHidden(message.is_empty());
+            // The bar of Settings is as tall as its message.
+            crate::native_surface::wrap(&state.notice);
             state.empty.setHidden(count != 0);
         }
         if let Some(index) = selection {
@@ -285,7 +288,7 @@ impl Controller {
         let link_open=state.surface.command.link_open();
         state.surface.cancel.setEnabled(!link_open);
         state.surface.cancel.setHidden(link_open);
-        if link_open {state.surface.save.setHidden(true);state.surface.save.setEnabled(false);state.surface.record.stop();state.surface.record.setEnabled(false);}
+        if link_open {state.surface.save.setHidden(true);state.surface.bar.offer.setHidden(true);state.surface.enable_save(false);state.surface.record.stop();state.surface.record.setEnabled(false);state.surface.remove.setEnabled(false);}
         if let Some(toolbar)=state.toolbar.as_ref(){for button in &toolbar.tabs{button.setEnabled(!link_open);}}
 
 
@@ -511,18 +514,28 @@ impl Controller {
             // The bar holds one line: a message goes before the shortcuts.
             state.footer.setHidden(!list || !state.notice.isHidden());
             if list {
-                toolbar.status(&state.notice.stringValue().to_string(), None, size.width);
+                let message = state.notice.stringValue().to_string();
+                toolbar.status(&message, None, size.width, inline_offer(state).filter(|conflict| conflict.text == message));
             } else {
                 let (message, tone) = page_status(dashboard.as_deref(), settings.as_deref());
-                toolbar.status(&message, Some(tone), size.width);
+                let offer = settings.as_ref().and_then(|settings| settings.offer.as_ref()).map(|offer| offer.conflict.clone());
+                toolbar.status(&message, Some(tone), size.width, offer.filter(|conflict| conflict.text == message));
             }
+            toolbar.enable_offer(state.surface.pending.get().is_none() && !data.editor.as_ref().is_some_and(|editor| editor.saving) && !settings.as_ref().is_some_and(|settings| settings.busy));
             let tab = model.library_info().map(|info| info.tab.clone()).unwrap_or_default();
             drop(model);
             if !editing {
-                toolbar.key_loop(if dashboard.is_some() { state.dashboard.order() }
+                let mut order = if dashboard.is_some() { state.dashboard.order() }
                     else if tab == "clipboard" { state.clipboard_preferences.controls() }
                     else if settings.is_some() { state.settings.controls() }
-                    else { std::iter::once(state.input.clone().into_super().into_super()).chain(toolbar.empty_button()).collect() });
+                    else { std::iter::once(state.input.clone().into_super().into_super()).chain(toolbar.empty_button()).collect() };
+                if list && data.editor.as_ref().is_some_and(|editor| editor.inline && editor.mode == ruycast_native::actions::Mode::Hotkey) {
+                    // From the hotkey of a row straight to what can be done.
+                    order.push(state.surface.record.clone().into_super().into_super().into_super().into_super());
+                    order.push(state.surface.remove.clone().into_super().into_super());
+                }
+                order.extend(toolbar.offer_button());
+                toolbar.key_loop(order);
             }
             // Type to search right after choosing a list, however it was chosen.
             let entered = *state.shown_tab.borrow() != tab;
@@ -610,10 +623,14 @@ fn page_status(dashboard: Option<&ruycast_native::analytics_dashboard::Surface>,
     };
     (message, tone)
 }
+/// The hotkey of a row that was refused and can be taken over.
+fn inline_offer(state: &State) -> Option<ruycast_native::hotkey_conflict::Conflict> {
+    state.session.borrow().surface().editor.filter(|editor| editor.inline).and_then(|editor| editor.offer().cloned())
+}
 /// Where a message shows outside a form; a form has its own bar.
 pub(super) fn notice_frame(state: &State, width: f64) -> NSRect {
     if state.panel.ivars().management && state.surface.form.isHidden() {
-        crate::native_library::status_frame(NSSize::new(width, 0.), &state.notice.stringValue().to_string())
+        crate::native_library::status_frame(NSSize::new(width, 0.), &state.notice.stringValue().to_string(), inline_offer(state).is_some())
     } else {
         rect(space::GUTTER, size::ACTION_BAR, width - 2. * space::GUTTER, Type::Secondary.line())
     }

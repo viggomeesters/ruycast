@@ -4,6 +4,7 @@ use objc2::rc::{Retained, Weak};
 use objc2::{define_class, sel, DefinedClass, MainThreadMarker, MainThreadOnly};
 use objc2_app_kit::*;
 use objc2_foundation::{ns_string, NSPoint, NSRect, NSSize, NSString};
+use ruycast_native::hotkey_conflict::{Conflict, TAKE, TAKE_KEYS};
 use ruycast_native::theme::Type;
 use std::cell::RefCell;
 use ruycast_native::components::{self as ui, rect};
@@ -20,6 +21,9 @@ pub struct Toolbar {
     status_line: Retained<ui::Shape>,
     status_text: Retained<NSTextField>,
     message: RefCell<String>,
+    /// Takes the hotkey over that the message is about.
+    offer: Retained<ui::PushButton>,
+    offered: RefCell<Option<Conflict>>,
     pub empty: RefCell<Option<crate::native::Shown>>,
 }
 pub const TABS: [&str; 7] = ["dashboard", "general", "commands", "snippets", "quicklinks", "clipboard", "advanced"];
@@ -33,21 +37,30 @@ const NAMES_TOP: f64 = SEARCH_TOP + size::CONTROL + space::S;
 const LIST_TOP: f64 = NAMES_TOP + ui::ColumnNames::HEIGHT;
 /// The list reaches past the gutter by the inset of its text.
 const LIST_X: f64 = space::GUTTER - ui::TABLE_INSET;
-pub fn list_frame(window: NSSize, message: &str) -> NSRect {
-    let bar = crate::native_settings::bar_height(message, window.width - ACTIONS);
+pub fn list_frame(window: NSSize, message: &str, offer: bool) -> NSRect {
+    let bar = crate::native_settings::bar_height(message, window.width - beside(offer));
     rect(LIST_X, bar, window.width - 2. * LIST_X, (window.height - LIST_TOP - bar).max(2. * size::ROW))
 }
 /// Room for the Actions button, right of a message.
 const ACTIONS: f64 = 140.;
+/// The room right of a message in a list. The offer takes the place of Actions.
+fn beside(offer: bool) -> f64 {
+    if offer { offer_room() } else { ACTIONS }
+}
+/// The button that takes a hotkey over, and the room before it.
+pub fn offer_room() -> f64 {
+    ui::button_width(TAKE, TAKE_KEYS) + space::S
+}
 pub fn search_frame(window: NSSize, has_filter: bool) -> NSRect {
     let controls = ADD + space::S + if has_filter { FILTER + space::S } else { 0. };
     rect(space::GUTTER, window.height - SEARCH_TOP - size::CONTROL, window.width - 2. * space::GUTTER - controls, size::CONTROL)
 }
 /// The text in the bar at the bottom, left of Actions.
-pub fn status_frame(window: NSSize, message: &str) -> NSRect {
-    let bar = crate::native_settings::bar_height(message, window.width - ACTIONS);
+pub fn status_frame(window: NSSize, message: &str, offer: bool) -> NSRect {
+    let beside = beside(offer);
+    let bar = crate::native_settings::bar_height(message, window.width - beside);
     let height = bar - 2. * space::M;
-    rect(space::GUTTER, space::M, (window.width - 2. * space::GUTTER - ACTIONS).max(1.), height)
+    rect(space::GUTTER, space::M, (window.width - 2. * space::GUTTER - beside).max(1.), height)
 }
 impl Toolbar {
     pub fn new(main: MainThreadMarker, parent: &NSView, width: f64, height: f64) -> Self {
@@ -67,11 +80,15 @@ impl Toolbar {
         let status = ui::Shape::group(main, rect(0., 0., width, size::ACTION_BAR));
         let status_line = ui::divider(main, 0., 0., width);
         let status_text = ui::paragraph(main, "", Type::Secondary, ui::Role::Muted, width);
+        // The guide has a main button of its own above this bar.
+        let offer = ui::PushButton::new(main, TAKE, TAKE_KEYS, ui::Emphasis::Normal);
+        offer.setHidden(true);
+        status.addSubview(&offer);
         status.addSubview(&status_line);
         status.addSubview(&status_text);
         // Below the labels and the button that the list puts on it.
         parent.addSubview_positioned_relativeTo(&status, NSWindowOrderingMode::Below, None);
-        let toolbar = Self { tabs: bar.tabs.clone(), bar, filter, add, names, status, status_line, status_text, message: RefCell::default(), empty: RefCell::default() };
+        let toolbar = Self { tabs: bar.tabs.clone(), bar, filter, add, names, status, status_line, status_text, message: RefCell::default(), offer, offered: RefCell::default(), empty: RefCell::default() };
         toolbar.layout(width, height);
         toolbar
     }
@@ -94,20 +111,48 @@ impl Toolbar {
     }
     /// What happened. The bar shows all of it, on as many lines as it takes.
     /// A list has a label of its own there, and gives no tone.
-    pub fn status(&self, message: &str, tone: Option<ui::Role>, width: f64) {
-        let height = crate::native_settings::bar_height(message, width);
+    pub fn status(&self, message: &str, tone: Option<ui::Role>, width: f64, offer: Option<Conflict>) {
+        let beside = match (&offer, tone) {
+            (None, Some(_)) => 0.,
+            (offer, _) => beside(offer.is_some()),
+        };
+        let height = crate::native_settings::bar_height(message, width - beside);
+        self.show_offer(offer, width, height);
         self.status.setFrame(rect(0., 0., width, height));
         self.status_line.setFrame(rect(0., 0., width, size::HAIRLINE));
         let own = tone.map_or("", |_| message);
         self.status_text.setStringValue(&NSString::from_str(own));
         self.status_text.setAccessibilityLabel(Some(&NSString::from_str(own)));
         self.status_text.setTextColor(Some(&ui::color(tone.unwrap_or(ui::Role::Muted))));
-        self.status_text.setFrame(rect(space::GUTTER, space::M, width - 2. * space::GUTTER, height - 2. * space::M));
+        self.status_text.setFrame(rect(space::GUTTER, space::M, width - 2. * space::GUTTER - beside, height - 2. * space::M));
         self.status_text.setHidden(own.is_empty());
         *self.message.borrow_mut() = own.into();
         if !own.is_empty() {
             self.status.setHidden(false);
         }
+    }
+    fn show_offer(&self, offer: Option<Conflict>, width: f64, height: f64) {
+        self.offer.setHidden(offer.is_none());
+        if let Some(conflict) = &offer {
+            let own = ui::button_width(TAKE, TAKE_KEYS);
+            // On the line of a short message, in the middle beside a long one.
+            let one = height - 2. * space::M < 1.5 * Type::Secondary.line();
+            let line = ui::control_baseline(&self.offer).filter(|_| one).map(|line| (space::M + self.status_text.firstBaselineOffsetFromTop() - line).round());
+            let y = line.unwrap_or(((height - size::CONTROL) / 2.).round());
+            self.offer.setFrame(rect(width - space::GUTTER - own, y, own, size::CONTROL));
+            self.offer.setAccessibilityHelp(conflict.offer.as_deref().map(NSString::from_str).as_deref());
+            if self.offered.borrow().as_ref() != Some(conflict) {
+                ruycast_native::form_parts::announce(&self.status, &conflict.text);
+            }
+        }
+        *self.offered.borrow_mut() = offer;
+    }
+    /// The button of an offer, while it is there.
+    pub fn offer_button(&self) -> Option<Retained<NSView>> {
+        (!self.offer.isHidden()).then(|| self.offer.clone().into_super().into_super().into_super().into_super())
+    }
+    pub fn enable_offer(&self, enabled: bool) {
+        self.offer.setEnabled(enabled);
     }
     /// The tabs, before the controls of the page itself.
     pub fn key_loop(&self, page: Vec<Retained<NSView>>) {
@@ -121,7 +166,7 @@ impl Toolbar {
     }
     /// Why a list is empty and what to do, instead of an empty table.
     pub fn show_empty(&self, owner: &Controller, info: Option<&ruycast_native::library::Info>, searching: bool, window: NSSize) {
-        let next = info.map(|info| (ruycast_native::empty_states::library(&info.tab, &info.filter, searching), list_frame(window, "")));
+        let next = info.map(|info| (ruycast_native::empty_states::library(&info.tab, &info.filter, searching), list_frame(window, "", false)));
         crate::native::show_empty(&self.empty, owner, next, |view| {
             if let Some(parent) = unsafe { self.bar.view.superview() } {
                 parent.addSubview_positioned_relativeTo(view, NSWindowOrderingMode::Above, Some(&self.status));
@@ -139,6 +184,8 @@ impl Toolbar {
             }
         }
         unsafe {
+            self.offer.setTarget(Some(owner));
+            self.offer.setAction(Some(sel!(takeHotkey:)));
             self.filter.setTarget(Some(owner));
             self.filter.setAction(Some(sel!(filterLibrary:)));
             self.add.setTarget(Some(owner));
@@ -153,6 +200,8 @@ impl Toolbar {
             }
         }
         unsafe {
+            self.offer.setTarget(None);
+            self.offer.setAction(None);
             self.filter.setTarget(None);
             self.filter.setAction(None);
             self.add.setTarget(None);
@@ -176,7 +225,7 @@ impl Toolbar {
     fn shown_text(&self) -> Vec<String> {
         let message = self.message.borrow().clone();
         let empty = self.empty.borrow().as_ref().map(|shown| shown.text()).unwrap_or_default();
-        empty.into_iter().chain((!message.is_empty()).then_some(message)).collect()
+        empty.into_iter().chain((!message.is_empty()).then_some(message)).chain((!self.offer.isHidden()).then(|| TAKE.to_owned())).collect()
     }
     pub fn accessibility_text(&self) -> Vec<String> {
         let mut labels = self

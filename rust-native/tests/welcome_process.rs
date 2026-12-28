@@ -190,7 +190,7 @@ fn a_hotkey_of_another_command_is_refused_with_its_name() {
     settings(&h, "key-event", json!({"code":25,"flags":(1u64 << 20) | (1 << 17),"chars":"9"}));
     let page = until(&h, "a refusal", |h| settings(h, "settings-read", json!({})), |v| v["surface"]["message"] != "" && v["surface"]["busy"] == false);
     assert!(page["surface"]["message"].as_str().unwrap().contains(&format!("“{title}”")), "{page}");
-    layout_rules::check(&settings(&h, "launcher-layout-read", json!({})), &["Continue", "is already the hotkey of"]);
+    layout_rules::check(&settings(&h, "launcher-layout-read", json!({})), &["Continue", "is used by", "Use Here Instead"]);
 }
 #[test]
 fn every_step_fits_at_each_size_and_theme() {

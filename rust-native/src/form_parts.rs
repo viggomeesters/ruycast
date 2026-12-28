@@ -349,11 +349,15 @@ pub fn option_cell(table: &NSTableView, title: &str, icon: Option<&NSImage>, ico
 // The bar --------------------------------------------------------------------
 
 /// The one bar at the bottom of a form: what happened on the left, Cancel and
-/// the primary button on the right.
+/// the primary button on the right. Another way out of a refusal comes before
+/// them, so that nothing is where another button was: a second click could
+/// still be on its way.
 pub struct FormBar {
     pub view: Retained<Shape>,
     pub cancel: Retained<PushButton>,
     pub primary: Retained<PushButton>,
+    /// Hidden until there is something to offer.
+    pub offer: Retained<PushButton>,
     line: Retained<Shape>,
 }
 impl FormBar {
@@ -362,16 +366,18 @@ impl FormBar {
         let line = divider(main, 0., 0., width);
         let cancel = PushButton::new(main, "Cancel", "esc", Emphasis::Quiet);
         let primary = PushButton::new(main, "Save", "⌘↵", Emphasis::Primary);
-        for child in [&*line as &NSView, &cancel, &primary] {
+        let offer = PushButton::new(main, "", "", Emphasis::Normal);
+        offer.setHidden(true);
+        for child in [&*line as &NSView, &offer, &cancel, &primary] {
             view.addSubview(child);
         }
-        let bar = Self { view, cancel, primary, line };
+        let bar = Self { view, cancel, primary, offer, line };
         bar.layout(width, size::ACTION_BAR);
         bar
     }
-    fn buttons(&self, width: f64) -> [Option<(f64, f64)>; 2] {
+    fn buttons(&self, width: f64) -> [Option<(f64, f64)>; 3] {
         let mut right = width - space::GUTTER;
-        [&self.primary, &self.cancel].map(|button| {
+        [&self.primary, &self.cancel, &self.offer].map(|button| {
             (!button.isHidden()).then(|| {
                 let own = button.fitting_width();
                 right -= own;
@@ -386,6 +392,10 @@ impl FormBar {
         let first = self.buttons(width).into_iter().flatten().map(|(x, _)| x).fold(width - space::GUTTER, f64::min);
         (first - space::GUTTER - space::M).max(1.)
     }
+    /// Whether all buttons together leave no room for a message of two lines.
+    pub fn is_full(&self, width: f64) -> bool {
+        !self.offer.isHidden() && self.room(width) < 4. * size::CONTROL
+    }
     /// Tall enough for all of a message.
     pub fn height(&self, message: &str, width: f64) -> f64 {
         if message.is_empty() { size::ACTION_BAR } else { crate::components::message_height(message, self.room(width)) }
@@ -393,7 +403,7 @@ impl FormBar {
     pub fn layout(&self, width: f64, height: f64) {
         self.view.setFrameSize(NSSize::new(width, height));
         self.line.setFrame(rect(0., 0., width, size::HAIRLINE));
-        for (button, place) in [&self.primary, &self.cancel].into_iter().zip(self.buttons(width)) {
+        for (button, place) in [&self.primary, &self.cancel, &self.offer].into_iter().zip(self.buttons(width)) {
             if let Some((x, own)) = place {
                 button.setFrameSize(NSSize::new(own, size::CONTROL));
                 center(button, x, height);
@@ -408,10 +418,10 @@ impl FormBar {
         let room = self.room(width);
         let own = note_height(message, room).min(bar);
         let middle = ((bar - own) / 2.).round();
-        let line = control_baseline(&self.primary).filter(|_| own < 2. * Type::Secondary.line());
+        let line = control_baseline(&self.cancel).filter(|_| own < 1.5 * Type::Secondary.line());
         let y = line.map_or(middle, |line| {
             let below = own - message.firstBaselineOffsetFromTop();
-            (bar - self.primary.frame().origin.y - line - below).round()
+            (bar - self.cancel.frame().origin.y - line - below).round()
         });
         rect(space::GUTTER, y, room, own)
     }

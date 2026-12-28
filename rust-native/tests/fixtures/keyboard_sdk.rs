@@ -95,16 +95,18 @@ unsafe fn record(phase: &CStr, a: libc::c_long, b: libc::c_long, c: libc::c_long
     );
     libc::fclose(file);
 }
-unsafe fn fail_code() -> i32 {
+/// Whether another app has this key: `fail-code` holds the codes.
+unsafe fn refuses(code: i32) -> bool {
     let file = libc::fopen(path(c"fail-code").as_ptr(), c"r".as_ptr());
-    let mut code = -1;
+    let mut refused = false;
     if !file.is_null() {
-        if libc::fscanf(file, c"%d".as_ptr(), &mut code) != 1 {
-            code = -1;
+        let mut next = -1;
+        while !refused && libc::fscanf(file, c"%d".as_ptr(), &mut next) == 1 {
+            refused = next == code;
         }
         libc::fclose(file);
     }
-    code
+    refused
 }
 unsafe fn hold(entered: &CStr, release: &CStr, pump: bool, failure: i32) -> i32 {
     let entered = path(entered);
@@ -313,7 +315,7 @@ unsafe extern "C" fn ruycast_keyboard_fixture_register(
             return result;
         }
     }
-    if code as i32 == fail_code() {
+    if refuses(code as i32) {
         return -9878;
     }
     let handle = {

@@ -227,7 +227,7 @@ Only execution fields deliberately changed in the own published Edit receipt bec
 
 `tests/creation_process.rs` uses the same owned Actions fixtures for the thirteen creation scenarios, including draft validation, external edits, pending-prefill cancellation and bounded shutdown.
 
-`tests/settings_keyboard_process.rs` covers the two General Settings recorder scenarios on the same owned SDK. It emits the separate `GeneralKeyboard` source/artifact binding; the native keyboard suite continues to emit `NativeKeyboard`.
+`tests/settings_keyboard_process.rs` covers the two General Settings recorder scenarios on the same owned SDK. It emits the separate `GeneralKeyboard` source/artifact binding; the native keyboard suite continues to emit `NativeKeyboard`. `tests/hotkey_takeover_process.rs` and `tests/hotkey_remove_process.rs` check on that SDK what every recorder does with a hotkey that something else has, and how one is removed.
 
 `tests/settings_preferences_process.rs` covers the four General, Advanced and menu bar preference scenarios with hidden Settings probes, owned profiles, fake folder dialogs and their nine existing captures.
 

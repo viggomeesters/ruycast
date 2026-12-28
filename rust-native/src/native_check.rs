@@ -646,8 +646,10 @@ pub(super) fn screen_text(controller: &Controller) -> Vec<String> {
             text.push(state.surface.record.title().to_string());
         }
         text.push(state.surface.cancel.title().to_string());
-        if !state.surface.save.isHidden() {
-            text.push(state.surface.save.title().to_string());
+        for button in [&state.surface.bar.offer, &state.surface.save] {
+            if !button.isHidden() {
+                text.push(button.title().to_string());
+            }
         }
         if !state.notice.isHidden() {
             text.push(state.notice.stringValue().to_string());
@@ -782,6 +784,7 @@ pub(super) fn accessibility_text(controller: &Controller) -> Vec<String> {
             &*state.surface.alias as &NSView,
             &*state.surface.record as &NSView,
             &**state.surface.save as &NSView,
+            &**state.surface.bar.offer as &NSView,
             &**state.surface.cancel as &NSView,
             &*state.surface.back as &NSView,
         ] {
