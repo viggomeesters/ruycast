@@ -289,7 +289,7 @@ fn discovered<'a>(state: &'a SharedState, command: &rustcast_core::Command) -> O
 /// launcher is closed.
 fn fail_choice(window: &mut WindowRuntime, source: &str, error: String) {
     if source == "hotkey" {
-        let text = if error.is_empty() { "The configuration file has an error." } else { &error };
+        let text = if error.is_empty() { "Did not open. Ruycast shows what is wrong with the configuration." } else { &error };
         window.notify(text.to_owned(), false);
     }
     window.message = error;
