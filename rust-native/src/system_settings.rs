@@ -52,7 +52,8 @@ pub fn scan(root: &Path, stop: &AtomicBool) -> Result<Vec<Command>, String> {
         }
         let Ok(entry) = entry else { continue };
         let path = entry.path();
-        if path.extension().is_none_or(|e| e != "appex") {
+        // macOS keeps its pages here itself; a link could lead anywhere.
+        if entry.file_type().is_ok_and(|kind| kind.is_symlink()) || path.extension().is_none_or(|e| e != "appex") {
             continue;
         }
         if let Some(command) = autoreleasepool(|_| pane(&path)) {

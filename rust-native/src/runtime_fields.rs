@@ -279,6 +279,21 @@ pub(super) fn request_fields(
     }
     Ok(())
 }
+/// The command as it was found on this Mac, such as a System Settings page,
+/// unless a saved command took its place.
+fn discovered<'a>(state: &'a SharedState, command: &rustcast_core::Command) -> Option<&'a rustcast_core::Command> {
+    let found = state.applications.iter().find(|c| execution_identity(command, c))?;
+    crate::applications::available(&state.configuration.current().commands, found).then_some(found)
+}
+/// Says why a chosen command did not open, also after a hotkey while the
+/// launcher is closed.
+fn fail_choice(window: &mut WindowRuntime, source: &str, error: String) {
+    if source == "hotkey" {
+        let text = if error.is_empty() { "Did not open. Ruycast shows what is wrong with the configuration." } else { &error };
+        window.notify(text.to_owned(), false);
+    }
+    window.message = error;
+}
 pub(super) fn finish_fields(state: &mut SharedState, window: &mut WindowRuntime, ui: &Arc<Connection>) {
     let Some((generation, result)) = window.field_preparation.take() else {
         return;
@@ -306,12 +321,21 @@ pub(super) fn finish_fields(state: &mut SharedState, window: &mut WindowRuntime,
     {
         return;
     }
-    if state.reload_watched().is_err()
-        || request.file != state.configuration.file
-        || !answers::known(state)
-            .iter()
-            .any(|c| execution_identity(&request.command, c))
-    {
+    let refused = match state.reload_watched() {
+        // A broken file has a line of its own, which says what is wrong.
+        Err(error) => Some(state.configuration.last_error.as_ref().map_or(error, |_| String::new())),
+        Ok(_) => (request.file != state.configuration.file
+            || !answers::known(state)
+                .iter()
+                .chain(discovered(state, &request.command))
+                .any(|c| execution_identity(&request.command, c)))
+        .then(|| "Selection changed. Try again.".to_owned()),
+    };
+    if let Some(error) = refused {
+        // Someone who only typed a name chose nothing yet.
+        if !request.alias || request.launch {
+            fail_choice(window, request.source, error);
+        }
         return;
     }
     window.input_intent = request.intent;
@@ -404,7 +428,7 @@ pub(super) fn finish_fields(state: &mut SharedState, window: &mut WindowRuntime,
         };
         window.open_in = None;
         if let Err(error) = result {
-            window.message = error;
+            fail_choice(window, request.source, error);
         }
     } else {
         if request.source == "hotkey" && !window.session.visible {
@@ -511,6 +535,19 @@ pub(super) fn submit_template(
 mod tests {
     use super::inline_tests::*;
     use super::*;
+    #[test]
+    fn a_found_page_counts_until_it_goes_or_a_saved_command_takes_its_place() {
+        let (_temp, mut state, _window, _ui, _target) = setup();
+        let page: rustcast_core::Command = serde_json::from_value(json!({"id":"settings.dev.fixture.pane","title":"Pane","kind":"url","target":"x-apple.systempreferences:dev.fixture.pane"})).unwrap();
+        assert!(discovered(&state, &page).is_none());
+        state.applications = vec![page.clone()];
+        assert_eq!(discovered(&state, &page).unwrap().id, page.id);
+        assert!(discovered(&state, &rustcast_core::Command { target: "x-apple.systempreferences:other".into(), ..page.clone() }).is_none());
+        let mut config = serde_json::to_value(state.configuration.current()).unwrap();
+        config["commands"] = json!([{"id":page.id,"title":"Own","kind":"url","target":"https://example.invalid/"}]);
+        state.configuration.save(&config).unwrap();
+        assert!(discovered(&state, &page).is_none());
+    }
     #[test]
     fn a_name_never_opens_while_a_longer_one_is_there_or_can_follow() {
         let (_temp, mut state, _window, _ui, _target) = setup();

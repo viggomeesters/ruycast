@@ -28,7 +28,7 @@ use std::{
 pub struct Roots {
     paths: Vec<PathBuf>,
     confinement: Option<PathBuf>,
-    /// System Settings pane extensions; only the real system discovery reads them.
+    /// System Settings pane extensions; a fixture keeps its own among its apps.
     settings: Option<PathBuf>,
 }
 impl Roots {
@@ -144,9 +144,9 @@ pub fn fixture_roots(paths: &crate::profile::ProfilePaths) -> Result<Roots, Stri
         })
         .collect::<Result<Vec<_>, String>>()?;
     Ok(Roots {
+        settings: paths.first().cloned(),
         paths,
         confinement: Some(home),
-        settings: None,
     })
 }
 fn canonical(value: &str) -> String {

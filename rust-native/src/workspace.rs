@@ -609,6 +609,9 @@ fn fixture_url_allowed(url: &NSURL, home: &Path) -> bool {
                 })
             });
     }
+    if scheme == "x-apple.systempreferences" {
+        return url.absoluteString().is_some_and(|text| text.to_string().starts_with("x-apple.systempreferences:dev.fixture."));
+    }
     scheme == "ruycast-fixture"
         || (["http", "https"].contains(&scheme.as_str())
             && url
