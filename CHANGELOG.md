@@ -2,7 +2,7 @@
 
 ## 0.9.0 — current development
 
-- System Settings pages such as Displays, Wi‑Fi and Sound open from the launcher again. Choosing one did nothing and said nothing. When a chosen link is gone by the time it should open, the launcher now says so.
+- System Settings pages such as Displays, Wi‑Fi and Sound open from the launcher. Choosing one did nothing and said nothing. When a chosen link or snippet cannot open because it or the configuration changed meanwhile, Ruycast now says so.
 
 - A hotkey that is already used names its command, and you can take it over. The form says for example “R⌘ V is used by “Sketchpad””, and Use Here Instead (⇧⌘↵) gives the hotkey to this command and takes it from the other in one save. Nothing changes until you choose that. The hotkeys of the launcher and Clipboard History, and those that macOS or another app holds, are named too, but cannot be taken. It works the same in every form and in Settings; `ruycast config` names both users.
 

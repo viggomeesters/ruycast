@@ -28,7 +28,7 @@ use std::{
 pub struct Roots {
     paths: Vec<PathBuf>,
     confinement: Option<PathBuf>,
-    /// System Settings pane extensions; only the real system discovery reads them.
+    /// System Settings pane extensions; a fixture keeps its own among its apps.
     settings: Option<PathBuf>,
 }
 impl Roots {

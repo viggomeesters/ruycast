@@ -1145,6 +1145,34 @@ fn late_metadata_is_cancelled_by_new_show_and_config_change() {
         h.settled(|_| true);
         assert!(h.probe("template-read", json!({}))["fields"].is_null());
         assert!(opens(&h).is_empty());
+        let text = h.probe("read", json!({}))["screenText"].clone();
+        let told = text.as_array().unwrap().contains(&json!("Selection changed. Try again."));
+        assert_eq!(told, reason == "config", "{text}");
+    }
+}
+/// A saved command with the ID of the page takes its place, also a disabled one.
+#[test]
+fn a_system_settings_page_that_was_replaced_meanwhile_is_refused_with_a_message() {
+    for enabled in [true, false] {
+        let h = host_with_width(command("url", "ruycast-fixture://example"), false, true, None, (None, true), 760, None);
+        let gate = Release(h.base.join("template-fields-release"));
+        show(&h, "Fixture Pane");
+        h.settled(|s| s["nativeUI"]["selectedId"] == "settings.dev.fixture.pane");
+        key(&h, 36, 0, "\r", false);
+        let marker = h.base.join("template-fields-entered");
+        let end = Instant::now() + Duration::from_secs(4);
+        while !marker.exists() {
+            assert!(Instant::now() < end, "own fixture did not enter template fields");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let mut cfg = config(&h);
+        cfg["commands"].as_array_mut().unwrap().push(json!({"id":"settings.dev.fixture.pane","title":"Own Page","kind":"url","target":"ruycast-fixture://own","enabled":enabled}));
+        h.replace(&cfg, None);
+        h.cli(&["reload"]);
+        fs::write(&gate.0, "release").unwrap();
+        h.settled(|s| s["nativeUI"]["templatePreparing"] != true);
+        view(&h, |v| v["screenText"].as_array().unwrap().contains(&json!("Selection changed. Try again.")));
+        assert!(opens(&h).is_empty());
     }
 }
 #[test]
@@ -1941,7 +1969,7 @@ fn a_system_settings_page_opens_with_return_and_a_click_and_is_logged() {
         assert!(trace.contains("x-apple.systempreferences:dev.fixture.pane"), "{trace}");
         assert_eq!(h.cli(&["usage"])["result"][id], times);
         let log = h.cli(&["logs", "--command", id])["result"].clone();
-        assert!(log.as_array().unwrap().iter().any(|entry| entry["success"] == true), "{log}");
+        assert!(log.as_array().unwrap().iter().filter(|entry| entry["success"] == true).count() == times, "{log}");
         fs::remove_file(h.base.join("open-started")).unwrap();
     }
 }

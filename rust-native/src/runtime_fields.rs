@@ -285,6 +285,15 @@ fn discovered<'a>(state: &'a SharedState, command: &rustcast_core::Command) -> O
     let found = state.applications.iter().find(|c| execution_identity(command, c))?;
     crate::applications::available(&state.configuration.current().commands, found).then_some(found)
 }
+/// Says why a chosen command did not open, also after a hotkey while the
+/// launcher is closed.
+fn fail_choice(window: &mut WindowRuntime, source: &str, error: String) {
+    if source == "hotkey" {
+        let text = if error.is_empty() { "The configuration file has an error." } else { &error };
+        window.notify(text.to_owned(), false);
+    }
+    window.message = error;
+}
 pub(super) fn finish_fields(state: &mut SharedState, window: &mut WindowRuntime, ui: &Arc<Connection>) {
     let Some((generation, result)) = window.field_preparation.take() else {
         return;
@@ -312,15 +321,20 @@ pub(super) fn finish_fields(state: &mut SharedState, window: &mut WindowRuntime,
     {
         return;
     }
-    if state.reload_watched().is_err()
-        || request.file != state.configuration.file
-        || !answers::known(state)
-            .iter()
-            .chain(discovered(state, &request.command))
-            .any(|c| execution_identity(&request.command, c))
-    {
-        if !request.alias {
-            window.message = "Selection changed. Try again.".into();
+    let refused = match state.reload_watched() {
+        // A broken file has a line of its own, which says what is wrong.
+        Err(error) => Some(state.configuration.last_error.as_ref().map_or(error, |_| String::new())),
+        Ok(_) => (request.file != state.configuration.file
+            || !answers::known(state)
+                .iter()
+                .chain(discovered(state, &request.command))
+                .any(|c| execution_identity(&request.command, c)))
+        .then(|| "Selection changed. Try again.".to_owned()),
+    };
+    if let Some(error) = refused {
+        // Someone who only typed a name chose nothing yet.
+        if !request.alias || request.launch {
+            fail_choice(window, request.source, error);
         }
         return;
     }
@@ -414,7 +428,7 @@ pub(super) fn finish_fields(state: &mut SharedState, window: &mut WindowRuntime,
         };
         window.open_in = None;
         if let Err(error) = result {
-            window.message = error;
+            fail_choice(window, request.source, error);
         }
     } else {
         if request.source == "hotkey" && !window.session.visible {
