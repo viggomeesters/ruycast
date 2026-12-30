@@ -144,9 +144,9 @@ pub fn fixture_roots(paths: &crate::profile::ProfilePaths) -> Result<Roots, Stri
         })
         .collect::<Result<Vec<_>, String>>()?;
     Ok(Roots {
+        settings: paths.first().cloned(),
         paths,
         confinement: Some(home),
-        settings: None,
     })
 }
 fn canonical(value: &str) -> String {

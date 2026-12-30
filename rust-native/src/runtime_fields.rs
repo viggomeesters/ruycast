@@ -279,6 +279,12 @@ pub(super) fn request_fields(
     }
     Ok(())
 }
+/// The command as it was found on this Mac, such as a System Settings page,
+/// unless a saved command took its place.
+fn discovered<'a>(state: &'a SharedState, command: &rustcast_core::Command) -> Option<&'a rustcast_core::Command> {
+    let found = state.applications.iter().find(|c| execution_identity(command, c))?;
+    crate::applications::available(&state.configuration.current().commands, found).then_some(found)
+}
 pub(super) fn finish_fields(state: &mut SharedState, window: &mut WindowRuntime, ui: &Arc<Connection>) {
     let Some((generation, result)) = window.field_preparation.take() else {
         return;
@@ -310,8 +316,12 @@ pub(super) fn finish_fields(state: &mut SharedState, window: &mut WindowRuntime,
         || request.file != state.configuration.file
         || !answers::known(state)
             .iter()
+            .chain(discovered(state, &request.command))
             .any(|c| execution_identity(&request.command, c))
     {
+        if !request.alias {
+            window.message = "Selection changed. Try again.".into();
+        }
         return;
     }
     window.input_intent = request.intent;
@@ -511,6 +521,19 @@ pub(super) fn submit_template(
 mod tests {
     use super::inline_tests::*;
     use super::*;
+    #[test]
+    fn a_found_page_counts_until_it_goes_or_a_saved_command_takes_its_place() {
+        let (_temp, mut state, _window, _ui, _target) = setup();
+        let page: rustcast_core::Command = serde_json::from_value(json!({"id":"settings.dev.fixture.pane","title":"Pane","kind":"url","target":"x-apple.systempreferences:dev.fixture.pane"})).unwrap();
+        assert!(discovered(&state, &page).is_none());
+        state.applications = vec![page.clone()];
+        assert_eq!(discovered(&state, &page).unwrap().id, page.id);
+        assert!(discovered(&state, &rustcast_core::Command { target: "x-apple.systempreferences:other".into(), ..page.clone() }).is_none());
+        let mut config = serde_json::to_value(state.configuration.current()).unwrap();
+        config["commands"] = json!([{"id":page.id,"title":"Own","kind":"url","target":"https://example.invalid/"}]);
+        state.configuration.save(&config).unwrap();
+        assert!(discovered(&state, &page).is_none());
+    }
     #[test]
     fn a_name_never_opens_while_a_longer_one_is_there_or_can_follow() {
         let (_temp, mut state, _window, _ui, _target) = setup();

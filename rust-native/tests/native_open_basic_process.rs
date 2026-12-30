@@ -293,6 +293,9 @@ fn host_with_width(
         let contents = h.applications.join("Fixture.app/Contents");
         fs::create_dir_all(&contents).unwrap();
         fs::write(contents.join("Info.plist"), "<?xml version=\"1.0\" encoding=\"UTF-8\"?><plist version=\"1.0\"><dict><key>CFBundleIdentifier</key><string>dev.fixture.discovered</string><key>CFBundleName</key><string>Discovered Native Fixture</string></dict></plist>").unwrap();
+        let pane = h.applications.join("Pane.appex/Contents");
+        fs::create_dir_all(&pane).unwrap();
+        fs::write(pane.join("Info.plist"), "<?xml version=\"1.0\" encoding=\"UTF-8\"?><plist version=\"1.0\"><dict><key>CFBundleIdentifier</key><string>dev.fixture.pane</string><key>CFBundlePackageType</key><string>XPC!</string><key>CFBundleDisplayName</key><string>Fixture Pane</string><key>EXAppExtensionAttributes</key><dict><key>EXExtensionPointIdentifier</key><string>com.apple.Settings.extension.ui</string><key>SettingsExtensionAttributes</key><dict><key>allowsXAppleSystemPreferencesURLScheme</key><true/></dict></dict></dict></plist>").unwrap();
     }
     let mut cfg = default_config();
     if let Some(theme) = theme {
@@ -1917,6 +1920,30 @@ fn discovered_app_is_not_required_to_be_saved_for_usage() {
         1
     );
     assert_eq!(rows(&h.profile.join("native-hide.jsonl")).len(), 1);
+}
+/// System Settings pages are found on the Mac, like apps, and open as links.
+#[test]
+fn a_system_settings_page_opens_with_return_and_a_click_and_is_logged() {
+    let id = "settings.dev.fixture.pane";
+    let h = host_with_apps(command("url", "ruycast-fixture://example"), false, true, None);
+    for (times, click) in [(1, false), (2, true)] {
+        show(&h, "Fixture Pane");
+        h.settled(|s| s["nativeUI"]["selectedId"] == id);
+        if click {
+            h.probe("click", json!({"row":0}));
+        } else {
+            key(&h, 36, 0, "\r", false);
+        }
+        done(&h);
+        h.settled(|s| s["nativeUI"]["visible"] == false);
+        let trace = serde_json::to_string(&rows(&h.base.join("workspace-trace.jsonl"))).unwrap();
+        assert_eq!(trace.matches("open-default").count(), times, "{trace}");
+        assert!(trace.contains("x-apple.systempreferences:dev.fixture.pane"), "{trace}");
+        assert_eq!(h.cli(&["usage"])["result"][id], times);
+        let log = h.cli(&["logs", "--command", id])["result"].clone();
+        assert!(log.as_array().unwrap().iter().any(|entry| entry["success"] == true), "{log}");
+        fs::remove_file(h.base.join("open-started")).unwrap();
+    }
 }
 #[test]
 fn url_clipboard_and_literal_path_share_native_admission() {
