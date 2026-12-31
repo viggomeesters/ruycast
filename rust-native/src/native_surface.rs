@@ -17,6 +17,7 @@ use ruycast_native::form_parts::{self as parts, FormBar};
 use ruycast_native::form_rules;
 use ruycast_native::theme::{radius, size, space, Type};
 use std::cell::{Cell, RefCell};
+use std::time::Instant;
 
 #[derive(Clone, Default)]
 pub struct SurfaceData {
@@ -91,6 +92,8 @@ pub(crate) struct RecordState {
     owner: RefCell<Option<Weak<Controller>>>,
     pub recording: Cell<bool>,
     parse: RefCell<Recorder>,
+    /// Runs while the first tap of a modifier waits for a second one.
+    second: RefCell<Option<crate::main_loop::Timer>>,
     pub value: RefCell<Option<String>>,
     pub separate: Cell<bool>,
     menu_generation: Cell<u64>,
@@ -116,7 +119,12 @@ define_class!(
             if self.preparing(){if let Some(owner)=self.owner(){owner.preparing_record_key(event);}return;}
             // Tab leaves the recorder, so that the keyboard is not held in it.
             if self.recording()&&event.keyCode()==48&&(event.modifierFlags()&(NSEventModifierFlags::Command|NSEventModifierFlags::Option|NSEventModifierFlags::Control|NSEventModifierFlags::Shift)).is_empty(){
-                if !event.isARepeat(){self.stop();self.leave();}
+                if !event.isARepeat(){
+                    // A tap that waits for a second one counts now.
+                    let waiting=self.ivars().parse.borrow_mut().waited();
+                    if let (Recorded::Shortcut(_),Some(owner))=(&waiting,self.owner()){owner.guard_callback(||self.deliver(&owner,waiting));}
+                    self.stop();self.leave();
+                }
                 return;
             }
             if self.recording(){if let Some(owner)=self.owner(){owner.guard_callback(||{let result=self.ivars().parse.borrow_mut().key(event.keyCode(),event.modifierFlags().0 as u64,event.isARepeat(),self.ivars().separate.get());self.deliver(&owner,result);});}}
@@ -124,7 +132,7 @@ define_class!(
         }
         #[unsafe(method(flagsChanged:))]
         fn flags(&self,event:&NSEvent){
-            if self.recording(){if let Some(owner)=self.owner(){owner.guard_callback(||{let result=self.ivars().parse.borrow_mut().flags(event.keyCode(),event.modifierFlags().0 as u64);self.deliver(&owner,result);});}}
+            if self.recording(){if let Some(owner)=self.owner(){owner.guard_callback(||{let result=self.ivars().parse.borrow_mut().flags(event.keyCode(),event.modifierFlags().0 as u64,self.ivars().separate.get(),Instant::now());self.deliver(&owner,result);});}}
         }
         #[unsafe(method(performKeyEquivalent:))]
         fn equivalent(&self,event:&NSEvent)->bool{
@@ -134,7 +142,7 @@ define_class!(
 );
 impl RecordButton {
     pub fn settings(main:MainThreadMarker)->Retained<Self>{
-        let b=Self::alloc(main).set_ivars(RecordState{owner:RefCell::new(None),lease:RefCell::new(None),beginning:Cell::new(false),token:Cell::new(0),recording:Cell::new(false),parse:RefCell::new(Recorder::default()),value:RefCell::new(None),separate:Cell::new(true),menu_generation:Cell::new(1),required:true});
+        let b=Self::alloc(main).set_ivars(RecordState{owner:RefCell::new(None),lease:RefCell::new(None),beginning:Cell::new(false),token:Cell::new(0),recording:Cell::new(false),parse:RefCell::new(Recorder::default()),second:RefCell::new(None),value:RefCell::new(None),separate:Cell::new(true),menu_generation:Cell::new(1),required:true});
         let b:Retained<Self>=unsafe{msg_send![super(b),initWithFrame:rect(0.,0.,RECORDER,size::CONTROL)]};
         b.setBordered(false);b
     }
@@ -207,6 +215,7 @@ impl RecordButton {
     fn deliver(&self, owner: &Controller, result: Recorded) {
         match result {
             Recorded::Ignore => {}
+            Recorded::Wait => self.wait_for_second(owner),
             Recorded::Cancel => {
                 self.stop();
                 owner.cancel_recording();
@@ -220,6 +229,33 @@ impl RecordButton {
                 owner.save_hotkey(Some(key));
             }
         }
+    }
+    fn wait_for_second(&self, owner: &Controller) {
+        let record = Weak::new(self);
+        let timer = crate::main_loop::Timer::new_common(self.mtm(), ruycast_native::recorder::SECOND_TAP, move || {
+            let Some(record) = record.load().filter(|record| record.recording()) else { return };
+            let Some(owner) = record.owner() else { return };
+            owner.guard_callback(|| {
+                let result = record.ivars().parse.borrow_mut().waited();
+                record.deliver(&owner, result);
+            });
+        });
+        match timer {
+            Ok(timer) => *self.ivars().second.borrow_mut() = Some(timer),
+            // Without a timer the single tap counts at once.
+            Err(_) => {
+                let result = self.ivars().parse.borrow_mut().waited();
+                self.deliver(owner, result);
+            }
+        }
+    }
+    /// The longest text that fits; in a row the column is narrow.
+    fn listen_title(&self) {
+        use ruycast_native::components::styled;
+        let room = self.frame().size.width - 2. * space::S;
+        let fits = |title: &&str| styled(title, Type::Body, Role::Ink).size().width.ceil() <= room;
+        let title = ["Press hotkey…", "Press keys…"].into_iter().find(fits).unwrap_or("Press…");
+        self.setTitle(&NSString::from_str(title));
     }
     pub fn value(&self) -> Option<String> {
         self.ivars().value.borrow().clone()
@@ -297,7 +333,7 @@ impl RecordButton {
                 self.ivars().beginning.set(false);
                 self.ivars().recording.set(true);
                 self.ivars().parse.borrow_mut().reset();
-                self.setTitle(ns_string!("Press hotkey…"));
+                self.listen_title();
                 self.setAccessibilityLabel(Some(ns_string!("Press hotkey")));
                 self.setToolTip(Some(if self.ivars().required { ns_string!("Escape to cancel") } else { ns_string!("Escape to cancel · Delete to remove the hotkey") }));
                 owner.recording_changed(self);
@@ -312,6 +348,7 @@ impl RecordButton {
         self.ivars().recording.set(false);
         self.setToolTip(None);
         self.ivars().lease.borrow_mut().take();
+        self.ivars().second.borrow_mut().take();
         self.ivars().parse.borrow_mut().reset();
         let value = self.ivars().value.borrow().clone();
         self.configure(value);
@@ -503,6 +540,7 @@ impl Surface {
                 beginning: Cell::new(false),
                 token: Cell::new(0),
                 recording: Cell::new(false),
+                second: RefCell::new(None),
                 parse: RefCell::new(Recorder::default()),
                 value: RefCell::new(None),
                 separate: Cell::new(true),
@@ -749,6 +787,9 @@ impl Surface {
         let own = if self.remove.isHidden() { 0. } else { size::CONTROL };
         self.record.setFrame(rect(origin.x, origin.y, cell.width - own, cell.height));
         self.remove.setFrameOrigin(NSPoint::new(origin.x + cell.width - size::CONTROL, origin.y));
+        if self.record.recording() {
+            self.record.listen_title();
+        }
     }
     /// Save, and what takes a hotkey over: both are off while the form waits.
     pub fn enable_save(&self, enabled: bool) {

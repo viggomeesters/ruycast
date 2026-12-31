@@ -68,7 +68,7 @@ pub fn question(editor: &EditorView) -> (String, &'static str) {
 pub const HOTKEY_HINT: &str = "Runs it from any app.";
 /// What the keys do while a hotkey is recorded.
 pub fn recording_hint(set: bool) -> &'static str {
-    if set { "Press the keys. Esc cancels, Delete removes the hotkey." } else { "Press the keys. Esc cancels." }
+    if set { "Press the keys, or tap a modifier twice. Esc cancels, Delete removes the hotkey." } else { "Press the keys, or tap a modifier twice. Esc cancels." }
 }
 /// Extra lines for a text of which one line holds about this many letters.
 fn more_lines(text: &str, letters: usize, free: usize) -> f64 {

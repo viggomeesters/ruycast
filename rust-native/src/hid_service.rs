@@ -344,14 +344,7 @@ impl Callback {
             let modifiers = flags & (keyboard_state::HYPER | keyboard_state::FUNCTION);
             let tap = if kind == 12 {
                 keyboard_state::modifier_key(key).and_then(|(specific, generic, mask, side)| {
-                    let family = match generic {
-                        "ctrl" => 0x2001,
-                        "alt" => keyboard_state::LEFT_OPTION | keyboard_state::RIGHT_OPTION,
-                        "cmd" => crate::recorder::LEFT_COMMAND | crate::recorder::RIGHT_COMMAND,
-                        "shift" => 0x6,
-                        _ => keyboard_state::FUNCTION,
-                    };
-                    let down = flags & side != 0 || (flags & family == 0 && modifiers == mask);
+                    let down = keyboard_state::modifier_down(generic, mask, side, flags);
                     (modifiers & !mask == 0).then_some((specific, generic, down))
                 })
             } else if matches!(kind, 10 | 11) {

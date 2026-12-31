@@ -13,7 +13,7 @@ use serde_json::{json, Value};
 
 const REMOVE: &str = "Remove Hotkey";
 const DELETE: (u32, u64, &str) = (51, 0, "\u{7f}");
-const HINT: &str = "Press the keys. Esc cancels, Delete removes the hotkey.";
+const HINT: &str = "Press the keys, or tap a modifier twice. Esc cancels, Delete removes the hotkey.";
 
 fn settings_key(h: &Bridge, (code, flags, chars): (u32, u64, &str)) {
     settings(h, "key-event", json!({"code":code,"flags":flags,"chars":chars}));
@@ -135,11 +135,12 @@ fn the_small_form_and_the_row_remove_it_at_once() {
     row(&h, "canvasfixture", "fixture.canvas");
     settings(&h, "inline-hotkey", json!({"id":"fixture.canvas"}));
     form(&h, "the recorder in the row", |v| v["recording"] == true && v["inlineVisible"] == true && v["editorId"] == "fixture.canvas");
-    layout_rules::check(&settings(&h, "launcher-layout-read", json!({})), &["Press hotkey", REMOVE]);
+    // The column is narrow, so the recorder says it in fewer words.
+    layout_rules::check(&settings(&h, "launcher-layout-read", json!({})), &["Press…", REMOVE]);
     picture(&h, "hotkey-recording-row");
     // Beside a refused hotkey the button is away, and the recorder has its place.
     let cell = |name: &str| frame(&settings(&h, "launcher-layout-read", json!({})), name);
-    let (recorder, button) = (cell("Press hotkey").unwrap(), cell(REMOVE).unwrap());
+    let (recorder, button) = (cell("Press…").unwrap(), cell(REMOVE).unwrap());
     settings_key(&h, (49, CTRL | OPT, " "));
     form(&h, "the refusal", |v| text_contains(v, "opens the launcher. Record another hotkey."));
     let all = cell("⌃ ⌥").unwrap();

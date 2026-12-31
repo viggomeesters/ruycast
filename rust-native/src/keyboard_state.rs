@@ -73,6 +73,18 @@ pub fn modifier_key(code: u16) -> Option<(&'static str, &'static str, u64, u64)>
         _ => return None,
     })
 }
+/// Whether this key of a pair is down, also for a keyboard that does not tell
+/// left and right apart.
+pub fn modifier_down(generic: &str, mask: u64, side: u64, flags: u64) -> bool {
+    let family = match generic {
+        "ctrl" => 0x2001,
+        "alt" => LEFT_OPTION | RIGHT_OPTION,
+        "cmd" => LEFT_COMMAND | RIGHT_COMMAND,
+        "shift" => 0x6,
+        _ => FUNCTION,
+    };
+    flags & side != 0 || (flags & family == 0 && flags & (HYPER | FUNCTION) == mask)
+}
 
 #[derive(Clone, Debug)]
 struct Tap {
