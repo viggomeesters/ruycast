@@ -78,6 +78,7 @@ rust-only-policy|s|rust-only-policy
 rust-only-policy-tests|c|test --manifest-path rust-native/Cargo.toml --test rust_only_policy --locked
 core-unit|c|test --manifest-path rust/Cargo.toml --locked
 unit|c|test --manifest-path rust-native/Cargo.toml --locked
+dependency-audit|c|test --manifest-path rust-native/Cargo.toml --features test-tools --test dependency_audit --locked
 architecture-policy-process|c|test --manifest-path rust-native/Cargo.toml --test architecture_policy --locked
 clippy-default|c|clippy --manifest-path rust-native/Cargo.toml --locked --all-targets -- -D warnings
 clippy|c|clippy --manifest-path rust-native/Cargo.toml --locked --all-targets --all-features -- -D warnings
@@ -3828,7 +3829,7 @@ mod tests {
         assert!(policy.arguments.windows(2).any(|pair|pair==["--test","rust_only_policy"]));
         assert!(!steps.iter().any(|step| step.arguments.iter().any(|arg| arg.ends_with("rust_only_policy.py"))));
         assert_eq!(steps.last().unwrap().name, "release-build");
-        assert_eq!(steps.len(), 179);
+        assert_eq!(steps.len(), 180);
         assert!(steps.iter().all(|step| matches!(
             step.arguments.first().map(String::as_str),
             Some("cargo") | Some(RUST_POLICY_ALIAS)
