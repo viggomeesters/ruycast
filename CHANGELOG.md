@@ -2,6 +2,8 @@
 
 ## 0.9.0 — current development
 
+- Record a double tap as a hotkey, in every form and in Settings: press ⌃, ⌥, ⌘, ⇧ or Fn twice quickly. Before, this was only possible in the configuration file. A single tap of ⌃, ⌥ or Fn still works; it is saved a moment later. In a narrow row the recorder no longer cuts off its text.
+
 - Collect several texts in one copy. Copy the first, then press ⌘C twice for each next one: it is added on a new line, on the clipboard and in the history. Undo takes the last one off again. Turn it on with **Settings → Clipboard → Join Copies**; it needs Accessibility.
 
 - When macOS or another app has one of your hotkeys, only that hotkey is off. Before, all hotkeys stopped, and when it was already taken at the start no change could be saved. The launcher and `ruycast status` name the hotkey and its command, and it comes back by itself when it is free. Turning on a command whose hotkey is taken names that command too, instead of a number.

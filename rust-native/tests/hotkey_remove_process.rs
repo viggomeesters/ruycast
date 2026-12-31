@@ -13,7 +13,7 @@ use serde_json::{json, Value};
 
 const REMOVE: &str = "Remove Hotkey";
 const DELETE: (u32, u64, &str) = (51, 0, "\u{7f}");
-const HINT: &str = "Press the keys. Esc cancels, Delete removes the hotkey.";
+const HINT: &str = "Press the keys, or tap a modifier twice. Esc cancels, Delete removes the hotkey.";
 
 fn settings_key(h: &Bridge, (code, flags, chars): (u32, u64, &str)) {
     settings(h, "key-event", json!({"code":code,"flags":flags,"chars":chars}));

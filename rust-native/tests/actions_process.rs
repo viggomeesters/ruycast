@@ -302,6 +302,26 @@ fn hotkey_conflict_and_solo_modifiers() {
     }
 }
 #[test]
+fn two_quick_taps_record_a_double_tap() {
+    let h = host();
+    show(&h, "finder");
+    hotkey(&h);
+    for flags in [CTRL, 0, CTRL, 0] {
+        p(&h, "flags-event", json!({"code":59,"flags":flags}));
+    }
+    saved(&h);
+    assert_eq!(command(&h, "app.finder")["hotkey"], "double:ctrl");
+    // Escape during the wait for a second tap leaves everything as it was.
+    hotkey(&h);
+    let before = fs::read(&h.config).unwrap();
+    for flags in [CTRL, 0] {
+        p(&h, "flags-event", json!({"code":59,"flags":flags}));
+    }
+    cancel(&h);
+    std::thread::sleep(std::time::Duration::from_millis(600));
+    assert_eq!(fs::read(&h.config).unwrap(), before);
+}
+#[test]
 fn recorder_stops_on_window_app_resign_unfocus_hide_and_cancel() {
     let h = host();
     show(&h, "finder");

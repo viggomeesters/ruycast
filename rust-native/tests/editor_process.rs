@@ -671,7 +671,7 @@ fn every_form_fits_at_each_width_and_theme() {
             bottom();
             p(&h, "record");
             view(&h, |v| v["recording"] == true);
-            shot("quicklink-recording", &["Press the keys. Esc cancels, Delete removes the hotkey."]);
+            shot("quicklink-recording", &["Press the keys, or tap a modifier twice. Esc cancels, Delete removes the hotkey."]);
             close();
             show(&h, "formscript");
             edit(&h);
