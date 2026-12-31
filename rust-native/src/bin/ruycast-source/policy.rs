@@ -134,6 +134,7 @@ rust-native/src/clipboard_items.rs
 rust-native/src/clipboard_text.rs
 rust-native/src/clipboard_image.rs
 rust-native/src/clipboard_ownership.rs
+rust-native/src/clipboard_join.rs
 rust-native/src/clipboard_preview.rs
 rust-native/src/command_identity.rs
 rust-native/src/config_effects.rs

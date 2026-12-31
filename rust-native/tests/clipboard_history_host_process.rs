@@ -815,6 +815,58 @@ fn undo_brings_back_an_item_that_was_searched_for() {
         shown(word, left + 1);
     }
 }
+/// Presses ⌘C twice, as an app does it: every press writes the text.
+fn copy_twice(h: &Bridge, text: &str) {
+    // Selecting something else takes longer than the presses of one series.
+    thread::sleep(Duration::from_millis(600));
+    for second in [false, true] {
+        assert_eq!(h.probe("clipboard-fixture", json!({"pressCopy":true}))["second"], second);
+        h.probe("clipboard-fixture", json!({"payload":{"Text":text},"defer":true}));
+    }
+}
+fn texts(items: &Value) -> Vec<&str> {
+    items.as_array().unwrap().iter().map(|item| item["text"].as_str().unwrap()).collect()
+}
+#[test]
+fn copying_twice_adds_to_the_copy_before_it_and_undo_takes_it_apart() {
+    let _serial = HOST_SCENARIOS.lock().unwrap();
+    let h = host(json!({"joinCopies":true}));
+    let board = |expected: &str| {
+        let end = Instant::now() + Duration::from_secs(4);
+        loop {
+            let now = h.probe("clipboard-fixture", json!({"readHistoryText":true}));
+            if now["text"] == expected { break; }
+            assert!(Instant::now() < end, "{expected:?}: {now}");
+            thread::sleep(Duration::from_millis(20));
+        }
+    };
+    fixture(&h, "own one");
+    until(&h, |items| texts(items) == ["own one"]);
+    copy_twice(&h, "own two");
+    board("own one\nown two");
+    until(&h, |items| texts(items) == ["own one\nown two"]);
+    copy_twice(&h, "own three");
+    board("own one\nown two\nown three");
+    until(&h, |items| texts(items) == ["own one\nown two\nown three"]);
+    assert_eq!(h.rpc(&json!({"op":"show", "mode":"clipboard"}))["ok"], true);
+    h.settled(|_| true);
+    h.probe("key-event", json!({"code":6,"flags":1 << 20,"chars":"z"}));
+    until(&h, |items| texts(items) == ["own three", "own one\nown two"]);
+    board("own three");
+    // Private text is never joined, not as the first and not as the second.
+    fixture_fields(&h, json!({"Text":"own secret"}), json!({"private":"org.nspasteboard.ConcealedType"}));
+    copy_twice_unjoined(&h, "own four");
+    until(&h, |items| texts(items) == ["own four", "own three", "own one\nown two"]);
+    board("own four");
+}
+/// The same two presses where nothing may be joined.
+fn copy_twice_unjoined(h: &Bridge, text: &str) {
+    for _ in 0..2 {
+        assert_eq!(h.probe("clipboard-fixture", json!({"pressCopy":true}))["second"], false);
+        h.probe("clipboard-fixture", json!({"payload":{"Text":text},"defer":true}));
+    }
+    thread::sleep(Duration::from_millis(900));
+}
 /// A click in the preview gives it the keyboard; the launcher still gets the
 /// keys that are not for the text.
 #[test]

@@ -36,7 +36,7 @@ The private Unix socket is restricted to the profile owner. It is not a network 
 
 Scripts receive arguments without shell interpolation, and passwords on standard input instead; a value that was typed, copied or selected is never read as a placeholder. They have deadlines and bounded captured output, and run in an owned process group. Only configure executables you trust. Scripts from the script folder run after you approved their exact contents; links and assistants reach only what you allow. [Threat model](docs/OUTSIDE.md#threat-model). Process actions recheck the selected PID, owner and start time before acting.
 
-Accessibility enables window control and text/key delivery. Ruycast does not edit macOS's permission database or grant itself access. Updates preserve the signing identity; changing your identity or moving to another distribution identity can require new permission approval.
+Accessibility enables window control and text/key delivery. With **Join Copies** on (off by default), macOS also tells Ruycast about key presses in other apps, except in password fields; Ruycast looks only for ⌘C and keeps no keys. Ruycast does not edit macOS's permission database or grant itself access. Updates preserve the signing identity; changing your identity or moving to another distribution identity can require new permission approval.
 
 ## Reporting a problem
 

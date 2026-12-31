@@ -12,6 +12,7 @@ pub mod caps_lock;
 pub mod carbon_hotkeys;
 pub mod catalog;
 pub mod clipboard_items;
+pub mod clipboard_join;
 pub mod clipboard_ownership;
 pub mod clipboard_text;
 pub mod undo;

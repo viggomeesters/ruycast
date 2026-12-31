@@ -47,6 +47,8 @@ impl Default for Limits {
 pub enum HostEvent {
     ClipboardCaptureError(String),
     ClipboardCapture(crate::clipboard_history::Capture),
+    /// Two copies are one on the clipboard; history follows.
+    ClipboardJoined(crate::clipboard_join::Joined),
     SnippetFailure {
         epoch: u64,
         routing: u64,

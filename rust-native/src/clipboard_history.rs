@@ -71,6 +71,7 @@ pub struct CapturePort {
     switched: Arc<Mutex<Option<Wake>>>,
     switches: Arc<Mutex<Switches>>,
     asked: Arc<AtomicBool>,
+    put_back: Arc<Mutex<Option<(String, String)>>>,
     /// The first start has not come to clipboard history yet.
     held: Arc<AtomicBool>,
 }
@@ -135,6 +136,14 @@ impl CapturePort {
     pub fn look_now(&self) {
         self.asked.store(true, Ordering::SeqCst);
         self.wake();
+    }
+    /// Puts `piece` on the clipboard if `text` is still there.
+    pub fn put_back(&self, text: String, piece: String) {
+        *self.put_back.lock().unwrap_or_else(|p| p.into_inner()) = Some((text, piece));
+        self.wake();
+    }
+    pub fn take_put_back(&self) -> Option<(String, String)> {
+        self.put_back.lock().unwrap_or_else(|p| p.into_inner()).take()
     }
     pub fn take_asked(&self) -> bool {
         self.asked.swap(false, Ordering::SeqCst)
@@ -999,6 +1008,38 @@ impl Store {
             Ok(next)
         })?;
         Ok(back)
+    }
+    /// Keeps two copies as one item in their place. Pinned items stay beside it.
+    /// Returns the step that takes them apart, or nothing when history does not
+    /// record now.
+    pub fn join(&mut self, joined: &crate::clipboard_join::Joined, settings: &ClipboardSettings, live: impl Fn() -> bool) -> Result<Option<u64>> {
+        if !settings.enabled || self.paused || settings.excluded_apps.contains(&joined.source) {
+            return Ok(None);
+        }
+        let clip = Clip {
+            id: objc2_foundation::NSUUID::UUID().UUIDString().to_string(),
+            text: joined.text.clone(),
+            date: now(),
+            source: joined.source.clone(),
+            ..Clip::default()
+        };
+        let id = clip.id.clone();
+        let mut removed = vec![];
+        self.update(settings, live, |base| {
+            // An older item with the joined text would go too, so Undo has it.
+            let part = |clip: &Clip| !clip.pinned && crate::clipboard_items::is_text(clip) && [&joined.before, &joined.piece, &joined.text].contains(&&clip.text);
+            let (gone, left) = crate::undo::split(base, |_| 0, part);
+            removed = gone;
+            rustcast_core::history(&left, Some(clip), settings, &now())
+        })?;
+        Ok(self.undo.offer("Join Copies".into(), crate::undo::Removed::Joined { removed, id, text: joined.text.clone(), piece: joined.piece.clone() }))
+    }
+    /// Takes a joined item apart again. One that was pinned meanwhile stays.
+    pub fn take_apart(&mut self, removed: &[crate::undo::RemovedClip], id: &str, settings: &ClipboardSettings, live: impl Fn() -> bool) -> Result<SaveReceipt> {
+        self.update(settings, live, |base| {
+            let left: Vec<_> = base.iter().filter(|clip| clip.id != id || clip.pinned).cloned().collect();
+            Ok(crate::undo::merge(&left, removed))
+        })
     }
     pub fn pin(&mut self, ids: &[String], pinned: bool, settings: &ClipboardSettings, live: impl Fn() -> bool) -> Result<SaveReceipt> {
         self.update(settings, live, |base| {
@@ -1906,6 +1947,38 @@ mod tests {
         assert!(store.edit(&id, "third", &settings, || true).is_err());
         assert!(store.pin(std::slice::from_ref(&id), true, &settings, || true).is_err());
         assert_eq!(store.items.len(), 2);
+    }
+    #[test]
+    fn joined_copies_are_one_item_and_come_apart_again() {
+        let root = temp();
+        let settings = settings();
+        let mut store = Store::open(&root.0, &settings).unwrap();
+        for text in ["one\ntwo", "older", "one", "two"] {
+            add(&mut store, &settings, Payload::Text(text.into()));
+        }
+        let before = store.items.clone();
+        let texts = |store: &Store| store.items.iter().map(|clip| clip.text.clone()).collect::<Vec<_>>();
+        let joined = crate::clipboard_join::Joined { before: "one".into(), piece: "two".into(), text: "one\ntwo".into(), source: "own.app".into() };
+        let take_apart = |store: &mut Store, id: u64| {
+            let claim = store.undo.claim(Some(id)).unwrap();
+            let crate::undo::Removed::Joined { removed, id, .. } = claim.removed.clone() else { panic!("joined") };
+            store.take_apart(&removed, &id, &settings, || true).unwrap();
+        };
+        let id = store.join(&joined, &settings, || true).unwrap().unwrap();
+        assert_eq!(texts(&store), ["one\ntwo", "older"]);
+        take_apart(&mut store, id);
+        assert_eq!(store.items, before);
+        // A pin holds an item in place, before and after.
+        let one = before.iter().find(|clip| clip.text == "one").unwrap().id.clone();
+        store.pin(&[one], true, &settings, || true).unwrap();
+        let id = store.join(&joined, &settings, || true).unwrap().unwrap();
+        assert_eq!(texts(&store), ["one\ntwo", "one", "older"]);
+        let whole = store.items[0].id.clone();
+        store.pin(&[whole], true, &settings, || true).unwrap();
+        take_apart(&mut store, id);
+        assert_eq!(texts(&store).len(), 4);
+        store.pause(true, || true).unwrap();
+        assert!(store.join(&joined, &settings, || true).unwrap().is_none());
     }
     #[test]
     fn unpinning_an_old_item_does_not_delete_it_at_once() {

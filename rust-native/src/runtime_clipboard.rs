@@ -291,6 +291,17 @@ pub(super) fn undo(state: &mut SharedState, window: &mut WindowRuntime, ui: &Arc
             window.sync(state);
             Ok(())
         }
+        Removed::Joined { removed, id, text, piece } => {
+            let store = state.clipboard.as_mut().ok_or("Clipboard history unavailable.")?;
+            store.take_apart(&removed, &id, &state.configuration.current().clipboard, || !ui.stop_requested())?;
+            claim.done();
+            if let Some(services) = &state.services {
+                services.clipboard_capture.put_back(text, piece);
+            }
+            window.notify("The copies are separate again.".into(), true);
+            window.sync(state);
+            Ok(())
+        }
         Removed::Command { file, index, value } => start_configuration_edit(state, window, ui, deadline, move |store, _, _, _| {
             let title = value["title"].as_str().unwrap_or("The command").to_owned();
             let receipt = crate::actions::restore(store, &file, index, value)?;
@@ -308,6 +319,23 @@ pub(super) fn undo(state: &mut SharedState, window: &mut WindowRuntime, ui: &Arc
             Ok(())
         }
     }
+}
+/// ⌘C was pressed twice and the clipboard already has the joined text.
+pub(super) fn joined(state: &mut SharedState, window: &mut WindowRuntime, ui: Option<&Arc<Connection>>, joined: &crate::clipboard_join::Joined) {
+    let Some(store) = &mut state.clipboard else { return };
+    let (text, undo) = match store.join(joined, &state.configuration.current().clipboard, || true) {
+        Ok(Some(id)) => ("Copy added to the one before it.".into(), Some(crate::connected::NoticeAction::Undo(id))),
+        Ok(None) => return,
+        Err(error) => (format!("Copies joined, but not in the history: {error}"), None),
+    };
+    if let Some(ui) = ui {
+        let joined = undo.is_some();
+        window.offer(text, undo, ui);
+        if let Some(notice) = &mut window.passive_notice {
+            notice.success = joined;
+        }
+    }
+    window.stamp = None;
 }
 /// The removal in the name of an action: `undo` for the latest, or `undo:7`.
 pub(super) fn undo_id(name: &str) -> Option<Option<u64>> {
