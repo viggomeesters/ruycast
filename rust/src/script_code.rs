@@ -9,7 +9,7 @@ const MARKER: &str = "{invocation-provenance}";
 /// These read their arguments as commands, wherever they stand.
 const ALWAYS: &[&str] = &["ssh", "sqlite"];
 /// Modules of Python that run what they are given.
-const RUNNERS: &[&str] = &["timeit", "pdb", "trace", "cProfile", "profile", "runpy", "pip", "code"];
+const RUNNERS: &[&str] = &["timeit", "pdb", "trace", "cProfile", "profile", "runpy", "pip", "code", "unittest", "doctest", "pydoc"];
 
 /// The options of a program up to its script, its code or the program that it
 /// starts. An option that is not here can have a value, so all that follows
@@ -46,7 +46,7 @@ const DIGITS_AND: &str = "0123456789";
 const UV: Options = Options {
     loads: "wpfiP", flags: "qvn", starts: Some(0),
     long_loads: &["--from", "--with", "--with-editable", "--with-requirements", "--python", "--project", "--directory", "--extra", "--group", "--only-group", "--no-group", "--env-file", "--index", "--default-index", "--index-url", "--extra-index-url", "--find-links", "--package", "--cache-dir", "--config-file", "--python-preference", "--exclude-newer", "--color"],
-    long_flags: &["--no-*", "--isolated", "--quiet", "--verbose", "--offline", "--frozen", "--locked", "--exact", "--active", "--all-*", "--refresh", "--upgrade", "--reinstall", "--script"],
+    long_flags: &["--no-project", "--no-sync", "--no-dev", "--no-cache", "--no-config", "--no-env-file", "--no-default-groups", "--no-editable", "--no-progress", "--no-index", "--no-python-downloads", "--no-build-isolation", "--no-sources", "--no-build", "--no-binary", "--isolated", "--quiet", "--verbose", "--offline", "--frozen", "--locked", "--exact", "--active", "--all-*", "--refresh", "--upgrade", "--reinstall", "--script"],
     ..NONE
 };
 fn options(name: &str) -> Option<Options> {
@@ -67,13 +67,13 @@ fn options(name: &str) -> Option<Options> {
         "fish" => Options { code: "c", loads: "Cp", text: "dfo", flags: "NilnPv", long_code: &["--command"], long_loads: &["--init-command", "--profile"], long_text: &["--features", "--debug", "--debug-output"], long_flags: &["--no-config", "--interactive", "--login", "--private", "--no-execute"], ..NONE },
         "csh" | "tcsh" => Options { code: "c", flags: "befilmnqstvVxX", ..NONE },
         // The text of `-c` is the first word that is no option.
-        shell if SHELLS.contains(&shell) => Options { flags: LETTERS, text: "oO", long_loads: &["--rcfile", "--init-file"], long_text: &["--emulate"], long_flags: &["--login", "--norc", "--noprofile", "--posix", "--restricted", "--verbose", "--no-*"], ..NONE },
+        shell if SHELLS.contains(&shell) => Options { flags: LETTERS, loads: "oO", long_loads: &["--rcfile", "--init-file"], long_text: &["--emulate"], long_flags: &["--login", "--norc", "--noprofile", "--posix", "--restricted", "--verbose", "--no-*"], ..NONE },
         "python" | "pypy" | "pythonw" => Options { code: "cm", loads: "X", text: "W", flags: "bBdEhiIOPqRsSuvVx?", long_text: &["--check-hash-based-pycs"], ..NONE },
         "perl" => Options { code: "eE", loads: "I", attached: "iFMmxCDV", flags: "acfglnpsStTuUvwWX0123456789", ..NONE },
         "ruby" => Options { code: "e", loads: "IrC", text: "E", attached: "iFKTWx", flags: "aclnpsSUvwy0123456789", long_text: &["--encoding", "--external-encoding", "--internal-encoding", "--disable", "--enable"], long_flags: &["--disable-*", "--enable-*", "--yjit", "--jit", "--verbose"], ..NONE },
         "node" => Options {
             code: "ep", loads: "rC", flags: "ci", long_code: &["--eval", "--print"], long_loads: &["--require", "--import", "--loader", "--experimental-loader", "--conditions", "--env-file", "--env-file-if-exists"], long_text: &["--input-type", "--title", "--stack-trace-limit"],
-            long_flags: &["--no-*", "--experimental-*", "--trace-*", "--enable-source-maps", "--harmony", "--watch", "--inspect*", "--check", "--interactive"], verbs: &["inspect"], ..NONE
+            long_flags: &["--no-*", "--experimental-strip-types", "--experimental-transform-types", "--experimental-vm-modules", "--experimental-modules", "--experimental-sqlite", "--trace-warnings", "--trace-uncaught", "--trace-deprecation", "--trace-exit", "--enable-source-maps", "--harmony", "--watch", "--inspect", "--inspect-brk", "--inspect-wait", "--check", "--interactive"], verbs: &["inspect"], ..NONE
         },
         "bun" => Options { code: "ep", loads: "rc", flags: "bi", long_code: &["--eval", "--print"], long_loads: &["--preload", "--cwd", "--config"], long_flags: &["--no-*", "--bun", "--watch", "--hot", "--silent", "--smol"], verbs: &["run", "x", "exec", "test"], ..NONE },
         "deno" => Options {
@@ -103,7 +103,12 @@ struct Words<'a> {
 impl<'a> Words<'a> {
     fn new(words: &'a [String]) -> Self {
         let tokens = || words.iter().flat_map(|word| placeholder::spans(word).map(move |span| placeholder::modifiers(&word[span.start + 1..span.end - 1]).0)).filter(|body| placeholder::is_argument(body));
-        let limited = |body: &str| placeholder::attribute("options", body).is_some_and(|(options, _)| options.split(',').any(|option| !option.trim().is_empty()));
+        // The app reads only the quoted form; any other gives a free field.
+        let limited = |body: &str| {
+            let quoted = body.split_once("options=\"").and_then(|(_, rest)| rest.split_once('"')).map(|(options, _)| options);
+            let options = placeholder::attribute("options", body).map(|(options, _)| options);
+            quoted == options && options.is_some_and(|options| options.split(',').any(|option| !option.trim().is_empty()))
+        };
         let free: Vec<_> = tokens().filter(|body| !limited(body)).filter_map(name).collect();
         Self { chosen: tokens().filter_map(name).filter(|name| !free.contains(name)).collect() }
     }
@@ -143,7 +148,9 @@ fn decided(words: &Words, target: &str, rest: &[String]) -> bool {
     }
     if name == "uv" {
         // Its other commands install packages, which can run code too.
-        return match rest {
+        let at = leading(name, &UV, rest);
+        let (before, rest) = rest.split_at(at);
+        return words.any(before) || match rest {
             [run, rest @ ..] if run == "run" => read(words, name, &UV, rest),
             [tool, run, rest @ ..] if tool == "tool" && run == "run" => read(words, name, &UV, rest),
             _ => words.any(rest),
@@ -178,15 +185,15 @@ fn meaning(program: &str, options: &Options, word: &str) -> Meaning {
         }
         return found;
     }
-    // `node -pe` and the `-oc` of a shell go on after such a letter.
-    let row = ["node", "bun"].contains(&program) || is_shell(program);
+    // `node -pe`, `csh -cf` and the `-oc` of a shell go on after such a letter.
+    let row = ["node", "bun", "csh", "tcsh"].contains(&program) || is_shell(program);
     for (at, letter) in word.char_indices().skip(1) {
         let value = usize::from(at + letter.len_utf8() == word.len() || row);
         found.letters.push(letter);
         if options.code.contains(letter) {
             (found.code, found.values) = (Some(letter), value);
         } else if options.loads.contains(letter) {
-            found.values = value;
+            found.values += value;
         } else if options.text.contains(letter) {
             found.text = true;
             found.values += value;
@@ -203,6 +210,18 @@ fn meaning(program: &str, options: &Options, word: &str) -> Meaning {
         }
     }
     found
+}
+/// How many words at the start are known options and their values.
+fn leading(program: &str, options: &Options, rest: &[String]) -> usize {
+    let mut at = 0;
+    while let Some(word) = rest.get(at).filter(|word| word.starts_with('-')) {
+        let found = meaning(program, options, word);
+        if found.unknown {
+            break;
+        }
+        at = (at + 1 + found.values).min(rest.len());
+    }
+    at
 }
 fn is_shell(program: &str) -> bool {
     SHELLS.contains(&program) && program != "fish"
@@ -250,7 +269,7 @@ fn read(words: &Words, program: &str, options: &Options, rest: &[String]) -> boo
         }
         // `node -p -e CODE`: the first of the two has no value.
         if ["node", "bun"].contains(&program) && found.code.is_some() && rest.get(at).is_some_and(|next| next.starts_with('-')) {
-            found.values = 0;
+            (found.values, found.code) = (0, None);
         }
         let values = &rest[at.min(rest.len())..(at + found.values).min(rest.len())];
         if found.unknown || !found.text && (words.open(word) || words.any(values)) {
@@ -301,6 +320,8 @@ mod tests {
             &["uv", "run", "--python-preference", "system", "{x}"], &["uvx", "--exclude-newer", "2024", "{x}"], &["npx", "--prefix", "/p", "{x}"], &["npx", "-c", "{x}"], &["uv", "add", "{x}"], &["uv", "pip", "install", "{x}"],
             &["ruby", "--disable", "gems", "-e", "{x}"], &["python3", "-m", "timeit", "{x}"], &["python3", "-mpdb", "{x}"], &["deno", "serve", "--port", "8000", "{x}"], &["deno", "repl", "--eval", "{x}"], &["swift", "run", "{x}"],
             &["bash", "-c", "echo {argument name=\"V\" options=\"a, b\"} {argument name=\"V\"}"], &["bash", "-c", "echo {argument name=\"V\" options=\" , \"}"],
+            &["bash", "-c", "echo {argument name=\"V\" options=a,b}"], &["bash", "-c", "echo {argument name=\"options=\" options=a}"], &["zsh", "-oextendedglob", "-c", "{x}"], &["zsh", "-onoglob", "-c", "{x}"], &["csh", "-cf", "{x}"],
+            &["node", "--inspect-port", "9229", "{x}"], &["node", "--trace-event-categories", "v8", "{x}"], &["node", "-p", "-r", "fs", "{x}"], &["uv", "run", "--no-extra", "foo", "{x}"], &["uv", "run", "--no-build-package", "foo", "python", "-c", "{x}"], &["uv", "--directory", "/p", "run", "{x}"], &["uv", "--unknown", "run", "own.py", "{x}"], &["python3", "-m", "unittest", "{x}"],
         ] {
             assert!(judged(line), "{line:?}");
         }
@@ -314,7 +335,7 @@ mod tests {
             &["env", "A=1", "own", "{x}"], &["env", "python3", "own.py", "{x}"], &["timeout", "5", "own", "{x}"], &["sudo", "-u", "root", "own", "{x}"], &["uv", "run", "own.py", "{x}"],
             &["/bin/echo", "{x}"], &["grep", "-e", "{x}", "file"], &["awk", "{input} x"], &["sh", "-c", "{date | trim}"], &["sh", "-c", "{uuid}"],
             &["caffeinate", "-t", "{x}"], &["caffeinate", "-di", "-t", "{x}"], &["timeout", "{x}", "own"], &["nice", "-n", "{x}", "own"], &["nice", "-5", "own", "{x}"], &["env", "-C", "{x}", "own"], &["env", "NAME={x}", "own.sh"], &["env", "-i", "NAME={x}", "sh", "-c", "echo \"$NAME\""],
-            &["bash", "-c", "echo {argument name=\"V\" options=\"a, b\"}"], &["bash", "-eu", "own.sh", "{x}"], &["zsh", "-f", "own.zsh", "{x}"], &["bash", "{invocation-provenance}", "own.sh", "{x}"], &["bash", "--norc", "own.sh", "{x}"], &["python3", "-u", "-W", "ignore", "own.py", "{x}"], &["python3", "-m", "http.server", "{x}"],
+            &["bash", "-c", "echo {argument name=\"V\" options=\"a, b\"}"], &["bash", "-eu", "own.sh", "{x}"], &["uv", "--quiet", "--directory", "/p", "run", "own.py", "{x}"], &["bash", "-euo", "pipefail", "own.sh", "{x}"], &["zsh", "-f", "own.zsh", "{x}"], &["bash", "{invocation-provenance}", "own.sh", "{x}"], &["bash", "--norc", "own.sh", "{x}"], &["python3", "-u", "-W", "ignore", "own.py", "{x}"], &["python3", "-m", "http.server", "{x}"],
             &["node", "--no-warnings", "own.js", "{x}"], &["node", "-pe", "1", "{x}"], &["deno", "run", "-A", "--allow-net", "own.ts", "{x}"], &["ruby", "-r", "json", "own.rb", "{x}"], &["perl", "-w", "own.pl", "{x}"], &["perl", "-Mstrict", "-e", "1", "{x}"], &["lua", "own.lua", "{x}"], &["sed", "-E", "s/a/b/", "{x}"], &["swift", "own.swift", "{x}"], &["npx", "-y", "own", "{x}"], &["uvx", "own", "{x}"], &["fish", "own.fish", "{x}"],
         ] {
             assert!(!judged(line), "{line:?}");

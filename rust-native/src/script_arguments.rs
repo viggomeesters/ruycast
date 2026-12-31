@@ -234,6 +234,15 @@ mod tests {
         assert!(error.contains("standard input") && !error.contains("own key"), "{error}");
     }
     #[test]
+    fn a_value_in_code_is_only_allowed_when_the_app_limits_it() {
+        for (argument, limited) in [(r#"{argument name="V" options="a, b"}"#, true), (r#"{argument name="V" options="a" default="a" | trim}"#, true), (r#"{argument name="V" options=a,b}"#, false), (r#"{argument name="V" options=""}"#, false), (r#"{argument name="V" options=" , "}"#, false), (r#"{argument name="V" options = "a"}"#, false), (r#"{argument name="V"}"#, false)] {
+            let command = Command { target: "/bin/sh".into(), ..script(&["-c", &format!("echo {argument}")], None) };
+            let refuses = run(&command, json!({"V":"$(id)"})).is_err();
+            assert_eq!(refuses, limited, "{argument}");
+            assert_eq!(crate::outside::refused(&command, crate::outside::Caller::Mcp).is_none(), limited, "{argument}");
+        }
+    }
+    #[test]
     fn copied_text_is_noticed_also_behind_a_snippet() {
         let snippet = |name: &str, text: &str| serde_json::from_value::<Command>(json!({"id":name,"title":name,"kind":"snippet","target":text})).unwrap();
         let commands = [snippet("Plain", "Hello"), snippet("Copied", "Re: {clipboard}")];
