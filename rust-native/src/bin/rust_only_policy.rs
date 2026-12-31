@@ -632,25 +632,26 @@ fn local_target(document: &str, link: &str) -> Option<String> {
     Some(parts.join("/"))
 }
 
-/// Tokens with a start of their own, and how many characters follow at least.
-const TOKENS: [(&str, usize, &str); 17] = [
-    ("ghp_", 36, "GitHub token"),
-    ("gho_", 36, "GitHub token"),
-    ("ghu_", 36, "GitHub token"),
-    ("ghs_", 36, "GitHub token"),
-    ("ghr_", 36, "GitHub token"),
-    ("github_pat_", 60, "GitHub token"),
-    ("glpat-", 20, "GitLab token"),
-    ("npm_", 36, "npm token"),
-    ("AKIA", 16, "AWS key"),
-    ("ASIA", 16, "AWS key"),
-    ("AIza", 35, "Google key"),
-    ("sk-ant-", 40, "API key"),
-    ("sk-proj-", 40, "API key"),
-    ("sk_live_", 24, "Stripe key"),
-    ("rk_live_", 24, "Stripe key"),
-    ("xoxb-", 24, "Slack token"),
-    ("xoxp-", 24, "Slack token"),
+/// Tokens with a start of their own, how many characters follow at least, and
+/// which besides letters and digits.
+const TOKENS: [(&[u8], usize, &[u8], &str); 17] = [
+    (b"ghp_", 36, b"", "GitHub token"),
+    (b"gho_", 36, b"", "GitHub token"),
+    (b"ghu_", 36, b"", "GitHub token"),
+    (b"ghs_", 36, b"", "GitHub token"),
+    (b"ghr_", 36, b"", "GitHub token"),
+    (b"github_pat_", 60, b"_", "GitHub token"),
+    (b"glpat-", 20, b"_-", "GitLab token"),
+    (b"npm_", 36, b"", "npm token"),
+    (b"AKIA", 16, b"", "AWS key"),
+    (b"ASIA", 16, b"", "AWS key"),
+    (b"AIza", 35, b"_-", "Google key"),
+    (b"sk-ant-", 40, b"_-", "API key"),
+    (b"sk-proj-", 40, b"_-", "API key"),
+    (b"sk_live_", 24, b"", "Stripe key"),
+    (b"rk_live_", 24, b"", "Stripe key"),
+    (b"xoxb-", 24, b"-", "Slack token"),
+    (b"xoxp-", 24, b"-", "Slack token"),
 ];
 
 /// Lines that hold something shaped like a secret, without the secret. It knows
@@ -658,48 +659,54 @@ const TOKENS: [(&str, usize, &str); 17] = [
 /// secrets need a reader. Test addresses use the password `secret`.
 fn secrets(bytes: &[u8]) -> Vec<(usize, &'static str)> {
     let mut found = Vec::new();
-    for (index, line) in bytes.split(|byte| *byte == b'\n').enumerate() {
-        let kinds = TOKENS
-            .iter()
-            .filter(|(start, length, _)| holds_token(line, start.as_bytes(), *length))
-            .map(|(_, _, kind)| *kind)
-            .chain(holds_private_key(line).then_some("private key"))
-            .chain(holds_password(line).then_some("password in an address"));
-        found.extend(kinds.map(|kind| (index + 1, kind)));
+    let mut line = 1;
+    // One pass that stops only at a byte that can start one: it reads every
+    // file of the repository, also in a build without optimization.
+    for (at, byte) in bytes.iter().enumerate() {
+        let kind = match byte {
+            b'\n' => {
+                line += 1;
+                None
+            }
+            b'g' | b'n' | b'A' | b's' | b'r' | b'x' => token(bytes, at),
+            b'-' => private_key(&bytes[at..]).then_some("private key"),
+            b':' => password(&bytes[at..]).then_some("password in an address"),
+            _ => None,
+        };
+        found.extend(kind.map(|kind| (line, kind)));
     }
     found
 }
 
-/// Where `part` starts in `line`.
-fn places<'a>(line: &'a [u8], part: &'a [u8]) -> impl Iterator<Item = usize> + 'a {
-    line.windows(part.len()).enumerate().filter(move |(_, window)| *window == part).map(|(at, _)| at)
-}
-
-fn holds_token(line: &[u8], start: &[u8], length: usize) -> bool {
-    places(line, start).any(|at| {
-        let word = |byte: &u8| byte.is_ascii_alphanumeric() || b"_-".contains(byte);
-        !at.checked_sub(1).is_some_and(|before| line[before].is_ascii_alphanumeric())
-            && line[at + start.len()..].iter().take_while(|byte| word(byte)).count() >= length
+fn token(bytes: &[u8], at: usize) -> Option<&'static str> {
+    if at.checked_sub(1).is_some_and(|before| bytes[before].is_ascii_alphanumeric()) {
+        return None;
+    }
+    TOKENS.iter().find_map(|(start, length, besides, kind)| {
+        let rest = bytes[at..].strip_prefix(*start)?;
+        let part = |byte: &&u8| match *kind {
+            "AWS key" => byte.is_ascii_uppercase() || byte.is_ascii_digit(),
+            _ => byte.is_ascii_alphanumeric() || besides.contains(byte),
+        };
+        (rest.iter().take_while(part).count() >= *length).then_some(*kind)
     })
 }
 
-fn holds_private_key(line: &[u8]) -> bool {
-    places(line, b"-----BEGIN ").any(|at| {
-        let label = &line[at + 11..];
-        places(label, b"-----").next().is_some_and(|end| places(&label[..end], b"PRIVATE KEY").next().is_some())
-    })
+fn private_key(bytes: &[u8]) -> bool {
+    let Some(rest) = bytes.strip_prefix(b"-----BEGIN ") else { return false };
+    let label = rest.split(|byte| *byte == b'\n').next().unwrap_or_default();
+    let end = label.windows(5).position(|part| part == b"-----");
+    end.is_some_and(|end| label[..end].windows(11).any(|part| part == b"PRIVATE KEY"))
 }
 
-fn holds_password(line: &[u8]) -> bool {
-    places(line, b"://").any(|at| {
-        let rest = &line[at + 3..];
-        let end = rest.iter().position(|byte| byte.is_ascii_whitespace() || b"/?#\"'`<>\\".contains(byte)).unwrap_or(rest.len());
-        let Some(host) = rest[..end].iter().rposition(|byte| *byte == b'@') else { return false };
-        let Some(colon) = rest[..host].iter().position(|byte| *byte == b':') else { return false };
-        let password = &rest[colon + 1..host];
-        // One or two characters, or a placeholder, protect nothing.
-        password.len() > 2 && password != b"secret" && !password.iter().any(|byte| b"{}$".contains(byte))
-    })
+fn password(bytes: &[u8]) -> bool {
+    let Some(rest) = bytes.strip_prefix(b"://") else { return false };
+    let end = rest.iter().position(|byte| byte.is_ascii_whitespace() || b"/?#,\"'`<>\\".contains(byte)).unwrap_or(rest.len());
+    let Some(host) = rest[..end].iter().rposition(|byte| *byte == b'@') else { return false };
+    let Some(colon) = rest[..host].iter().position(|byte| *byte == b':') else { return false };
+    let password = &rest[colon + 1..host];
+    // One or two characters, or a placeholder, protect nothing.
+    password.len() > 2 && password != b"secret" && !matches!(password[0], b'{' | b'$')
 }
 
 fn has_shebang(path: &Path) -> io::Result<bool> {

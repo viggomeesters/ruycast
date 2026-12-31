@@ -134,6 +134,7 @@ fn keys_tokens_and_passwords_are_refused_without_repeating_them() {
         ("rust-native/tests/example.json", format!("[\"sk-ant-{body}\"]"), "possible API key: rust-native/tests/example.json:1"),
         ("docs/key.md", format!("{begin}EC PRIVATE KEY-----"), "possible private key: docs/key.md:1"),
         ("docs/link.md", format!("<https://me:{}@example.org/a>", "hunter2!"), "possible password in an address: docs/link.md:1"),
+        ("docs/link.md", format!("postgres://admin:{}@host", "hunter2$x{y}"), "possible password in an address: docs/link.md:1"),
     ];
     for (path, text, expected) in cases {
         let before = fs::read_to_string(fixture.0.join(path)).unwrap_or_default();
@@ -144,7 +145,7 @@ fn keys_tokens_and_passwords_are_refused_without_repeating_them() {
         fixture.write(path, &before);
     }
     fixture.write("docs/plain.md", &format!(
-        "<https://user:secret@example.org> <https://example.org:8080/a@b> <https://{{name}}:{{password}}@example.org> ghp_short xghp_{body} {begin}CERTIFICATE-----"
+        "<https://user:secret@example.org> <https://example.org:8080/a@b> <https://{{name}}:{{password}}@example.org> http://localhost:3000,me@example.org ASIA_PACIFIC_NORTHEAST_REGION npm_config_{body} ghp_short xghp_{body} {begin}CERTIFICATE-----"
     ));
     let result = verify(&fixture.0);
     assert_eq!(result["ok"], true, "{result}");

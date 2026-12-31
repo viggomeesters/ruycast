@@ -19,27 +19,37 @@ const ACCEPTED: [(&str, &str); 1] = [
     ("RUSTSEC-2026-0543", "chrono"),
 ];
 
-fn report(lock: &Path) -> Value {
-    let run = |options: &[&str]| {
-        let child = Command::new("cargo")
-            .args(["audit", "--json", "--file"])
-            .arg(lock)
-            .args(options)
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .unwrap();
-        let output = child_output::wait(child, Duration::from_secs(90));
-        // It also ends with an error when it found something, so only the
-        // report counts.
-        serde_json::from_slice(&output.stdout).map_err(|_| String::from_utf8_lossy(&output.stderr).into_owned())
-    };
-    run(&[]).unwrap_or_else(|online| {
-        // Without a connection the copy of the last check has to do.
-        run(&["--no-fetch", "--stale"]).unwrap_or_else(|local| {
-            panic!("cargo audit gave no report; `cargo install cargo-audit --locked` installs it.\n{online}\n{local}")
-        })
+/// Reads the report of one lock file; it also ends with an error when it found
+/// something, so only the report counts.
+fn audit(lock: &Path, options: &[&str]) -> Result<Value, String> {
+    let child = Command::new("cargo")
+        .args(["audit", "--json", "--file"])
+        .arg(lock)
+        .args(options)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let output = child_output::try_wait_with_limit(child, Duration::from_secs(40), 1024 * 1024).map_err(|error| error.to_string())?;
+    let said = String::from_utf8_lossy(&output.stderr).into_owned();
+    if said.contains("couldn't check if the package is yanked") {
+        return Err(said);
+    }
+    serde_json::from_slice(&output.stdout).map_err(|_| said)
+}
+/// Without a connection the copy of the last check has to do, from then on.
+fn report(lock: &Path, online: &mut bool) -> Value {
+    let mut said = String::new();
+    if *online {
+        match audit(lock, &[]) {
+            Ok(report) => return report,
+            Err(error) => said = error,
+        }
+        *online = false;
+    }
+    audit(lock, &["--no-fetch", "--stale"]).unwrap_or_else(|error| {
+        panic!("cargo audit gave no complete report; `cargo install cargo-audit --locked` installs it.\n{said}\n{error}")
     })
 }
 /// Every advisory and withdrawn version in a report, as (name to accept, package).
@@ -59,14 +69,17 @@ fn problems(report: &Value) -> Vec<(String, String)> {
 fn lock_files_have_no_unread_advisory_or_withdrawn_version() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
     let mut found = vec![];
+    let mut online = true;
     for (folder, shipped) in [("rust", true), ("rust-native", true), ("rust/work-writer", false)] {
         let lock = root.join(folder).join("Cargo.lock");
         // The public source export leaves the last one out.
         if !shipped && !lock.exists() {
             continue;
         }
-        let report = report(&lock);
+        let report = report(&lock, &mut online);
         assert!(report["lockfile"]["dependency-count"].as_u64().is_some_and(|count| count > 0), "{folder}: {report}");
+        // An audit.toml of this user could hide something.
+        assert_eq!(report["settings"]["ignore"], serde_json::json!([]), "{folder}");
         found.extend(problems(&report).into_iter().map(|(id, package)| (folder, id, package)));
     }
     let accepted = |id: &str, package: &str| ACCEPTED.contains(&(id, package));
