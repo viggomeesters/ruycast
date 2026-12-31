@@ -333,7 +333,7 @@ fn a_refusal_by_macos_while_taking_over_leaves_both_as_they_were() {
     runs(&h, "canvas");
 }
 /// What is said about the hotkey of Sketchpad, until macOS gives it back.
-const LOST: &str = "macOS or another app uses ⌥ ⌘ J of “Sketchpad”. All hotkeys are off until it is free or you change it.";
+const LOST: &str = "⌥ ⌘ J of “Sketchpad” is off: macOS or another app uses it. It comes back when it is free.";
 #[test]
 fn a_hotkey_that_macos_keeps_does_not_stop_another_save() {
     let h = host("light");
@@ -373,6 +373,46 @@ fn a_hotkey_that_macos_keeps_does_not_stop_another_save() {
     h.settled(|s| s["keyboardError"].is_null());
     actions::view(&h, |v| !text_contains(v, "macOS or another app"));
     runs(&h, "sketch");
+}
+/// ⌥⌘K, as macOS registers it: only a hotkey that is on reaches Ruycast.
+const K: u32 = 40;
+fn gives(value: &mut Value, id: &str, key: &str) {
+    value["commands"].as_array_mut().unwrap().iter_mut().find(|command| command["id"] == id).unwrap()["hotkey"] = json!(key);
+}
+#[test]
+fn a_start_with_a_hotkey_that_another_app_has_keeps_the_rest_working() {
+    let h = host_with("light", |h, config| {
+        gives(config, "fixture.notes", "alt+cmd+k");
+        fs::write(h.base.join("fail-code"), J.0.to_string()).unwrap();
+    });
+    let warned = h.settled(|s| s["keyboardError"] == LOST);
+    assert_eq!((&warned["hotkeyWarnings"], &warned["keyboardActivationPending"]), (&json!([LOST]), &json!(false)), "{warned}");
+    assert_eq!(emit(&h, J.0, J_SYSTEM, json!({})), json!([-9874]));
+    assert_eq!(emit(&h, K, J_SYSTEM, json!({})), json!([0]));
+    until("the other hotkey", || json!(h.base.join("notes").exists()), |ran| ran == true);
+    // Something else can be saved, and the CLI says what is off.
+    record(&h, "canvasfixture", (46, CMD | OPT, "m"));
+    actions::saved(&h);
+    assert_eq!(actions::command(&h, "fixture.canvas")["hotkey"], "alt+cmd+m");
+    let reloaded = h.rpc(&json!({"op":"reload"}));
+    assert_eq!((&reloaded["ok"], &reloaded["result"]["hotkeyWarnings"]), (&json!(true), &json!([LOST])), "{reloaded}");
+    // Nothing happens in Ruycast, and the hotkey still comes back.
+    fs::remove_file(h.base.join("fail-code")).unwrap();
+    h.settled(|s| s["keyboardError"].is_null() && s["hotkeyWarnings"] == json!([]));
+    runs(&h, "sketch");
+}
+#[test]
+fn turning_on_a_command_with_a_refused_hotkey_names_it() {
+    let h = host_with("light", |_, config| {
+        gives(config, "fixture.notes", "alt+cmd+k");
+        config["commands"].as_array_mut().unwrap().iter_mut().find(|command| command["id"] == "fixture.notes").unwrap()["enabled"] = json!(false);
+    });
+    fs::write(h.base.join("fail-code"), K.to_string()).unwrap();
+    let mut config = actions::config(&h);
+    config["commands"].as_array_mut().unwrap().iter_mut().find(|command| command["id"] == "fixture.notes").unwrap().as_object_mut().unwrap().remove("enabled");
+    h.replace(&config, None);
+    let error = until("the refusal", || status(&h), |s| s["configError"].is_string() && s["configurationUpdating"] == false);
+    assert_eq!(error["configError"], "macOS or another app uses ⌥ ⌘ K of “Notebook”. Change that hotkey first.");
 }
 #[test]
 fn two_hotkeys_that_macos_keeps_can_be_removed_one_by_one() {

@@ -170,6 +170,16 @@ impl Drop for OwnedDir {
         let _ = fs::remove_dir_all(&self.0);
     }
 }
+/// What a host that is alive but does not answer is doing: its processor time,
+/// and where its threads are.
+fn stuck(pid: u32) -> String {
+    let run = |program: &str, arguments: &[&str]| match Command::new(program).args(arguments).stdin(Stdio::null()).output() {
+        Ok(output) => String::from_utf8_lossy(&output.stdout).lines().take(80).collect::<Vec<_>>().join("\n"),
+        Err(error) => format!("{program}: {error}"),
+    };
+    let pid = pid.to_string();
+    format!("{}\n{}", run("/bin/ps", &["-o", "stat,time,etime", "-p", &pid]), run("/usr/bin/sample", &[&pid, "1", "-mayDie"]))
+}
 struct Drain {
     stop: Arc<AtomicBool>,
     result: mpsc::Receiver<io::Result<Vec<u8>>>,
@@ -349,7 +359,8 @@ impl Host {
         let err = Drain::new(stderr);
         self.drains = Some((out, err));
         let socket = self.socket();
-        status_rpc::wait(&socket, timeout, || {
+        let pid = self.process.as_ref().unwrap().id();
+        status_rpc::wait_or(&socket, timeout, || {
             let Some(status) = self.process.as_mut().unwrap().try_wait().unwrap() else { return true };
             // Without this the reason is lost with the host. It says why it
             // does not start on stdout, as JSON.
@@ -358,7 +369,7 @@ impl Host {
                 eprintln!("owned host: {status}\nstdout: {}\nstderr: {}", String::from_utf8_lossy(&out), String::from_utf8_lossy(&err));
             }
             false
-        });
+        }, || stuck(pid));
     }
     #[track_caller]
     pub fn rpc(&self, request: &Value) -> Value {

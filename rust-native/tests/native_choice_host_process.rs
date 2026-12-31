@@ -350,7 +350,8 @@ fn compatible_confirmed_configuration_preserves_user_draft() {
             && s["keywordGeneration"] == s["keyboardGeneration"]
             && s["configurationUpdating"] == false
     });
-    assert_eq!(choice(&h, "read-request", json!({}))["phase"], "Visible");
+    let request = choice(&h, "read-request", json!({}));
+    assert_eq!(request["phase"], "Visible", "{request}");
     let view = choice(&h, "read", json!({}));
     assert_eq!(view["values"], json!(["Kept", "!"]));
     assert_eq!(view["appearance"], "NSAppearanceNameAqua");

@@ -291,7 +291,11 @@ pub struct Server {
     receiver: mpsc::Receiver<Request>,
     shared: Arc<Shared>,
     active: Option<Request>,
+    /// When the refused hotkeys were last asked for.
+    asked: Option<std::time::Instant>,
 }
+/// The main thread wakes often; macOS is not asked again every time.
+const ASK_AGAIN: std::time::Duration = std::time::Duration::from_secs(1);
 pub fn channel() -> (Client, Server) {
     let (sender, receiver) = mpsc::sync_channel(1);
     let shared = Arc::new(Shared {
@@ -334,6 +338,7 @@ pub fn channel() -> (Client, Server) {
             receiver,
             shared,
             active: None,
+            asked: None,
         },
     )
 }
@@ -732,7 +737,7 @@ impl Client {
     }
 }
 impl Server {
-    fn sync_recorders<P: Platform>(&self, registry: &mut Registry<P>) {
+    fn sync_recorders<P: Platform>(&mut self, registry: &mut Registry<P>) {
         if self.shared.recorders.load(Ordering::Acquire) != 0 {
             self.shared.gate(false);
             registry.suspend();
@@ -742,18 +747,30 @@ impl Server {
                 .then(|| "Hotkeys could not be paused. Reload the configuration before recording.".into());
         } else {
             self.shared.recorder_ready.store(false, Ordering::Release);
-            let result = registry.resume_if(|| {
+            let live = || {
                 self.shared.running.load(Ordering::Acquire)
                     && self.shared.recorders.load(Ordering::Acquire) == 0
-            });
+            };
+            let result = registry.resume_if(live);
+            if registry.unavailable().is_none() {
+                self.asked = None;
+            } else if self.asked.is_none_or(|asked| asked.elapsed() >= ASK_AGAIN) {
+                // The first time they were refused just now.
+                if self.asked.replace(std::time::Instant::now()).is_some() {
+                    registry.retry_refused(live);
+                }
+            }
             let ready = result.is_ok()
                 && self.shared.running.load(Ordering::Acquire)
                 && self.shared.recorders.load(Ordering::Acquire) == 0;
             self.shared.gate(ready);
             let mut error = self.shared.error.lock().unwrap_or_else(|e| e.into_inner());
-            // While a save is prepared, the hotkeys are not asked for again.
-            if result.is_ok() || !registry.is_staged() || error.is_none() {
-                *error = result.err();
+            // A recorder that started meanwhile reads only what is about itself,
+            // and while a save is prepared the hotkeys are not asked for again.
+            if self.shared.recorders.load(Ordering::Acquire) == 0
+                && (result.is_ok() || !registry.is_staged() || error.is_none())
+            {
+                *error = result.err().or_else(|| registry.unavailable());
             }
         }
     }
@@ -835,8 +852,7 @@ impl Server {
                     || self.shared.recording_epoch.load(Ordering::Acquire) == recording_epoch)
         };
         let plan = std::mem::take(&mut request.plan);
-        // Without a recorder the hotkeys are only off when macOS refused one.
-        let result = if recording_at_entry { registry.stage_if(plan, live) } else { registry.revive_if(plan, live) };
+        let result = registry.stage_if(plan, live);
         // A nested SDK call may have started a recorder. Retire physical keys
         // before publishing prepare/activation readiness or reopening the gate.
         self.sync_recorders(registry);

@@ -134,6 +134,9 @@ pub(crate) struct Callback {
     main: MainThreadMarker,
     choice: RefCell<Option<Rc<choice::Request>>>,
     choice_lives: Rc<Cell<usize>>,
+    /// Why the last form closed, for a test that did not expect it.
+    #[cfg(feature = "test-tools")]
+    choice_closed: RefCell<serde_json::Value>,
     weak: Weak<Callback>,
     input_epoch: Cell<u64>,
     cursor: RefCell<Option<PendingCursor>>,
@@ -175,6 +178,7 @@ impl Callback {
         let callback = self.expanded.borrow().clone();
         callback(id);
     }
+    #[cfg_attr(feature = "test-tools", track_caller)]
     fn cancel_choice(&self) {
         let request = self.choice.borrow_mut().take();
         if let Some(request) = request {
@@ -213,6 +217,7 @@ impl Callback {
         self.last_gate.set(None);
         drop(old);
     }
+    #[cfg_attr(feature = "test-tools", track_caller)]
     fn interrupt(&self) {
         self.note_observation_gap();
         self.live.set(false);
@@ -634,6 +639,8 @@ impl Service {
                 main,
                 choice: RefCell::new(None),
                 choice_lives: Rc::new(Cell::new(0)),
+                #[cfg(feature = "test-tools")]
+                choice_closed: RefCell::default(),
                 weak: weak.clone(),
                 input_epoch: Cell::new(0),
                 cursor: RefCell::new(None),
@@ -1193,7 +1200,7 @@ pub fn fixture(request: &serde_json::Value) -> Result<serde_json::Value, String>
                 return match current {
                     Some(choice) => choice.fixture_control(request),
                     None => Ok(
-                        serde_json::json!({"phase":"None","lives":service.callback.choice_lives.get()}),
+                        serde_json::json!({"phase":"None","lives":service.callback.choice_lives.get(),"closed":service.callback.choice_closed.borrow().clone()}),
                     ),
                 };
             }

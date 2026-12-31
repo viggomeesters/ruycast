@@ -2,6 +2,8 @@
 
 ## 0.9.0 — current development
 
+- When macOS or another app has one of your hotkeys, only that hotkey is off. Before, all hotkeys stopped, and when it was already taken at the start no change could be saved. The launcher and `ruycast status` name the hotkey and its command, and it comes back by itself when it is free. Turning on a command whose hotkey is taken names that command too, instead of a number.
+
 - Links, assistants and other programs get less room. Copying an earlier password from Password History outside the launcher now always asks on screen, also with `--confirm`. A script that would run a value from a link or an assistant as code, such as `sh -c "say {argument …}"`, is refused for them; from the launcher it works as before. Website icons are not fetched from your local network when a website points there.
 
 - The installer keeps the newest three backups and permanently deletes its older ones after a successful update. They took space and held old configurations.

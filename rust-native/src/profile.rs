@@ -674,7 +674,7 @@ impl ConfigStore {
                 let mut stage = self
                     .effects
                     .as_ref()
-                    .map(|effect| effect(&next.0))
+                    .map(|effect| effect(&next.0).map_err(|error| crate::hotkey_conflict::named(&next.0, error)))
                     .transpose()?;
                 // Native staging may yield to other processes; never adopt an
                 // overwritten candidate after that asynchronous service boundary.

@@ -290,6 +290,9 @@ pub(super) fn finish_configuration(
                     Ok(payload) => payload.response.unwrap_or_else(|| json!({"ok":true})),
                     Err(error) => json!({"ok":false,"error":error}),
                 };
+                if let (Some(warnings), Some(lost)) = (response["result"]["hotkeyWarnings"].as_array_mut(), state.lost_hotkeys()) {
+                    warnings.push(json!(lost));
+                }
                 response["configurationWrite"] =
                     json!({"published":completed.published,"outcomeUncertain":completed.uncertain});
                 response["keyboardActivationPending"] = json!(state.configuration.needs_effects());

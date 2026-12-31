@@ -50,6 +50,8 @@ fn enqueue_press(
 // Same ingress capacity as the existing owner queue. The credit survives a
 // popped/in-flight head and stays owned until forwarding or explicit retirement.
 const CAPACITY: usize = 32;
+/// Seconds until a refused hotkey is asked for again.
+const ASK_AGAIN: f64 = 2.;
 struct Credit(Arc<AtomicUsize>);
 impl Drop for Credit {
     fn drop(&mut self) {
@@ -208,6 +210,10 @@ pub(crate) struct Service {
     keywords: Rc<ruycast_native::keyword_capture::Service>,
     keyword_timer: Option<crate::main_loop::Timer>,
     keyword_deadline: Option<std::time::Instant>,
+    /// Asks again for a refused hotkey when nothing else wakes the main thread.
+    refused_timer: Option<crate::main_loop::Timer>,
+    /// The refusal that the runtime was woken for.
+    refusal: Option<String>,
     environment: crate::keyboard_environment::Environment,
     inbox: mpsc::Receiver<Queued>,
     pending: VecDeque<Queued>,
@@ -362,6 +368,8 @@ impl Service {
             keywords,
             keyword_timer: None,
             keyword_deadline: None,
+            refused_timer: None,
+            refusal: None,
             environment,
             inbox,
             pending: VecDeque::with_capacity(CAPACITY),
@@ -421,6 +429,25 @@ impl Service {
             self.client.publish_shortcut_pause(paused.map(|paused| (self.pause_round, paused)));
         }
         due || news
+    }
+    fn watch_refusal(&mut self) {
+        let refusal = self.client.error();
+        if refusal.is_none() {
+            self.refused_timer.take();
+        } else if self.refused_timer.as_ref().is_none_or(|timer| !timer.valid()) {
+            let client = self.client.clone();
+            match crate::main_loop::Timer::new_common(self.main, ASK_AGAIN, move || client.wake_main()) {
+                Ok(timer) => self.refused_timer = Some(timer),
+                Err(_) => {
+                    self.failed.store(true, Ordering::Release);
+                    self.client.stop();
+                }
+            }
+        }
+        // The launcher says it, also when it is open already.
+        if refusal != self.refusal && self.events.try_send(HostEvent::UiWake).is_ok() {
+            self.refusal = refusal;
+        }
     }
     fn live(&self, event: &RoutedPress) -> bool {
         self.client.running()
@@ -531,6 +558,7 @@ impl Service {
                 self.client.note_look();
             }
         }
+        self.watch_refusal();
         self.keywords.pump();
         self.feedback.drain(&self.events, &self.ui);
         self.expansions.drain(&self.events);
@@ -585,6 +613,7 @@ impl Service {
             self.client.stop();
         }
         self.keyword_timer.take();
+        self.refused_timer.take();
         self.keyword_deadline = None;
         self.pending.clear();
         self.feedback.0.borrow_mut().take();

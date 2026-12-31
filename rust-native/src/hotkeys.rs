@@ -134,8 +134,7 @@ struct Staged<H> {
     generation: u64,
     plan: Plan,
     added: BTreeMap<String, Registration<H>>,
-    /// Staged while no hotkey was active; see `revive_if`.
-    revives: bool,
+    refused: Vec<(String, i32)>,
 }
 pub struct Registry<P: Platform> {
     platform: P,
@@ -148,7 +147,8 @@ pub struct Registry<P: Platform> {
     current_generation: u64,
     suspended: bool,
     warnings: Vec<String>,
-    /// The hotkeys that macOS refused at the last attempt, and its reason.
+    /// The hotkeys of the current plan that macOS does not give out, and its
+    /// reason. The others work.
     refused: Vec<(String, i32)>,
 }
 impl<P: Platform> Registry<P> {
@@ -175,6 +175,10 @@ impl<P: Platform> Registry<P> {
     }
     pub fn warnings(&self) -> &[String] {
         &self.warnings
+    }
+    /// The hotkeys that are off because macOS refused them.
+    pub fn unavailable(&self) -> Option<String> {
+        (!self.refused.is_empty()).then(|| refusal(&self.refused))
     }
     /// A plan is prepared, and its writer has not decided yet.
     pub fn is_staged(&self) -> bool {
@@ -204,6 +208,9 @@ impl<P: Platform> Registry<P> {
     pub fn stage(&mut self, plan: Plan) -> Result<u64, String> {
         self.stage_if(plan, || true)
     }
+    /// A hotkey that macOS refuses is no reason to refuse the plan when it does
+    /// what it did, or at the start: it is off until macOS gives in. Given to
+    /// a command that did not have it, it would be saved and not work.
     pub fn stage_if(&mut self, plan: Plan, live: impl Fn() -> bool) -> Result<u64, String> {
         if self.pending.is_some() {
             return Err("A keyboard configuration is already pending.".into());
@@ -213,7 +220,7 @@ impl<P: Platform> Registry<P> {
             .checked_add(1)
             .ok_or("Keyboard generation exhausted.")?;
         self.warnings.clear();
-        self.refused.clear();
+        let mut refused = vec![];
         self.retry_retired();
         if !self.warnings.is_empty() {
             return Err(self.warnings.join(" "));
@@ -243,7 +250,7 @@ impl<P: Platform> Registry<P> {
                     Ok(handle) => {
                         added.insert(key.clone(), Registration { id, handle });
                     }
-                    Err(status) => self.refused.push((key.clone(), status)),
+                    Err(status) => refused.push((key.clone(), status)),
                 }
             }
         }
@@ -253,48 +260,28 @@ impl<P: Platform> Registry<P> {
             }
             return Err("Keyboard configuration was cancelled.".into());
         }
-        if !self.refused.is_empty() {
+        let action = |plan: &Plan, key: &str| plan.carbon.get(key).map(|binding| binding.action.clone());
+        let new: Vec<_> = refused
+            .iter()
+            .filter(|(key, _)| self.current_generation != 0 && action(&plan, key) != action(&self.current, key))
+            .cloned()
+            .collect();
+        if !new.is_empty() {
             for reg in added.into_values() {
                 self.release(reg.handle);
             }
-            return Err(refusal(&self.refused));
+            return Err(refusal(&new));
         }
         self.pending = Some(Staged {
             generation,
             plan,
             added,
-            revives: false,
+            refused,
         });
         Ok(generation)
     }
-    /// Stages like `stage_if` when nobody records any more, but the hotkeys
-    /// did not come back because macOS refused one. The new plan is asked for
-    /// then: otherwise it would be saved with a new hotkey that does not work.
-    /// A refused hotkey that does what it did is no reason to refuse the plan.
-    /// That one is staged as it was, without any hotkey, until macOS gives in.
-    pub fn revive_if(&mut self, plan: Plan, live: impl Fn() -> bool) -> Result<u64, String> {
-        if !self.suspended {
-            return self.stage_if(plan, live);
-        }
-        self.suspended = false;
-        let result = self.stage_if(plan.clone(), &live);
-        self.suspended = result.is_err();
-        if let Some(pending) = &mut self.pending {
-            pending.revives = true;
-        }
-        if self.pending.is_some() || self.refused.is_empty() || !live() {
-            return result;
-        }
-        let action = |plan: &Plan, key: &str| plan.carbon.get(key).map(|binding| binding.action.clone());
-        let new: Vec<_> = self.refused.iter().filter(|(key, _)| action(&plan, key) != action(&self.current, key)).cloned().collect();
-        if new.is_empty() {
-            return self.stage_if(plan, live);
-        }
-        Err(refusal(&new))
-    }
     pub fn rollback(&mut self) {
         if let Some(staged) = self.pending.take() {
-            self.suspended |= staged.revives;
             for reg in staged.added.into_values() {
                 self.release(reg.handle);
             }
@@ -305,28 +292,7 @@ impl<P: Platform> Registry<P> {
             return;
         };
         self.active.extend(staged.added);
-        let routes = if self.suspended {
-            BTreeMap::new()
-        } else {
-            staged
-                .plan
-                .carbon
-                .iter()
-                .filter_map(|(key, b)| {
-                    self.active.get(key).map(|reg| {
-                        (
-                            reg.id,
-                            Press {
-                                generation: staged.generation,
-                                canonical: key.clone(),
-                                action: b.action.clone(),
-                            },
-                        )
-                    })
-                })
-                .collect()
-        };
-        self.platform.routes(routes);
+        self.route(&staged.plan, staged.generation);
         let old = std::mem::take(&mut self.active);
         for (key, reg) in old {
             if !self.suspended && staged.plan.carbon.contains_key(&key) {
@@ -337,9 +303,62 @@ impl<P: Platform> Registry<P> {
         }
         self.current_generation = staged.generation;
         self.current = staged.plan;
+        self.refused = if self.suspended { vec![] } else { staged.refused };
+    }
+    fn route(&mut self, plan: &Plan, generation: u64) {
+        let routes = if self.suspended {
+            BTreeMap::new()
+        } else {
+            plan.carbon
+                .iter()
+                .filter_map(|(key, b)| {
+                    self.active.get(key).map(|reg| {
+                        (
+                            reg.id,
+                            Press {
+                                generation,
+                                canonical: key.clone(),
+                                action: b.action.clone(),
+                            },
+                        )
+                    })
+                })
+                .collect()
+        };
+        self.platform.routes(routes);
+    }
+    /// Asks again for the hotkeys that macOS refused. The others stay as they are.
+    pub fn retry_refused(&mut self, live: impl Fn() -> bool) {
+        if self.suspended || self.pending.is_some() {
+            return;
+        }
+        let mut back = false;
+        for (key, status) in std::mem::take(&mut self.refused) {
+            let (Some(binding), Some(next)) = (self.current.carbon.get(&key), self.next_id.checked_add(1)) else {
+                continue;
+            };
+            if !live() {
+                self.refused.push((key, status));
+                continue;
+            }
+            let id = std::mem::replace(&mut self.next_id, next);
+            match self.platform.register(binding.code, binding.modifiers, id) {
+                Ok(handle) => {
+                    self.active.insert(key, Registration { id, handle });
+                    back = true;
+                }
+                Err(status) => self.refused.push((key, status)),
+            }
+        }
+        if back {
+            let plan = std::mem::take(&mut self.current);
+            self.route(&plan, self.current_generation);
+            self.current = plan;
+        }
     }
     pub fn suspend(&mut self) {
         self.suspended = true;
+        self.refused.clear();
         self.platform.routes(BTreeMap::new());
         self.retry_retired();
         for reg in std::mem::take(&mut self.active).into_values() {
@@ -454,64 +473,64 @@ mod tests {
             ..Plan::default()
         }
     }
-    #[test]
-    fn a_plan_is_asked_for_when_the_old_one_did_not_come_back() {
-        let state = Rc::new(RefCell::new(State::default()));
-        let mut registry = Registry::new(Fake(state.clone()));
-        registry.stage(plan(&[("j", 38, "old"), ("k", 40, "other")])).unwrap();
-        registry.commit();
-        registry.suspend();
-        state.borrow_mut().fail_code = vec![38];
-        assert!(registry.resume().unwrap_err().contains("(-9878)"));
-        assert!(registry.revive_if(plan(&[("j", 38, "new")]), || true).unwrap_err().contains("(-9878)"));
-        assert!(registry.suspended && state.borrow().live.is_empty());
-        // Another plan works, and an unpublished one leaves the old to come back.
-        registry.revive_if(plan(&[("k", 40, "new")]), || true).unwrap();
-        registry.rollback();
-        assert!(registry.suspended && state.borrow().live.is_empty());
-        state.borrow_mut().fail_code.clear();
-        registry.resume().unwrap();
-        assert_eq!(state.borrow().routes.values().map(|press| press.action.clone()).collect::<Vec<_>>(), ["old", "other"]);
-        registry.suspend();
-        state.borrow_mut().fail_code = vec![38];
-        registry.resume().unwrap_err();
-        registry.revive_if(plan(&[("k", 40, "new")]), || true).unwrap();
-        registry.commit();
-        assert!(!registry.suspended);
-        assert_eq!(state.borrow().routes.values().map(|press| press.action.clone()).collect::<Vec<_>>(), ["new"]);
+    fn actions(state: &Rc<RefCell<State>>) -> Vec<String> {
+        state.borrow().routes.values().map(|press| press.action.clone()).collect()
     }
     #[test]
-    fn a_refused_hotkey_that_stays_what_it_was_does_not_stop_another_change() {
+    fn a_start_with_a_refused_hotkey_keeps_the_others_and_later_saves() {
+        let state = Rc::new(RefCell::new(State { fail_code: vec![38], ..State::default() }));
+        let mut registry = Registry::new(Fake(state.clone()));
+        let first = registry.stage(plan(&[("j", 38, "sketch"), ("k", 40, "notes")])).unwrap();
+        assert!(registry.unavailable().is_none(), "nothing is decided yet");
+        registry.commit();
+        assert_eq!((registry.generation(), actions(&state)), (first, vec!["notes".to_owned()]));
+        assert!(registry.unavailable().unwrap().contains("Hotkey j is unavailable (-9878)"));
+        let saved = registry.stage(plan(&[("j", 38, "sketch"), ("k", 40, "notes"), ("m", 46, "canvas")])).unwrap();
+        registry.commit();
+        assert_eq!(actions(&state), ["notes", "canvas"]);
+        // It comes back by itself, in the generation that was saved.
+        registry.retry_refused(|| true);
+        assert_eq!(actions(&state).len(), 2);
+        state.borrow_mut().fail_code.clear();
+        registry.retry_refused(|| false);
+        assert_eq!(actions(&state).len(), 2, "not when it is cancelled");
+        registry.retry_refused(|| true);
+        assert_eq!(actions(&state), ["notes", "canvas", "sketch"]);
+        assert!(registry.unavailable().is_none());
+        assert!(state.borrow().routes.values().all(|press| press.generation == saved));
+    }
+    #[test]
+    fn only_a_command_that_did_not_have_the_refused_hotkey_is_refused() {
         let state = Rc::new(RefCell::new(State::default()));
         let mut registry = Registry::new(Fake(state.clone()));
-        let save = |registry: &mut Registry<Fake>, keys: &[(&str, u32, &str)]| {
-            let result = registry.revive_if(plan(keys), || true);
-            registry.commit();
-            result
-        };
-        save(&mut registry, &[("j", 38, "sketch"), ("k", 40, "notes"), ("l", 37, "canvas")]).unwrap();
+        registry.stage(plan(&[("j", 38, "sketch"), ("k", 40, "notes"), ("l", 37, "canvas")])).unwrap();
+        registry.commit();
         registry.suspend();
         state.borrow_mut().fail_code = vec![38, 40];
-        registry.resume().unwrap_err();
-        // Something else changes, also a hotkey that macOS does give out.
-        let first = save(&mut registry, &[("j", 38, "sketch"), ("k", 40, "notes"), ("m", 46, "canvas")]).unwrap();
-        assert!(registry.suspended && state.borrow().live.is_empty() && state.borrow().routes.is_empty());
-        assert_eq!(registry.generation(), first);
-        assert_eq!(registry.current().carbon["m"].action, "canvas");
-        // One of the two goes, and the other one is still told.
-        save(&mut registry, &[("j", 38, "sketch")]).unwrap();
-        let error = registry.resume().unwrap_err();
-        assert!(error.contains("Hotkey j ") && !error.contains("Hotkey k "), "{error}");
-        // For another command it is a new hotkey, and only that one is told.
-        state.borrow_mut().fail_code = vec![38, 40];
-        let error = save(&mut registry, &[("j", 38, "sketch"), ("k", 40, "canvas")]).unwrap_err();
-        assert!(error.contains("Hotkey k ") && !error.contains("Hotkey j "), "{error}");
-        assert_eq!(registry.current().carbon.len(), 1);
-        save(&mut registry, &[("j", 38, "canvas")]).unwrap_err();
-        // It comes back by itself, with what was saved in the meantime.
-        state.borrow_mut().fail_code.clear();
         registry.resume().unwrap();
-        assert_eq!(state.borrow().routes.values().map(|press| press.action.clone()).collect::<Vec<_>>(), ["sketch"]);
+        assert_eq!(actions(&state), ["canvas"]);
+        // One of the two goes, and the other one is still told.
+        registry.stage(plan(&[("j", 38, "sketch")])).unwrap();
+        registry.commit();
+        let told = registry.unavailable().unwrap();
+        assert!(told.contains("Hotkey j ") && !told.contains("Hotkey k "), "{told}");
+        // For another command it is a new hotkey, and only that one is told.
+        let error = registry.stage(plan(&[("j", 38, "sketch"), ("k", 40, "canvas")])).unwrap_err();
+        assert!(error.contains("Hotkey k ") && !error.contains("Hotkey j "), "{error}");
+        registry.stage(plan(&[("j", 38, "canvas")])).unwrap_err();
+        assert_eq!(registry.current().carbon["j"].action, "sketch");
+        assert_eq!(registry.unavailable().unwrap(), told, "a refused save changes nothing");
+        // Not while a save is being prepared, or while somebody records.
+        registry.stage(plan(&[])).unwrap();
+        state.borrow_mut().fail_code.clear();
+        registry.retry_refused(|| true);
+        assert!(actions(&state).is_empty());
+        registry.rollback();
+        registry.suspend();
+        registry.retry_refused(|| true);
+        assert!(state.borrow().live.is_empty() && registry.unavailable().is_none());
+        registry.resume().unwrap();
+        assert_eq!(actions(&state), ["sketch"]);
     }
     #[test]
     fn staged_additions_preserve_old_routes_until_commit_and_failures_rollback() {
@@ -578,10 +597,10 @@ mod tests {
         assert_eq!(press.action, "latest");
         r.suspend();
         state.borrow_mut().fail_code = vec![1];
-        assert!(r.resume().is_err());
-        assert!(state.borrow().routes.is_empty());
-        state.borrow_mut().fail_code.clear();
         r.resume().unwrap();
+        assert!(state.borrow().routes.is_empty() && r.unavailable().is_some());
+        state.borrow_mut().fail_code.clear();
+        r.retry_refused(|| true);
         assert_eq!(
             state.borrow().routes.values().next().unwrap().generation,
             gen2
