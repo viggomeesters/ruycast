@@ -1076,6 +1076,22 @@ impl Service {
         })();
         let status = match result {
             Ok(v) => v,
+            // A save on the writer's thread began or ended during this look.
+            // The filter itself is fine: taking it down would lose sight of the
+            // keys, and close an open choice form with what was typed in it.
+            Err(_)
+                if callback.live.get()
+                    && !callback.interrupted.get()
+                    && !callback.failed.get()
+                    && callback.revision.get() == revision.get()
+                    && callback.generation.get() == generation
+                    && Gate { generation: gate.generation, stage_epoch: gate.stage_epoch, ..(callback.gate)() } == gate
+                    && !loan.tap.is_null()
+                    && unsafe { (api.tap_enabled)(loan.tap) }
+                    && (callback.observation_only.get() || callback.suspend_effects().is_some()) =>
+            {
+                "Configuration pending"
+            }
             Err(e) => {
                 callback.live.set(false);
                 if Self::retire(callback, &mut loan) {

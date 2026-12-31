@@ -271,6 +271,31 @@ fn pending_generation_keeps_tap_but_no_effects() {
     assert_eq!(v["final"]["tapCreates"], 1);
 }
 #[test]
+fn a_save_that_starts_during_a_refresh_keeps_the_tap() {
+    for phase in ["raycast", "trusted", "tap_enabled"] {
+        let mut ops = started();
+        ops.extend(keys("ab"));
+        ops.extend([
+            json!({"op":"hook","at":phase,"action":"save"}),
+            json!({"op":"refresh"}),
+            sdk("state", json!({})),
+            event("c", json!({})),
+            json!({"op":"gate","generation":1}),
+            json!({"op":"refresh"}),
+            event("", json!({})),
+        ]);
+        ops.extend(keys("abc"));
+        let v = invoke(ops, Some("complete"), true);
+        let s = v["steps"].as_array().unwrap();
+        assert_eq!(s[5]["status"], "Configuration pending", "{phase}");
+        assert_eq!((&s[6]["tapValid"], &s[6]["tapEnabled"]), (&json!(true), &json!(true)), "{phase}");
+        assert_eq!(s[7]["consumed"], false, "{phase}: no effect while a save is pending");
+        assert_eq!(s[9]["status"], "On", "{phase}");
+        assert_eq!(s.last().unwrap()["consumed"], true, "{phase}");
+        assert_eq!(v["final"]["tapCreates"], 1, "{phase}");
+    }
+}
+#[test]
 fn sampled_tap_loss_cannot_restore_old_prefix() {
     let mut ops = started();
     ops.extend(keys("ab"));
