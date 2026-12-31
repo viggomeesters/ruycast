@@ -140,7 +140,10 @@ fn ask(state: &mut SharedState, command: Command, values: Value, reason: Reason,
         return Err(("Ruycast is already asking something. Answer that first.".into(), origin));
     }
     let whole = expanded(state, &command).unwrap_or_else(|_| command.clone());
-    let Some(question) = outside::question(&whole, &values, reason) else { return Err((LONG.into(), origin)) };
+    let Some(mut question) = outside::question(&whole, &values, reason) else { return Err((LONG.into(), origin)) };
+    if crate::script_arguments::reads_copied(&command, &state.configuration.current().commands) {
+        question.detail += &format!("\n\n{}", outside::READS_COPIED);
+    }
     state.outside.serial += 1;
     let number = state.outside.serial;
     let dialog = show(state, question, number);
@@ -237,6 +240,10 @@ pub(super) fn request(state: &mut SharedState, window: &WindowRuntime, ui: Optio
                 if let Err(error) = crate::execution::prepare(&command, &values) {
                     return refuse(request, &error);
                 }
+            }
+            if state.utility.is_password(&command) {
+                // Nothing a caller says about itself can stand for the user.
+                return hold(state, ui, request, command, values, Reason::Password);
             }
             let command = bound(state, &command);
             match reason(state, &command) {
@@ -478,6 +485,10 @@ pub(super) fn answer(state: &mut SharedState, window: &mut WindowRuntime, ui: Op
 }
 /// After a yes: the command and its file must still be what was on screen.
 fn settle(state: &mut SharedState, pending: &Pending) -> Result<(), String> {
+    if pending.reason == Reason::Password {
+        // The number of a row is of one password and is never used again.
+        return state.utility.is_password(&pending.command).then_some(()).ok_or_else(|| crate::utilities::EXPIRED.into());
+    }
     let commands = &state.configuration.current().commands;
     let same = known(state).filter(|command| command.id == pending.command.id && command.enabled != Some(false))
         .any(|command| trust::identity(&bound(state, &command), commands) == trust::identity(&pending.command, commands));

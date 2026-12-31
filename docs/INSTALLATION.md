@@ -11,7 +11,7 @@ This guide uses the current code on `main`. The documented setup is for **Apple 
 
 ## 2. Clone, build and install
 
-Run these commands from Terminal as the logged-in user. If you already use Ruycast, keep a backup of your current app, profile and local signing directory before updating. The installer also stores backups when it replaces a matching local installation.
+Run these commands from Terminal as the logged-in user. If you already use Ruycast, keep a backup of your current app, profile and local signing directory before updating. The installer also stores a backup when it replaces a matching local installation: the previous app, your configuration, the clipboard and other histories, and the CLI links. After a successful update it keeps the newest three and permanently deletes older ones of its own, except a backup that a failed update could not put back.
 
 ```sh
 git clone https://github.com/viggomeesters/ruycast.git
@@ -48,7 +48,7 @@ Press **Control–Option–Space**, type an app name, and press Return. If this 
 | Configuration | `config.json` in the profile, or the selected configuration directory |
 | Local signing identity | `~/.local/share/ruycast/signing` |
 | Login service | `~/Library/LaunchAgents/nl.viggomeesters.ruycast.plist` |
-| Update backups | `~/.local/state/ruycast/install-backups` |
+| Update backups, the newest three | `~/.local/state/ruycast/install-backups` |
 
 Add `~/.local/bin` to PATH if needed. `ruycast status` inspects the running owner; `ruycast quit` stops it and `ruycast start` requests startup. Choose another configuration folder with `ruycast config directory /absolute/folder`. The selected file is shared by GUI and CLI and preserved on updates; runtime history stays in the profile.
 

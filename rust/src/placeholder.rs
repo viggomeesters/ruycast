@@ -114,7 +114,7 @@ fn in_url(text: &str, before: &str) -> String {
 }
 
 /// `name="value"` or `name=value`, as a whole word.
-fn attribute<'a>(name: &str, body: &'a str) -> Option<(&'a str, std::ops::Range<usize>)> {
+pub(crate) fn attribute<'a>(name: &str, body: &'a str) -> Option<(&'a str, std::ops::Range<usize>)> {
     let mut quoted = false;
     let mut start = true;
     for (at, c) in body.char_indices() {

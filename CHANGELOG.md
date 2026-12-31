@@ -2,6 +2,12 @@
 
 ## 0.9.0 — current development
 
+- Links, assistants and other programs get less room. Copying an earlier password from Password History outside the launcher now always asks on screen, also with `--confirm`. A script that would run a value from a link or an assistant as code, such as `sh -c "say {argument …}"`, is refused for them; from the launcher it works as before. Website icons are not fetched from your local network when a website points there.
+
+- The installer keeps the newest three backups and permanently deletes its older ones after a successful update. They took space and held old configurations.
+
+- `ruycast config import-commands` lists what each new command opens or runs, also with `--dry-run`. An internal error no longer writes its message to `launcher.log`, only the place in the code.
+
 - System Settings pages such as Displays, Wi‑Fi and Sound open from the launcher. Choosing one did nothing and said nothing. When a chosen link or snippet cannot open because it or the configuration changed meanwhile, Ruycast now says so.
 
 - The JSON library is updated to a version without known vulnerabilities. Ruycast did not use the parts that were affected.

@@ -489,6 +489,7 @@ rust/src/placeholder_check.rs
 rust/src/private_storage.rs
 rust/src/product_version.rs
 rust/src/script.rs
+rust/src/script_code.rs
 rust/src/script_folder.rs
 rust/src/trust.rs
 rust/src/weekly_errors.rs

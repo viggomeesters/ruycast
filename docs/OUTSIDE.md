@@ -67,7 +67,7 @@ A script in `config.json` with a `type="password"` argument [gets it the same wa
 
 A link cannot fill in a password: it opens the command in the launcher with its other values, and you type the password there. Running it then asks as for any other link. An assistant does not see a password argument, and a command that needs one is not offered to it.
 
-Text from a link or an assistant may not start with `-`, because a program could read it as an option. If your script handles that, for example with `grep -- "$1"`, add `dash` to the argument. Write `--` before `"$1"` in any case: what you type yourself is not refused.
+Text from a link or an assistant may not start with `-`, because a program could read it as an option. If your script handles that, for example with `grep -- "$1"`, add `dash` to the argument. Write `--` before `"$1"` in any case: what you type yourself is not refused, and neither is copied or selected text.
 
 Without `output`, a script behaves like any other script command. A program without comments uses a file next to it, `<file>.ruycast.json`, with the same names; its `arguments` is a list such as `[{"name":"Name","type":"choice","options":["a"],"optional":true}]`.
 
@@ -119,6 +119,7 @@ claude mcp add ruycast -- ruycast mcp    # Claude Code; other clients: command "
 - `ruycast mcp allow ID` allows one command as it is now, `ruycast mcp deny ID` withdraws that. A command that is refused below cannot be allowed. `ruycast commands --all` shows the IDs.
 - Names, descriptions and arguments of tools come from the command. A command with `confirm`, and every built-in, asks on screen first; the call waits for the answer.
 - An allowed snippet returns its text instead of typing it. Snippets, quicklinks and scripts that read the clipboard or the selection are refused, and so is a script with a snippet in its arguments.
+- A script whose code would come from outside is refused for assistants and links, such as `sh -c "say {argument name=\"Text\"}"`. Let the code read the value instead: `["-c", "say \"$1\"", "sh", "{argument name=\"Text\"}"]`. An argument with `options` may stand anywhere, because only your own options are accepted. Ruycast knows this of the usual shells, languages, `awk`, `sed`, `ssh`, `sqlite3` and programs that start another one, such as `env`; an option that it does not know counts as unsafe there. It cannot know what another program or your own script does with a value.
 - A tool is named after the ID of its command. A changed script is not offered until you approve it.
 - `ruycast mcp allow read-tools` adds two fixed tools: search command names (ID, title and kind, never targets or texts) and the app's version and health.
 - Ending the client or cancelling a call stops the script it started. Calls appear in `ruycast logs` as `cli`.

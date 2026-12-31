@@ -7,6 +7,7 @@ pub mod hotkey_owner;
 pub mod placeholder;
 pub mod placeholder_check;
 pub mod script;
+pub mod script_code;
 pub mod script_folder;
 pub mod secure_input;
 pub mod link;

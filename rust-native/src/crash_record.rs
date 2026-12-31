@@ -48,9 +48,24 @@ pub fn arm() -> Armed {
                 "location":format!("{}:{}", source(place.file()), place.line()),
                 "thread":std::thread::current().name(),"pid":std::process::id()}));
         }
-        previous(info);
+        // Standard error is launcher.log, and a message can hold what was
+        // typed or copied. Only a build for development shows it.
+        if cfg!(debug_assertions) {
+            previous(info);
+        } else {
+            // Not eprintln: that panics itself when the disk is full.
+            use std::io::Write;
+            let _ = std::io::stderr().write_all(told(info.location().map(|place| (place.file(), place.line()))).as_bytes());
+        }
     }));
     Armed(())
+}
+
+/// The line for launcher.log.
+fn told(place: Option<(&str, u32)>) -> String {
+    let place = place.map_or_else(|| "an unknown place".into(), |(file, line)| format!("{}:{line}", source(file)));
+    let thread = std::thread::current();
+    format!("Internal error at {place} in thread {:?}. Its message is left out: it can hold your data.\n", thread.name().unwrap_or("unnamed"))
 }
 
 /// Call while holding the profile's single-instance lease.

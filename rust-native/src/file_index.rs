@@ -313,7 +313,7 @@ mod tests {
     use std::{cell::Cell, path::PathBuf};
     const HOUR: u64 = 3600;
     const START: u64 = 1_800_000_000;
-    /// A Mac with an index that behaves as asked for.
+    /// A fake Mac whose index does what the test sets.
     struct Mac {
         home: PathBuf,
         now: Cell<u64>,

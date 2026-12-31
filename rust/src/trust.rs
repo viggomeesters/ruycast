@@ -2,7 +2,7 @@
 //! commands that links and assistants may start. It is kept outside the
 //! configuration and the profile, which people sync. The machine named in it
 //! only catches a plain copy: whoever can edit the file can change that too.
-use crate::{builtins, placeholder, script_folder::Bound, Command};
+use crate::{builtins, placeholder, script_code, script_folder::Bound, Command};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
@@ -169,6 +169,7 @@ pub fn refused(command: &Command, caller: Caller) -> Option<&'static str> {
     match command.kind.as_str() {
         _ if caller == Caller::Mcp && needs_password(command) => Some("This command asks for a password, and only you can type that in Ruycast."),
         "script" if command.folder_script.is_none() && command.arguments.iter().any(|argument| placeholder::is_read(argument)) => Some("This script reads the clipboard, the selection or a snippet, so it only runs in Ruycast itself."),
+        "script" if script_code::is_open(command) => Some("This script would run what comes from outside as code, so it only runs in Ruycast itself. Let the code read it as an argument of its own, such as \"$1\"."),
         "app" | "window" | "script" => None,
         // Opening a script can run it, for example in Terminal.
         "path" if !command.bound_files.is_empty() => Some("This command opens a file in the script folder, so it only runs in Ruycast itself."),
@@ -232,6 +233,11 @@ mod tests {
         }
         for own in ["{print $1}", "x{selection}", "{date}", "{argument name=\"Name\"}", "{argument name=\"Token\" type=\"password\" optional}"] {
             assert_eq!(refused(&script(json!([own])), Caller::Mcp), None, "{own}");
+        }
+        let shell = |arguments: serde_json::Value| command(json!({"id":"own","title":"Own","kind":"script","target":"/bin/sh","arguments":arguments}));
+        for caller in [Caller::Link, Caller::Mcp] {
+            assert!(refused(&shell(json!(["-c", "say {argument name=\"Text\"}"])), caller).unwrap().contains("as code"));
+            assert_eq!(refused(&shell(json!(["-c", "say \"$1\"", "sh", "{argument name=\"Text\"}"])), caller), None);
         }
         let password = script(json!(["{argument name=\"Token\" type=\"password\"}"]));
         assert!(refused(&password, Caller::Mcp).unwrap().contains("password"));

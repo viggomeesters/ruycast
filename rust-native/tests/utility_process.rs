@@ -563,10 +563,27 @@ fn native_copy_is_concealed_and_metadata_logs_do_not_expose_password() {
         .iter()
         .any(|s| s.as_str() == Some("Search password history…")));
     assert!(!screen.to_string().contains(old));
-    assert_eq!(
-        host.execute(rows[1]["id"].as_str().unwrap(), None)["ok"],
-        true
-    );
+    let id = rows[1]["id"].as_str().unwrap();
+    // No caller can answer for the user, also not with `--confirm`.
+    for allowed in [false, true] {
+        let (socket, request) = (host.socket(), json!({"op":"execute","id":id,"confirmed":true}));
+        let caller = std::thread::spawn(move || rpc(&socket, request).unwrap());
+        let end = Instant::now() + Duration::from_secs(4);
+        let asked = loop {
+            let asked = host.rpc(json!({"op":"outside.fixture"}))["result"].clone();
+            if !asked.is_null() {
+                break asked;
+            }
+            assert!(Instant::now() < end && !caller.is_finished(), "nothing was asked");
+            std::thread::sleep(Duration::from_millis(15));
+        };
+        assert_eq!(asked["button"], "Copy ⌘↩");
+        assert!(asked["title"].as_str().unwrap().contains("2000-01-01") && !asked.to_string().contains(old));
+        let before = host.probe("utility-board", json!({}))["textSHA256"].clone();
+        assert_ne!(before, format!("{:x}", Sha256::digest(old.as_bytes())));
+        host.rpc(json!({"op":"outside.fixture","allowed":allowed}));
+        assert_eq!(caller.join().unwrap()["ok"], allowed);
+    }
     assert_eq!(
         host.probe("utility-board", json!({}))["textSHA256"],
         format!("{:x}", Sha256::digest(old.as_bytes()))

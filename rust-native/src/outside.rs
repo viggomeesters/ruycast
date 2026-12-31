@@ -139,10 +139,16 @@ pub enum Reason {
     Confirm,
     Link,
     Mcp,
+    /// An earlier password, for a caller that is not the launcher.
+    Password,
 }
 impl Reason {
     pub const fn button(self) -> &'static str {
-        if matches!(self, Self::Approve) { "Allow and Run ⌘↩" } else { "Run ⌘↩" }
+        match self {
+            Self::Approve => "Allow and Run ⌘↩",
+            Self::Password => "Copy ⌘↩",
+            _ => "Run ⌘↩",
+        }
     }
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -151,6 +157,8 @@ pub struct Question {
     pub detail: String,
     pub button: &'static str,
 }
+/// Beside the arguments of a script that reads such a text.
+pub const READS_COPIED: &str = "It also gets what is copied or selected when it runs. That text is not shown here and can come from anywhere.";
 /// Values are shown whole: what cannot be seen cannot be agreed to. `None`
 /// when that is too much to read. Only what the user typed here is shortened.
 pub fn question(command: &Command, values: &Value, reason: Reason) -> Option<Question> {
@@ -165,11 +173,19 @@ pub fn question(command: &Command, values: &Value, reason: Reason) -> Option<Que
         }
     };
     let title = visible(&command.title);
+    if reason == Reason::Password {
+        return Some(Question {
+            title: format!("Copy “{title}”?"),
+            detail: "The command line or another program on this Mac asks for this earlier password. Once it is on the clipboard, every program can read it. If you did not just ask for it, choose Cancel.".into(),
+            button: reason.button(),
+        });
+    }
     let mut detail = vec![match reason {
         Reason::Approve => "This script is new or was changed. Once allowed, it can do anything you can do, until the file changes again.".to_owned(),
         Reason::Confirm => "This command is set to ask before it runs.".to_owned(),
         Reason::Link => "A link from outside Ruycast wants to run this command. If you did not just open a link you trust, choose Cancel.".to_owned(),
         Reason::Mcp => "An assistant connected to Ruycast wants to run this command.".to_owned(),
+        Reason::Password => unreachable!("asked above"),
     }];
     if command.folder_script.is_none() {
         let does = match command.kind.as_str() {

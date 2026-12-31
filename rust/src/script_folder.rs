@@ -775,10 +775,10 @@ pub fn scan(folder: &Path, home: &Path, previous: Option<&Listing>) -> Listing {
     let own = previous.map(|previous| previous.own.clone()).filter(|_| same).unwrap_or_default();
     Listing { signature, entries, problem, read, own }
 }
-const SHELLS: &[&str] = &["sh", "bash", "zsh", "dash", "ksh", "fish"];
+pub(crate) const SHELLS: &[&str] = &["sh", "bash", "zsh", "dash", "ksh", "fish"];
 const INTERPRETERS: &[&str] = &["python", "pypy", "pythonw", "node", "deno", "bun", "uv", "ruby", "perl", "php", "lua", "osascript", "swift", "tclsh", "wish", "Rscript", "julia"];
 const ENDINGS: &[&str] = &["sh", "bash", "zsh", "fish", "command", "py", "pyw", "js", "mjs", "cjs", "ts", "mts", "rb", "pl", "php", "lua", "scpt", "applescript", "swift", "tcl", "r", "R", "jl"];
-fn program(path: &str) -> &str {
+pub(crate) fn program(path: &str) -> &str {
     path.rsplit('/').next().unwrap_or(path).trim_end_matches(|c: char| c.is_ascii_digit() || c == '.' || c == '-')
 }
 /// The argument an interpreter runs: the first that is no option. `None` when
