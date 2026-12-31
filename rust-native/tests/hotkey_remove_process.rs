@@ -135,11 +135,12 @@ fn the_small_form_and_the_row_remove_it_at_once() {
     row(&h, "canvasfixture", "fixture.canvas");
     settings(&h, "inline-hotkey", json!({"id":"fixture.canvas"}));
     form(&h, "the recorder in the row", |v| v["recording"] == true && v["inlineVisible"] == true && v["editorId"] == "fixture.canvas");
-    layout_rules::check(&settings(&h, "launcher-layout-read", json!({})), &["Press hotkey", REMOVE]);
+    // The column is narrow, so the recorder says it in fewer words.
+    layout_rules::check(&settings(&h, "launcher-layout-read", json!({})), &["Press keys", REMOVE]);
     picture(&h, "hotkey-recording-row");
     // Beside a refused hotkey the button is away, and the recorder has its place.
     let cell = |name: &str| frame(&settings(&h, "launcher-layout-read", json!({})), name);
-    let (recorder, button) = (cell("Press hotkey").unwrap(), cell(REMOVE).unwrap());
+    let (recorder, button) = (cell("Press keys").unwrap(), cell(REMOVE).unwrap());
     settings_key(&h, (49, CTRL | OPT, " "));
     form(&h, "the refusal", |v| text_contains(v, "opens the launcher. Record another hotkey."));
     let all = cell("⌃ ⌥").unwrap();
