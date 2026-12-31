@@ -528,7 +528,7 @@ fn installer_owned_only_the_newest_backups_of_the_installer_stay() {
         let path = backups.join(name);
         stdfs::create_dir_all(path.join("Ruycast.app")).unwrap();
         let record = stdfs::File::create(path.join("cli-links.json")).unwrap();
-        record.set_modified(std::time::SystemTime::now() - Duration::from_secs(age)).unwrap();
+        record.set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(age)).unwrap();
         path
     };
     for (name, age) in [("install-1-0", 50), ("install-900-0", 40), ("20261024-101500-0", 90), ("install-30-1", 10), ("task-1-0", 99), ("install-own", 99), ("20261024-note-0", 99)] {

@@ -819,7 +819,8 @@ mod tests {
         let (end, target) = server(vec![response("200 OK", b"own")]);
         let (url, first) = server(vec![format!("HTTP/1.1 302 Found\r\nLocation: {end}icon\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").into_bytes()]);
         assert_eq!(get(&url, &url, &stop), Some(b"own".to_vec()), "a local website may redirect to itself");
-        (first.join().unwrap(), target.join().unwrap());
+        first.join().unwrap();
+        target.join().unwrap();
         // Nothing listens there; the refusal comes before the request.
         let (url, server) = server(vec![format!("HTTP/1.1 302 Found\r\nLocation: {}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n", "http://localhost:1/icon").into_bytes()]);
         assert_eq!(get(&url, &url, &stop), None);
