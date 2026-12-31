@@ -498,6 +498,37 @@ fn a_built_in_command_with_a_taken_hotkey_is_not_turned_on() {
     assert_eq!(actions::config(&h), before);
 }
 #[test]
+fn a_setting_that_turns_on_a_refused_hotkey_names_it() {
+    let h = host_with("light", |_, config| {
+        config["commands"].as_array_mut().unwrap().push(json!({"id":"builtin.lock-screen","title":"Lock Screen","kind":"builtin","target":"lock-screen","aliases":[],"hotkey":"alt+cmd+k","enabled":false}));
+    });
+    fs::write(h.base.join("fail-code"), K.to_string()).unwrap();
+    let before = actions::config(&h);
+    assert_eq!(h.rpc(&json!({"op":"show","mode":"settings"}))["ok"], true);
+    let read = || settings(&h, "settings-read", json!({}));
+    until("Settings", || status(&h), |s| s["managementUI"]["visible"] == true);
+    settings(&h, "library-tab", json!({"tab":"general"}));
+    let page = until("General", read, |v| v["visible"] == true && v["surface"]["tab"] == "general" && v["surface"]["busy"] == false);
+    let index = page["buttons"].as_array().unwrap().iter().position(|button| button["label"] == "Lock Screen").unwrap();
+    settings(&h, "settings-control", json!({"index":index}));
+    until("the reason", read, |v| v["surface"]["busy"] == false && v["surface"]["message"] == "macOS or another app uses ⌥ ⌘ K of “Lock Screen”. Change that hotkey first.");
+    assert_eq!(actions::config(&h), before);
+}
+#[test]
+fn a_repaired_configuration_loads_although_a_hotkey_is_taken() {
+    let mut h = host("light");
+    let config = actions::config(&h);
+    h.stop(true);
+    fs::write(&h.config, "{").unwrap();
+    fs::remove_file(h.profile.join("config.last-good.json")).unwrap();
+    fs::write(h.base.join("fail-code"), J.0.to_string()).unwrap();
+    h.start();
+    h.settled(|s| s["configError"].is_string() && s["keyboardGeneration"].as_u64().unwrap_or(0) > 0);
+    h.replace(&config, None);
+    h.settled(|s| s["configError"].is_null() && s["keyboardError"] == LOST);
+    assert_eq!(actions::config(&h), config);
+}
+#[test]
 fn a_script_of_the_folder_is_named_as_in_the_list() {
     let h = host_with("dark", |h, config| {
         let folder = h.profile.join("scripts");

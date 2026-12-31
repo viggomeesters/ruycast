@@ -276,6 +276,7 @@ pub(super) fn finish_configuration(
             }
         }
         if let Some(keyboard) = &state.keyboard {
+            keyboard.accept_refused(state.configuration.recovery().is_some());
             keyboard.confirm_keywords(if uncertain {
                 0
             } else {
@@ -290,8 +291,10 @@ pub(super) fn finish_configuration(
                     Ok(payload) => payload.response.unwrap_or_else(|| json!({"ok":true})),
                     Err(error) => json!({"ok":false,"error":error}),
                 };
-                if let (Some(warnings), Some(lost)) = (response["result"]["hotkeyWarnings"].as_array_mut(), state.lost_hotkeys()) {
-                    warnings.push(json!(lost));
+                if let Some(lost) = state.lost_hotkeys() {
+                    if let Some(warnings) = response.pointer_mut("/result/hotkeyWarnings").and_then(Value::as_array_mut) {
+                        warnings.push(json!(lost));
+                    }
                 }
                 response["configurationWrite"] =
                     json!({"published":completed.published,"outcomeUncertain":completed.uncertain});

@@ -146,6 +146,9 @@ pub struct Registry<P: Platform> {
     current: Plan,
     current_generation: u64,
     suspended: bool,
+    /// The current plan is not one of the user: it replaces a configuration that
+    /// could not be read. What comes after it is adopted as at the start.
+    pub stand_in: bool,
     warnings: Vec<String>,
     /// The hotkeys of the current plan that macOS does not give out, and its
     /// reason. The others work.
@@ -163,6 +166,7 @@ impl<P: Platform> Registry<P> {
             current: Plan::default(),
             current_generation: 0,
             suspended: false,
+            stand_in: false,
             warnings: vec![],
             refused: vec![],
         }
@@ -263,7 +267,7 @@ impl<P: Platform> Registry<P> {
         let action = |plan: &Plan, key: &str| plan.carbon.get(key).map(|binding| binding.action.clone());
         let new: Vec<_> = refused
             .iter()
-            .filter(|(key, _)| self.current_generation != 0 && action(&plan, key) != action(&self.current, key))
+            .filter(|(key, _)| self.current_generation != 0 && !self.stand_in && action(&plan, key) != action(&self.current, key))
             .cloned()
             .collect();
         if !new.is_empty() {
@@ -520,6 +524,10 @@ mod tests {
         registry.stage(plan(&[("j", 38, "canvas")])).unwrap_err();
         assert_eq!(registry.current().carbon["j"].action, "sketch");
         assert_eq!(registry.unavailable().unwrap(), told, "a refused save changes nothing");
+        registry.stand_in = true;
+        registry.stage(plan(&[("j", 38, "sketch"), ("k", 40, "canvas")])).unwrap();
+        registry.rollback();
+        registry.stand_in = false;
         // Not while a save is being prepared, or while somebody records.
         registry.stage(plan(&[])).unwrap();
         state.borrow_mut().fail_code.clear();

@@ -38,6 +38,7 @@ struct Shared {
     keyword_confirmed: AtomicU64,
     keyword_status: Mutex<(u64, String)>,
     paused: AtomicBool,
+    stand_in: AtomicBool,
     hook_health: Mutex<HookHealth>,
     shortcut_pause: Mutex<Option<(u64, crate::hid_service::Paused)>>,
     pause_told: AtomicU64,
@@ -306,6 +307,7 @@ pub fn channel() -> (Client, Server) {
         keyword_confirmed: AtomicU64::new(0),
         keyword_status: Mutex::new((0, "Off".into())),
         paused: AtomicBool::new(false),
+        stand_in: AtomicBool::new(false),
         hook_health: Mutex::new(HookHealth::default()),
         shortcut_pause: Mutex::new(None),
         pause_told: AtomicU64::new(0),
@@ -365,6 +367,11 @@ impl Client {
     }
     pub fn paused(&self) -> bool {
         self.shared.paused.load(Ordering::Acquire)
+    }
+    /// Until the configuration of the user can be read again, its hotkeys are
+    /// not the current ones, and a refused one does not stop it from loading.
+    pub fn accept_refused(&self, value: bool) {
+        self.shared.stand_in.store(value, Ordering::Release);
     }
     pub fn set_paused(&self, value: bool) {
         if self.shared.paused.swap(value, Ordering::AcqRel) != value {
@@ -852,6 +859,7 @@ impl Server {
                     || self.shared.recording_epoch.load(Ordering::Acquire) == recording_epoch)
         };
         let plan = std::mem::take(&mut request.plan);
+        registry.stand_in = self.shared.stand_in.load(Ordering::Acquire);
         let result = registry.stage_if(plan, live);
         // A nested SDK call may have started a recorder. Retire physical keys
         // before publishing prepare/activation readiness or reopening the gate.

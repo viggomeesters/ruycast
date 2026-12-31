@@ -955,7 +955,7 @@ impl Service {
                 return Err("Keyword recovery pending");
             }
             if !ready() {
-                return Err("Keyword setup interrupted");
+                return Err(INTERRUPTED);
             }
             let reason = if !gate.running {
                 "Paused"
@@ -969,7 +969,7 @@ impl Service {
                 ""
             };
             if !ready() {
-                return Err("Keyword setup interrupted");
+                return Err(INTERRUPTED);
             }
             if !reason.is_empty() {
                 callback.reset();
@@ -989,7 +989,7 @@ impl Service {
                         .ok_or("Keyword callback failed")?,
                 );
                 if !ready() {
-                    return Err("Keyword setup interrupted");
+                    return Err(INTERRUPTED);
                 }
             }
             if callback.live.get()
@@ -998,7 +998,7 @@ impl Service {
                 && unsafe { (api.tap_enabled)(loan.tap) }
             {
                 if !ready() {
-                    return Err("Keyword setup interrupted");
+                    return Err(INTERRUPTED);
                 }
                 if pending {
                     return Ok("Configuration pending");
@@ -1028,11 +1028,11 @@ impl Service {
                 callback.claimed.set(true);
             }
             if !ready() {
-                return Err("Keyword setup interrupted");
+                return Err(INTERRUPTED);
             }
             keyword_matcher::prepare_callback_thread();
             if !ready() {
-                return Err("Keyword setup interrupted");
+                return Err(INTERRUPTED);
             }
             unsafe {
                 loan.runloop = (api.runloop)();
@@ -1052,7 +1052,7 @@ impl Service {
                     return Err("Allow Input Monitoring to expand keywords");
                 }
                 if !ready() {
-                    return Err("Keyword setup interrupted");
+                    return Err(INTERRUPTED);
                 }
                 loan.source = (api.source)(null_mut(), loan.tap, 0);
                 if loan.source.is_null() {
@@ -1060,14 +1060,14 @@ impl Service {
                 }
                 (api.add_source)(loan.runloop, loan.source, loan.mode);
                 if !ready() {
-                    return Err("Keyword setup interrupted");
+                    return Err(INTERRUPTED);
                 }
                 (api.tap_enable)(loan.tap, true);
                 if !ready() || !(api.tap_enabled)(loan.tap) {
                     return Err("Keyword filter could not be enabled");
                 }
                 if !ready() {
-                    return Err("Keyword setup interrupted");
+                    return Err(INTERRUPTED);
                 }
             }
             callback.observation_only.set(false);
@@ -1079,7 +1079,7 @@ impl Service {
             // A save on the writer's thread began or ended during this look.
             // The filter itself is fine: taking it down would lose sight of the
             // keys, and close an open choice form with what was typed in it.
-            Err(_)
+            Err(INTERRUPTED)
                 if callback.live.get()
                     && !callback.interrupted.get()
                     && !callback.failed.get()
@@ -1126,6 +1126,8 @@ impl Service {
         RETIRED.with(|v| v.borrow().is_empty())
     }
 }
+/// What a look at the filter counted on changed while it was going on.
+const INTERRUPTED: &str = "Keyword setup interrupted";
 impl Drop for Service {
     fn drop(&mut self) {
         if !self.stop() {
