@@ -119,6 +119,8 @@ pub(super) struct Request {
     exclusion_key: String,
     life: Rc<Life>,
     theme: RefCell<Option<Option<String>>>,
+    #[cfg(feature = "test-tools")]
+    noted: Cell<bool>,
 }
 impl Request {
     pub(super) fn new(
@@ -167,6 +169,8 @@ impl Request {
             exclusion_key,
             life,
             theme: RefCell::new(None),
+            #[cfg(feature = "test-tools")]
+            noted: Cell::new(false),
         }))
     }
     fn phase(&self) -> Phase {
@@ -391,7 +395,30 @@ impl Request {
                     .unwrap_or(false)
             })
     }
+    /// The first reason; what follows is the result of closing.
+    #[cfg(feature = "test-tools")]
+    fn note_closed(&self, place: &std::panic::Location<'_>) {
+        let Some(owner) = self.owner.upgrade() else { return };
+        let (gate, was) = ((owner.gate)(), self.original_gate);
+        let value = serde_json::json!({
+            "place":format!("{}:{}", place.file(), place.line()),"phase":format!("{:?}", self.phase()),
+            "live":owner.live.get(),"interrupted":owner.interrupted.get(),"failed":owner.failed.get(),"windowFailed":!self.window_ok(),
+            // What it is now, and what the form counted on.
+            "observation":[owner.observation_epoch.get(),self.observation],"input":[owner.input_epoch.get(),self.input.get()],
+            "activation":[gate.activation_epoch,self.activation.get()],"stage":[gate.stage_epoch,self.stage.get()],
+            "generation":[gate.generation,owner.generation.get(),self.config.get()],
+            "hyper":[gate.hyper_epoch,was.hyper_epoch],"recording":[gate.recording_epoch,was.recording_epoch],
+            "ui":[[gate.ui_epoch,was.ui_epoch],[gate.ui_intent,was.ui_intent],[gate.ui_dismissal,was.ui_dismissal]],
+            "running":gate.running,"blocked":gate.blocked,"hyperHeld":gate.hyper_held,
+        });
+        *owner.choice_closed.borrow_mut() = value;
+    }
+    #[cfg_attr(feature = "test-tools", track_caller)]
     pub(super) fn cancel(&self, restore: bool) {
+        #[cfg(feature = "test-tools")]
+        if !self.noted.replace(true) {
+            self.note_closed(std::panic::Location::caller());
+        }
         let restore = restore && self.phase() == Phase::Visible && self.live() && self.window_ok();
         self.policy.borrow_mut().cancel();
         self.config.set(0);

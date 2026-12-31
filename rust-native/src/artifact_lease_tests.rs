@@ -79,7 +79,9 @@ fn owned_process_entry() {
             let mut c = child(&root, "consumer");
             lease.apply_to_child(&mut c).unwrap();
             let consumer = Reap(c.spawn().unwrap());
-            fs::write(root.join("consumer-pid"), consumer.0.id().to_string()).unwrap();
+            // Whole at once: the test reads it as soon as it is there.
+            fs::write(root.join("consumer-pid.new"), consumer.0.id().to_string()).unwrap();
+            fs::rename(root.join("consumer-pid.new"), root.join("consumer-pid")).unwrap();
             loop {
                 std::thread::sleep(Duration::from_secs(1));
             }

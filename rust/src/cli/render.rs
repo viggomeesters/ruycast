@@ -80,7 +80,16 @@ pub fn reply(view: View, envelope: &Value, style: &Style) -> Text {
     for warning in warnings(envelope) {
         text.err += &format!("Warning: {}\n", block(warning));
     }
+    if matches!(view, View::Done(_)) {
+        for warning in hotkeys(result) {
+            text.err += &format!("Warning: {}\n", block(warning));
+        }
+    }
     text
+}
+/// The hotkeys that are off because macOS or another app has them.
+fn hotkeys(result: &Value) -> impl Iterator<Item = &str> {
+    result["hotkeyWarnings"].as_array().into_iter().flatten().filter_map(Value::as_str)
 }
 /// Trouble first, as sentences; the plain fields follow without repeating it.
 fn status(result: &Value, style: &Style) -> String {
@@ -88,6 +97,11 @@ fn status(result: &Value, style: &Style) -> String {
     let mut lines = vec![];
     for key in ["configError", "clipboardRecovery", "clipboardCleanupError", "fileIndexWarning"] {
         lines.extend(result[key].as_str().map(block));
+    }
+    for warning in hotkeys(result).map(block) {
+        if !lines.contains(&warning) {
+            lines.push(warning);
+        }
     }
     for name in result["recoveredFiles"].as_array().into_iter().flatten() {
         // A set-aside history is already named by its own sentence.
@@ -114,7 +128,7 @@ fn status(result: &Value, style: &Style) -> String {
     }
     let mut rest = result.clone();
     if let Some(map) = rest.as_object_mut() {
-        for key in ["configError", "clipboardRecovery", "clipboardCleanupError", "fileIndexWarning", "recoveredFiles", "stoppedServices", "stability"] {
+        for key in ["configError", "clipboardRecovery", "clipboardCleanupError", "fileIndexWarning", "hotkeyWarnings", "recoveredFiles", "stoppedServices", "stability"] {
             map.remove(key);
         }
     }
@@ -377,6 +391,7 @@ mod tests {
             "stoppedServices":[{"service":"autoQuit","error":"Internal error.","at":"T1"}],
             "stability":{"lastUnexpectedRestart":{"at":"T2","build":"0.9.0","reason":"Internal error at a.rs:7"},"lastInternalError":null}}});
         assert_eq!(out(View::Status, value), "Kept as clipboard.damaged-1.json.\nSpotlight stands still.\nSet aside because it was damaged: usage.damaged-1.json\nAuto Quit stopped at T1: Internal error. Run ruycast services restart.\nLast unexpected restart: T2 (version 0.9.0). Internal error at a.rs:7\n\nversion  1.0.0\n");
+        assert_eq!(out(View::Status, json!({"ok":true,"result":{"version":"1.0.0","configError":"⌘ J is off.","hotkeyWarnings":["⌘ J is off.","⌘ K is off."]}})), "⌘ J is off.\n⌘ K is off.\n\nversion  1.0.0\n");
         assert_eq!(out(View::Status, json!({"ok":true,"result":{"version":"1.0.0","stability":{"lastUnexpectedRestart":null}}})), "version  1.0.0\n");
     }
     #[test]
@@ -387,5 +402,7 @@ mod tests {
         assert_eq!((unsaved.out.as_str(), unsaved.err.as_str()), ("", "ruycast: Disk is full.\nWarning: Not counted.\n"));
         let warned = reply(View::Done("Saved."), &json!({"ok":true,"storageError":"Disk is full."}), &Style::plain(40));
         assert_eq!((warned.out.as_str(), warned.err.as_str()), ("Saved.\n", "Warning: Disk is full.\n"));
+        let off = reply(View::Done("Configuration reloaded."), &json!({"ok":true,"result":{"commands":3,"hotkeyWarnings":["⌘ J is off."]}}), &Style::plain(40));
+        assert_eq!((off.out.as_str(), off.err.as_str()), ("Configuration reloaded.\n", "Warning: ⌘ J is off.\n"));
     }
 }

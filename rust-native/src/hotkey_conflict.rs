@@ -122,9 +122,9 @@ pub fn refused(error: String, key: Option<&str>) -> String {
         format!("macOS does not give out {shown} ({status}). R{ANOTHER}")
     }
 }
-/// What is wrong when macOS did not give back the hotkeys of this
-/// configuration, or nothing when the error is about something else.
-pub fn lost(config: &Config, error: &str) -> Option<String> {
+/// The hotkeys that this refusal is about, with their commands, and the reason
+/// of macOS for the first one that is not simply taken.
+fn unavailable(config: &Config, error: &str) -> Option<(String, bool, Option<String>)> {
     let refused: Vec<_> = all(config)
         .filter_map(|(owner, key)| {
             let canonical = rustcast_core::shortcut(key).ok()?;
@@ -137,11 +137,41 @@ pub fn lost(config: &Config, error: &str) -> Option<String> {
             Some((format!("{} of {name}", shortcut(key).0), status))
         })
         .collect();
-    let (_, status) = refused.first()?;
+    if refused.is_empty() {
+        return None;
+    }
     let names = listed(&refused.iter().map(|(name, _)| name.clone()).collect::<Vec<_>>());
-    let who = if refused.iter().all(|(_, status)| *status == "-9878") { format!("macOS or another app uses {names}.") } else { format!("macOS does not give out {names} ({status}).") };
-    let until = if refused.len() == 1 { "it is free or you change it" } else { "they are free or you change them" };
-    Some(format!("{who} All hotkeys are off until {until}."))
+    let reason = refused.iter().map(|(_, status)| *status).find(|status| *status != "-9878").map(str::to_owned);
+    Some((names, refused.len() == 1, reason))
+}
+/// Which hotkeys of this configuration are off because macOS does not give
+/// them out, or nothing when the error is about something else. What is off
+/// goes first: a narrow launcher does not show the rest.
+pub fn lost(config: &Config, error: &str) -> Option<String> {
+    let (names, one, reason) = unavailable(config, error)?;
+    let (are, them, they) = if one { ("is", "it", "It comes back when it is") } else { ("are", "them", "They come back when they are") };
+    let why = match reason {
+        None => format!("macOS or another app uses {them}"),
+        Some(status) => format!("macOS does not give {them} out ({status})"),
+    };
+    Some(format!("{names} {are} off: {why}. {they} free."))
+}
+/// Turns the refusal of macOS for a hotkey of this configuration into one that
+/// names its command. Another error stays as it is.
+pub fn named(config: &Config, error: String) -> String {
+    let Some((names, one, reason)) = unavailable(config, &error) else { return error };
+    let who = match reason {
+        None => format!("macOS or another app uses {names}."),
+        Some(status) => format!("macOS does not give out {names} ({status})."),
+    };
+    format!("{who} Change {} first.", if one { "that hotkey" } else { "those hotkeys" })
+}
+/// The same for a document that could not be saved.
+pub fn unsaved(document: &Value, error: String) -> String {
+    match serde_json::from_value(document.clone()) {
+        Ok(config) => named(&config, error),
+        Err(_) => error,
+    }
 }
 fn commands<'a>(config: &'a Config, holders: &'a [Holder]) -> impl Iterator<Item = &'a Command> {
     holders.iter().filter_map(|holder| match &holder.owner {
@@ -352,12 +382,15 @@ mod tests {
     fn hotkeys_that_did_not_come_back_name_their_commands() {
         let config: Config = serde_json::from_value(document(vec![command("a", "Sketchpad", "alt+cmd+j"), command("b", "Notebook", "cmd+k")])).unwrap();
         let error = |key: &str, status: i32| format!("Hotkey {key} is unavailable ({status}); choose another binding.");
-        assert_eq!(lost(&config, &error("alt+cmd+j", -9878)).unwrap(), "macOS or another app uses ⌥ ⌘ J of “Sketchpad”. All hotkeys are off until it is free or you change it.");
-        assert_eq!(lost(&config, &format!("{} {}", error("alt+cmd+j", -9878), error("cmd+k", -9878))).unwrap(), "macOS or another app uses ⌥ ⌘ J of “Sketchpad” and ⌘ K of “Notebook”. All hotkeys are off until they are free or you change them.");
-        assert_eq!(lost(&config, &error("cmd+k", -50)).unwrap(), "macOS does not give out ⌘ K of “Notebook” (-50). All hotkeys are off until it is free or you change it.");
+        assert_eq!(lost(&config, &error("alt+cmd+j", -9878)).unwrap(), "⌥ ⌘ J of “Sketchpad” is off: macOS or another app uses it. It comes back when it is free.");
+        assert_eq!(lost(&config, &format!("{} {}", error("alt+cmd+j", -9878), error("cmd+k", -9878))).unwrap(), "⌥ ⌘ J of “Sketchpad” and ⌘ K of “Notebook” are off: macOS or another app uses them. They come back when they are free.");
+        assert_eq!(lost(&config, &error("cmd+k", -50)).unwrap(), "⌘ K of “Notebook” is off: macOS does not give it out (-50). It comes back when it is free.");
         let launcher = rustcast_core::shortcut(&config.launcher_hotkey).unwrap();
-        assert!(lost(&config, &error(&launcher, -9878)).unwrap().contains(" of the launcher."));
+        assert!(lost(&config, &error(&launcher, -9878)).unwrap().contains(" of the launcher is off:"));
         assert!(lost(&config, "Keyboard configuration is pending.").is_none());
+        assert_eq!(named(&config, error("alt+cmd+j", -9878)), "macOS or another app uses ⌥ ⌘ J of “Sketchpad”. Change that hotkey first.");
+        assert_eq!(named(&config, format!("{} {}", error("alt+cmd+j", -9878), error("cmd+k", -50))), "macOS does not give out ⌥ ⌘ J of “Sketchpad” and ⌘ K of “Notebook” (-50). Change those hotkeys first.");
+        assert_eq!(named(&config, "Busy.".into()), "Busy.");
     }
     #[test]
     fn macos_is_named_only_for_the_hotkey_of_this_form() {

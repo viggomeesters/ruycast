@@ -50,6 +50,13 @@ unsafe extern "C" fn reenter(context: *mut c_void) {
             c.gate.set(gate);
         }
         5 => c.panic_gate.set(true),
+        9 => {
+            // As the writer's thread does when it starts to save.
+            let mut gate = c.gate.get();
+            gate.stage_epoch += 1;
+            gate.generation = 0;
+            c.gate.set(gate);
+        }
         7 => {
             let _ =
                 keyword_capture::fixture(&json!({"control":"board-external","value":"EXTERNAL"}));
@@ -199,6 +206,7 @@ fn run() -> Result<Value, String> {
                             Some("reenter") => 6,
                             Some("external") => 7,
                             Some("external-html") => 8,
+                            Some("save") => 9,
                             _ => return Err("Bad own hook action".into()),
                         });
                         let at = CString::new(op["at"].as_str().ok_or("Own phase missing")?)

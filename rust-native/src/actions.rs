@@ -1051,7 +1051,7 @@ pub fn restore(store: &mut ConfigStore, file: &std::path::Path, index: usize, co
     if let Some(reason) = hotkey_conflict::blocked(&mut value, &id, &store.current().commands) {
         return Err(reason);
     }
-    store.save(&value)
+    store.save(&value).map_err(|error| hotkey_conflict::unsaved(&value, error))
 }
 const EXECUTION_FIELDS: [&str; 8] = [
     "id",
@@ -1302,7 +1302,7 @@ fn set_enabled_inner(
     if let Some(reason) = enabled.then(|| hotkey_conflict::blocked(&mut value, &command.id, &store.current().commands)).flatten() {
         return Err(reason);
     }
-    store.save(&value)
+    store.save(&value).map_err(|error| hotkey_conflict::unsaved(&value, error))
 }
 
 #[cfg(test)]

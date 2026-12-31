@@ -159,7 +159,7 @@ pub fn update(
     } else {
         document[key] = value;
     }
-    Ok(store.save(&document)?.warning)
+    Ok(store.save(&document).map_err(|error| hotkey_conflict::unsaved(&document, error))?.warning)
 }
 
 #[cfg(test)]

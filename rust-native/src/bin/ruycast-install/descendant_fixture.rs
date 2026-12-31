@@ -41,7 +41,9 @@ fn main() {
             }
         }
         "child" => {
-            fs::write(root.join("started"), std::process::id().to_string()).unwrap();
+            // Whole at once: the parent stops this process as soon as it is there.
+            fs::write(root.join("started.new"), std::process::id().to_string()).unwrap();
+            fs::rename(root.join("started.new"), root.join("started")).unwrap();
             std::thread::sleep(Duration::from_millis(700));
             fs::write(
                 root.join("completed-after-parent"),

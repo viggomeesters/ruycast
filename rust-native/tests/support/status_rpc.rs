@@ -11,16 +11,19 @@ const RESPONSE_LIMIT: usize = 1024 * 1024;
 fn probe(socket: &Path, deadline: Instant) -> io::Result<Value> {
     request(socket, &json!({"op":"status"}), deadline)
 }
-pub fn wait(socket: &Path, timeout: Duration, mut alive: impl FnMut() -> bool) {
+pub fn wait(socket: &Path, timeout: Duration, alive: impl FnMut() -> bool) {
+    wait_or(socket, timeout, alive, String::new)
+}
+/// `state` says what the host is doing when it is alive but not ready in time.
+pub fn wait_or(socket: &Path, timeout: Duration, mut alive: impl FnMut() -> bool, state: impl FnOnce() -> String) {
     let deadline = Instant::now() + timeout;
     let mut last_error = String::from("no status reply");
     loop {
         assert!(alive(), "owned host exited before readiness");
         let remaining = deadline.saturating_duration_since(Instant::now());
-        assert!(
-            !remaining.is_zero(),
-            "owned host readiness timeout: {last_error}"
-        );
+        if remaining.is_zero() {
+            panic!("owned host readiness timeout: {last_error}\n{}", state());
+        }
         match probe(socket, deadline) {
             Ok(response) => {
                 assert_eq!(response["ok"], true, "{response}");

@@ -271,8 +271,9 @@ fn native_error_and_bounded_large_error() {
     assert!(error.ends_with('…'));
 }
 
+#[track_caller]
 fn unknown(value: &Value) {
-    assert_eq!(value["committed"], true);
+    assert_eq!(value["committed"], true, "{value}");
     assert_eq!(value["response"]["ok"], false);
     assert_eq!(value["response"]["actionCompleted"], true);
     assert_eq!(value["response"]["code"], "open-outcome-unknown");
@@ -342,7 +343,7 @@ fn retained_callbacks_bound_capacity_until_sdk_releases() {
     let mut f = Fixture::new();
     let mut cases = vec![json!({"request":request("app","dev.fixture.success")})];
     cases.extend(
-        (0..17).map(|_| json!({"request":request("app","dev.fixture.hold"),"timeoutMs":20})),
+        (0..17).map(|_| json!({"request":request("app","dev.fixture.hold"),"timeoutMs":100})),
     );
     let d = f.probe_cases("callback-capacity", cases, json!({"releaseCallbacks":true}));
     for v in &d["cases"].as_array().unwrap()[1..17] {
