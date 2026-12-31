@@ -27,6 +27,7 @@ fn import_commands(config: &mut Value, source: &Value, without_hotkeys: bool) ->
     let mut restored_hotkeys = 0;
     let mut conflicts = Vec::new();
     let mut unavailable_scripts = Vec::new();
+    let mut added = Vec::new();
     for command in source_commands {
         let kind = command["kind"].as_str().unwrap_or_default();
         if !matches!(kind, "url" | "path" | "script") {
@@ -64,6 +65,8 @@ fn import_commands(config: &mut Value, source: &Value, without_hotkeys: bool) ->
             continue;
         }
         imported += 1;
+        // What it does, to read before it is saved or used.
+        added.push(json!({"title":command["title"],"kind":kind,"target":command["target"],"arguments":command["arguments"],"hotkey":command["hotkey"]}));
         omitted_hotkeys += usize::from(omitted);
         if kind == "script" {
             let target = command["target"].as_str().expect("validated script target");
@@ -73,7 +76,7 @@ fn import_commands(config: &mut Value, source: &Value, without_hotkeys: bool) ->
         }
     }
     Ok(json!({"imported":imported,"duplicates":duplicates,"conflicts":conflicts,
-        "omittedHotkeys":omitted_hotkeys,"restoredHotkeys":restored_hotkeys,"unavailableScripts":unavailable_scripts}))
+        "omittedHotkeys":omitted_hotkeys,"restoredHotkeys":restored_hotkeys,"unavailableScripts":unavailable_scripts,"added":added}))
 }
 
 #[test]
@@ -89,6 +92,7 @@ fn imports_quicklinks_and_scripts_without_overwriting_existing_commands() {
     let initial = config["commands"].as_array().unwrap().len();
     let report = import_commands(&mut config, &source, true).unwrap();
     assert_eq!(report["imported"], 2);
+    assert_eq!(report["added"][1], json!({"title":"Script","kind":"script","target":"/usr/bin/true","arguments":["fixture"],"hotkey":"alt+shift+f8"}));
     assert_eq!(report["omittedHotkeys"], 1);
     assert_eq!(report["conflicts"].as_array().unwrap().len(), 1);
     assert_eq!(config["commands"][initial], source["commands"][0]);

@@ -120,6 +120,14 @@ impl State {
     pub fn command(&self, id: &str) -> Option<&rustcast_core::Command> {
         self.known.iter().flat_map(|known| known.commands.values()).find(|c| command_key(&c.id) == id)
     }
+    /// Whether this copies an earlier password. Its target decides: a command
+    /// in the configuration could name a row too.
+    pub fn is_password(&self, command: &rustcast_core::Command) -> bool {
+        command.target.strip_prefix("utility.history:").is_some_and(|token| {
+            let row = format!("{}{token}", crate::utilities::ROW);
+            self.known.iter().any(|known| known.kinds.get(&row).is_some_and(|kind| kind == "password"))
+        })
+    }
     pub fn busy(&self) -> bool {
         self.jobs.busy()
     }

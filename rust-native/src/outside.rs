@@ -139,10 +139,16 @@ pub enum Reason {
     Confirm,
     Link,
     Mcp,
+    /// An earlier password, for a caller that is not the launcher.
+    Password,
 }
 impl Reason {
     pub const fn button(self) -> &'static str {
-        if matches!(self, Self::Approve) { "Allow and Run ⌘↩" } else { "Run ⌘↩" }
+        match self {
+            Self::Approve => "Allow and Run ⌘↩",
+            Self::Password => "Copy ⌘↩",
+            _ => "Run ⌘↩",
+        }
     }
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -165,11 +171,19 @@ pub fn question(command: &Command, values: &Value, reason: Reason) -> Option<Que
         }
     };
     let title = visible(&command.title);
+    if reason == Reason::Password {
+        return Some(Question {
+            title: format!("Copy “{title}”?"),
+            detail: "The command line or another program on this Mac asks for this earlier password. Once it is on the clipboard, every program can read it. If you did not just ask for it, choose Cancel.".into(),
+            button: reason.button(),
+        });
+    }
     let mut detail = vec![match reason {
         Reason::Approve => "This script is new or was changed. Once allowed, it can do anything you can do, until the file changes again.".to_owned(),
         Reason::Confirm => "This command is set to ask before it runs.".to_owned(),
         Reason::Link => "A link from outside Ruycast wants to run this command. If you did not just open a link you trust, choose Cancel.".to_owned(),
         Reason::Mcp => "An assistant connected to Ruycast wants to run this command.".to_owned(),
+        Reason::Password => unreachable!("asked above"),
     }];
     if command.folder_script.is_none() {
         let does = match command.kind.as_str() {
@@ -187,6 +201,9 @@ pub fn question(command: &Command, values: &Value, reason: Reason) -> Option<Que
             runs += &format!("\nWith: {}", command.arguments.iter().map(|argument| quoted(argument)).collect::<Vec<_>>().join(" "));
         }
         detail.push(runs);
+        if command.kind == "script" && command.arguments.iter().any(|argument| rustcast_core::placeholder::is_read(argument) && rustcast_core::placeholder::reads_private(argument)) {
+            detail.push("It also gets what is copied or selected when it runs. That text is not shown here and can come from anywhere.".into());
+        }
     }
     detail.extend(command.bound_files.iter().map(|file| format!("File: {}\nFingerprint: {}", quoted(&file.path), file.digest.get(..16).unwrap_or("not readable")) + &file.unchecked().map_or_else(String::new, |note| format!("\n{note}"))));
     let secrets: Vec<_> = inputs(command).unwrap_or_default().into_iter().filter(|input| input.secret).map(|input| input.name).collect();

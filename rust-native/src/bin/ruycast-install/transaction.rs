@@ -547,6 +547,48 @@ pub fn install(o: &Options, lease: &Lease, r: &mut dyn tools::Runner) -> Result<
     if std::fs::remove_dir_all(&work).is_err() {
         warnings.push("Owned staging backup retained.");
     }
+    if retire(&backups, &backup).is_err() {
+        warnings.push("Older backups could not all be removed.");
+    }
     result["warnings"] = json!(warnings);
     Ok(result)
+}
+
+/// An update leaves this many backups, its own included. They hold old
+/// configurations with text that was removed since.
+pub const BACKUPS: usize = 3;
+/// `install-<process>-<number>`, or the date and time of an earlier version.
+fn named_by_installer(name: &str) -> bool {
+    let digits = |text: &str| !text.is_empty() && text.bytes().all(|byte| byte.is_ascii_digit());
+    let parts: Vec<_> = name.split('-').collect();
+    match parts[..] {
+        ["install", process, number] => digits(process) && digits(number),
+        [date, time, number] => date.len() == 8 && time.len() == 6 && [date, time, number].into_iter().all(digits),
+        _ => false,
+    }
+}
+/// Removes older backups of this installer. Anything else there stays.
+pub fn retire(backups: &Path, own: &Path) -> Result<()> {
+    use std::os::unix::fs::MetadataExt;
+    let mine = unsafe { libc::getuid() };
+    let mut older = vec![];
+    for entry in std::fs::read_dir(backups).map_err(|error| error.to_string())? {
+        let entry = entry.map_err(|error| error.to_string())?;
+        let path = entry.path();
+        if path == own || !entry.file_name().to_str().is_some_and(named_by_installer) {
+            continue;
+        }
+        // Neither look follows a link.
+        let (Ok(folder), Ok(record)) = (std::fs::symlink_metadata(&path), std::fs::symlink_metadata(path.join("cli-links.json"))) else { continue };
+        if folder.is_dir() && folder.uid() == mine && record.is_file() {
+            older.push(((record.mtime(), record.mtime_nsec()), path));
+        }
+    }
+    older.sort();
+    older.truncate(older.len().saturating_sub(BACKUPS - 1));
+    let mut result = Ok(());
+    for (_, path) in older {
+        result = std::fs::remove_dir_all(&path).map_err(|error| error.to_string()).and(result);
+    }
+    result
 }

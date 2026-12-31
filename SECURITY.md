@@ -20,7 +20,7 @@ A masked text in Text History is not shown in the launcher, notices, command-lin
 
 The separate owner-only command log stores identifiers, execution metadata and redacted, bounded error text. It excludes successful output, inputs and clipboard data; provider error excerpts should be reviewed before sharing. It is not included in analytics export. [Command diagnostics](docs/DIAGNOSTICS.md).
 
-Website icons make requests to website origins and discovered icon URLs. Quicklink credentials, paths, query strings and fragments are removed from the initial origin request. Fetches use a bounded downloader and local cache.
+Website icons make requests to website origins and discovered icon URLs. Quicklink credentials, paths, query strings and fragments are removed from the initial origin request. Fetches use a bounded downloader and local cache. A website cannot redirect them to this Mac or to addresses in a local network, unless the quicklink itself goes there, nor from HTTPS to HTTP. A public name that resolves to a local address is not recognized.
 
 ## Private writes and recovery
 
@@ -32,7 +32,7 @@ The destination filesystem must support these private permissions and ACL checks
 
 ## Command and operating-system boundaries
 
-The private Unix socket is restricted to the profile owner. It is not a network API or an authentication boundary against other processes running as your user.
+The private Unix socket is restricted to the profile owner. It is not a network API or an authentication boundary against other processes running as your user. Such a process can start your commands through it and so use the permissions you gave Ruycast, such as Accessibility. A password from Password History is the exception: outside the launcher Ruycast always asks on screen before it copies one, whatever the caller says.
 
 Scripts receive arguments without shell interpolation, and passwords on standard input instead; a value that was typed, copied or selected is never read as a placeholder. They have deadlines and bounded captured output, and run in an owned process group. Only configure executables you trust. Scripts from the script folder run after you approved their exact contents; links and assistants reach only what you allow. [Threat model](docs/OUTSIDE.md#threat-model). Process actions recheck the selected PID, owner and start time before acting.
 

@@ -48,7 +48,14 @@ pub fn arm() -> Armed {
                 "location":format!("{}:{}", source(place.file()), place.line()),
                 "thread":std::thread::current().name(),"pid":std::process::id()}));
         }
-        previous(info);
+        // Standard error is launcher.log, and a message can hold what was
+        // typed or copied. Only a build for development shows it.
+        if cfg!(debug_assertions) {
+            previous(info);
+        } else {
+            let place = info.location().map_or_else(|| "an unknown place".into(), |place| format!("{}:{}", source(place.file()), place.line()));
+            eprintln!("Internal error at {place} in thread {:?}. Its message is left out: it can hold your data.", std::thread::current().name().unwrap_or("unnamed"));
+        }
     }));
     Armed(())
 }

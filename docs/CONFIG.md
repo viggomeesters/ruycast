@@ -219,6 +219,7 @@ check `ruycast config path` before applying the import.
 Exact repeats are skipped. Conflicting entries are reported and existing
 commands are kept. The import keeps script paths and arguments and reports
 unavailable script files. Scripts are executed only when invoked separately.
+`added` lists what every new command opens or runs. Read it before you import a file from someone else.
 Use `ruycast config import-commands SOURCE --without-hotkeys` when the original app keeps using the hotkeys.
 They are saved as `importedHotkey`, and the launcher shows them as inactive. Rerunning the import
 also restores the display for matching commands imported by earlier betas.
@@ -485,14 +486,14 @@ Add modifiers after a `|`, applied from left to right: `{clipboard | trim | uppe
 
 **In a quicklink**, `{clipboard}` and `{selection}` after a `?` or `#` are one value and are percent-encoded like typed text. Earlier in the address, characters that are valid there stay as they are. So `https://web.archive.org/web/{clipboard}` works with a copied address and `https://github.com/{clipboard}` with `owner/name`. The text of a nested snippet is encoded in the same way. Use `raw` to insert the text unchanged.
 
-**In the `arguments` of a script**, `{argument name="…"}` may stand anywhere, also inside a longer argument, with the same options and modifiers. The value goes to the script as text, without a shell:
+**In the `arguments` of a script**, `{argument name="…"}` may stand anywhere, also inside a longer argument, with the same options and modifiers. Ruycast passes the value on as text, without a shell of its own. When the program is a shell or a language, keep the value out of its code: `sh -c "say {argument name=\"Text\"}"` runs whatever is typed. Links and assistants cannot use such a script; [this is how to write it](OUTSIDE.md#assistants-mcp):
 
 ```json
 {"id":"script.resize","title":"Resize image","kind":"script","target":"~/bin/resize","aliases":[],
  "arguments":["--width={argument name=\"Width\" default=\"1200\"}", "{argument name=\"Format\" options=\"png, jpeg\"}", "{selection}"]}
 ```
 
-`{selection}`, `{clipboard}` (also with `offset`) and `{snippet name="…"}`, with modifiers, are filled in when they are the whole argument, and so are `{input}`, `{uuid}` and a date with a step, format or modifier such as `{date +1d}`. The snippet may not ask for anything itself. Everything else in braces reaches the script as it is: `awk '{print $1}'`, JSON and format texts have braces of their own, and a bare `{date}` or `{time}` is such a format text for some programs. Write `{date | trim}` when you do want today's date.
+`{selection}`, `{clipboard}` (also with `offset`) and `{snippet name="…"}`, with modifiers, are filled in when they are the whole argument (put `--` before one if the program has options, because copied text can start with `-`), and so are `{input}`, `{uuid}` and a date with a step, format or modifier such as `{date +1d}`. The snippet may not ask for anything itself. Everything else in braces reaches the script as it is: `awk '{print $1}'`, JSON and format texts have braces of their own, and a bare `{date}` or `{time}` is such a format text for some programs. Write `{date | trim}` when you do want today's date.
 
 A `type="password"` argument has to be a whole argument. The script does not get it there but as a line on standard input, [like a script in the folder](OUTSIDE.md#passwords). A link or an assistant gets the same questions and checks. It cannot run a script that reads the selection, the clipboard or a snippet.
 
@@ -686,6 +687,6 @@ CLI: search with `ruycast search --mode shortcuts`, then execute the returned co
 
 ## Snippet output
 
-Snippet commands accept optional `snippetOutput`: `plain` (the default), `teams`, or `html`. The editor exposes these as Plain text, Teams and Mail (HTML). Rich modes interpret Markdown links such as `[Guide](https://example.com)` and place HTML plus a plain text fallback on the clipboard. Teams uses ordinary HTML paragraphs with explicit empty paragraphs for blank lines, without table elements; mail uses HTML line breaks. Text and link attributes are escaped, and links support HTTPS, HTTP and mailto. Raw HTML is treated as text. The source, keyword, aliases and hotkey remain editable. Choose Link… with a selection or a caret inside an existing link to add or edit its text and URL.
+Snippet commands accept optional `snippetOutput`: `plain` (the default), `teams`, or `html`. The editor exposes these as Plain text, Teams and Mail (HTML). Rich modes interpret Markdown links such as `[Guide](https://example.com)`, also in text that `{clipboard}` or `{selection}` fills in, and place HTML plus a plain text fallback on the clipboard. Teams uses ordinary HTML paragraphs with explicit empty paragraphs for blank lines, without table elements; mail uses HTML line breaks. Text and link attributes are escaped, and links support HTTPS, HTTP and mailto. Raw HTML is treated as text. The source, keyword, aliases and hotkey remain editable. Choose Link… with a selection or a caret inside an existing link to add or edit its text and URL.
 
 The receiving app controls paste handling. Rich output requires normal paste into a rich-text composer; plain-text paste intentionally drops formatting. App import fixtures verify links and spacing; live client behavior can differ.

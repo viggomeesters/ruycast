@@ -25,7 +25,10 @@ pub struct Prepared {
 }
 impl Prepared {
     pub fn summary(&self, applied: bool) -> Value {
-        json!({"applied":applied,"imported":self.counts,"totalCommands":self.commands.len(),"hotkeysImported":0})
+        // What opens or runs something, to read before it is used.
+        let opens = self.commands.iter().filter(|command| command["kind"] != "snippet");
+        let added: Vec<_> = opens.map(|command| json!({"title":command["title"],"kind":command["kind"],"target":command["target"],"arguments":command["arguments"]})).collect();
+        json!({"applied":applied,"imported":self.counts,"totalCommands":self.commands.len(),"hotkeysImported":0,"added":added})
     }
 }
 fn string<'a>(v: &'a Value, key: &str) -> Result<&'a str> {

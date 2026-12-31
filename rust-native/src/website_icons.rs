@@ -23,6 +23,7 @@ struct Download {
 }
 #[derive(Default)]
 struct State {
+    origin: Origin,
     download: Mutex<Download>,
     done: Condvar,
 }
@@ -52,7 +53,7 @@ define_class!(
             request: &NSURLRequest,
             handler: &block2::DynBlock<dyn Fn(*mut NSURLRequest)>,
         ) {
-            let valid = request.URL().is_some_and(|u| safe_url(&u));
+            let valid = request.URL().is_some_and(|u| self.ivars().origin.admits(&u));
             handler.call((if valid {
                 (request as *const NSURLRequest).cast_mut()
             } else {
@@ -94,19 +95,69 @@ define_class!(
         }
     }
 );
+/// The website of the quicklink. What it names elsewhere is on the public
+/// internet: a page cannot make Ruycast ask something of this Mac or of a
+/// device in its network, nor go on without encryption.
+#[derive(Clone, Default)]
+struct Origin {
+    host: String,
+    secure: bool,
+}
+impl Origin {
+    fn of(url: &NSURL) -> Self {
+        Self { host: host(url), secure: scheme(url) == "https" }
+    }
+    fn admits(&self, url: &NSURL) -> bool {
+        let to = host(url);
+        safe_url(url) && !to.is_empty() && !(self.secure && scheme(url) != "https") && (to == self.host || !is_local(&to))
+    }
+}
+fn scheme(url: &NSURL) -> String {
+    url.scheme().map(|scheme| scheme.to_string().to_lowercase()).unwrap_or_default()
+}
+/// In small letters, without the brackets of an IPv6 address and the last dot.
+fn host(url: &NSURL) -> String {
+    let host = url.host().map(|host| host.to_string().to_lowercase()).unwrap_or_default();
+    host.trim_matches(['[', ']']).trim_end_matches('.').to_owned()
+}
+fn is_local(host: &str) -> bool {
+    use std::net::{Ipv4Addr, Ipv6Addr};
+    let four = |ip: Ipv4Addr| {
+        let [a, b, ..] = ip.octets();
+        a == 0 || a >= 224 || a == 100 && (64..128).contains(&b) || a == 198 && (18..20).contains(&b) || ip.is_loopback() || ip.is_private() || ip.is_link_local()
+    };
+    // Without its zone, such as `%en0`.
+    if let Ok(ip) = host.split('%').next().unwrap_or(host).parse::<Ipv6Addr>() {
+        let parts = ip.segments();
+        let inner = Ipv4Addr::from(((parts[6] as u32) << 16) | parts[7] as u32);
+        return ip.is_loopback() || ip.is_unspecified() || parts[0] & 0xfe00 == 0xfc00 || parts[0] & 0xff80 == 0xfe80 || parts[0] & 0xff00 == 0xff00
+            || (parts[..5] == [0; 5] || parts[..6] == [0x64, 0xff9b, 0, 0, 0, 0]) && four(inner);
+    }
+    // The system also reads 127.1, 2130706433 and 0x7f.0.0.1 as addresses.
+    if let Ok(text) = std::ffi::CString::new(host) {
+        let mut address = libc::in_addr { s_addr: 0 };
+        // SAFETY: a valid text and an owned place for the result.
+        if unsafe { libc::inet_aton(text.as_ptr(), &mut address) } != 0 {
+            return four(Ipv4Addr::from(u32::from_be(address.s_addr)));
+        }
+    }
+    !host.contains('.') || [".localhost", ".local", ".internal", ".home.arpa", ".lan"].iter().any(|end| host.ends_with(end))
+}
 fn safe_url(url: &NSURL) -> bool {
     url.scheme()
         .is_some_and(|s| ["http", "https"].contains(&s.to_string().to_lowercase().as_str()))
         && url.user().is_none()
         && url.password().is_none()
 }
-pub fn get(raw: &str, stop: &AtomicBool) -> Option<Vec<u8>> {
+/// `raw` belongs to the website `origin` or was named by it.
+pub fn get(raw: &str, origin: &str, stop: &AtomicBool) -> Option<Vec<u8>> {
     autoreleasepool(|_| {
         if stop.load(Ordering::Acquire) {
             return None;
         }
         let url = NSURL::URLWithString(&NSString::from_str(raw))?;
-        if !safe_url(&url) {
+        let origin = Origin::of(&*NSURL::URLWithString(&NSString::from_str(origin))?);
+        if !origin.admits(&url) {
             return None;
         }
         let config = NSURLSessionConfiguration::ephemeralSessionConfiguration();
@@ -116,7 +167,7 @@ pub fn get(raw: &str, stop: &AtomicBool) -> Option<Vec<u8>> {
         config.setURLCache(None);
         config.setTimeoutIntervalForRequest(3.);
         config.setTimeoutIntervalForResource(4.);
-        let receiver = Receiver::alloc().set_ivars(State::default());
+        let receiver = Receiver::alloc().set_ivars(State { origin, ..Default::default() });
         let receiver: Retained<Receiver> = unsafe { msg_send![super(receiver), init] };
         let queue = NSOperationQueue::new();
         queue.setMaxConcurrentOperationCount(1);
@@ -154,13 +205,13 @@ pub fn candidates(html: &str, origin: &str) -> Vec<String> {
     // Foundation's source regex contract, including quoted/unquoted attributes.
     let links = NSRegularExpression::initWithPattern_options_error(
         NSRegularExpression::alloc(),
-        &NSString::from_str("<link\\b[^>]*>"),
+        &NSString::from_str("<link\\b[^<>]*>"),
         NSRegularExpressionOptions::CaseInsensitive,
     )
     .ok();
     let attrs = NSRegularExpression::initWithPattern_options_error(
         NSRegularExpression::alloc(),
-        &NSString::from_str(r#"([\w-]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))"#),
+        &NSString::from_str(r#"(?<![\w-])([\w-]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))"#),
         NSRegularExpressionOptions::CaseInsensitive,
     )
     .ok();
@@ -178,6 +229,10 @@ pub fn candidates(html: &str, origin: &str) -> Vec<String> {
         NSMatchingOptions::empty(),
         NSRange::new(0, text.length()),
     ) {
+        // No real tag is longer, and a page cannot keep a worker busy with one.
+        if m.range().length > 4096 {
+            continue;
+        }
         let tag = text.substringWithRange(m.range());
         let mut values = std::collections::HashMap::new();
         for a in attrs.matchesInString_options_range(
@@ -487,11 +542,11 @@ fn read_cached(path: &Path) -> Option<Vec<u8>> {
 }
 fn fetch(origin: &str, stop: &AtomicBool) -> Option<Vec<u8>> {
     let icon =
-        |url: &str| get(url, stop).and_then(|b| crate::clipboard_image::website_icon(&b).ok());
+        |url: &str| get(url, origin, stop).and_then(|b| crate::clipboard_image::website_icon(&b).ok());
     if let Some(bytes) = icon(&format!("{origin}favicon.ico")) {
         return Some(bytes);
     }
-    if let Some(html) = get(origin, stop).and_then(|b| String::from_utf8(b).ok()) {
+    if let Some(html) = get(origin, origin, stop).and_then(|b| String::from_utf8(b).ok()) {
         for candidate in candidates(&html, origin) {
             if let Some(bytes) = icon(&candidate) {
                 return Some(bytes);
@@ -740,14 +795,55 @@ mod tests {
         });
     }
     #[test]
+    fn a_website_cannot_send_ruycast_into_the_local_network() {
+        for local in ["localhost", "a.localhost", "printer.local", "router", "127.0.0.1", "127.1", "2130706433", "0x7f.0.0.1", "0.0.0.0", "10.1.2.3", "172.16.0.1", "192.168.1.1", "169.254.169.254", "100.64.0.1", "::1", "::", "fe80::1%en0", "fd00::1", "::ffff:192.168.1.1", "::127.0.0.1", "64:ff9b::10.0.0.1"] {
+            assert!(is_local(local), "{local}");
+        }
+        for public in ["example.com", "local.example", "8.8.8.8", "172.32.0.1", "100.128.0.1", "2606:4700::1111", "::ffff:8.8.8.8"] {
+            assert!(!is_local(public), "{public}");
+        }
+        autoreleasepool(|_| {
+            let url = |text: &str| NSURL::URLWithString(&NSString::from_str(text)).unwrap();
+            let site = Origin::of(&url("https://example.com/"));
+            assert!(site.admits(&url("https://cdn.example.net/a.png")) && site.admits(&url("https://EXAMPLE.com:8443/a.png")));
+            for refused in ["http://example.com/a.png", "https://192.168.1.1/a.png", "https://[::1]/a.png", "https://localhost./a.png", "https://user:secret@example.com/a.png", "file:///a.png"] {
+                assert!(!site.admits(&url(refused)), "{refused}");
+            }
+            let own = Origin::of(&url("http://192.168.1.1:8080/"));
+            assert!(own.admits(&url("http://192.168.1.1/a.png")) && !own.admits(&url("http://192.168.1.2/a.png")));
+        });
+        let stop = AtomicBool::new(false);
+        let (end, target) = server(vec![response("200 OK", b"own")]);
+        let (url, first) = server(vec![format!("HTTP/1.1 302 Found\r\nLocation: {end}icon\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").into_bytes()]);
+        assert_eq!(get(&url, &url, &stop), Some(b"own".to_vec()), "a local website may redirect to itself");
+        (first.join().unwrap(), target.join().unwrap());
+        // Nothing listens there; the refusal comes before the request.
+        let (url, server) = server(vec![format!("HTTP/1.1 302 Found\r\nLocation: {}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n", "http://localhost:1/icon").into_bytes()]);
+        assert_eq!(get(&url, &url, &stop), None);
+        server.join().unwrap();
+        assert_eq!(get("http://127.0.0.1:1/icon", "https://example.com/", &stop), None);
+    }
+    #[test]
+    fn a_page_cannot_keep_a_worker_busy() {
+        autoreleasepool(|_| {
+            let start = Instant::now();
+            for page in ["<link ".repeat(170_000), format!("<link {}", "a".repeat(1_000_000)), format!("<link {}>", "a".repeat(1_000_000)), format!("<link {}>", "a ".repeat(500_000))] {
+                assert!(candidates(&page, "https://example.test/").is_empty());
+            }
+            assert!(start.elapsed() < Duration::from_secs(3), "{:?}", start.elapsed());
+            let page = format!("{}<link rel=icon href=/own.png>", "<link ".repeat(1000));
+            assert_eq!(candidates(&page, "https://example.test/"), ["https://example.test/own.png"]);
+        });
+    }
+    #[test]
     fn actual_transport_stream_bounds_status_cookies_and_redirects() {
         let stop = AtomicBool::new(false);
         let (url, server) = server(vec![
             response("200 OK", b"owned"),
             response("404 Not Found", b"bad"),
         ]);
-        assert_eq!(get(&format!("{url}one"), &stop), Some(b"owned".to_vec()));
-        assert_eq!(get(&format!("{url}two"), &stop), None);
+        assert_eq!(get(&format!("{url}one"), &url, &stop), Some(b"owned".to_vec()));
+        assert_eq!(get(&format!("{url}two"), &url, &stop), None);
         let requests = server.join().unwrap();
         assert!(requests
             .iter()
@@ -757,7 +853,7 @@ mod tests {
         let (url, server) = self::server(vec![
             b"HTTP/1.1 200 OK\r\nContent-Length: 1048577\r\nConnection: close\r\n\r\n".to_vec(),
         ]);
-        assert!(get(&url, &stop).is_none());
+        assert!(get(&url, &url, &stop).is_none());
         server.join().unwrap();
         let body = vec![0u8; 600000];
         let mut chunked =
@@ -769,12 +865,12 @@ mod tests {
         }
         chunked.extend_from_slice(b"0\r\n\r\n");
         let (url, server) = self::server(vec![chunked]);
-        assert!(get(&url, &stop).is_none());
+        assert!(get(&url, &url, &stop).is_none());
         server.join().unwrap();
         let(url,server)=self::server(vec![b"HTTP/1.1 302 Found\r\nLocation: http://user:secret@127.0.0.1:1/private\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".to_vec()]);
-        assert!(get(&url, &stop).is_none());
+        assert!(get(&url, &url, &stop).is_none());
         server.join().unwrap();
-        assert!(get("file:///personal", &stop).is_none());
+        assert!(get("file:///personal", &url, &stop).is_none());
     }
     #[test]
     fn four_workers_cache_publication_and_cancel_join() {

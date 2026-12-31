@@ -69,7 +69,7 @@ Rust release preparation retains matching unstripped binaries and dSYM under `.b
 
 ## Unexpected restarts
 
-`ruycast status` reports `stability.lastUnexpectedRestart` (when, which build, why) and `stability.lastInternalError` (time, build, code location, thread). They come from `crashes.jsonl` in the profile, at most 50 entries, without error messages because those can hold user data. The app keeps `running.json` while it runs and removes it at every intended end: Quit, `ruycast restart`, an update, logout or shutdown. A file left by an earlier run in the same boot session means that run died. A crash in system code leaves no location; macOS keeps its own report in Console → Crash Reports. `ruycast restart` of a host that no longer answers is reported too. A force quit of Ruycast from outside cannot be told apart from a crash.
+`ruycast status` reports `stability.lastUnexpectedRestart` (when, which build, why) and `stability.lastInternalError` (time, build, code location, thread). They come from `crashes.jsonl` in the profile, at most 50 entries, without error messages because those can hold user data. `launcher.log` names the place in the code too, and leaves out the message. The app keeps `running.json` while it runs and removes it at every intended end: Quit, `ruycast restart`, an update, logout or shutdown. A file left by an earlier run in the same boot session means that run died. A crash in system code leaves no location; macOS keeps its own report in Console → Crash Reports. `ruycast restart` of a host that no longer answers is reported too. A force quit of Ruycast from outside cannot be told apart from a crash.
 
 ## Startup and control socket recovery
 

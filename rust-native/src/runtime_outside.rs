@@ -238,6 +238,10 @@ pub(super) fn request(state: &mut SharedState, window: &WindowRuntime, ui: Optio
                     return refuse(request, &error);
                 }
             }
+            if state.utility.is_password(&command) {
+                // Nothing a caller says about itself can stand for the user.
+                return hold(state, ui, request, command, values, Reason::Password);
+            }
             let command = bound(state, &command);
             match reason(state, &command) {
                 Err(error) => refuse(request, &error),
@@ -478,6 +482,10 @@ pub(super) fn answer(state: &mut SharedState, window: &mut WindowRuntime, ui: Op
 }
 /// After a yes: the command and its file must still be what was on screen.
 fn settle(state: &mut SharedState, pending: &Pending) -> Result<(), String> {
+    if pending.reason == Reason::Password {
+        // The number of a row is of one password and is never used again.
+        return state.utility.is_password(&pending.command).then_some(()).ok_or_else(|| crate::utilities::EXPIRED.into());
+    }
     let commands = &state.configuration.current().commands;
     let same = known(state).filter(|command| command.id == pending.command.id && command.enabled != Some(false))
         .any(|command| trust::identity(&bound(state, &command), commands) == trust::identity(&pending.command, commands));
