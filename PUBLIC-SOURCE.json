@@ -470,7 +470,7 @@
     "rust-native/tests/hid_sdk_process.rs": "3c1ee6344215d23d7cceb3f98dd33839db406b7ea50fa05cd5502624f7dd664d",
     "rust-native/tests/hid_state_process.rs": "e8e4c04c78f691336c11e58b6b64f5776c22c8212f742ff346038919664be64a",
     "rust-native/tests/hid_state_reference.json": "2e7977aa2445b4bed784b9d2d53277b4f475c42d4c83d35d58188abf9d070bfc",
-    "rust-native/tests/hotkey_remove_process.rs": "76a33d9ab9a4f90abd345a0911176e2260c8729a87b144754afedae9741e705c",
+    "rust-native/tests/hotkey_remove_process.rs": "78f2f63bb23e72553327d58aa1add9898a3f3d108fd153ff7c6975d20c95f2ee",
     "rust-native/tests/hotkey_takeover_process.rs": "653a704bb3b39c1801007f8189a1c62a944fb21cc6931ce97a81056bf92a89a1",
     "rust-native/tests/inline_basic_process.rs": "d1de65c56ace8364849ecb8e25fb1bde426747c82e6fae33356e321e3230a09f",
     "rust-native/tests/inline_composition_process.rs": "41ea5797fa29b906c8127091e781a3c94bd16695a14b762087ea2976140e17b9",
