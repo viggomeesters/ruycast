@@ -295,6 +295,7 @@ rust-native/src/workspace.rs
 rust-native/src/workspace_activation.rs
 rust-native/tests/actions_process.rs
 rust-native/tests/architecture_policy.rs
+rust-native/tests/dependency_audit.rs
 rust-native/tests/analytics_runtime_process.rs
 rust-native/tests/dashboard_presentation_reference.rs
 rust-native/tests/fixtures/dashboard_presentation_reference.json

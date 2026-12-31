@@ -122,6 +122,35 @@ fn rust_changes_and_data_remain_allowed() {
     assert_eq!(result["errors"], json!([]));
 }
 
+/// Every sample is put together here, so that no file holds one.
+#[test]
+fn keys_tokens_and_passwords_are_refused_without_repeating_them() {
+    let fixture = Fixture::new();
+    let body = "a1B2".repeat(20);
+    let begin = "-----BEGIN ";
+    let cases = [
+        ("assets/note.svg", format!("first\nkey = \"ghp_{body}\""), "possible GitHub token: assets/note.svg:2"),
+        ("rust/src/lib.rs", format!("// AKIA{}\n", "Q7".repeat(8)), "possible AWS key: rust/src/lib.rs:1"),
+        ("rust-native/tests/example.json", format!("[\"sk-ant-{body}\"]"), "possible API key: rust-native/tests/example.json:1"),
+        ("docs/key.md", format!("{begin}EC PRIVATE KEY-----"), "possible private key: docs/key.md:1"),
+        ("docs/link.md", format!("<https://me:{}@example.org/a>", "hunter2!"), "possible password in an address: docs/link.md:1"),
+        ("docs/link.md", format!("postgres://admin:{}@host", "hunter2$x{y}"), "possible password in an address: docs/link.md:1"),
+    ];
+    for (path, text, expected) in cases {
+        let before = fs::read_to_string(fixture.0.join(path)).unwrap_or_default();
+        fixture.write(path, &text);
+        assert_refusal(&fixture.0, expected);
+        let said = verify(&fixture.0).to_string();
+        assert!(!said.contains(&body) && !said.contains("hunter2"), "{said}");
+        fixture.write(path, &before);
+    }
+    fixture.write("docs/plain.md", &format!(
+        "<https://user:secret@example.org> <https://example.org:8080/a@b> <https://{{name}}:{{password}}@example.org> http://localhost:3000,me@example.org ASIA_PACIFIC_NORTHEAST_REGION npm_config_{body} ghp_short xghp_{body} {begin}CERTIFICATE-----"
+    ));
+    let result = verify(&fixture.0);
+    assert_eq!(result["ok"], true, "{result}");
+}
+
 /// What the policy says about `text` as the guide of a small repository.
 fn missing(fixture: &Fixture, text: &str) -> Vec<String> {
     fixture.write("docs/GUIDE.md", text);

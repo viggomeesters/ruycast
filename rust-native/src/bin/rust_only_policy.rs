@@ -1,5 +1,6 @@
 //! Read-only policy for Rust executable source and retired Swift inputs. It
-//! also refuses documentation that points to a local file that is not there.
+//! also refuses documentation that points to a local file that is not there,
+//! and files with something shaped like a key, token or password.
 use serde_json::{Value, json};
 use std::{
     collections::BTreeSet,
@@ -77,6 +78,11 @@ impl Scan {
                 continue;
             }
             self.names.insert(name.to_owned());
+            if metadata.is_file() {
+                for (line, kind) in secrets(&fs::read(&path)?) {
+                    self.errors.push(format!("possible {kind}: {name}:{line}"));
+                }
+            }
             if metadata.is_file() && path.extension().is_some_and(|ext| ext == "md") {
                 self.documents.push(name.to_owned());
             }
@@ -626,6 +632,83 @@ fn local_target(document: &str, link: &str) -> Option<String> {
     Some(parts.join("/"))
 }
 
+/// Tokens with a start of their own, how many characters follow at least, and
+/// which besides letters and digits.
+const TOKENS: [(&[u8], usize, &[u8], &str); 17] = [
+    (b"ghp_", 36, b"", "GitHub token"),
+    (b"gho_", 36, b"", "GitHub token"),
+    (b"ghu_", 36, b"", "GitHub token"),
+    (b"ghs_", 36, b"", "GitHub token"),
+    (b"ghr_", 36, b"", "GitHub token"),
+    (b"github_pat_", 60, b"_", "GitHub token"),
+    (b"glpat-", 20, b"_-", "GitLab token"),
+    (b"npm_", 36, b"", "npm token"),
+    (b"AKIA", 16, b"", "AWS key"),
+    (b"ASIA", 16, b"", "AWS key"),
+    (b"AIza", 35, b"_-", "Google key"),
+    (b"sk-ant-", 40, b"_-", "API key"),
+    (b"sk-proj-", 40, b"_-", "API key"),
+    (b"sk_live_", 24, b"", "Stripe key"),
+    (b"rk_live_", 24, b"", "Stripe key"),
+    (b"xoxb-", 24, b"-", "Slack token"),
+    (b"xoxp-", 24, b"-", "Slack token"),
+];
+
+/// Lines that hold something shaped like a secret, without the secret. It knows
+/// tokens of known services, private keys and a password in an address; other
+/// secrets need a reader. Test addresses use the password `secret`.
+fn secrets(bytes: &[u8]) -> Vec<(usize, &'static str)> {
+    let mut found = Vec::new();
+    let mut line = 1;
+    // One pass that stops only at a byte that can start one: it reads every
+    // file of the repository, also in a build without optimization.
+    for (at, byte) in bytes.iter().enumerate() {
+        let kind = match byte {
+            b'\n' => {
+                line += 1;
+                None
+            }
+            b'g' | b'n' | b'A' | b's' | b'r' | b'x' => token(bytes, at),
+            b'-' => private_key(&bytes[at..]).then_some("private key"),
+            b':' => password(&bytes[at..]).then_some("password in an address"),
+            _ => None,
+        };
+        found.extend(kind.map(|kind| (line, kind)));
+    }
+    found
+}
+
+fn token(bytes: &[u8], at: usize) -> Option<&'static str> {
+    if at.checked_sub(1).is_some_and(|before| bytes[before].is_ascii_alphanumeric()) {
+        return None;
+    }
+    TOKENS.iter().find_map(|(start, length, besides, kind)| {
+        let rest = bytes[at..].strip_prefix(*start)?;
+        let part = |byte: &&u8| match *kind {
+            "AWS key" => byte.is_ascii_uppercase() || byte.is_ascii_digit(),
+            _ => byte.is_ascii_alphanumeric() || besides.contains(byte),
+        };
+        (rest.iter().take_while(part).count() >= *length).then_some(*kind)
+    })
+}
+
+fn private_key(bytes: &[u8]) -> bool {
+    let Some(rest) = bytes.strip_prefix(b"-----BEGIN ") else { return false };
+    let label = rest.split(|byte| *byte == b'\n').next().unwrap_or_default();
+    let end = label.windows(5).position(|part| part == b"-----");
+    end.is_some_and(|end| label[..end].windows(11).any(|part| part == b"PRIVATE KEY"))
+}
+
+fn password(bytes: &[u8]) -> bool {
+    let Some(rest) = bytes.strip_prefix(b"://") else { return false };
+    let end = rest.iter().position(|byte| byte.is_ascii_whitespace() || b"/?#,\"'`<>\\".contains(byte)).unwrap_or(rest.len());
+    let Some(host) = rest[..end].iter().rposition(|byte| *byte == b'@') else { return false };
+    let Some(colon) = rest[..host].iter().position(|byte| *byte == b':') else { return false };
+    let password = &rest[colon + 1..host];
+    // One or two characters, or a placeholder, protect nothing.
+    password.len() > 2 && password != b"secret" && !matches!(password[0], b'{' | b'$')
+}
+
 fn has_shebang(path: &Path) -> io::Result<bool> {
     let mut header = [0; 2];
     match fs::File::open(path)?.read_exact(&mut header) {
@@ -694,7 +777,7 @@ fn main() {
     while let Some(arg) = args.next() {
         if arg == "--help" || arg == "-h" {
             println!(
-                "rust-only-policy [--root ROOT]\nCheck repository source for non-Rust executable and retired Swift inputs, and its Markdown for links to missing files."
+                "rust-only-policy [--root ROOT]\nCheck repository source for non-Rust executable and retired Swift inputs, its Markdown for links to missing files, and every file for keys, tokens and passwords."
             );
             return;
         }
