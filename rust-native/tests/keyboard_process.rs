@@ -376,13 +376,15 @@ fn partial_registration_and_failed_cleanup_stay_bounded() {
     let (v, t) = run_probe(
         vec![
             stage(config("cmd+a", "cmd+s")),
+            json!({"action":"commit"}),
             stage(config("cmd+d", "cmd+s")),
         ],
         &["partial-register", "fail-unregister"],
         Some("complete"),
     );
-    assert_eq!(v["steps"][0]["ok"], false);
-    assert_eq!(v["steps"][1]["ok"], false);
+    // The start goes on without the refused hotkeys; a new one is refused.
+    assert_eq!(v["steps"][0]["ok"], true);
+    assert_eq!(v["steps"][2]["ok"], false);
     assert_eq!(v["presses"], json!([]));
     assert_eq!(phases(&t, "register").len(), 1);
     assert!(phases(&t, "unregister").len() >= 2);

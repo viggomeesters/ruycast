@@ -480,7 +480,7 @@
     "rust-native/tests/installer_cli.rs": "d2e546f2c099882d712c91abb9b4b181bf2fd19a4d117d997ca2b7f8e0ea59a3",
     "rust-native/tests/keyboard_host_provider.rs": "bbfcf3095a217c917ef5b2cee6bfa91346695f9fb8b02980903c224e3fcd9ac5",
     "rust-native/tests/keyboard_keycodes_reference.json": "4cac352ef3da30cb8d25236cec5eb46789e623ee3c763fdbfcbb96f7c60cd4e8",
-    "rust-native/tests/keyboard_process.rs": "d4015f6e4c13a9637bed6b4add2e2f0d307859ced19770c6b5c3ff42b4d1ee45",
+    "rust-native/tests/keyboard_process.rs": "9f33378809d38e862068ce3f38999f8e6470028e719d9ccb143335d6702f62f5",
     "rust-native/tests/keyword_board.rs": "7bd2689cceb650ebbd8e6a1c90084de5759bf73a817af57180a35ff67969e46b",
     "rust-native/tests/keyword_capture_process.rs": "b64b5b31f198c150dd00e848de61fc4520a845f8cb097a803169b8a9f5332c92",
     "rust-native/tests/keyword_core.rs": "70528766753e567297cb6e4ce1b7a50eb0323fb81f83616c3dafcb89dd3db79b",
