@@ -386,7 +386,7 @@
     "rust-native/tests/choice_board_rust_provider.rs": "3a0f274acc0c81e9b44ed7b71483f02bd1619c883aa3c67d61dde029a1335efb",
     "rust-native/tests/choice_monitor_rust_provider.rs": "2020368d212149eab5f29e532c4fc998ac721513f2d0c36e01c8aa25a23d7040",
     "rust-native/tests/cli_open_basic_process.rs": "24c34fcbb82bbcece75439c543d21d14b1a0c6a6c868d8ee71ea3074806d94ce",
-    "rust-native/tests/clipboard_history_host_process.rs": "60c2511178525b044b961a91f64c11c3bd54d8d0a02cb8414d8fdc275155428e",
+    "rust-native/tests/clipboard_history_host_process.rs": "73d6b7bdc4e52b62e95ca745fa7c7a263e73d5c15fb06c7529199926ae5bc017",
     "rust-native/tests/clipboard_history_rust_provider.rs": "f98cd86a1215754abb85a0ae47c6d330c44b48934d492fc670215b2e59400c1b",
     "rust-native/tests/clipboard_pause_repair.rs": "8216adac8da3576d5e7acfa8bfc03f22941f502d6f9641a999d0a8b8db515f07",
     "rust-native/tests/clipboard_poll_benchmark_process.rs": "62a5faac3935c812d182c725bafe6d788a8412bd24c1596c2473cf7f97eb1c62",

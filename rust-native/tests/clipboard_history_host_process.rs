@@ -817,6 +817,8 @@ fn undo_brings_back_an_item_that_was_searched_for() {
 }
 /// Presses ⌘C twice, as an app does it: every press writes the text.
 fn copy_twice(h: &Bridge, text: &str) {
+    // Selecting something else takes longer than the presses of one series.
+    thread::sleep(Duration::from_millis(600));
     for second in [false, true] {
         assert_eq!(h.probe("clipboard-fixture", json!({"pressCopy":true}))["second"], second);
         h.probe("clipboard-fixture", json!({"payload":{"Text":text},"defer":true}));
