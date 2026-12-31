@@ -478,7 +478,7 @@ pub fn run_with_services(
                 }
             }
 
-            HostEvent::ClipboardJoined(joined, source) => clipboard::joined(&mut state, &mut palette, ui.as_ref(), &joined, source),
+            HostEvent::ClipboardJoined(joined) => clipboard::joined(&mut state, &mut palette, ui.as_ref(), &joined),
             HostEvent::SnippetExpanded(id) => record_snippet_expansion(&mut state, &id),
             HostEvent::SnippetFailure {
                 epoch,

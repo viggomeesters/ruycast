@@ -45,7 +45,7 @@ impl CopyKeys {
             if !copies{return}
             if let Some(clipboard)=clipboard.upgrade(){
                 let app=clipboard.front().map_or(0,|app|app.processIdentifier());
-                if clipboard.joining.borrow_mut().pressed(event.timestamp(),app){wake();}
+                if clipboard.joining.borrow_mut().pressed(event.timestamp(),app,clipboard.count()){wake();}
             }
         });
         NSEvent::addGlobalMonitorForEventsMatchingMask_handler(NSEventMask::KeyDown,&block).map(Self)
@@ -93,13 +93,15 @@ impl ClipboardMonitor {
         let Some(wake)=self.wake.clone()else{return Ok(())};
         // Without Accessibility macOS would ask for another permission here.
         // Fixtures name their presses themselves.
-        if self.keys.is_none()&&!self.clipboard.fixture&&unsafe{AXIsProcessTrusted()!=0}{self.keys=CopyKeys::new(&self.clipboard,wake.clone());}
-        if !self.clipboard.joining.borrow().waiting(){return Ok(())}
-        let pause=if self.settle.is_none(){self.tries=10;ruycast_native::clipboard_join::SETTLE}
+        // A monitor from before the permission was taken away stays deaf.
+        if self.clipboard.fixture{}else if unsafe{AXIsProcessTrusted()==0}{self.keys.take();}
+        else if self.keys.is_none(){self.keys=CopyKeys::new(&self.clipboard,wake.clone());}
+        if !self.clipboard.joining.borrow().waiting(){self.settle.take();self.settled.set(false);return Ok(())}
+        let pause=if self.settle.is_none(){self.tries=6;ruycast_native::clipboard_join::SETTLE}
         else if !self.settled.replace(false){return Ok(())}
         else{
             self.settle.take();self.tries-=1;
-            if self.clipboard.finish_join(&self.port,&self.events)||self.tries==0{self.clipboard.joining.borrow_mut().done();return Ok(())}
+            if self.clipboard.finish_join(&self.port,&self.events,self.tries==0)||self.tries==0{self.clipboard.joining.borrow_mut().done();return Ok(())}
             0.1
         };
         let settled=self.settled.clone();
@@ -292,26 +294,25 @@ impl Clipboard {
         if board.changeCount()!=count||moved{return}
         match payload {
             Ok(Some(payload))=>{
-                if let (true,Payload::Text(text))=(joins,&payload){self.joining.borrow_mut().saw(count,uptime(),Some(text.clone()));}
+                if let (true,Payload::Text(text))=(joins,&payload){self.joining.borrow_mut().saw(count,uptime(),Some(ruycast_native::clipboard_join::Copied{text:text.clone(),app:app.as_ref().map_or(0,|app|app.processIdentifier()),source:source.clone()}));}
                 let _=events.try_send(ruycast_native::control::HostEvent::ClipboardCapture(Capture{payload,source,at:ruycast_native::clipboard_history::now(),taken,_lease:lease}));},
             Err(error)=>{let _=events.try_send(ruycast_native::control::HostEvent::ClipboardCaptureError(error));},
             Ok(None)=>{}
         }
     }
+    /// Where the clipboard stands.
+    fn count(&self)->isize{self.history_board.borrow().as_ref().map_or(0,|board|board.changeCount())}
     /// Joins the copy of two presses with the one before them. False when the
     /// newest copy could not be looked at yet.
-    fn finish_join(&self,port:&ruycast_native::clipboard_history::CapturePort,events:&mpsc::SyncSender<ruycast_native::control::HostEvent>)->bool{
+    fn finish_join(&self,port:&ruycast_native::clipboard_history::CapturePort,events:&mpsc::SyncSender<ruycast_native::control::HostEvent>,last_try:bool)->bool{
         use ruycast_native::clipboard_join::Outcome;
         self.poll(port,events);
         if self.own_write.active(){return false}
         let Some(board)=self.history_board.borrow().clone()else{return true};
         let Some(policy)=port.policy().filter(|policy|policy.settings.enabled&&!policy.paused&&joins(policy))else{return true};
-        let front=self.front();
-        let app=front.as_ref().map_or(0,|app|app.processIdentifier());
-        let outcome=self.joining.borrow().outcome(board.changeCount(),app,policy.settings.max_text_bytes);
+        let outcome=self.joining.borrow().outcome(board.changeCount(),policy.settings.max_text_bytes,last_try);
         let joined=match outcome{Outcome::Later=>return false,Outcome::Nothing=>return true,Outcome::Join(joined)=>joined};
-        let source=front.and_then(|app|app.bundleIdentifier()).map_or_else(||if self.fixture{"fixture".into()}else{"unknown".into()},|id|id.to_string());
-        if self.write_own(&board,&joined.text){let _=events.try_send(ruycast_native::control::HostEvent::ClipboardJoined(joined,source));}
+        if self.write_own(&board,&joined.text){let _=events.try_send(ruycast_native::control::HostEvent::ClipboardJoined(joined));}
         true
     }
     fn write_own(&self,board:&NSPasteboard,text:&str)->bool{
@@ -323,7 +324,7 @@ impl Clipboard {
         let count=board.changeCount();
         self.own_write.set(Some(count));
         // A third piece can follow.
-        self.joining.borrow_mut().saw(count,uptime(),written.then(||text.into()));
+        self.joining.borrow_mut().saw(count,uptime(),written.then(||ruycast_native::clipboard_join::Copied{text:text.into(),app:0,source:String::new()}));
         written
     }
     fn put_back(&self,text:&str,piece:&str){
@@ -337,7 +338,7 @@ impl Clipboard {
         if !self.fixture||std::env::var("RUYCAST_NATIVE_TEST_CLIPBOARD").as_deref()!=Ok("named")||!ruycast_native::workspace::fixture_installed(&self.home){return Err("Owned clipboard fixture boundary required.".into())}
         if value["checkPerformancePoll"]==true{check_owned_poll(&self.home)?;return Ok(serde_json::json!({"ok":true,"ownedPerformancePoll":true}))}
         if value["pressCopy"] == true {
-            let second=self.joining.borrow_mut().pressed(uptime(),0);
+            let second=self.joining.borrow_mut().pressed(uptime(),0,self.count());
             if second{port.look_now();}
             return Ok(serde_json::json!({"second":second}));
         }
