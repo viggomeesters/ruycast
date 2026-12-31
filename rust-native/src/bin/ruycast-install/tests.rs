@@ -491,8 +491,15 @@ fn installer_owned_current_app_config_selector_adapter_and_rollback_are_exact() 
         if rollback {
             runner.fault = Some("version");
         }
+        let backups = f.o.home.join(".local/state/ruycast/install-backups");
+        for number in 0..4 {
+            let old = backups.join(format!("install-1-{number}"));
+            stdfs::create_dir_all(&old).unwrap();
+            stdfs::write(old.join("cli-links.json"), b"{}").unwrap();
+        }
         let result = owned_install(&f.o, &mut runner);
         assert_eq!(result.is_err(), rollback);
+        assert_eq!(stdfs::read_dir(&backups).unwrap().count(), if rollback { 5 } else { 3 }, "only a successful update removes older ones");
         assert_eq!(profile::hashes(&profile, None, &f.o.home).unwrap(), hashes);
         assert_eq!(
             stdfs::read(&adapter).unwrap(),
@@ -540,12 +547,15 @@ fn installer_owned_only_the_newest_backups_of_the_installer_stay() {
     stdfs::create_dir(&elsewhere).unwrap();
     stdfs::write(elsewhere.join("cli-links.json"), b"kept").unwrap();
     symlink(&elsewhere, backups.join("install-8-8")).unwrap();
+    // Newer than all others, but not one of the three.
+    stdfs::write(make("install-6-0", 1).join("undone"), b"").unwrap();
+    stdfs::write(make("install-6-1", 98).join("needs-repair"), b"").unwrap();
     // The oldest by its time, but the one of this update.
     let own = make("install-5-0", 100);
     transaction::retire(&backups, &own).unwrap();
     let mut left: Vec<_> = stdfs::read_dir(&backups).unwrap().map(|entry| entry.unwrap().file_name().into_string().unwrap()).collect();
     left.sort();
-    assert_eq!(left, ["20261024-note-0", "install-30-1", "install-5-0", "install-7-7", "install-8-8", "install-900-0", "install-own", "task-1-0"]);
+    assert_eq!(left, ["20261024-note-0", "install-30-1", "install-5-0", "install-6-1", "install-7-7", "install-8-8", "install-900-0", "install-own", "task-1-0"]);
     assert_eq!(stdfs::read(elsewhere.join("cli-links.json")).unwrap(), b"kept");
 }
 

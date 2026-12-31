@@ -122,6 +122,13 @@ pub fn dashed<'a>(command: &'a Command, inputs: &'a [script_folder::Input], valu
 pub fn reads(command: &Command) -> bool {
     command.kind == "script" && command.folder_script.is_none() && command.arguments.iter().any(|argument| placeholder::is_read(argument))
 }
+/// Whether the script gets what is copied or selected, also through a snippet.
+pub fn reads_copied(command: &Command, commands: &[Command]) -> bool {
+    reads(command) && command.arguments.iter().filter(|argument| placeholder::is_read(argument)).any(|argument| {
+        let template = Command { kind: "snippet".into(), target: argument.clone(), ..Default::default() };
+        placeholder::nested(&template, commands).map_or(true, |whole| placeholder::reads_private(&whole.target))
+    })
+}
 /// The command with the text of `{snippet name="…"}` in place, as far as that
 /// is known before a run. Only to judge which files it uses.
 pub fn with_snippets(command: &Command, commands: &[Command]) -> Command {
@@ -225,6 +232,14 @@ mod tests {
         assert!(run(&command, json!({"Token":"two\nlines","User":"me"})).is_err());
         let error = run(&script(&[r#"--key={argument name="Token" type="password"}"#], None), json!({"Token":"own key"})).unwrap_err();
         assert!(error.contains("standard input") && !error.contains("own key"), "{error}");
+    }
+    #[test]
+    fn copied_text_is_noticed_also_behind_a_snippet() {
+        let snippet = |name: &str, text: &str| serde_json::from_value::<Command>(json!({"id":name,"title":name,"kind":"snippet","target":text})).unwrap();
+        let commands = [snippet("Plain", "Hello"), snippet("Copied", "Re: {clipboard}")];
+        for (argument, copied) in [("{clipboard | trim}", true), ("{selection}", true), ("{snippet name=\"Copied\"}", true), ("{snippet name=\"Plain\"}", false), ("x {clipboard}", false), ("{input}", false)] {
+            assert_eq!(reads_copied(&script(&[argument], Some("Text")), &commands), copied, "{argument}");
+        }
     }
     #[test]
     fn links_and_assistants_get_the_same_questions() {

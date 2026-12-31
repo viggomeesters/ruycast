@@ -499,11 +499,13 @@ pub fn install(o: &Options, lease: &Lease, r: &mut dyn tools::Runner) -> Result<
             Ok(())
         })();
         if let Err(rollback) = rollback {
+            let _ = fs::create(&backup.join(NEEDED), b"", 0o600);
             return Err(format!(
                 "{error} Rollback requires repair: {rollback} Backup preserved: {}",
                 backup.display()
             ));
         }
+        let _ = fs::create(&backup.join(UNUSED), b"", 0o600);
         let _ = std::fs::remove_dir_all(&work);
         return Err(error);
     }
@@ -557,6 +559,11 @@ pub fn install(o: &Options, lease: &Lease, r: &mut dyn tools::Runner) -> Result<
 /// An update leaves this many backups, its own included. They hold old
 /// configurations with text that was removed since.
 pub const BACKUPS: usize = 3;
+/// In a backup that a failed update could not put back. It is never removed.
+const NEEDED: &str = "needs-repair";
+/// In a backup of an update that was undone: what it holds is still in use, so
+/// it does not take the place of an older one.
+const UNUSED: &str = "undone";
 /// `install-<process>-<number>`, or the date and time of an earlier version.
 fn named_by_installer(name: &str) -> bool {
     let digits = |text: &str| !text.is_empty() && text.bytes().all(|byte| byte.is_ascii_digit());
@@ -571,7 +578,7 @@ fn named_by_installer(name: &str) -> bool {
 pub fn retire(backups: &Path, own: &Path) -> Result<()> {
     use std::os::unix::fs::MetadataExt;
     let mine = unsafe { libc::getuid() };
-    let mut older = vec![];
+    let (mut older, mut undone) = (vec![], vec![]);
     for entry in std::fs::read_dir(backups).map_err(|error| error.to_string())? {
         let entry = entry.map_err(|error| error.to_string())?;
         let path = entry.path();
@@ -580,14 +587,20 @@ pub fn retire(backups: &Path, own: &Path) -> Result<()> {
         }
         // Neither look follows a link.
         let (Ok(folder), Ok(record)) = (std::fs::symlink_metadata(&path), std::fs::symlink_metadata(path.join("cli-links.json"))) else { continue };
-        if folder.is_dir() && folder.uid() == mine && record.is_file() {
+        let marked = |name: &str| std::fs::symlink_metadata(path.join(name)).is_ok();
+        if !folder.is_dir() || folder.uid() != mine || !record.is_file() || marked(NEEDED) {
+            continue;
+        }
+        if marked(UNUSED) {
+            undone.push(path);
+        } else {
             older.push(((record.mtime(), record.mtime_nsec()), path));
         }
     }
     older.sort();
     older.truncate(older.len().saturating_sub(BACKUPS - 1));
     let mut result = Ok(());
-    for (_, path) in older {
+    for path in older.into_iter().map(|(_, path)| path).chain(undone) {
         result = std::fs::remove_dir_all(&path).map_err(|error| error.to_string()).and(result);
     }
     result

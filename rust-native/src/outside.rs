@@ -157,6 +157,8 @@ pub struct Question {
     pub detail: String,
     pub button: &'static str,
 }
+/// Beside the arguments of a script that reads such a text.
+pub const READS_COPIED: &str = "It also gets what is copied or selected when it runs. That text is not shown here and can come from anywhere.";
 /// Values are shown whole: what cannot be seen cannot be agreed to. `None`
 /// when that is too much to read. Only what the user typed here is shortened.
 pub fn question(command: &Command, values: &Value, reason: Reason) -> Option<Question> {
@@ -201,9 +203,6 @@ pub fn question(command: &Command, values: &Value, reason: Reason) -> Option<Que
             runs += &format!("\nWith: {}", command.arguments.iter().map(|argument| quoted(argument)).collect::<Vec<_>>().join(" "));
         }
         detail.push(runs);
-        if command.kind == "script" && command.arguments.iter().any(|argument| rustcast_core::placeholder::is_read(argument) && rustcast_core::placeholder::reads_private(argument)) {
-            detail.push("It also gets what is copied or selected when it runs. That text is not shown here and can come from anywhere.".into());
-        }
     }
     detail.extend(command.bound_files.iter().map(|file| format!("File: {}\nFingerprint: {}", quoted(&file.path), file.digest.get(..16).unwrap_or("not readable")) + &file.unchecked().map_or_else(String::new, |note| format!("\n{note}"))));
     let secrets: Vec<_> = inputs(command).unwrap_or_default().into_iter().filter(|input| input.secret).map(|input| input.name).collect();

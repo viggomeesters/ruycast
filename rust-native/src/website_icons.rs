@@ -49,11 +49,11 @@ define_class!(
             &self,
             _: &NSURLSession,
             _: &NSURLSessionTask,
-            _: &NSHTTPURLResponse,
+            from: &NSHTTPURLResponse,
             request: &NSURLRequest,
             handler: &block2::DynBlock<dyn Fn(*mut NSURLRequest)>,
         ) {
-            let valid = request.URL().is_some_and(|u| self.ivars().origin.admits(&u));
+            let valid = request.URL().is_some_and(|u| self.ivars().origin.admits(&u) && !(from.URL().is_some_and(|from| scheme(&from) == "https") && scheme(&u) != "https"));
             handler.call((if valid {
                 (request as *const NSURLRequest).cast_mut()
             } else {

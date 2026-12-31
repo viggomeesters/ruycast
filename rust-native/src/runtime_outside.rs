@@ -140,7 +140,10 @@ fn ask(state: &mut SharedState, command: Command, values: Value, reason: Reason,
         return Err(("Ruycast is already asking something. Answer that first.".into(), origin));
     }
     let whole = expanded(state, &command).unwrap_or_else(|_| command.clone());
-    let Some(question) = outside::question(&whole, &values, reason) else { return Err((LONG.into(), origin)) };
+    let Some(mut question) = outside::question(&whole, &values, reason) else { return Err((LONG.into(), origin)) };
+    if crate::script_arguments::reads_copied(&command, &state.configuration.current().commands) {
+        question.detail += &format!("\n\n{}", outside::READS_COPIED);
+    }
     state.outside.serial += 1;
     let number = state.outside.serial;
     let dialog = show(state, question, number);

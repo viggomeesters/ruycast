@@ -53,11 +53,19 @@ pub fn arm() -> Armed {
         if cfg!(debug_assertions) {
             previous(info);
         } else {
-            let place = info.location().map_or_else(|| "an unknown place".into(), |place| format!("{}:{}", source(place.file()), place.line()));
-            eprintln!("Internal error at {place} in thread {:?}. Its message is left out: it can hold your data.", std::thread::current().name().unwrap_or("unnamed"));
+            // Not eprintln: that panics itself when the disk is full.
+            use std::io::Write;
+            let _ = std::io::stderr().write_all(told(info.location().map(|place| (place.file(), place.line()))).as_bytes());
         }
     }));
     Armed(())
+}
+
+/// The line for launcher.log.
+fn told(place: Option<(&str, u32)>) -> String {
+    let place = place.map_or_else(|| "an unknown place".into(), |(file, line)| format!("{}:{line}", source(file)));
+    let thread = std::thread::current();
+    format!("Internal error at {place} in thread {:?}. Its message is left out: it can hold your data.\n", thread.name().unwrap_or("unnamed"))
 }
 
 /// Call while holding the profile's single-instance lease.

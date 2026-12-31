@@ -1,184 +1,271 @@
 //! Whether text from outside would decide what a script command runs, such as
 //! `sh -c "say {argument name="Text"}"`. After the code or the script file a
-//! value is only an argument, and then the program reads it as text.
+//! value is an argument, which the program is given as text. For the programs
+//! named here what is not known counts as code; others are not judged.
 use crate::{placeholder, script_folder::{program, SHELLS}, Command};
 
-/// Programs that start the program named behind their own options, with the
-/// options that take a value of their own.
-const STARTERS: &[(&str, &[&str])] = &[
-    ("env", &["-u", "--unset", "-C", "--chdir", "-P"]),
-    ("nohup", &[]),
-    ("nice", &["-n", "--adjustment"]),
-    ("time", &["-o", "-f"]),
-    ("timeout", &["-k", "-s", "--kill-after", "--signal"]),
-    ("gtimeout", &["-k", "-s", "--kill-after", "--signal"]),
-    ("caffeinate", &["-t", "-w"]),
-    ("arch", &["-d", "-e"]),
-    ("stdbuf", &["-i", "-o", "-e"]),
-    ("sudo", &["-u", "-g", "-h", "-p", "-C", "-U", "-R", "-D", "-T"]),
-    ("xargs", &["-I", "-J", "-L", "-n", "-P", "-R", "-S", "-s", "-E", "-a", "-d"]),
-    ("npx", &["-p", "--package", "-w", "--workspace"]),
-    ("bunx", &["-p", "--package"]),
-    ("uvx", UV),
-];
-const UV: &[&str] = &[
-    "--from", "--with", "-w", "--with-editable", "--with-requirements", "-p", "--python", "--project", "--directory", "--extra", "--group", "--only-group", "--no-group", "--env-file", "--index", "--default-index", "-i", "--index-url",
-    "--extra-index-url", "-f", "--find-links", "-P", "--package", "--cache-dir", "--config-file", "--color",
-];
+/// Read and removed by Ruycast itself when it stands first.
+const MARKER: &str = "{invocation-provenance}";
 /// These read their arguments as commands, wherever they stand.
 const ALWAYS: &[&str] = &["ssh", "sqlite"];
+/// Modules of Python that run what they are given.
+const RUNNERS: &[&str] = &["timeit", "pdb", "trace", "cProfile", "profile", "runpy", "pip", "code"];
 
-/// How a language reads its options up to the script or the code.
-#[derive(Default)]
+/// The options of a program up to its script, its code or the program that it
+/// starts. An option that is not here can have a value, so all that follows
+/// it is uncertain.
 struct Options {
-    /// Letters whose value is code or a file with code.
+    /// Letters whose value is the code itself.
     code: &'static str,
-    /// Letters with another value.
-    value: &'static str,
+    /// Letters whose value also decides what runs, besides the script.
+    loads: &'static str,
+    /// Letters whose value is a number, a place or a name.
+    text: &'static str,
     /// Letters that take the rest of their own word.
     attached: &'static str,
-    /// Whole options with a value: of code, and another one.
+    /// Letters without a value.
+    flags: &'static str,
     long_code: &'static [&'static str],
-    long: &'static [&'static str],
+    long_loads: &'static [&'static str],
+    long_text: &'static [&'static str],
+    /// A `*` at the end stands for the rest of the name.
+    long_flags: &'static [&'static str],
     /// Words before the script, such as `run`.
     verbs: &'static [&'static str],
-    /// Options with a value that is only ever text.
-    text: &'static [&'static str],
-    /// All that follows the code belongs to it.
-    ends: bool,
     /// `-name` is one option, not a row of letters.
     whole: bool,
+    /// The first word that is no option is code or a script, also when an
+    /// option gave code.
+    still: bool,
+    /// Starts the program named behind its options and this many words.
+    starts: Option<usize>,
 }
-fn options(program: &str) -> Option<Options> {
-    let none = Options::default;
-    Some(match program {
-        "fish" => Options { value: "Cdof", long: &["--init-command", "--features", "--debug", "--debug-output"], ..none() },
+const NONE: Options = Options { code: "", loads: "", text: "", attached: "", flags: "", long_code: &[], long_loads: &[], long_text: &[], long_flags: &[], verbs: &[], whole: false, still: false, starts: None };
+const LETTERS: &str = "abcdefghijklmnpqrstuvwxyzABCDEFGHIJKLMNPQRSTUVWXYZ0123456789";
+const DIGITS_AND: &str = "0123456789";
+const UV: Options = Options {
+    loads: "wpfiP", flags: "qvn", starts: Some(0),
+    long_loads: &["--from", "--with", "--with-editable", "--with-requirements", "--python", "--project", "--directory", "--extra", "--group", "--only-group", "--no-group", "--env-file", "--index", "--default-index", "--index-url", "--extra-index-url", "--find-links", "--package", "--cache-dir", "--config-file", "--python-preference", "--exclude-newer", "--color"],
+    long_flags: &["--no-*", "--isolated", "--quiet", "--verbose", "--offline", "--frozen", "--locked", "--exact", "--active", "--all-*", "--refresh", "--upgrade", "--reinstall", "--script"],
+    ..NONE
+};
+fn options(name: &str) -> Option<Options> {
+    Some(match name {
+        "env" => Options { loads: "SP", text: "uC", flags: "iv0", long_loads: &["--split-string"], long_text: &["--unset", "--chdir"], long_flags: &["--ignore-environment", "--null", "--debug"], starts: Some(0), ..NONE },
+        "nohup" => Options { starts: Some(0), ..NONE },
+        "nice" => Options { text: "n", flags: DIGITS_AND, long_text: &["--adjustment"], starts: Some(0), ..NONE },
+        "time" => Options { text: "of", flags: "aplhv", starts: Some(0), ..NONE },
+        "timeout" | "gtimeout" => Options { text: "ks", flags: "fpv", long_text: &["--kill-after", "--signal"], long_flags: &["--foreground", "--preserve-status", "--verbose"], starts: Some(1), ..NONE },
+        "caffeinate" => Options { text: "tw", flags: "dimsu", starts: Some(0), ..NONE },
+        "arch" => Options { whole: true, long_text: &["-arch", "-d", "-e"], long_flags: &["-arm64", "-arm64e", "-x86_64", "-x86_64h", "-i386", "-32", "-64", "-c"], starts: Some(0), ..NONE },
+        "stdbuf" => Options { text: "ioe", long_text: &["--input", "--output", "--error"], starts: Some(0), ..NONE },
+        "sudo" => Options { text: "ughpCURDT", flags: "AbEHnPSk", long_text: &["--user", "--group", "--host", "--prompt"], long_flags: &["--non-interactive", "--preserve-env", "--set-home", "--stdin"], starts: Some(0), ..NONE },
+        "xargs" => Options { text: "IJLnPRSsEad", flags: "0oprtx", starts: Some(0), ..NONE },
+        "npx" => Options { code: "c", loads: "pw", flags: "yqn", long_code: &["--call"], long_loads: &["--package", "--workspace", "--prefix"], long_flags: &["--yes", "--no", "--no-*", "--quiet", "--silent", "--offline", "--prefer-*"], starts: Some(0), ..NONE },
+        "bunx" => Options { loads: "p", long_loads: &["--package"], long_flags: &["--bun", "--silent", "--verbose"], starts: Some(0), ..NONE },
+        "uvx" => UV,
+        "fish" => Options { code: "c", loads: "Cp", text: "dfo", flags: "NilnPv", long_code: &["--command"], long_loads: &["--init-command", "--profile"], long_text: &["--features", "--debug", "--debug-output"], long_flags: &["--no-config", "--interactive", "--login", "--private", "--no-execute"], ..NONE },
+        "csh" | "tcsh" => Options { code: "c", flags: "befilmnqstvVxX", ..NONE },
         // The text of `-c` is the first word that is no option.
-        shell if SHELLS.contains(&shell) => Options { value: "oO", long: &["--rcfile", "--init-file"], ..none() },
-        "python" | "pypy" | "pythonw" => Options { code: "cm", value: "WX", long: &["--check-hash-based-pycs"], ends: true, ..none() },
-        "perl" => Options { code: "eE", value: "I", attached: "iFMmxCD", ..none() },
-        "ruby" => Options { code: "e", value: "IrCE", attached: "iFKTWx", long: &["--encoding", "--external-encoding", "--internal-encoding"], ..none() },
-        "node" => Options { code: "ep", value: "rC", long_code: &["--eval", "--print"], long: &["--require", "--import", "--loader", "--experimental-loader", "--conditions", "--title"], ..none() },
-        "bun" => Options { code: "ep", value: "rc", long_code: &["--eval", "--print"], long: &["--preload", "--cwd", "--config"], verbs: &["run", "x", "exec", "test"], ..none() },
-        "deno" => Options { value: "cL", long: &["--config", "--import-map", "--ext", "--log-level", "--cert", "--location", "--seed"], verbs: &["run", "eval", "serve", "test"], ..none() },
-        "php" => Options { code: "rBREfF", value: "cdzSt", long_code: &["--run", "--file", "--process-begin", "--process-code", "--process-file", "--process-end"], long: &["--define", "--php-ini", "--zend-extension", "--server", "--docroot"], ..none() },
-        "lua" => Options { code: "e", value: "l", ..none() },
-        "osascript" => Options { code: "e", value: "l", attached: "s", ..none() },
-        "Rscript" => Options { code: "e", ..none() },
-        "julia" => Options { code: "eE", value: "LJtpHC", long_code: &["--eval", "--print"], long: &["--load", "--sysimage", "--threads", "--procs", "--home", "--cpu-target"], ..none() },
-        "swift" => Options { long_code: &["-e"], long: &["-I", "-L", "-F", "-framework", "-target", "-sdk", "-D", "-Xcc", "-module-cache-path"], whole: true, ..none() },
-        "tclsh" | "wish" => Options { long: &["-encoding", "-display", "-geometry", "-name", "-colormap", "-visual", "-use"], whole: true, ..none() },
-        "awk" | "gawk" | "mawk" | "nawk" => Options { code: "feEi", value: "vF", long_code: &["--file", "--source", "--exec", "--include"], long: &["--assign", "--field-separator"], text: &["-v", "-F", "--assign", "--field-separator"], ..none() },
-        "sed" | "gsed" => Options { code: "ef", attached: "iI", long_code: &["--expression", "--file"], long: &["--line-length"], ..none() },
+        shell if SHELLS.contains(&shell) => Options { flags: LETTERS, text: "oO", long_loads: &["--rcfile", "--init-file"], long_text: &["--emulate"], long_flags: &["--login", "--norc", "--noprofile", "--posix", "--restricted", "--verbose", "--no-*"], ..NONE },
+        "python" | "pypy" | "pythonw" => Options { code: "cm", loads: "X", text: "W", flags: "bBdEhiIOPqRsSuvVx?", long_text: &["--check-hash-based-pycs"], ..NONE },
+        "perl" => Options { code: "eE", loads: "I", attached: "iFMmxCDV", flags: "acfglnpsStTuUvwWX0123456789", ..NONE },
+        "ruby" => Options { code: "e", loads: "IrC", text: "E", attached: "iFKTWx", flags: "aclnpsSUvwy0123456789", long_text: &["--encoding", "--external-encoding", "--internal-encoding", "--disable", "--enable"], long_flags: &["--disable-*", "--enable-*", "--yjit", "--jit", "--verbose"], ..NONE },
+        "node" => Options {
+            code: "ep", loads: "rC", flags: "ci", long_code: &["--eval", "--print"], long_loads: &["--require", "--import", "--loader", "--experimental-loader", "--conditions", "--env-file", "--env-file-if-exists"], long_text: &["--input-type", "--title", "--stack-trace-limit"],
+            long_flags: &["--no-*", "--experimental-*", "--trace-*", "--enable-source-maps", "--harmony", "--watch", "--inspect*", "--check", "--interactive"], verbs: &["inspect"], ..NONE
+        },
+        "bun" => Options { code: "ep", loads: "rc", flags: "bi", long_code: &["--eval", "--print"], long_loads: &["--preload", "--cwd", "--config"], long_flags: &["--no-*", "--bun", "--watch", "--hot", "--silent", "--smol"], verbs: &["run", "x", "exec", "test"], ..NONE },
+        "deno" => Options {
+            loads: "cL", flags: "ARWNESqp", long_loads: &["--config", "--import-map", "--ext", "--cert", "--location", "--preload"], long_text: &["--log-level", "--seed", "--port", "--host"],
+            long_flags: &["--allow-*", "--deny-*", "--no-*", "--unstable*", "--quiet", "--watch", "--cached-only", "--check", "--print"], verbs: &["run", "eval", "serve", "test", "bench"], ..NONE
+        },
+        "php" => Options { code: "rBREfF", loads: "cdzSt", flags: "aCeHhilmnqsvw", long_code: &["--run", "--file", "--process-begin", "--process-code", "--process-file", "--process-end"], long_loads: &["--define", "--php-ini", "--zend-extension", "--server", "--docroot"], long_flags: &["--no-*"], ..NONE },
+        // Runs a script as well as the code before it.
+        "lua" => Options { code: "e", loads: "l", flags: "iEvW", still: true, ..NONE },
+        "osascript" => Options { code: "e", text: "ls", flags: "i", ..NONE },
+        "Rscript" => Options { code: "e", long_flags: &["--vanilla", "--verbose", "--no-*", "--slave"], ..NONE },
+        "julia" => Options { code: "eE", loads: "LJH", text: "tpC", attached: "O", flags: "iqvh", long_code: &["--eval", "--print"], long_loads: &["--load", "--sysimage", "--home"], long_text: &["--threads", "--procs", "--cpu-target"], ..NONE },
+        "swift" => Options { whole: true, long_code: &["-e"], long_loads: &["-I", "-L", "-F", "-framework", "-Xcc", "-module-cache-path"], long_text: &["-target", "-sdk", "-D"], long_flags: &["-O", "-Onone", "-g"], verbs: &["run", "test", "repl"], ..NONE },
+        "tclsh" | "wish" => Options { whole: true, long_text: &["-encoding", "-display", "-geometry", "-name", "-colormap", "-visual", "-use"], ..NONE },
+        "awk" | "gawk" | "mawk" | "nawk" => Options { code: "feE", loads: "il", text: "vF", flags: "bcCgGhkMnNOPrsStV", long_code: &["--file", "--source", "--exec"], long_loads: &["--include", "--load"], long_text: &["--assign", "--field-separator"], long_flags: &["--posix", "--traditional", "--re-interval", "--sandbox", "--csv"], ..NONE },
+        // The `-i` of macOS always has the ending of the copy behind it.
+        "sed" => Options { code: "ef", loads: "iI", flags: "nEruasz", long_code: &["--expression", "--file"], ..NONE },
+        "gsed" => Options { code: "ef", loads: "l", attached: "iI", flags: "nEruszb", long_code: &["--expression", "--file"], long_flags: &["--quiet", "--silent", "--in-place", "--regexp-extended", "--posix"], ..NONE },
         _ => return None,
     })
 }
-/// Filled in by the caller. Dates and IDs are Ruycast's own.
-fn open(word: &str) -> bool {
-    placeholder::spans(word).any(|span| {
-        let (body, _) = placeholder::modifiers(&word[span.start + 1..span.end - 1]);
-        placeholder::is_argument(body) || body == "input" && span == (0..word.len())
-    })
+/// The words of a command, with the places that a caller fills in.
+struct Words<'a> {
+    /// Names for which only an option of the command itself is accepted.
+    chosen: Vec<&'a str>,
+}
+impl<'a> Words<'a> {
+    fn new(words: &'a [String]) -> Self {
+        let tokens = || words.iter().flat_map(|word| placeholder::spans(word).map(move |span| placeholder::modifiers(&word[span.start + 1..span.end - 1]).0)).filter(|body| placeholder::is_argument(body));
+        let limited = |body: &str| placeholder::attribute("options", body).is_some_and(|(options, _)| options.split(',').any(|option| !option.trim().is_empty()));
+        let free: Vec<_> = tokens().filter(|body| !limited(body)).filter_map(name).collect();
+        Self { chosen: tokens().filter_map(name).filter(|name| !free.contains(name)).collect() }
+    }
+    /// Filled in by the caller. Dates and IDs are Ruycast's own.
+    fn open(&self, word: &str) -> bool {
+        placeholder::spans(word).any(|span| {
+            let (body, _) = placeholder::modifiers(&word[span.start + 1..span.end - 1]);
+            placeholder::is_argument(body) && name(body).is_none_or(|name| !self.chosen.contains(&name)) || body == "input" && span == (0..word.len())
+        })
+    }
+    fn any(&self, words: &[String]) -> bool {
+        words.iter().any(|word| self.open(word))
+    }
+}
+fn name(body: &str) -> Option<&str> {
+    placeholder::attribute("name", body).map(|(name, _)| name)
 }
 /// Whether what the caller fills in can be code for this script command.
 pub fn is_open(command: &Command) -> bool {
-    command.kind == "script" && command.folder_script.is_none() && command.arguments.iter().any(|word| open(word)) && decided(&command.target, &command.arguments)
+    if command.kind != "script" || command.folder_script.is_some() {
+        return false;
+    }
+    let arguments = match command.arguments.split_first() {
+        Some((first, rest)) if first == MARKER => rest,
+        _ => &command.arguments,
+    };
+    let words = Words::new(arguments);
+    words.any(arguments) && decided(&words, &command.target, arguments)
 }
-fn decided(name: &str, words: &[String]) -> bool {
-    if open(name) {
+fn decided(words: &Words, target: &str, rest: &[String]) -> bool {
+    if words.open(target) {
         return true;
     }
-    let name = program(name);
+    let name = program(target);
     if ALWAYS.contains(&name) {
-        return words.iter().any(|word| open(word));
+        return words.any(rest);
     }
     if name == "uv" {
-        // `uv tool run` and `uv run`; its other commands start nothing.
-        let Some(at) = words.iter().position(|word| word == "run") else { return false };
-        return words[..at].iter().any(|word| open(word)) || started(name, UV, &words[at + 1..]);
+        // Its other commands install packages, which can run code too.
+        return match rest {
+            [run, rest @ ..] if run == "run" => read(words, name, &UV, rest),
+            [tool, run, rest @ ..] if tool == "tool" && run == "run" => read(words, name, &UV, rest),
+            _ => words.any(rest),
+        };
     }
-    if let Some((_, values)) = STARTERS.iter().find(|(starter, _)| *starter == name) {
-        return started(name, values, words);
-    }
-    options(name).is_some_and(|options| code(name, &options, words))
+    options(name).is_some_and(|options| read(words, name, &options, rest))
 }
-/// The program behind the options of another one, such as `env`.
-fn started(starter: &str, values: &[&str], words: &[String]) -> bool {
-    let mut at = 0;
-    // The time comes before the program.
-    let mut skip = usize::from(starter.ends_with("timeout"));
-    while let Some(word) = words.get(at) {
-        at += 1;
-        if starter == "env" && (word.starts_with("-S") || word.starts_with("--split-string")) {
-            // One text that is split into a program and its arguments.
-            return words[at - 1..].iter().any(|word| open(word));
+/// What one option means for the words behind it.
+#[derive(Default)]
+struct Meaning {
+    values: usize,
+    code: Option<char>,
+    text: bool,
+    unknown: bool,
+    letters: String,
+}
+fn meaning(program: &str, options: &Options, word: &str) -> Meaning {
+    let mut found = Meaning::default();
+    if word.starts_with("--") || options.whole {
+        let name = word.split('=').next().unwrap_or(word);
+        let value = usize::from(name == word);
+        let flag = |known: &&str| known.strip_suffix('*').map_or(name == *known, |start| name.starts_with(start));
+        if options.long_code.contains(&name) {
+            (found.code, found.values) = (Some('-'), value);
+        } else if options.long_loads.contains(&name) {
+            found.values = value;
+        } else if options.long_text.contains(&name) {
+            (found.text, found.values) = (true, value);
+        } else {
+            // With its value in the same word nothing else can belong to it.
+            found.unknown = value == 1 && !options.long_flags.iter().any(flag);
         }
-        if !open(word) {
-            if values.contains(&word.as_str()) {
-                if words.get(at).is_some_and(|word| open(word)) {
-                    return true;
-                }
-                at += 1;
+        return found;
+    }
+    // `node -pe` and the `-oc` of a shell go on after such a letter.
+    let row = ["node", "bun"].contains(&program) || is_shell(program);
+    for (at, letter) in word.char_indices().skip(1) {
+        let value = usize::from(at + letter.len_utf8() == word.len() || row);
+        found.letters.push(letter);
+        if options.code.contains(letter) {
+            (found.code, found.values) = (Some(letter), value);
+        } else if options.loads.contains(letter) {
+            found.values = value;
+        } else if options.text.contains(letter) {
+            found.text = true;
+            found.values += value;
+        } else if options.attached.contains(letter) {
+            break;
+        } else {
+            found.unknown |= !options.flags.contains(letter);
+            if !found.unknown {
                 continue;
             }
-            if word.starts_with('-') || starter == "env" && word.contains('=') {
+        }
+        if !row || found.unknown {
+            break;
+        }
+    }
+    found
+}
+fn is_shell(program: &str) -> bool {
+    SHELLS.contains(&program) && program != "fish"
+}
+/// Variables that change what a program loads or runs.
+fn steers(variable: &str) -> bool {
+    ["ENV", "BASH_ENV", "HOME", "ZDOTDIR", "IFS", "PS4", "SHELL", "EDITOR", "VISUAL", "PAGER", "BROWSER"].contains(&variable)
+        || ["DYLD_", "LD_", "PYTHON", "PERL", "RUBY", "NODE_", "GIT_", "LUA_", "NPM_", "BUN_", "DENO_", "UV_", "XDG_", "BASH_FUNC"].iter().any(|start| variable.starts_with(start))
+        || ["PATH", "OPT", "OPTS", "OPTIONS", "COMMAND", "_CMD"].iter().any(|end| variable.ends_with(end))
+}
+fn read(words: &Words, program: &str, options: &Options, rest: &[String]) -> bool {
+    let (mut at, mut known, mut ended) = (0, false, false);
+    let mut skip = options.starts.unwrap_or(0);
+    while let Some(word) = rest.get(at) {
+        at += 1;
+        let plus = word.starts_with('+') && is_shell(program);
+        if !ended && (word == "--" || word == "-" && (is_shell(program) || program == "env")) {
+            ended = word == "--" || program != "env";
+            continue;
+        }
+        if ended || word.len() < 2 || !(word.starts_with('-') || plus) {
+            if options.starts.is_none() {
+                if !ended && options.verbs.contains(&word.as_str()) {
+                    continue;
+                }
+                return (!known || options.still) && words.open(word);
+            }
+            if let Some((variable, _)) = word.split_once('=').filter(|_| ["env", "sudo"].contains(&program)) {
+                if words.open(word) && (words.open(variable) || variable.contains('{') || steers(variable)) {
+                    return true;
+                }
                 continue;
             }
             if skip > 0 {
                 skip -= 1;
                 continue;
             }
+            // `npx -c` has its own code instead of a program.
+            return !known && decided(words, word, &rest[at..]);
         }
-        // A file that `uv run` starts is one of Python.
-        return decided(word, &words[at..]);
-    }
-    false
-}
-fn code(program: &str, options: &Options, words: &[String]) -> bool {
-    let mut words = words.iter().peekable();
-    // The code came from an option, so what is no option is text for it.
-    let mut known = false;
-    while let Some(word) = words.next() {
-        if options.verbs.contains(&word.as_str()) {
-            continue;
+        let mut found = meaning(program, options, word);
+        // Splits its value into more words of the command.
+        if program == "env" && (found.letters.ends_with('S') || word.starts_with("--split-string")) {
+            return words.any(&rest[at - 1..]);
         }
-        let option = word.len() > 1 && (word.starts_with('-') || word.starts_with('+') && SHELLS.contains(&program));
-        if !option || word == "--" {
-            let script = if option { words.next() } else { Some(word) };
-            return !known && script.is_some_and(|script| open(script));
+        // `node -p -e CODE`: the first of the two has no value.
+        if ["node", "bun"].contains(&program) && found.code.is_some() && rest.get(at).is_some_and(|next| next.starts_with('-')) {
+            found.values = 0;
         }
-        let text = |known: &&str| word == *known || word.starts_with(*known) && (!known.starts_with("--") || word[known.len()..].starts_with('='));
-        let harmless = options.text.iter().any(|known| text(&known));
-        if open(word) && !harmless {
-            return true;
+        let values = &rest[at.min(rest.len())..(at + found.values).min(rest.len())];
+        if found.unknown || !found.text && (words.open(word) || words.any(values)) {
+            return words.any(&rest[at - 1..]);
         }
-        let (mut is_code, mut takes) = (false, false);
-        if word.starts_with("--") || options.whole {
-            let name = word.split('=').next().unwrap_or(word);
-            is_code = options.long_code.contains(&name);
-            takes = (is_code || options.long.contains(&name)) && name == word;
-        } else {
-            for (at, letter) in word.char_indices().skip(1) {
-                is_code = options.code.contains(letter);
-                if is_code || options.value.contains(letter) {
-                    takes = at + letter.len_utf8() == word.len();
-                    break;
-                }
-                if options.attached.contains(letter) {
-                    break;
-                }
+        at += values.len();
+        match (program, found.code) {
+            // All that follows belongs to the code.
+            ("python" | "pypy" | "pythonw", Some(letter)) => {
+                let module = values.first().map_or(word.split_once(letter).map_or("", |(_, name)| name), String::as_str);
+                return letter == 'm' && RUNNERS.contains(&module) && words.any(&rest[at..]);
             }
-        }
-        if takes && words.next().is_some_and(|value| open(value) && !harmless) {
-            return true;
-        }
-        if is_code && options.ends {
-            return false;
-        }
-        known |= is_code;
-        // The `-i` of macOS has the ending of the copy as a word of its own.
-        if program == "sed" && (word.ends_with('i') || word.ends_with('I')) {
-            words.next_if(|ending| ending.is_empty() || ending.starts_with('.'));
+            // Perl opens its files itself then, and `ls |` is a program.
+            ("perl", _) if found.letters.contains(['n', 'p', 'a', 'F']) => return words.any(&rest[at..]),
+            (_, code) => known |= code.is_some(),
         }
     }
     false
@@ -206,6 +293,14 @@ mod tests {
             &["nice", "-n", "5", "sh", "-c", "{x}"], &["timeout", "5", "bash", "-c", "{x}"], &["nohup", "{x}"], &["sudo", "-u", "root", "{x}"], &["xargs", "-n", "1", "sh", "-c", "{x}"],
             &["uv", "run", "{x}"], &["uv", "run", "--with", "rich", "python", "-c", "{x}"], &["uv", "tool", "run", "{x}"], &["uvx", "{x}"], &["npx", "-p", "own", "{x}"],
             &["ssh", "host", "ls {x}"], &["sqlite3", "own.db", "{x}"],
+            &["node", "-pe", "{x}"], &["node", "-p", "-e", "{x}"], &["bun", "-pe", "{x}"], &["node", "--input-type", "commonjs", "-e", "{x}"], &["node", "--env-file", ".env", "{x}"], &["node", "inspect", "{x}"], &["node", "--unknown", "a", "-e", "{x}"],
+            &["lua", "-e", "a=1", "{x}"], &["bash", "{invocation-provenance}", "-c", "{x}"], &["bash", "-c", "-", "{x}"], &["bash", "-oc", "pipefail", "{x}"], &["bash", "-eo", "pipefail", "-c", "{x}"], &["zsh", "--emulate", "sh", "-c", "{x}"],
+            &["fish", "-c", "a", "-c", "{x}"], &["fish", "-p", "file", "-c", "{x}"], &["/bin/csh", "-c", "{x}"], &["/bin/tcsh", "-fc", "{x}"], &["tcsh", "{x}"],
+            &["osascript", "-s", "h", "-e", "{x}"], &["sed", "-i", "bak", "s/a/{x}/", "f"], &["arch", "-arch", "arm64", "sh", "-c", "{x}"], &["gawk", "-i", "inplace", "{x}", "f"], &["gawk", "-l", "filefuncs", "{x}"], &["perl", "-ne", "print", "{x}"], &["perl", "-lane", "print", "{x}"],
+            &["sudo", "A=1", "sh", "-c", "{x}"], &["env", "-iu", "HOME", "sh", "-c", "{x}"], &["env", "-", "sh", "-c", "{x}"], &["env", "PYTHONPATH={x}", "own"], &["env", "{x}=1", "own"], &["sudo", "--unknown", "a", "sh", "-c", "{x}"],
+            &["uv", "run", "--python-preference", "system", "{x}"], &["uvx", "--exclude-newer", "2024", "{x}"], &["npx", "--prefix", "/p", "{x}"], &["npx", "-c", "{x}"], &["uv", "add", "{x}"], &["uv", "pip", "install", "{x}"],
+            &["ruby", "--disable", "gems", "-e", "{x}"], &["python3", "-m", "timeit", "{x}"], &["python3", "-mpdb", "{x}"], &["deno", "serve", "--port", "8000", "{x}"], &["deno", "repl", "--eval", "{x}"], &["swift", "run", "{x}"],
+            &["bash", "-c", "echo {argument name=\"V\" options=\"a, b\"} {argument name=\"V\"}"], &["bash", "-c", "echo {argument name=\"V\" options=\" , \"}"],
         ] {
             assert!(judged(line), "{line:?}");
         }
@@ -216,8 +311,11 @@ mod tests {
             &["/bin/sh", "-c", "say \"$1\"", "sh", "{x}"][..], &["bash", "own.sh", "{x}"], &["bash", "own.sh", "-c", "{x}"], &["bash", "-o", "pipefail", "own.sh", "{x}"], &["python3", "-c", "import sys", "{x}"], &["python3", "own.py", "--name={x}"],
             &["perl", "-e", "print @ARGV", "{x}"], &["node", "-e", "1", "{x}"], &["osascript", "-e", "on run argv", "-e", "end run", "{x}"], &["deno", "run", "own.ts", "{x}"], &["php", "-r", "1;", "--", "{x}"],
             &["awk", "-v", "name={x}", "{print name}"], &["awk", "-F{x}", "{print $1}", "file"], &["awk", "{print $1}", "{x}"], &["sed", "-n", "1p", "{x}"], &["sed", "-i", "", "-e", "s/a/b/", "{x}"], &["sed", "-i", "", "s/a/b/", "{x}"],
-            &["env", "A=1", "own", "{x}"], &["env", "python3", "own.py", "{x}"], &["timeout", "5", "own", "{x}"], &["sudo", "-u", "root", "own", "{x}"], &["uv", "run", "own.py", "{x}"], &["uv", "add", "{x}"],
+            &["env", "A=1", "own", "{x}"], &["env", "python3", "own.py", "{x}"], &["timeout", "5", "own", "{x}"], &["sudo", "-u", "root", "own", "{x}"], &["uv", "run", "own.py", "{x}"],
             &["/bin/echo", "{x}"], &["grep", "-e", "{x}", "file"], &["awk", "{input} x"], &["sh", "-c", "{date | trim}"], &["sh", "-c", "{uuid}"],
+            &["caffeinate", "-t", "{x}"], &["caffeinate", "-di", "-t", "{x}"], &["timeout", "{x}", "own"], &["nice", "-n", "{x}", "own"], &["nice", "-5", "own", "{x}"], &["env", "-C", "{x}", "own"], &["env", "NAME={x}", "own.sh"], &["env", "-i", "NAME={x}", "sh", "-c", "echo \"$NAME\""],
+            &["bash", "-c", "echo {argument name=\"V\" options=\"a, b\"}"], &["bash", "-eu", "own.sh", "{x}"], &["zsh", "-f", "own.zsh", "{x}"], &["bash", "{invocation-provenance}", "own.sh", "{x}"], &["bash", "--norc", "own.sh", "{x}"], &["python3", "-u", "-W", "ignore", "own.py", "{x}"], &["python3", "-m", "http.server", "{x}"],
+            &["node", "--no-warnings", "own.js", "{x}"], &["node", "-pe", "1", "{x}"], &["deno", "run", "-A", "--allow-net", "own.ts", "{x}"], &["ruby", "-r", "json", "own.rb", "{x}"], &["perl", "-w", "own.pl", "{x}"], &["perl", "-Mstrict", "-e", "1", "{x}"], &["lua", "own.lua", "{x}"], &["sed", "-E", "s/a/b/", "{x}"], &["swift", "own.swift", "{x}"], &["npx", "-y", "own", "{x}"], &["uvx", "own", "{x}"], &["fish", "own.fish", "{x}"],
         ] {
             assert!(!judged(line), "{line:?}");
         }

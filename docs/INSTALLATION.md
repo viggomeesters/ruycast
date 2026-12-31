@@ -11,7 +11,7 @@ This guide uses the current code on `main`. The documented setup is for **Apple 
 
 ## 2. Clone, build and install
 
-Run these commands from Terminal as the logged-in user. If you already use Ruycast, keep a backup of your current app, profile and local signing directory before updating. The installer also stores a backup when it replaces a matching local installation: the previous app, your configuration, the clipboard and other histories, and the CLI links. After a successful update it keeps the newest three and permanently deletes older ones of its own.
+Run these commands from Terminal as the logged-in user. If you already use Ruycast, keep a backup of your current app, profile and local signing directory before updating. The installer also stores a backup when it replaces a matching local installation: the previous app, your configuration, the clipboard and other histories, and the CLI links. After a successful update it keeps the newest three and permanently deletes older ones of its own, except a backup that a failed update could not put back.
 
 ```sh
 git clone https://github.com/viggomeesters/ruycast.git
