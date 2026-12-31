@@ -28,6 +28,9 @@ pub struct RemovedClip {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Removed {
     Clips(Vec<RemovedClip>),
+    /// Two copies that became one item. `text` is that item, `piece` the copy
+    /// that was on the clipboard before it.
+    Joined { removed: Vec<RemovedClip>, id: String, text: String, piece: String },
     /// The command as it stood in the configuration file.
     Command { file: PathBuf, index: usize, value: Value },
     File { original: PathBuf, trashed: PathBuf },
@@ -36,12 +39,16 @@ pub enum Removed {
 impl Removed {
     fn bytes(&self) -> usize {
         match self {
-            Self::Clips(clips) => clips.iter().map(|removed| removed.clip.text.len() + removed.clip.recognized_text.as_ref().map_or(0, String::len) + 256).sum(),
+            Self::Clips(clips) => clip_bytes(clips),
+            Self::Joined { removed, text, piece, .. } => clip_bytes(removed) + text.len() + piece.len(),
             Self::Command { value, .. } => value.to_string().len(),
             Self::File { .. } => 256,
             Self::Text(removed) => removed.bytes(),
         }
     }
+}
+fn clip_bytes(clips: &[RemovedClip]) -> usize {
+    clips.iter().map(|removed| removed.clip.text.len() + removed.clip.recognized_text.as_ref().map_or(0, String::len) + 256).sum()
 }
 struct Entry {
     id: u64,

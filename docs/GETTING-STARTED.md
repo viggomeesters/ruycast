@@ -38,7 +38,7 @@ Press **Control–Option–V**. Search or select an item; Return pastes into the
 
 Press ⌘K for what you can do with an item: pin it (⌘P), edit it (⌘E), save it as a snippet (⌘N) or choose it with others for one paste (⌘S). ⌘F shows one kind of item at a time.
 
-Choose history limits, retention and excluded apps in Settings. Pause or resume recording with ⇧⌘P in the clipboard view. Ruycast also finds text in copied images, on this Mac; **Find Text in Images** in Settings → Clipboard switches that off. A clipboard watcher samples changes; it does not promise to capture every transition during rapid copying or app switches.
+Choose history limits, retention and excluded apps in Settings. Pause or resume recording with ⇧⌘P in the clipboard view. Ruycast also finds text in copied images, on this Mac; **Find Text in Images** in Settings → Clipboard switches that off. To collect several texts, turn on **Join Copies** there: press ⌘C twice and the copy is added to the one before it. A clipboard watcher samples changes; it does not promise to capture every transition during rapid copying or app switches.
 
 ## Hyper and snippets
 

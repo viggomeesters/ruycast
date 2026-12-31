@@ -588,6 +588,25 @@ fn finding_text_in_images_has_a_switch() {
     assert_eq!(read_config(&h)["clipboard"]["recognizeText"], true);
 }
 #[test]
+fn joining_copies_is_off_until_it_is_switched_on() {
+    let h = host();
+    nav(&h, "clipboard");
+    let before = read_config(&h);
+    let save = |on: bool| {
+        probe(&h, "clipboard-preferences-save", json!({"joinCopies":on}));
+        settled(&h, |_| true);
+    };
+    let page = probe(&h, "clipboard-preferences-probe", json!({}));
+    assert!(page["accessibility"].as_array().unwrap().contains(&json!("Join Copies")), "{page}");
+    layout_rules::check(&page["layout"], &["Join Copies"]);
+    save(false);
+    assert_eq!(read_config(&h), before, "off is what an absent setting means");
+    save(true);
+    assert_eq!(read_config(&h)["clipboard"]["joinCopies"], true);
+    save(false);
+    assert_eq!(read_config(&h)["clipboard"]["joinCopies"], false);
+}
+#[test]
 fn menu_health_discards_stale_work_and_respects_permission_revoke() {
     let h = host();
     let menu_wait = |predicate: &dyn Fn(&Value) -> bool| {

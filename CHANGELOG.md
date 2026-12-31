@@ -2,6 +2,8 @@
 
 ## 0.9.0 — current development
 
+- Collect several texts in one copy. Copy the first, then press ⌘C twice for each next one: it is added on a new line, on the clipboard and in the history. Undo takes the last one off again. Turn it on with **Settings → Clipboard → Join Copies**; it needs Accessibility.
+
 - When macOS or another app has one of your hotkeys, only that hotkey is off. Before, all hotkeys stopped, and when it was already taken at the start no change could be saved. The launcher and `ruycast status` name the hotkey and its command, and it comes back by itself when it is free. Turning on a command whose hotkey is taken names that command too, instead of a number.
 
 - The form of a snippet that asks for values no longer closes, with what you typed in it, when Ruycast saves a change at that moment.

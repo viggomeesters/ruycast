@@ -131,6 +131,9 @@ pub struct ClipboardSettings {
     /// Reads the text in copied images on this Mac; on unless set to false.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub recognize_text: Option<bool>,
+    /// ⌘C pressed twice adds to the copy before it; off unless set to true.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub join_copies: Option<bool>,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -206,6 +209,7 @@ pub const SETTINGS: &[&str] = &[
     "clipboard.maxAssetBytes",
     "clipboard.maxTotalAssetBytes",
     "clipboard.recognizeText",
+    "clipboard.joinCopies",
     "snippetExpansionEnabled",
     "hyperKeyEnabled",
     "separateCommandKeys",
@@ -1102,7 +1106,7 @@ mod tests {
             version: 1, launcher_hotkey: "ctrl+alt+space".into(), clipboard_hotkey: "ctrl+alt+v".into(),
             clipboard: ClipboardSettings {
                 enabled: true, limit: 1, max_text_bytes: 1, retention_days: 1, excluded_apps: vec![],
-                max_asset_bytes: Some(1), max_total_asset_bytes: Some(1), recognize_text: Some(true),
+                max_asset_bytes: Some(1), max_total_asset_bytes: Some(1), recognize_text: Some(true), join_copies: Some(true),
             },
             snippet_expansion_enabled: true, hyper_key_enabled: true, separate_command_keys: Some(true), theme: Some("dark".into()), menu_bar_visible: Some(true),
             auto_quit: [("own.app".into(), AutoQuitSettings { allow_unverified_activity: true, enabled: true, minutes: 1 })].into(),
@@ -2209,6 +2213,7 @@ mod tests {
             max_asset_bytes: None,
             max_total_asset_bytes: None,
             recognize_text: None,
+            join_copies: None,
         };
         let now = "2026-10-24T10:00:00Z";
         let clip = |id: &str, text: &str, date: &str, source: &str| Clip {
@@ -2266,6 +2271,7 @@ mod tests {
             max_asset_bytes: None,
             max_total_asset_bytes: None,
             recognize_text: None,
+            join_copies: None,
         };
         let now = "2026-10-24T10:00:00Z";
         let clip = |id: &str, date: &str, pinned| Clip { id: id.into(), text: id.into(), date: date.into(), source: "app".into(), pinned, ..Clip::default() };

@@ -16,10 +16,45 @@ pub struct ClipboardMonitor {
     due:Rc<std::cell::Cell<bool>>,
     timer:Option<crate::main_loop::Timer>,
     wake:Option<Arc<dyn Fn()+Send+Sync>>,
+    /// Sees ⌘C in other apps, only while Join Copies is on.
+    keys:Option<CopyKeys>,
+    /// Gives the app time for its second copy.
+    settle:Option<crate::main_loop::Timer>,
+    settled:Rc<std::cell::Cell<bool>>,
+    tries:u8,
 }
+#[link(name="ApplicationServices",kind="framework")]
+unsafe extern "C" {fn AXIsProcessTrusted()->u8;}
+fn uptime()->f64{objc2_foundation::NSProcessInfo::processInfo().systemUptime()}
+/// A passive monitor: macOS hands it key presses in other apps, never those in
+/// a password field. Everything but ⌘C is dropped at once.
+struct CopyKeys(Retained<objc2::runtime::AnyObject>);
+impl CopyKeys {
+    fn new(clipboard:&Rc<Clipboard>,wake:Arc<dyn Fn()+Send+Sync>)->Option<Self>{
+        use objc2_app_kit::{NSEvent,NSEventMask,NSEventModifierFlags as Flags};
+        let clipboard=Rc::downgrade(clipboard);
+        let block=block2::RcBlock::new(move|event:std::ptr::NonNull<NSEvent>|{
+            if MainThreadMarker::new().is_none(){return}
+            // AppKit owns this event for the callback's duration.
+            let event=unsafe{event.as_ref()};
+            let held=event.modifierFlags()&(Flags::Command|Flags::Shift|Flags::Control|Flags::Option);
+            if held!=Flags::Command||event.isARepeat(){return}
+            // On a keyboard without Latin letters ⌘C is the key where C is.
+            const C:u16=8;
+            let copies=event.charactersIgnoringModifiers().is_some_and(|key|{let key=key.to_string();key.eq_ignore_ascii_case("c")||!key.is_ascii()&&event.keyCode()==C});
+            if !copies{return}
+            if let Some(clipboard)=clipboard.upgrade(){
+                let app=clipboard.front().map_or(0,|app|app.processIdentifier());
+                if clipboard.joining.borrow_mut().pressed(event.timestamp(),app){wake();}
+            }
+        });
+        NSEvent::addGlobalMonitorForEventsMatchingMask_handler(NSEventMask::KeyDown,&block).map(Self)
+    }
+}
+impl Drop for CopyKeys {fn drop(&mut self){unsafe{objc2_app_kit::NSEvent::removeMonitor(&self.0);}}}
 impl ClipboardMonitor {
     pub fn new(main:MainThreadMarker,clipboard:Rc<Clipboard>,port:ruycast_native::clipboard_history::CapturePort,events:mpsc::SyncSender<ruycast_native::control::HostEvent>)->Self{
-        Self{main:crate::native_thread_boundary::MainThreadState::new(main),clipboard,port,events,due:Rc::new(std::cell::Cell::new(false)),timer:None,wake:None}
+        Self{main:crate::native_thread_boundary::MainThreadState::new(main),clipboard,port,events,due:Rc::new(std::cell::Cell::new(false)),timer:None,wake:None,keys:None,settle:None,settled:Default::default(),tries:0}
     }
     pub fn start(&mut self,wake:Arc<dyn Fn()+Send+Sync>)->Result<(),String>{
         self.wake=Some(wake.clone());
@@ -38,7 +73,9 @@ impl ClipboardMonitor {
             let due=self.due.clone();let wake=wake.clone();
             *self.clipboard.switched_app.borrow_mut()=Some(Rc::new(move||{due.set(true);wake();}));
         }
+        if let Some((text,piece))=self.port.take_put_back(){self.clipboard.put_back(&text,&piece);}
         if !self.port.wanted(){
+            self.leave_copies();
             self.timer.take();self.due.set(false);
             self.clipboard.last_look(&self.port,&self.events);
             return Ok(())
@@ -47,15 +84,37 @@ impl ClipboardMonitor {
         if self.due.replace(false)||asked||self.timer.is_none()||self.clipboard.recording.get()!=self.port.switches().0.count{
             self.timer.take();self.clipboard.poll(&self.port,&self.events);self.arm()?;
         }
+        if self.port.policy().is_some_and(|policy|joins(&policy)){self.join_copies()}else{self.leave_copies();Ok(())}
+    }
+    fn leave_copies(&mut self){
+        self.keys.take();self.settle.take();self.settled.set(false);self.clipboard.joining.borrow_mut().forget();
+    }
+    fn join_copies(&mut self)->Result<(),String>{
+        let Some(wake)=self.wake.clone()else{return Ok(())};
+        // Without Accessibility macOS would ask for another permission here.
+        // Fixtures name their presses themselves.
+        if self.keys.is_none()&&!self.clipboard.fixture&&unsafe{AXIsProcessTrusted()!=0}{self.keys=CopyKeys::new(&self.clipboard,wake.clone());}
+        if !self.clipboard.joining.borrow().waiting(){return Ok(())}
+        let pause=if self.settle.is_none(){self.tries=10;ruycast_native::clipboard_join::SETTLE}
+        else if !self.settled.replace(false){return Ok(())}
+        else{
+            self.settle.take();self.tries-=1;
+            if self.clipboard.finish_join(&self.port,&self.events)||self.tries==0{self.clipboard.joining.borrow_mut().done();return Ok(())}
+            0.1
+        };
+        let settled=self.settled.clone();
+        self.settle=Some(crate::main_loop::Timer::new_common(self.main.marker(),pause,move||{settled.set(true);wake();})?);
         Ok(())
     }
-    pub fn stop(&mut self){self.timer.take();self.wake=None;self.due.set(false);self.port.on_switch(None);self.clipboard.switched_app.borrow_mut().take();}
+    pub fn stop(&mut self){self.leave_copies();self.timer.take();self.wake=None;self.due.set(false);self.port.on_switch(None);self.clipboard.switched_app.borrow_mut().take();}
 }
 impl Drop for ClipboardMonitor {fn drop(&mut self){self.stop();}}
 
 #[cfg(feature="test-tools")]
 pub fn shared_fixture_board()->Option<objc2::rc::Retained<NSPasteboard>>{unsafe{let symbol=libc::dlsym(libc::RTLD_DEFAULT,c"ruycast_clipboard_history_fixture_board".as_ptr());if symbol.is_null(){return None}let provider:unsafe extern "C" fn()->*mut NSPasteboard=std::mem::transmute(symbol);let board=objc2::rc::Retained::retain(provider())?;if !board.name().to_string().starts_with("ruycast-clipboard-history-fixture-"){return None}Some(board)}}
+fn joins(policy:&ruycast_native::clipboard_history::Policy)->bool{policy.settings.join_copies==Some(true)}
 pub struct Clipboard {
+    joining:std::cell::RefCell<ruycast_native::clipboard_join::Joining>,
     attribution_uncertain:std::cell::Cell<bool>,
     /// Asks the monitor for a look, right after an app switch.
     switched_app:std::cell::RefCell<Option<Rc<dyn Fn()>>>,
@@ -97,6 +156,7 @@ impl Clipboard {
         let _ = paths;
         Ok(Self {
             attribution_uncertain:std::cell::Cell::new(false),
+            joining: Default::default(),
             switched_app: Default::default(),
             left: Default::default(),
             in_front: Default::default(),
@@ -175,7 +235,7 @@ impl Clipboard {
         if !last&&self.recording.replace(switches.count)!=switches.count{
             // Copied while nothing was recorded: only note where the clipboard
             // stands, however short the pause was.
-            *self.observation.borrow_mut()=(None,None);self.left.borrow_mut().take();
+            *self.observation.borrow_mut()=(None,None);self.left.borrow_mut().take();self.joining.borrow_mut().forget();
         }
         if port.admission_busy()||self.own_write.active(){return}
         if self.fixture {
@@ -197,6 +257,8 @@ impl Clipboard {
         // Right after a switch macOS can still name the previous app.
         let arriving=self.arriving.take();
         let uncertain=self.attribution_uncertain.replace(arriving.is_some()&&arriving!=front_pid);
+        let joins=joins(&policy);
+        if joins{self.joining.borrow_mut().saw(count,uptime(),None);}
         let previous=observed.0.replace(count);let old_pid=std::mem::replace(&mut observed.1,front_pid);
         if left.is_none()&&(uncertain||old_pid!=front_pid)||previous.is_none()||previous==Some(count)||!self.own_write.allows_capture(count){return}
         if marked_private(&board){return}
@@ -229,15 +291,56 @@ impl Clipboard {
         let moved=left.is_none()&&application().map(|a|a.processIdentifier())!=front_pid;
         if board.changeCount()!=count||moved{return}
         match payload {
-            Ok(Some(payload))=>{let _=events.try_send(ruycast_native::control::HostEvent::ClipboardCapture(Capture{payload,source,at:ruycast_native::clipboard_history::now(),taken,_lease:lease}));},
+            Ok(Some(payload))=>{
+                if let (true,Payload::Text(text))=(joins,&payload){self.joining.borrow_mut().saw(count,uptime(),Some(text.clone()));}
+                let _=events.try_send(ruycast_native::control::HostEvent::ClipboardCapture(Capture{payload,source,at:ruycast_native::clipboard_history::now(),taken,_lease:lease}));},
             Err(error)=>{let _=events.try_send(ruycast_native::control::HostEvent::ClipboardCaptureError(error));},
             Ok(None)=>{}
         }
+    }
+    /// Joins the copy of two presses with the one before them. False when the
+    /// newest copy could not be looked at yet.
+    fn finish_join(&self,port:&ruycast_native::clipboard_history::CapturePort,events:&mpsc::SyncSender<ruycast_native::control::HostEvent>)->bool{
+        use ruycast_native::clipboard_join::Outcome;
+        self.poll(port,events);
+        if self.own_write.active(){return false}
+        let Some(board)=self.history_board.borrow().clone()else{return true};
+        let Some(policy)=port.policy().filter(|policy|policy.settings.enabled&&!policy.paused&&joins(policy))else{return true};
+        let front=self.front();
+        let app=front.as_ref().map_or(0,|app|app.processIdentifier());
+        let outcome=self.joining.borrow().outcome(board.changeCount(),app,policy.settings.max_text_bytes);
+        let joined=match outcome{Outcome::Later=>return false,Outcome::Nothing=>return true,Outcome::Join(joined)=>joined};
+        let source=front.and_then(|app|app.bundleIdentifier()).map_or_else(||if self.fixture{"fixture".into()}else{"unknown".into()},|id|id.to_string());
+        if self.write_own(&board,&joined.text){let _=events.try_send(ruycast_native::control::HostEvent::ClipboardJoined(joined,source));}
+        true
+    }
+    fn write_own(&self,board:&NSPasteboard,text:&str)->bool{
+        let payload=ruycast_native::clipboard_history::Payload::Text(text.into());
+        let Some(item)=ruycast_native::snippet_clipboard::PreparedItem::history(self._main.marker(),&payload)else{return false};
+        let Some(_writing)=self.own_write.begin()else{return false};
+        board.clearContents();
+        let written=item.write_to(board);
+        let count=board.changeCount();
+        self.own_write.set(Some(count));
+        // A third piece can follow.
+        self.joining.borrow_mut().saw(count,uptime(),written.then(||text.into()));
+        written
+    }
+    fn put_back(&self,text:&str,piece:&str){
+        let Some(board)=self.history_board.borrow().clone()else{return};
+        if self.own_write.active(){return}
+        let now=board.stringForType(unsafe{NSPasteboardTypeString}).map(|now|ruycast_native::native_text::repaired(&now));
+        if now.as_deref()==Some(text){self.write_own(&board,piece);}
     }
     #[cfg(feature="test-tools")]
     pub fn fixture(&self,value:&serde_json::Value,port:&ruycast_native::clipboard_history::CapturePort,events:&mpsc::SyncSender<ruycast_native::control::HostEvent>)->Result<serde_json::Value,String>{
         if !self.fixture||std::env::var("RUYCAST_NATIVE_TEST_CLIPBOARD").as_deref()!=Ok("named")||!ruycast_native::workspace::fixture_installed(&self.home){return Err("Owned clipboard fixture boundary required.".into())}
         if value["checkPerformancePoll"]==true{check_owned_poll(&self.home)?;return Ok(serde_json::json!({"ok":true,"ownedPerformancePoll":true}))}
+        if value["pressCopy"] == true {
+            let second=self.joining.borrow_mut().pressed(uptime(),0);
+            if second{port.look_now();}
+            return Ok(serde_json::json!({"second":second}));
+        }
         if value["readHistoryText"] == true {
             let board = self
                 .history_board
@@ -581,7 +684,7 @@ pub fn check_owned_poll(root:&std::path::Path)->Result<(),String>{
     let main=MainThreadMarker::new().ok_or("Owned polling test requires the real main thread")?;
     if !root.is_absolute()||!ruycast_native::workspace::fixture_installed(root){return Err("Explicit attested owned root required".into())}
     let board=NSPasteboard::pasteboardWithUniqueName();
-    let clipboard=Clipboard{attribution_uncertain:Cell::new(false),switched_app:Default::default(),left:Default::default(),in_front:Default::default(),arriving:Default::default(),looked:Default::default(),presence:Default::default(),recording:Default::default(),observation:Default::default(),history_board:RefCell::new(Some(board.clone())),_main:crate::native_thread_boundary::MainThreadState::new(main),fixture:true,own_write:Rc::new(Default::default()),home:root.into()};
+    let clipboard=Clipboard{attribution_uncertain:Cell::new(false),switched_app:Default::default(),left:Default::default(),in_front:Default::default(),arriving:Default::default(),joining:Default::default(),looked:Default::default(),presence:Default::default(),recording:Default::default(),observation:Default::default(),history_board:RefCell::new(Some(board.clone())),_main:crate::native_thread_boundary::MainThreadState::new(main),fixture:true,own_write:Rc::new(Default::default()),home:root.into()};
     let default:serde_json::Value=serde_json::from_str(include_str!("../../config/default.json")).map_err(|e|e.to_string())?;
     let settings=serde_json::from_value(default["clipboard"].clone()).map_err(|e|e.to_string())?;
     let port=ruycast_native::clipboard_history::CapturePort::default();port.publish(&settings,false);

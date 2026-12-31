@@ -16,6 +16,7 @@ use std::{
 /// Six lines of text in their box.
 const EXCLUDED: f64 = 6. * Type::Body.line() + 2. * space::S;
 const IMAGES: &str = "Find Text in Images";
+const JOIN: &str = "Join Copies";
 /// A new value, or what is wrong with what was typed.
 type Save = Rc<dyn Fn(u64, Result<Value, String>)>;
 define_class!(
@@ -84,6 +85,7 @@ struct Binding {
     excluded: Retained<NSTextView>,
     enabled: Retained<Toggle>,
     images: Retained<Toggle>,
+    join: Retained<Toggle>,
 }
 /// Absent means on, so only a change is written.
 fn reads_images(value: &Value) -> bool {
@@ -96,7 +98,7 @@ define_class!(
   #[unsafe(method(drawRect:))]
   fn draw(&self,_:NSRect){ui::draw_button(self,ui::Emphasis::Primary,"");}
   #[unsafe(method(invoke:))]
-  fn invoke(&self,_:Option<&NSObject>){if let Some(b)=self.ivars().borrow().as_ref(){let mut value=b.value.clone();value["enabled"]=json!(b.enabled.state()==NSControlStateValueOn);let images=b.images.state()==NSControlStateValueOn;if images!=reads_images(&value){value["recognizeText"]=json!(images);}for (number,text) in b.numbers.iter().zip(NUMBERS){if let Err(error)=number.save(text.1,&mut value){(b.save)(b.revision,Err(error));return;}}value["excludedApps"]=json!(b.excluded.string().to_string().lines().map(str::trim).filter(|s|!s.is_empty()).collect::<Vec<_>>());(b.save)(b.revision,Ok(value));}}
+  fn invoke(&self,_:Option<&NSObject>){if let Some(b)=self.ivars().borrow().as_ref(){let mut value=b.value.clone();value["enabled"]=json!(b.enabled.state()==NSControlStateValueOn);let images=b.images.state()==NSControlStateValueOn;if images!=reads_images(&value){value["recognizeText"]=json!(images);}let join=b.join.state()==NSControlStateValueOn;if join!=(value["joinCopies"]==true){value["joinCopies"]=json!(join);}for (number,text) in b.numbers.iter().zip(NUMBERS){if let Err(error)=number.save(text.1,&mut value){(b.save)(b.revision,Err(error));return;}}value["excludedApps"]=json!(b.excluded.string().to_string().lines().map(str::trim).filter(|s|!s.is_empty()).collect::<Vec<_>>());(b.save)(b.revision,Ok(value));}}
  }
 );
 define_class!(
@@ -119,6 +121,7 @@ pub struct Preferences {
     message: RefCell<String>,
     enabled: Retained<Toggle>,
     images: Retained<Toggle>,
+    join: Retained<Toggle>,
     numbers: Rc<[Number; 5]>,
     excluded: Retained<NSTextView>,
     save: RefCell<Retained<SaveButton>>,
@@ -160,7 +163,7 @@ fn dress(button: &NSButton, title: &str, label: &str) {
 impl Preferences {
     pub fn new(main: MainThreadMarker, parent: &NSView, width: f64, height: f64) -> Self {
         let (page, document) = crate::native_settings::page(main, parent, width, height);
-        let [enabled, images] = ["Clipboard History", IMAGES].map(|title| {
+        let [enabled, images, join] = ["Clipboard History", IMAGES, JOIN].map(|title| {
             let toggle = Toggle::alloc(main).set_ivars(());
             let toggle: Retained<Toggle> =
                 unsafe { msg_send![super(toggle),initWithFrame:rect(0.,0.,size::SWITCH,size::CONTROL)] };
@@ -209,6 +212,7 @@ impl Preferences {
             message: RefCell::default(),
             enabled,
             images,
+            join,
             numbers: Rc::new(numbers),
             excluded,
             save: RefCell::new(save_button(main)),
@@ -252,7 +256,7 @@ impl Preferences {
             *self.revision.borrow_mut() = None;
             return;
         };
-        for toggle in [&self.enabled, &self.images] {
+        for toggle in [&self.enabled, &self.images, &self.join] {
             toggle.setAccessibilityRole(Some(unsafe { NSAccessibilityCheckBoxRole }));
         }
         for number in self.numbers.iter() {
@@ -274,6 +278,7 @@ impl Preferences {
                     NSControlStateValueOff
                 });
             self.images.setState(if reads_images(value) { NSControlStateValueOn } else { NSControlStateValueOff });
+            self.join.setState(if value["joinCopies"] == true { NSControlStateValueOn } else { NSControlStateValueOff });
             for number in self.numbers.iter() {
                 number.show(value);
             }
@@ -292,6 +297,7 @@ impl Preferences {
         }
         self.enabled.setEnabled(!busy);
         self.images.setEnabled(!busy);
+        self.join.setEnabled(!busy);
         for number in self.numbers.iter() {
             number.field.setEnabled(!busy);
         }
@@ -305,6 +311,7 @@ impl Preferences {
             excluded: self.excluded.clone(),
             enabled: self.enabled.clone(),
             images: self.images.clone(),
+            join: self.join.clone(),
         });
     }
     pub fn recording(&self, count: usize, paused: bool, resume: Option<Rc<dyn Fn()>>) {
@@ -345,6 +352,7 @@ impl Preferences {
             rows.push(page.row("Recording Is Paused", "New copies are not saved.", Some(&**self.resume.borrow())));
         }
         rows.push(page.row(IMAGES, "Search and copy the words in a copied image. macOS reads them on this Mac.", Some(&self.images)));
+        rows.push(page.row(JOIN, "Press ⌘C twice to add a copy to the one before it. Undo takes them apart. Needs Accessibility.", Some(&self.join)));
         rows.push(page.row("In the History", "", Some(&self.saved)));
         page.card(&rows);
         page.heading("Limits");
@@ -399,6 +407,7 @@ impl Preferences {
             order.push(self.resume.borrow().clone().into_super().into_super().into_super().into_super());
         }
         order.push(self.images.clone().into_super().into_super().into_super().into_super());
+        order.push(self.join.clone().into_super().into_super().into_super().into_super());
         order.extend(self.numbers.iter().map(|number| number.field.clone().into_super().into_super()));
         order.push(self.excluded.clone().into_super().into_super());
         order.push(self.save.borrow().clone().into_super().into_super().into_super().into_super());
@@ -455,7 +464,7 @@ impl Preferences {
         };
         let save = self.save.borrow();
         let resume = self.resume.borrow();
-        let controls=[&*self.enabled as &NSView,&*self.numbers[0].field as &NSView,&*self.numbers[1].field as &NSView,&*self.excluded as &NSView,&**save as &NSView,&**resume as &NSView,&*self.numbers[2].field as &NSView,&*self.numbers[3].field as &NSView,&*self.numbers[4].field as &NSView,&*self.images as &NSView].iter().map(|v|json!({"role":NSAccessibility::accessibilityRole(*v).map(|s|s.to_string()),"value":NSAccessibility::accessibilityValue(*v).map(|value|{let text:Retained<NSString>=unsafe{msg_send![&*value,description]};text.to_string()}),"label":v.accessibilityLabel().map(|s|s.to_string()),"hidden":v.isHidden(),"frame":frame(v)})).collect::<Vec<_>>();
+        let controls=[&*self.enabled as &NSView,&*self.numbers[0].field as &NSView,&*self.numbers[1].field as &NSView,&*self.excluded as &NSView,&**save as &NSView,&**resume as &NSView,&*self.numbers[2].field as &NSView,&*self.numbers[3].field as &NSView,&*self.numbers[4].field as &NSView,&*self.images as &NSView,&*self.join as &NSView].iter().map(|v|json!({"role":NSAccessibility::accessibilityRole(*v).map(|s|s.to_string()),"value":NSAccessibility::accessibilityValue(*v).map(|value|{let text:Retained<NSString>=unsafe{msg_send![&*value,description]};text.to_string()}),"label":v.accessibilityLabel().map(|s|s.to_string()),"hidden":v.isHidden(),"frame":frame(v)})).collect::<Vec<_>>();
         let visible = save.visibleRect();
         Ok(
             json!({"excludedFrame":frame(&self.excluded),"excludedBox":frame(&self.excluded_box),"editing":self.editing().map(|(view,range)|json!([view.accessibilityLabel().map(|l|l.to_string()),range.location,range.length])),"layout":crate::native_settings::page_layout(&self.document),"text":self.text(),"accessibility":self.accessibility(),"authority":self.authority.get(),"scrollY":self.root.contentView().bounds().origin.y,"document":frame(&self.document),"viewport":frame(&self.root),"saveFrame":frame(&save),"saveVisibleRect":[visible.origin.x,visible.origin.y,visible.size.width,visible.size.height],"saveEnabled":save.isEnabled(),"controls":controls}),
@@ -499,6 +508,9 @@ impl Preferences {
         if let Some(images) = value["recognizeText"].as_bool() {
             self.images.setState(if images { NSControlStateValueOn } else { NSControlStateValueOff });
         }
+        if let Some(join) = value["joinCopies"].as_bool() {
+            self.join.setState(if join { NSControlStateValueOn } else { NSControlStateValueOff });
+        }
         if let Some(excluded) = value["excludedApps"].as_array() {
             self.excluded.setString(&NSString::from_str(
                 &excluded
@@ -528,6 +540,7 @@ impl Preferences {
         for view in fields.chain([
             &*self.enabled as &NSView,
             &*self.images as &NSView,
+            &*self.join as &NSView,
             &*self.excluded as &NSView,
             &*self.save.borrow() as &NSView,
             &*self.resume.borrow() as &NSView,
