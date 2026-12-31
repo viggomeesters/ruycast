@@ -78,7 +78,7 @@ fn options(name: &str) -> Option<Options> {
         "bun" => Options { code: "ep", loads: "rc", flags: "bi", long_code: &["--eval", "--print"], long_loads: &["--preload", "--cwd", "--config"], long_flags: &["--no-*", "--bun", "--watch", "--hot", "--silent", "--smol"], verbs: &["run", "x", "exec", "test"], ..NONE },
         "deno" => Options {
             loads: "cL", flags: "ARWNESqp", long_loads: &["--config", "--import-map", "--ext", "--cert", "--location", "--preload"], long_text: &["--log-level", "--seed", "--port", "--host"],
-            long_flags: &["--allow-*", "--deny-*", "--no-*", "--unstable*", "--quiet", "--watch", "--cached-only", "--check", "--print"], verbs: &["run", "eval", "serve", "test", "bench"], ..NONE
+            long_flags: &["--allow-*", "--deny-*", "--no-*", "--unstable*", "--quiet", "--watch", "--cached-only", "--check", "--print"], long_code: &["--eval"], verbs: &["run", "eval", "serve", "test", "bench", "repl"], ..NONE
         },
         "php" => Options { code: "rBREfF", loads: "cdzSt", flags: "aCeHhilmnqsvw", long_code: &["--run", "--file", "--process-begin", "--process-code", "--process-file", "--process-end"], long_loads: &["--define", "--php-ini", "--zend-extension", "--server", "--docroot"], long_flags: &["--no-*"], ..NONE },
         // Runs a script as well as the code before it.
