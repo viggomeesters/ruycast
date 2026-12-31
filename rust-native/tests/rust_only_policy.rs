@@ -129,7 +129,7 @@ fn keys_tokens_and_passwords_are_refused_without_repeating_them() {
     let body = "a1B2".repeat(20);
     let begin = "-----BEGIN ";
     let cases = [
-        ("assets/note.txt", format!("first\nkey = \"ghp_{body}\""), "possible GitHub token: assets/note.txt:2"),
+        ("assets/note.svg", format!("first\nkey = \"ghp_{body}\""), "possible GitHub token: assets/note.svg:2"),
         ("rust/src/lib.rs", format!("// AKIA{}\n", "Q7".repeat(8)), "possible AWS key: rust/src/lib.rs:1"),
         ("rust-native/tests/example.json", format!("[\"sk-ant-{body}\"]"), "possible API key: rust-native/tests/example.json:1"),
         ("docs/key.md", format!("{begin}EC PRIVATE KEY-----"), "possible private key: docs/key.md:1"),

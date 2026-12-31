@@ -509,7 +509,7 @@
     "rust-native/tests/remaining_macos_process.rs": "dd2df449487bfb0e3efd2d756b967599364040d34fddc408655981838d01d6f4",
     "rust-native/tests/rich_process.rs": "ef903d162c75ef0cd8ea552bcea107ea5abd06003d987376da1e9f040ff003a3",
     "rust-native/tests/runtime_process.rs": "dfd71ef8b957f0bf5ba1ddbf859ae449dcb4bead84805153ee43b0c64034208c",
-    "rust-native/tests/rust_only_policy.rs": "dc8fc96231c4d55d261b7583fe32303b6114383fb70c58293740bc32563b8cf1",
+    "rust-native/tests/rust_only_policy.rs": "3421782ff4561c722ed7a116a66507865eed37de38f3abd59b9ca955d1705b00",
     "rust-native/tests/script_basic_process.rs": "40e729c2a20d0f41973382219c223d8227abc2e85415a31ef730b3061272dd78",
     "rust-native/tests/script_fault_process.rs": "75b60d9057cca115b0e1e29461325ff3cc9296ee55d15dd1e9c32e1f7296907f",
     "rust-native/tests/script_result_basic_process.rs": "70e1a2de21b80f8702438acb49b03fac13576c84cc90e3857af8fc3aa48eb498",
