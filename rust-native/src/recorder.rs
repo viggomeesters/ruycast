@@ -186,9 +186,10 @@ impl Recorder {
     }
     /// No second tap came: the single one counts.
     pub fn waited(&mut self) -> Recorded {
-        let single = self.single.take();
+        // Without one a key may be down again, and that tap goes on.
+        let Some(single) = self.single.take() else { return Recorded::Ignore };
         self.reset();
-        single.map_or(Recorded::Ignore, |single| Recorded::Shortcut(single.into()))
+        Recorded::Shortcut(single.into())
     }
 }
 
@@ -294,5 +295,8 @@ mod tests {
         // While the second one is down, the first does not count yet.
         r.flags(59, CONTROL, false, at);
         assert_eq!(r.waited(), Recorded::Ignore);
+        at += Duration::from_millis(400);
+        assert_eq!(r.flags(59, 0, false, at), Recorded::Wait);
+        assert_eq!(r.waited(), recorded("ctrl+left-control"));
     }
 }

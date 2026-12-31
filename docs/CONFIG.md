@@ -199,7 +199,7 @@ Use `right-alt+k` for Right Option, `fn+k` for Fn plus an ordinary key, or `fn`
 for a short Fn/Globe tap. Use `double:ctrl`, `double:alt`, `double:cmd`,
 `double:space`, `double:fn` or `double:right-cmd` for two short taps.
 Recording a hotkey takes a double tap of ⌃, ⌥, ⌘, ⇧ or Fn too: press it twice
-quickly. Other double taps are set in the configuration file or with the CLI. They observe
+quickly. With `separateCommandKeys` on, the left and right ⌘ are recorded apart. Other double taps are set in the configuration file or with the CLI. They observe
 both taps and leave the key events available to the focused app. A single
 tap binding cannot share the same physical key with a double tap binding.
 These bindings require Accessibility and Input Monitoring. Fn/Globe works

@@ -119,7 +119,12 @@ define_class!(
             if self.preparing(){if let Some(owner)=self.owner(){owner.preparing_record_key(event);}return;}
             // Tab leaves the recorder, so that the keyboard is not held in it.
             if self.recording()&&event.keyCode()==48&&(event.modifierFlags()&(NSEventModifierFlags::Command|NSEventModifierFlags::Option|NSEventModifierFlags::Control|NSEventModifierFlags::Shift)).is_empty(){
-                if !event.isARepeat(){self.stop();self.leave();}
+                if !event.isARepeat(){
+                    // A tap that waits for a second one counts now.
+                    let waiting=self.ivars().parse.borrow_mut().waited();
+                    if let (Recorded::Shortcut(_),Some(owner))=(&waiting,self.owner()){owner.guard_callback(||self.deliver(&owner,waiting));}
+                    self.stop();self.leave();
+                }
                 return;
             }
             if self.recording(){if let Some(owner)=self.owner(){owner.guard_callback(||{let result=self.ivars().parse.borrow_mut().key(event.keyCode(),event.modifierFlags().0 as u64,event.isARepeat(),self.ivars().separate.get());self.deliver(&owner,result);});}}
