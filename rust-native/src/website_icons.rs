@@ -134,10 +134,13 @@ fn is_local(host: &str) -> bool {
             || (parts[..5] == [0; 5] || parts[..6] == [0x64, 0xff9b, 0, 0, 0, 0]) && four(inner);
     }
     // The system also reads 127.1, 2130706433 and 0x7f.0.0.1 as addresses.
+    extern "C" {
+        fn inet_aton(text: *const libc::c_char, address: *mut libc::in_addr) -> libc::c_int;
+    }
     if let Ok(text) = std::ffi::CString::new(host) {
         let mut address = libc::in_addr { s_addr: 0 };
         // SAFETY: a valid text and an owned place for the result.
-        if unsafe { libc::inet_aton(text.as_ptr(), &mut address) } != 0 {
+        if unsafe { inet_aton(text.as_ptr(), &mut address) } != 0 {
             return four(Ipv4Addr::from(u32::from_be(address.s_addr)));
         }
     }
