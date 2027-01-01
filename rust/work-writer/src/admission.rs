@@ -105,7 +105,7 @@ pub(super) fn request() -> crate::Result<()> {
     })
 }
 
-/// A private-vault router keeps its existing cancellation contract.
+/// An action that is no status change keeps its own cancellation contract.
 pub(super) fn decline() -> crate::Result<()> {
     CHANNEL.with(|slot| {
         let mut state = slot.borrow_mut();
