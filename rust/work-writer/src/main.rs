@@ -20,8 +20,7 @@ use std::path::Path;
 
 type Result<T> = std::result::Result<T, String>;
 
-pub const PENDING_WRITE: &str =
-    "Een eerdere schrijfactie in deze vault is onderbroken. Herstel met: viggo-work-writer recover";
+pub const PENDING_WRITE: &str = "Een eerdere schrijfactie in deze vault is onderbroken. Herstel met: ~/.local/libexec/viggo-work-writer recover";
 const USAGE: &str = "Gebruik: viggo-work-writer capture ROOT note|task REQUEST-ID TEKST";
 const STATUSES: [&str; 6] = [
     "backlog",

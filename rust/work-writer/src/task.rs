@@ -102,12 +102,12 @@ fn as_task(profile: &Profile, rel: &str, note: &str) -> Result<String> {
     }
     // A loose inbox note may sit in a folder without a date, like a wiki does.
     let inbox = format!("{}/", profile.folders.inbox.trim_matches('/'));
-    if !rel.starts_with(&inbox)
-        && matches!(
-            note_kind(profile, rel),
-            Some(NoteKind::Wiki | NoteKind::Navigation | NoteKind::Daily)
-        )
-    {
+    let refused = match note_kind(profile, rel) {
+        Some(NoteKind::Wiki) => !rel.starts_with(&inbox),
+        Some(NoteKind::Navigation | NoteKind::Daily) => true,
+        _ => false,
+    };
+    if refused {
         return Err(
             "Een wiki, navigatienote of daily wordt geen taak. Open een taak of een losse note."
                 .into(),
@@ -401,7 +401,12 @@ mod tests {
         let _guard = crate::test_env::lock();
         let vault = Vault::new();
         vault.file("daily/2026-12-05.md", "# Saturday\n");
-        for rel in ["dossiers/example/example.md", "daily/2026-12-05.md"] {
+        vault.file("inbox/inbox.md", "# Inbox\n");
+        for rel in [
+            "dossiers/example/example.md",
+            "daily/2026-12-05.md",
+            "inbox/inbox.md",
+        ] {
             let before = vault.read(rel);
             open(&vault, rel);
             for action in ["done", "convert-note"] {
