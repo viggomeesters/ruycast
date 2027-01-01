@@ -193,7 +193,6 @@ pub(super) fn start_cli_open(
     let context = ExecutionContext {
         outside: state.outside.guest,
         values: Value::Null,
-        diagnostic_id: None,
         capture_result: None,
         initial_result: None,
         analytics: crate::analytics::Span::new(
@@ -344,7 +343,6 @@ pub(super) fn start_native_open(
     let context = ExecutionContext {
         outside: state.outside.guest,
         values: Value::Null,
-        diagnostic_id: None,
         capture_result: None,
         initial_result: None,
         analytics: crate::analytics::Span::new(

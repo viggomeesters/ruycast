@@ -1348,7 +1348,6 @@ pub(super) fn private_finished(
         context: ExecutionContext {
             outside: false,
             values: Value::Null,
-            diagnostic_id: None,
             capture_result: None,
             initial_result,
             analytics: None,

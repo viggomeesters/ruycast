@@ -70,12 +70,8 @@ fn lock_files_have_no_unread_advisory_or_withdrawn_version() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
     let mut found = vec![];
     let mut online = true;
-    for (folder, shipped) in [("rust", true), ("rust-native", true), ("rust/work-writer", false)] {
+    for folder in ["rust", "rust-native"] {
         let lock = root.join(folder).join("Cargo.lock");
-        // The public source export leaves the last one out.
-        if !shipped && !lock.exists() {
-            continue;
-        }
         let report = report(&lock, &mut online);
         assert!(report["lockfile"]["dependency-count"].as_u64().is_some_and(|count| count > 0), "{folder}: {report}");
         // An audit.toml of this user could hide something.

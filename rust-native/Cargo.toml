@@ -367,8 +367,3 @@ required-features = ["test-tools"]
 name = "component-gallery"
 path = "examples/component_gallery.rs"
 required-features = ["test-tools"]
-
-[[bin]]
-name = "work-failure-fixture"
-path = "tests/fixtures/work_failure_fixture.rs"
-required-features = ["test-tools"]

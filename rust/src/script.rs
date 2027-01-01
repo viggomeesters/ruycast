@@ -4,7 +4,7 @@ use crate::Command;
 use serde_json::{json, Value};
 use std::{
     io::{self, Read},
-    os::{fd::{AsRawFd, OwnedFd}, unix::{ffi::OsStrExt, fs::MetadataExt, process::CommandExt}},
+    os::{fd::AsRawFd, unix::process::CommandExt},
     path::{Path, PathBuf},
     process::{Child, Command as Process, ExitStatus, Stdio},
     time::{Duration, Instant},
@@ -22,9 +22,6 @@ pub enum End {
 
 /// Internal supervisor metadata, never merged into the legacy CLI response.
 pub const SUPERVISOR_VERSION: u64 = 4;
-#[derive(Clone, Copy, Debug, serde::Serialize, serde::Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct WriterIdentity { pub dev: u64, pub ino: u64 }
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct StreamCapture {
@@ -349,18 +346,6 @@ pub fn run(
     command: &Command,
     home: &Path,
     deadline: Option<Instant>,
-    cancelled: impl FnMut() -> bool,
-) -> Result<Completion, String> {
-    run_with_admission(command, home, deadline, None, None, cancelled)
-}
-
-/// Only the trusted supervisor supplies an inherited admission descriptor.
-pub fn run_with_admission(
-    command: &Command,
-    home: &Path,
-    deadline: Option<Instant>,
-    admission: Option<OwnedFd>,
-    writer_identity: Option<WriterIdentity>,
     mut cancelled: impl FnMut() -> bool,
 ) -> Result<Completion, String> {
     let timeout = command.timeout.unwrap_or(30.);
@@ -398,43 +383,11 @@ pub fn run_with_admission(
     for file in &command.bound_files {
         file.verify()?;
     }
-    let check_path = if let Some(expected) = writer_identity {
-        let meta = std::fs::symlink_metadata(&path).map_err(|_| "The writer changed after capability verification.")?;
-        if !meta.is_file() || meta.file_type().is_symlink() || meta.dev() != expected.dev || meta.ino() != expected.ino {
-            return Err("The writer changed after capability verification.".into());
-        }
-        Some(std::ffi::CString::new(path.as_os_str().as_bytes()).map_err(|_| "Invalid writer path.")?)
-    } else { None };
     let mut launcher = Process::new(path);
-    let admission_fd = admission.as_ref().map(AsRawFd::as_raw_fd);
-    if let Some(fd) = admission_fd {
-        if fd < 3 || unsafe { libc::fcntl(fd, libc::F_GETFD) } < 0 {
-            return Err("Invalid writer admission descriptor.".into());
-        }
-        launcher.arg("--ruycast-writer-grant-v1").arg(fd.to_string());
-    }
     // Use the fork/exec error-pipe path so a failed exec is reaped by std.
     // The child hook performs no allocation, locks or non-async-safe calls.
     unsafe {
-        launcher.pre_exec(move || {
-            if let (Some(expected), Some(path)) = (writer_identity, check_path.as_ref()) {
-                let mut info: libc::stat = std::mem::zeroed();
-                let found = libc::lstat(path.as_ptr(), &mut info) == 0;
-                // This number is signed on macOS and already a u64 on Linux.
-                #[allow(clippy::unnecessary_cast)]
-                let device = info.st_dev as u64;
-                if !found || device != expected.dev || info.st_ino != expected.ino || (info.st_mode & libc::S_IFMT) != libc::S_IFREG {
-                    return Err(io::Error::from_raw_os_error(libc::ESTALE));
-                }
-            }
-            if let Some(fd) = admission_fd {
-                let flags = libc::fcntl(fd, libc::F_GETFD);
-                if flags < 0 || libc::fcntl(fd, libc::F_SETFD, flags & !libc::FD_CLOEXEC) < 0 {
-                    return Err(io::Error::last_os_error());
-                }
-            }
-            Ok(())
-        });
+        launcher.pre_exec(|| Ok(()));
     }
     if !command.bound_files.is_empty() {
         // Python must read the approved source of a module, not compiled code
@@ -447,11 +400,8 @@ pub fn run_with_admission(
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .process_group(0)
-        .spawn();
-    // Only the writer may retain the capability after fork/exec. In
-    // particular the helper must not hide a private-router decline as EOF.
-    drop(admission);
-    let child = child.map_err(|e| e.to_string())?;
+        .spawn()
+        .map_err(|e| e.to_string())?;
     let mut process = OwnedProcess { child, armed: true };
     let mut input = process.child.stdin.take().map(|pipe| (pipe, command.secrets.0.iter().flat_map(|line| [line.as_bytes(), b"\n"]).flatten().copied().collect::<Vec<u8>>(), 0));
     if let Some((pipe, ..)) = &input {
@@ -640,14 +590,5 @@ mod tests {
         // A script that never reads them ends as usual, also with a lot of text.
         assert!(matches!(run_with(vec!["x".repeat(300_000)], "exit 0").end, End::Exited(status) if status.success()));
         assert_eq!(run_with(vec![], "cat").stdout, "", "without passwords there is no input");
-    }
-    #[test]
-    fn verified_writer_identity_refuses_a_different_executable_before_spawn() {
-        let command: Command = serde_json::from_value(json!({"id":"fixture","title":"Fixture","kind":"script","target":"/usr/bin/true"})).unwrap();
-        let meta = std::fs::symlink_metadata("/usr/bin/true").unwrap();
-        assert!(meta.is_file() && !meta.file_type().is_symlink());
-        let expected = WriterIdentity { dev: meta.dev(), ino: meta.ino().wrapping_add(1) };
-        let result = run_with_admission(&command, Path::new("/tmp"), None, None, Some(expected), || false);
-        assert!(result.is_err());
     }
 }

@@ -22,7 +22,7 @@ When a pending recorded native action loses its execution context, the local log
 
 Menu health timings distinguish state updates, app activation, and workspace launch and termination events, and separately measure Accessibility, Input Monitoring and Raycast detection. A failed check short-circuits subsequent checks, so their sample counts can differ. These independent aggregates cannot correlate a particular component sample to a trigger. They contain no application names or event payloads and do not measure visible launcher latency.
 
-The same summary retains up to 32 volatile `completedRuns` with fixed kinds, outcomes and elapsed phase offsets; no command, path, query or input is recorded. Script runs begin after runtime validation and concurrency-budget admission, before the worker is created, and end when the owner has prepared the response, before socket delivery or visible presentation. `dispatched` to `responseReceived` includes writer admission, external execution, transport and any user interaction, which cannot be separated by these measurements alone. `ownerProcessed` describes the measurement endpoint, not whether an external effect succeeded; `handoff` marks an intermediate step. Palette-opening runs begin at request receipt and end at software readiness or cancellation; they include clipboard and settings surfaces as well as the launcher. Neither run type measures physical input-to-display latency. Reset discards completed and active run records without reviving in-flight work.
+The same summary retains up to 32 volatile `completedRuns` with fixed kinds, outcomes and elapsed phase offsets; no command, path, query or input is recorded. Script runs begin after runtime validation and concurrency-budget admission, before the worker is created, and end when the owner has prepared the response, before socket delivery or visible presentation. `dispatched` to `responseReceived` includes external execution, transport and any user interaction, which cannot be separated by these measurements alone. `ownerProcessed` describes the measurement endpoint, not whether an external effect succeeded; `handoff` marks an intermediate step. Palette-opening runs begin at request receipt and end at software readiness or cancellation; they include clipboard and settings surfaces as well as the launcher. Neither run type measures physical input-to-display latency. Reset discards completed and active run records without reviving in-flight work.
 
 Launcher timings distinguish the first visible search-opening callback in a process from later ones, including layout, window ordering, activation and focus. Field focus, parked-window checks and later focus fallback are measured separately. Parked fallback covers taking a parked window off the screen and restoring its surface, for a form or a script result or when it could not be reused; `launcher.raise` is ordering a reused one in front, within `open.keyWindow`; the subsequent order call is part of `open.keyWindow`, not that fallback measurement. A reset clears samples but does not restart the process or its first-opening marker. Percentiles use nearest-rank over retained samples: with two observations p95 is the larger one. Sample counts remain essential when interpreting small sets.
 
@@ -46,8 +46,6 @@ That file is saved before anything is said. When it cannot be saved there is no 
 ## Privacy
 
 Command diagnostics are separate from aggregate analytics. Payloads, stdout/stderr, capture input, command arguments, queries and clipboard bodies are not persisted in this log. Command IDs are bounded and redact known input values, the home path, URLs and common credential patterns. Current error responses can still contain provider-authored context, so review them before sharing. The analytics export does not include this operational log.
-
-For a failed Work task-router action, a verified provider can attach the original Work-relative Markdown path as `affectedFile` in the local command log. The path is tied to that invocation, never to a later active editor. It uses the same retention as other command-log entries and is not added to aggregate analytics or its exports. If the source was not verified, the field is absent. Source text and selections are not included.
 
 Clear the log explicitly:
 
@@ -78,23 +76,3 @@ A failed startup exits with a nonzero status after releasing its own resources. 
 Ruycast preserves an existing regular file or symlink at `control.sock`. It also preserves an existing socket if a nonblocking connection succeeds or its stale state cannot be established. An owned socket that refuses connections is recovered automatically. When stopping or rolling back, Ruycast removes the socket only while its filesystem identity still matches the one created at startup.
 
 If startup reports an occupied or unexpected path, first determine which process or file owns it. Stop that process deliberately, or preserve the unexpected file and resolve its location before retrying. Do not blindly delete the profile or its control files: they may belong to a running instance or contain unrelated data. These checks coordinate normal Ruycast peers through the private profile and instance lock; they do not provide atomic protection against hostile concurrent namespace changes by another process running as the same user.
-## Work status admission
-
-For a compatible, verified Work status writer, a native status action may ask
-the host for admission after its source is bound and before it publishes a
-task binding or editor request. Closing the launcher before admission cancels
-the action; after admission, closing it detaches the stale UI while the writer
-finishes. Timeout and host shutdown still stop the writer, and an incomplete
-post-admission result is reported as unknown. A private-vault status route
-declines admission and keeps its prior behavior. Status actions started from an
-existing result surface, CLI calls, older writers and other operations retain
-their prior cancellation behavior. No automatic replay is performed.
-The local `script.writerCapability` timing measures the compatibility probe;
-it is separate from helper startup and provider execution.
-An explicit Work error after admission can also follow a partial write; inspect
-the Work writer journal and recover if needed before any manual retry.
-
-The compatibility probe and pre-exec identity checks detect ordinary writer
-replacement, but are not an atomic guarantee against a malicious same-user
-process or a replacement between the final path check and exec. Install and
-verify the compatible writer before updating the paired Ruycast host/helper.

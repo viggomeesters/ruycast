@@ -24,7 +24,6 @@ pub fn now() -> f64 {
 
 pub(crate) enum ResponseContext<'a> {
     Ordinary,
-    Work(Option<&'a str>),
     Interrupted(&'a str),
 }
 
@@ -102,8 +101,6 @@ struct LogEntry {
     #[serde(skip_serializing_if = "Option::is_none")]
     details: Option<HashMap<String, String>>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    affected_file: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     cancellation_reason: Option<String>,
 }
 fn valid_interruption_reason(reason: &str) -> bool {
@@ -168,7 +165,6 @@ fn valid_entries(entries: &[Value]) -> Result<Vec<Value>, String> {
                 || chrono::DateTime::parse_from_rfc3339(&entry.date).is_err()
                 || entry.message.as_ref().is_some_and(|s| s.len() > 4096)
                 || entry.details.as_ref().is_some_and(|d| d.len() > 6)
-                || entry.affected_file.as_ref().is_some_and(|s| s.len() > 1024)
                 || entry.cancellation_reason.as_ref().is_some_and(|s| !valid_interruption_reason(s))
             {
                 return Err("Invalid command log".into());
@@ -439,7 +435,6 @@ impl Activity {
         logging: ResponseLog<'_>,
     ) {
         let ResponseLog { redaction, context } = logging;
-        let trusted_work = matches!(context, ResponseContext::Work(_));
         let interruption = match context {
             ResponseContext::Interrupted(reason) => Some(reason),
             _ => None,
@@ -447,20 +442,15 @@ impl Activity {
         let (secrets, home) = redaction;
         let ok = response["ok"] == true;
         let error = response["error"].as_str().unwrap_or("Action failed");
-        let code = if trusted_work { if ok { "success" } else { crate::analytics::failure_code(error) } } else { response["code"].as_str().unwrap_or_else(|| if ok { "success" } else { crate::analytics::failure_code(error) }) };
-        let mut metadata = json!({"code": if trusted_work || (interruption.is_some() && code == "interrupted") { code.to_owned() } else { Self::clean(code, secrets, home, 80) }});
-        if !ok && !trusted_work && code == "interrupted" {
+        let code = response["code"].as_str().unwrap_or_else(|| if ok { "success" } else { crate::analytics::failure_code(error) });
+        let mut metadata = json!({"code": if interruption.is_some() && code == "interrupted" { code.to_owned() } else { Self::clean(code, secrets, home, 80) }});
+        if !ok && code == "interrupted" {
             if let Some(reason) = interruption.filter(|r| valid_interruption_reason(r)) {
                 metadata["cancellationReason"] = json!(reason);
             }
         }
-        if !ok && !trusted_work {
+        if !ok {
             metadata["message"] = json!(Self::clean(error, secrets, home, 1800));
-        }
-        if !ok && trusted_work {
-            if let ResponseContext::Work(Some(path)) = context {
-                metadata["affectedFile"] = json!(path);
-            }
         }
         if let Some(applied) = response["applied"]
             .as_bool()
@@ -469,7 +459,7 @@ impl Activity {
             metadata["applied"] = json!(applied);
         }
         let mut details = serde_json::Map::new();
-        if let Some(raw) = response["diagnostics"].as_object().filter(|_| !trusted_work) {
+        if let Some(raw) = response["diagnostics"].as_object() {
             for key in [
                 "provider",
                 "providerExitCode",
@@ -870,42 +860,6 @@ mod tests {
     fn entry() -> Value {
         json!({"date":chrono::DateTime::<chrono::Utc>::from_timestamp(now() as i64,0).unwrap().to_rfc3339(),
             "traceID":"trace","commandID":"fixture","source":"cli","phase":"command.finish","success":true})
-    }
-    #[test]
-    fn trusted_work_failure_retains_only_bound_file_and_safe_metadata() {
-        let dir = temp();
-        let mut activity = Activity::open(&dir.0).unwrap();
-        let response = json!({"ok":false,"error":"PRIVATE text","exitCode":1,"diagnostics":{"providerStderr":"PRIVATE stderr"}});
-        activity.record_response_context(
-            "trace",
-            "task",
-            "launcher",
-            1.,
-            &response,
-            ResponseLog {
-                redaction: (&[], &dir.0),
-                context: ResponseContext::Work(Some("00-inbox/demo/note.md")),
-            },
-        );
-        let reopened = Activity::open(&dir.0).unwrap();
-        let entries = reopened.entries(&json!({"errorsOnly":true}));
-        assert_eq!(entries[0]["affectedFile"], "00-inbox/demo/note.md");
-        let saved = fs::read_to_string(activity.path()).unwrap();
-        assert!(!saved.contains("PRIVATE"));
-        activity.record_response_context(
-            "no-source",
-            "task",
-            "launcher",
-            1.,
-            &response,
-            ResponseLog {
-                redaction: (&[], &dir.0),
-                context: ResponseContext::Work(None),
-            },
-        );
-        let no_source = &activity.entries(&json!({"errorsOnly":true}))[0];
-        assert!(no_source.get("affectedFile").is_none());
-        assert!(no_source.get("message").is_none());
     }
     #[test]
     fn complete_metadata_budget_survives_save_reopen_and_retains_newest_entries() {
