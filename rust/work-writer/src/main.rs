@@ -21,7 +21,7 @@ use std::path::Path;
 type Result<T> = std::result::Result<T, String>;
 
 pub const PENDING_WRITE: &str =
-    "Een eerdere Work-schrijfactie is onderbroken; gebruik recover met dezelfde Work-root";
+    "Een eerdere schrijfactie in deze vault is onderbroken. Herstel met: viggo-work-writer recover";
 const USAGE: &str = "Gebruik: viggo-work-writer capture ROOT note|task REQUEST-ID TEKST";
 const STATUSES: [&str; 6] = [
     "backlog",
@@ -92,7 +92,7 @@ fn failure_response(args: &[String], error: &str) -> Value {
     if (args.len() == 5
         && args[0] == "capture"
         && matches!(args[2].as_str(), "note" | "task")
-        && error == PENDING_WRITE)
+        && error.starts_with(PENDING_WRITE))
         || (args.len() == 4 && matches!(args[0].as_str(), "task-project" | "task-active"))
         || (args.len() == 5
             && args[0] == "edit"
@@ -111,7 +111,7 @@ fn annotate_admitted_failure(args: &[String], error: &str, response: &mut Value)
         && args.first().is_some_and(|arg| arg == "task-active")
     {
         let message = format!(
-            "{error}\n\nDe wijziging kan al begonnen zijn. Controleer eerst Work-herstel voordat je opnieuw probeert."
+            "{error}\n\nDe wijziging kan al begonnen zijn. Controleer eerst de note voordat je opnieuw probeert."
         );
         response["error"] = json!(message);
         response["detail"] = response["error"].clone();

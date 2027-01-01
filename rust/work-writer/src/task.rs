@@ -8,6 +8,7 @@ use crate::{Result, admission, clock, project, request_id};
 use bubble_vault_core::date::Date;
 use bubble_vault_core::frontmatter;
 use bubble_vault_core::profile::Profile;
+use bubble_vault_core::rules::layout::{NoteKind, note_kind};
 use bubble_vault_core::task::{self, DateField};
 use bubble_vault_core::to_bubbles::{self, Request, ToBubblesError};
 use serde_json::{Value, json};
@@ -95,9 +96,22 @@ fn date_input(root: &Root, action: &str, id: &str, input: &str) -> Result<Option
         .map_err(|_| "Gebruik YYYY-MM-DD of clear".into())
 }
 
-fn as_task(profile: &Profile, note: &str) -> Result<String> {
+fn as_task(profile: &Profile, rel: &str, note: &str) -> Result<String> {
     if task::is_task(note) {
         return Ok(note.to_string());
+    }
+    // A loose inbox note may sit in a folder without a date, like a wiki does.
+    let inbox = format!("{}/", profile.folders.inbox.trim_matches('/'));
+    if !rel.starts_with(&inbox)
+        && matches!(
+            note_kind(profile, rel),
+            Some(NoteKind::Wiki | NoteKind::Navigation | NoteKind::Daily)
+        )
+    {
+        return Err(
+            "Een wiki, navigatienote of daily wordt geen taak. Open een taak of een losse note."
+                .into(),
+        );
     }
     let note = frontmatter::set(note, "type", Some("task")).map_err(|e| e.to_string())?;
     // A captured note keeps its own category; give it the task one.
@@ -125,7 +139,7 @@ pub fn edit(root: &Root, rel: &str, action: &str, id: &str, input: &str) -> Resu
         "status" => {
             let (state, reason) = status_input(input).inspect_err(|_| mark_unapplied())?;
             edit::apply(root, rel, action, id, input, |before| {
-                let note = as_task(profile, before)?;
+                let note = as_task(profile, rel, before)?;
                 let reason = Some(reason.as_str()).filter(|r| !r.trim().is_empty());
                 task::set_status(profile, &note, &state, reason, at, author)
                     .map_err(|e| e.to_string())
@@ -155,7 +169,7 @@ pub fn edit(root: &Root, rel: &str, action: &str, id: &str, input: &str) -> Resu
             }
             let state = profile.capture.task_state.clone();
             edit::apply(root, rel, action, id, "", |before| {
-                let note = as_task(profile, before)?;
+                let note = as_task(profile, rel, before)?;
                 task::set_status(profile, &note, &state, None, at, author)
                     .map_err(|e| e.to_string())
             })
@@ -379,6 +393,23 @@ mod tests {
             active("nope", ID, "").unwrap_err(),
             "Onbekende taakactie of ongeldig invocation-UUID."
         );
+        unsafe { env::remove_var(ACTIVE_ENV) };
+    }
+
+    #[test]
+    fn a_wiki_or_daily_never_becomes_a_task() {
+        let _guard = crate::test_env::lock();
+        let vault = Vault::new();
+        vault.file("daily/2026-12-05.md", "# Saturday\n");
+        for rel in ["dossiers/example/example.md", "daily/2026-12-05.md"] {
+            let before = vault.read(rel);
+            open(&vault, rel);
+            for action in ["done", "convert-note"] {
+                let error = active(action, ID, "").unwrap_err();
+                assert!(error.contains("wordt geen taak"), "{action} {rel}: {error}");
+            }
+            assert_eq!(vault.read(rel), before);
+        }
         unsafe { env::remove_var(ACTIVE_ENV) };
     }
 

@@ -19,7 +19,7 @@ fn binary() -> Result<PathBuf> {
     let home = env::var_os("HOME").map(|home| Path::new(&home).join(".local/bin/bvault"));
     on_path
         .or(home.filter(|path| path.is_file()))
-        .ok_or_else(|| "bvault is niet geïnstalleerd; installeer Bubble Vault 2.1.0".into())
+        .ok_or_else(|| "bvault is niet geïnstalleerd; installeer Bubble Vault 2.26.0".into())
 }
 
 /// Run `bvault ARGS --vault ROOT --json` and return its JSON result. A
