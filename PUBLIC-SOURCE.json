@@ -125,7 +125,7 @@
     "rust-native/src/bin/ruycast-build/sample_performance.rs": "f83d022f382e220b848f42e5e47c3d52bf328187c6b2d4ede20a33134ec3cb18",
     "rust-native/src/bin/ruycast-build/schedule.rs": "3bfbd78e778aecd4f845f6de86b7593cbbf827f29929c2e4802599b77f98e852",
     "rust-native/src/bin/ruycast-build/test_catalog.rs": "f8d61fe5d973141f9672afa9f949e800bb4680510b999846a17c74e7647efb1a",
-    "rust-native/src/bin/ruycast-build/validation.rs": "466a4dfdfeba3f0486a2097f04fb1e1b25a435e9596ac006b08e1c547e9c4f3b",
+    "rust-native/src/bin/ruycast-build/validation.rs": "75adf69a5c6dad5a38bfcb80778596780647845a90338ae37c66930bbefa5716",
     "rust-native/src/bin/ruycast-build/version.rs": "6ed5b253f451a9242b37ac444e86e07b20d49fe723a4588acf3a9db476d38866",
     "rust-native/src/bin/ruycast-install.rs": "55f570be10002dca090704793e5c099f6ca641a8fc6821cf01dcfb06390f8816",
     "rust-native/src/bin/ruycast-install/descendant_fixture.rs": "e2b323fdb241d7cdc3a4a1efed3835f78274f143269dfc9185750805961577bd",

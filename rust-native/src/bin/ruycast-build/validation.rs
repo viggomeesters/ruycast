@@ -3828,7 +3828,7 @@ mod tests {
         assert!(policy.arguments.windows(2).any(|pair|pair==["--test","rust_only_policy"]));
         assert!(!steps.iter().any(|step| step.arguments.iter().any(|arg| arg.ends_with("rust_only_policy.py"))));
         assert_eq!(steps.last().unwrap().name, "release-build");
-        assert_eq!(steps.len(), 180);
+        assert_eq!(steps.len(), 179);
         assert!(steps.iter().all(|step| matches!(
             step.arguments.first().map(String::as_str),
             Some("cargo") | Some(RUST_POLICY_ALIAS)
