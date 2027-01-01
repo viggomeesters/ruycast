@@ -159,7 +159,6 @@ pub(super) fn start_snippet(
     let context = ExecutionContext {
         outside: state.outside.guest,
         values: Value::Null,
-        diagnostic_id: None,
         capture_result: None,
         initial_result: None,
         analytics: if history_operation {None}else{crate::analytics::Span::new(

@@ -51,7 +51,6 @@ pub(super) fn finish_executions(
             Ok(crate::execution::Outcome::Snippet(result)) => (result.response, None, false),
             Err(error) => (json!({"ok":false,"error":error}), None, true),
         };
-        let work_context = context.diagnostic_id.as_deref().and_then(|id| crate::failure_context::take(&mut response, capture.as_ref(), id));
         let saved_capture = context.capture_result.take();
         if let Some(saved) = saved_capture.as_ref() {
             response = crate::script_result::capture_open_finished(saved.clone(), &response);
@@ -162,10 +161,7 @@ pub(super) fn finish_executions(
             logged.as_ref().unwrap_or(&response),
             crate::activity::ResponseLog {
                 redaction: (&context.log_secrets, &state.configuration.paths.home),
-                context: work_context.as_ref().map_or(
-                    crate::activity::ResponseContext::Ordinary,
-                    |path| crate::activity::ResponseContext::Work(path.as_deref()),
-                ),
+                context: crate::activity::ResponseContext::Ordinary,
             },
         );}
         if success && !history_operation && !matches!(context.origin, ExecutionOrigin::Service(_)) {

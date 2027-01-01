@@ -23,8 +23,6 @@ pub struct ScriptRequest {
     /// Reads what the arguments still need, on the worker.
     pub prepare: Option<ScriptPrepare>,
     pub invocation_id: Option<String>,
-    pub diagnostic_id: Option<String>,
-    pub admission: Option<crate::supervision::Admission>,
 }
 pub struct CommitRequest {
     pub token: String,
@@ -117,7 +115,6 @@ struct Job<C> {
     run: Option<crate::performance_trace::Run>,
     context: Option<C>,
     stop: Arc<AtomicBool>,
-    admission_gate: Option<(Arc<Mutex<()>>, Arc<AtomicBool>)>,
     result: ResultSlot,
     kind: Kind,
     deadline: Option<Instant>,
@@ -205,7 +202,7 @@ impl<C> Manager<C> {
         deadline: Option<Instant>,
         context: C,
     ) -> Result<u64, (String, C)> {
-        let ScriptRequest { mut command, prepare, invocation_id, diagnostic_id, admission } = request;
+        let ScriptRequest { mut command, prepare, invocation_id } = request;
         if let Err(error) = budget(&command, None) {
             return Err((error, context));
         }
@@ -232,8 +229,7 @@ impl<C> Manager<C> {
             at: chrono::DateTime::<chrono::Utc>::from(SystemTime::now())
                 .to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
         });
-        let gate = admission.as_ref().map(|a| (a.gate.clone(), a.hard_stop.clone()));
-        let result = self.admit_job(
+        self.admit_job(
             cli,
             live,
             deadline,
@@ -250,8 +246,6 @@ impl<C> Manager<C> {
                     &home,
                     crate::supervision::RunOptions {
                         invocation: invocation.as_ref(),
-                        diagnostic_id: diagnostic_id.as_deref(),
-                        admission,
                         deadline,
                         trace_run: run,
                     },
@@ -259,11 +253,7 @@ impl<C> Manager<C> {
                 )
                 .map(Outcome::Script)
             },
-        );
-        if let Ok(id) = result.as_ref() {
-            if let Some(job) = self.jobs.iter_mut().find(|job| job.id == *id) { job.admission_gate = gate; }
-        }
-        result
+        )
     }
     /// Prepared literal target only. The real runtime must still provide bound
     /// origin/revalidation and native intent-specific hide acknowledgement.
@@ -464,7 +454,6 @@ impl<C> Manager<C> {
             run,
             context: Some(context),
             stop,
-            admission_gate: None,
             result,
             kind,
             deadline,
@@ -568,13 +557,7 @@ impl<C> Manager<C> {
             if let Kind::Snippet(dispatch) = &job.kind {
                 let _ = dispatch.retire();
             }
-            if let Some((gate, hard_stop)) = &job.admission_gate {
-                let _guard = gate.lock().unwrap_or_else(|p| p.into_inner());
-                hard_stop.store(true, Ordering::Release);
-                job.stop.store(true, Ordering::Release);
-            } else {
-                job.stop.store(true, Ordering::Release);
-            }
+            job.stop.store(true, Ordering::Release);
         }
     }
     pub fn shutdown(&mut self) -> Vec<Finished<C>> {
@@ -940,7 +923,6 @@ mod tests {
         manager.jobs.push(Job {
             id: 1,
             run: None,
-            admission_gate: None,
             context: Some(7),
             kind: Kind::Script,
             deadline: None,
@@ -1023,8 +1005,6 @@ mod tests {
                     prepare: None,
                     command: command(),
                     invocation_id: None,
-                    diagnostic_id: None,
-                    admission: None,
                 },
                 true,
                 live,

@@ -854,7 +854,7 @@ fn public_performance_cli_and_rpc_preserve_real_search_reset_schema_and_privacy(
         let stages = result["stages"].as_object().unwrap();
         // #1978 added five public and seven test-tools typing stages; this
         // host is always built with test-tools.
-        assert_eq!(stages.len(), 54);
+        assert_eq!(stages.len(), 53);
         for name in [
             "search.model",
             "clipboard.searchSlice",
@@ -866,7 +866,6 @@ fn public_performance_cli_and_rpc_preserve_real_search_reset_schema_and_privacy(
             "launcher.parkedFallback",
             "launcher.raise",
             "script.helperSpawn",
-            "script.writerCapability",
             "script.helperReady",
             "script.dispatch",
             "script.response",

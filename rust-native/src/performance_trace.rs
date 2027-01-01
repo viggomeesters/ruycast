@@ -54,7 +54,6 @@ pub enum Stage {
     LauncherParkedCheck,
     LauncherParkedFallback,
     LauncherRaise,
-    ScriptCapability,
     TypingRuntimeQueue,
     TypingWorker,
     TypingMainQueue,
@@ -130,7 +129,6 @@ impl Stage {
         Self::LauncherParkedCheck,
         Self::LauncherParkedFallback,
         Self::LauncherRaise,
-        Self::ScriptCapability,
         Self::TypingRuntimeQueue,
         Self::TypingWorker,
         Self::TypingMainQueue,
@@ -194,7 +192,6 @@ impl Stage {
             Self::LauncherParkedCheck => "launcher.parkedCheck",
             Self::LauncherParkedFallback => "launcher.parkedFallback",
             Self::LauncherRaise => "launcher.raise",
-            Self::ScriptCapability => "script.writerCapability",
             Self::TypingRuntimeQueue => "typing.runtimeQueue",
             Self::TypingWorker => "typing.worker",
             Self::TypingMainQueue => "typing.mainQueue",
@@ -389,22 +386,22 @@ impl OpeningDetails {
 }
 
 #[derive(Clone, Copy, Debug)]
-pub(crate) enum RunPoint { WorkerStart, WorkerResult, OwnerHarvest, OpenPublish, OpenHandled, OpenMainQueue, OpenAppKit, CapabilityChecked, HelperSpawned, HelperReady, Dispatched, ResponseReceived, HelperExited, FinalizeStart }
+pub(crate) enum RunPoint { WorkerStart, WorkerResult, OwnerHarvest, OpenPublish, OpenHandled, OpenMainQueue, OpenAppKit, HelperSpawned, HelperReady, Dispatched, ResponseReceived, HelperExited, FinalizeStart }
 impl RunPoint {
     fn index(self) -> usize { self as usize }
     fn name(self) -> &'static str { match self {
         Self::WorkerStart => "workerStart", Self::WorkerResult => "workerResult", Self::OwnerHarvest => "ownerHarvest",
         Self::OpenPublish => "ownerStart", Self::OpenHandled => "handled", Self::OpenMainQueue => "published", Self::OpenAppKit => "appKitStart",
-        Self::CapabilityChecked => "capabilityPhaseEnd", Self::HelperSpawned => "helperSpawned", Self::HelperReady => "helperReady", Self::Dispatched => "dispatched", Self::ResponseReceived => "responseReceived", Self::HelperExited => "helperExited", Self::FinalizeStart => "ownerFinalizeStart",
+        Self::HelperSpawned => "helperSpawned", Self::HelperReady => "helperReady", Self::Dispatched => "dispatched", Self::ResponseReceived => "responseReceived", Self::HelperExited => "helperExited", Self::FinalizeStart => "ownerFinalizeStart",
     } }
 }
-struct RunEntry { kind: RunKind, started: Instant, points: [Option<f64>; 14], opening: Option<OpeningDetails> }
+struct RunEntry { kind: RunKind, started: Instant, points: [Option<f64>; 13], opening: Option<OpeningDetails> }
 #[derive(Clone)]
-struct CompletedRun { kind: RunKind, outcome: RunOutcome, elapsed_ms: f64, points: [Option<f64>; 14], opening: Option<OpeningDetails> }
+struct CompletedRun { kind: RunKind, outcome: RunOutcome, elapsed_ms: f64, points: [Option<f64>; 13], opening: Option<OpeningDetails> }
 impl CompletedRun {
     fn json(&self) -> Value {
         let mut points = serde_json::Map::new();
-        for point in [RunPoint::WorkerStart, RunPoint::WorkerResult, RunPoint::OwnerHarvest, RunPoint::OpenPublish, RunPoint::OpenHandled, RunPoint::OpenMainQueue, RunPoint::OpenAppKit, RunPoint::CapabilityChecked, RunPoint::HelperSpawned, RunPoint::HelperReady, RunPoint::Dispatched, RunPoint::ResponseReceived, RunPoint::HelperExited, RunPoint::FinalizeStart] {
+        for point in [RunPoint::WorkerStart, RunPoint::WorkerResult, RunPoint::OwnerHarvest, RunPoint::OpenPublish, RunPoint::OpenHandled, RunPoint::OpenMainQueue, RunPoint::OpenAppKit, RunPoint::HelperSpawned, RunPoint::HelperReady, RunPoint::Dispatched, RunPoint::ResponseReceived, RunPoint::HelperExited, RunPoint::FinalizeStart] {
             if let Some(value) = self.points[point.index()] { points.insert(point.name().into(), json!(value)); }
         }
         let mut value = json!({"kind": match self.kind { RunKind::Launcher => "paletteOpen", RunKind::Script => "script" }, "outcome": match self.outcome { RunOutcome::Ready => "ready", RunOutcome::OwnerProcessed => "ownerProcessed", RunOutcome::SpawnFailed => "spawnFailed", RunOutcome::Cancelled => "cancelled", RunOutcome::Handoff => "handoff" }, "elapsedMS": self.elapsed_ms, "pointsMS": points});
@@ -611,7 +608,7 @@ impl Trace {
         let Some(id) = state.sequence.checked_add(1) else { return Run { id: None }; };
         state.sequence = id;
         if state.runs.len() >= ACTIVE_LIMIT { state.runs.pop_first(); }
-        state.runs.insert(id, RunEntry { kind, started, points: [None; 14], opening: None });
+        state.runs.insert(id, RunEntry { kind, started, points: [None; 13], opening: None });
         Run { id: Some(id) }
     }
     pub(crate) fn mark_run(&self, run: Run, point: RunPoint) {

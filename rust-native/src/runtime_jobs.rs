@@ -2,7 +2,6 @@
 use super::*;
 
 pub(super) struct ExecutionContext {
-    pub(super) diagnostic_id: Option<String>,
     pub(super) capture_result: Option<Value>,
     pub(super) initial_result: Option<u64>,
     pub(super) analytics: Option<crate::analytics::Span>,
@@ -85,36 +84,7 @@ fn start_execution(
         crate::activity::Activity::log_id(&command.id, values, &state.configuration.paths.home);
     let source = destination.source();
     let invocation_id = crate::execution::invocation_id(&command, &prepared);
-    let diagnostic_id = crate::failure_context::invocation(&command, &prepared, &state.configuration.paths.home);
-    // Only the exact trusted task-status router gets the private admission
-    // channel. The writer itself grants only after identifying a Work source.
-    let eligible = diagnostic_id.is_some() && matches!(prepared.arguments.get(1).map(String::as_str), Some("todo" | "backlog" | "in-progress" | "waiting" | "done" | "cancelled"));
-    let (live, admission) = if let (true, ExecutionDestination::Native { ui, result_origin: None, .. }) = (eligible, &destination) {
-        let granted = Arc::new(std::sync::atomic::AtomicBool::new(false));
-        let admitted = granted.clone();
-        let hard_stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
-        let gate = Arc::new(std::sync::Mutex::new(()));
-        let guard_gate = gate.clone();
-        let stopped = hard_stop.clone();
-        let seconds = prepared.timeout.filter(|value| value.is_finite() && (0.1..=300.).contains(value)).unwrap_or(30.);
-        let time_limit = Instant::now() + Duration::from_secs_f64(seconds);
-        let time_limit = deadline.map_or(time_limit, |end| end.min(time_limit));
-        let soft_live = live.clone();
-        let weak = ui.clone();
-        let authorize = Arc::new(move |socket: &mut std::os::unix::net::UnixStream, flag: &std::sync::atomic::AtomicBool| {
-            let _guard = guard_gate.lock().unwrap_or_else(|p| p.into_inner());
-            if stopped.load(std::sync::atomic::Ordering::Acquire) || Instant::now() >= time_limit {
-                return Err(std::io::ErrorKind::Interrupted.into());
-            }
-            let ui = weak.upgrade().ok_or(std::io::ErrorKind::Interrupted)?;
-            ui.authorize_writer(&|| soft_live() && !stopped.load(std::sync::atomic::Ordering::Acquire) && Instant::now() < time_limit, socket, flag)
-        });
-        let watched = live.clone();
-        let protected: crate::execution::Live = Arc::new(move || admitted.load(std::sync::atomic::Ordering::Acquire) || watched());
-        (protected, Some(crate::supervision::Admission { granted, authorize, hard_stop, gate }))
-    } else { (live, None) };
     let context = ExecutionContext {
-        diagnostic_id: diagnostic_id.clone(),
         capture_result: None,
         initial_result,
         analytics: crate::analytics::Span::new(
@@ -139,7 +109,7 @@ fn start_execution(
     match state
         .execution
         .admit(
-            crate::execution::ScriptRequest { prepare: answers::script(state, &context.command, deadline), command: prepared, invocation_id, diagnostic_id, admission },
+            crate::execution::ScriptRequest { prepare: answers::script(state, &context.command, deadline), command: prepared, invocation_id },
             source == "cli",
             live,
             deadline,
