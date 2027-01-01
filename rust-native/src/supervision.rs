@@ -439,8 +439,7 @@ pub(crate) fn run(
     if !status.success() {
         return Err(UNKNOWN.into());
     }
-    let outcome = decode_reply(&response)?;
-    Ok(outcome)
+    decode_reply(&response)
 }
 
 #[cfg(feature = "test-tools")]

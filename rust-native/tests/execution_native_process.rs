@@ -167,10 +167,6 @@ fn composition_keeps_escape_until_committed() {
     assert_dead(pid);
 }
 fn wait_marker(path: &Path, expected: &str) {
-    wait_marker_or(path, expected, String::new);
-}
-/// Like `wait_marker`, and says what the host logged when there is none.
-fn wait_marker_or(path: &Path, expected: &str, reason: impl Fn() -> String) {
     // A busy Mac can take seconds to start the fixture script; a correct
     // marker still returns at once.
     let deadline = Instant::now() + Duration::from_secs(20);
@@ -180,8 +176,7 @@ fn wait_marker_or(path: &Path, expected: &str, reason: impl Fn() -> String) {
         }
         assert!(
             Instant::now() < deadline,
-            "fixture marker missing or incorrect {}",
-            reason()
+            "fixture marker missing or incorrect"
         );
         thread::sleep(Duration::from_millis(10));
     }

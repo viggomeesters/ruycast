@@ -1490,10 +1490,7 @@ impl Connection {
             .is_some_and(|at| at >= start && at <= end)
     }
     pub fn request_stop(&self) {
-        {
-            let _inputs = self.inputs.lock().unwrap_or_else(|p| p.into_inner());
-            self.stop.store(true, Ordering::Release);
-        }
+        self.stop.store(true, Ordering::Release);
         self.cancel_open_trace();
         self.typing_probe.lock().unwrap_or_else(|p| p.into_inner()).take();
         self.notify();
