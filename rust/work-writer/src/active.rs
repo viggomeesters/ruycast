@@ -19,15 +19,6 @@ pub struct Active {
     pub rel: String,
 }
 
-/// Which provider owns the active vault.
-#[derive(Debug, PartialEq, Eq)]
-pub enum Route {
-    /// A vault with its own task controller (`.agents/bin/vault-task`).
-    Private(PathBuf),
-    /// A Bubble Vault vault: Work.
-    Work,
-}
-
 pub fn note() -> Result<Active> {
     let (root, rel) = match env::var(ACTIVE_ENV) {
         Ok(seam) => {
@@ -51,13 +42,10 @@ pub fn note() -> Result<Active> {
     Ok(Active { root, rel })
 }
 
-pub fn route(root: &Path) -> Result<Route> {
-    let controller = root.join(".agents/bin/vault-task");
-    if is_executable(&controller) {
-        return Ok(Route::Private(controller));
-    }
+/// Task actions work in every vault with a Bubble Vault profile.
+pub fn require_profile(root: &Path) -> Result<()> {
     if root.join(crate::state::PROFILE).is_file() {
-        return Ok(Route::Work);
+        return Ok(());
     }
     Err("Deze vault heeft geen aangesloten taakprovider.".into())
 }
@@ -97,18 +85,13 @@ fn query(args: &[&str]) -> Result<String> {
     String::from_utf8(output.stdout).map_err(|_| "Obsidian gaf geen geldige tekst".into())
 }
 
-fn is_executable(path: &Path) -> bool {
-    use std::os::unix::fs::PermissionsExt;
-    std::fs::metadata(path).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::test_env::Vault;
 
     #[test]
-    fn seam_names_the_note_and_the_route_follows_the_vault() {
+    fn seam_names_the_note_and_the_vault_needs_a_profile() {
         let _guard = crate::test_env::lock();
         let vault = Vault::new();
         unsafe {
@@ -119,13 +102,13 @@ mod tests {
         };
         let active = note().unwrap();
         assert_eq!(active.rel, "inbox/a/a.md");
-        assert_eq!(route(&active.root).unwrap(), Route::Work);
+        require_profile(&active.root).unwrap();
         unsafe { env::set_var(ACTIVE_ENV, format!("{}\n../a.md", vault.path.display())) };
         assert!(note().is_err());
         unsafe { env::set_var(ACTIVE_ENV, format!("{}\n", vault.path.display())) };
         assert_eq!(note().unwrap_err(), NO_NOTE);
         unsafe { env::remove_var(ACTIVE_ENV) };
         std::fs::remove_file(vault.path.join(crate::state::PROFILE)).unwrap();
-        assert!(route(&vault.path).is_err());
+        assert!(require_profile(&vault.path).is_err());
     }
 }

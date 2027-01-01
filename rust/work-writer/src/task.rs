@@ -1,21 +1,19 @@
 //! Task actions on the note open in Obsidian: status, plan and deadline
-//! dates, Convert to Task, Note to Bubbles and Task from Selection. Work
-//! notes change through `bubble-vault-core`; a vault with its own task
-//! controller (`.agents/bin/vault-task`) gets the action handed over.
-use crate::active::{self, Route};
+//! dates, Convert to Task, Note to Bubbles and Task from Selection. Notes
+//! change through `bubble-vault-core`, in every vault with a profile.
+use crate::active;
 use crate::edit;
-use crate::state::{Root, hash, mark_unapplied, write_begun};
+use crate::state::{Root, mark_unapplied, write_begun};
 use crate::{Result, admission, clock, project, request_id};
 use bubble_vault_core::date::Date;
 use bubble_vault_core::frontmatter;
 use bubble_vault_core::profile::Profile;
+use bubble_vault_core::rules::layout::{NoteKind, note_kind};
 use bubble_vault_core::task::{self, DateField};
 use bubble_vault_core::to_bubbles::{self, Request, ToBubblesError};
 use serde_json::{Value, json};
 use std::cell::RefCell;
 use std::env;
-use std::path::Path;
-use std::process::Command;
 
 pub const FORMAT_SOURCE: &str = "Note to Bubbles";
 const FROM_SELECTION: &str = "bubble-vault:task.from-selection";
@@ -98,9 +96,22 @@ fn date_input(root: &Root, action: &str, id: &str, input: &str) -> Result<Option
         .map_err(|_| "Gebruik YYYY-MM-DD of clear".into())
 }
 
-fn as_task(profile: &Profile, note: &str) -> Result<String> {
+fn as_task(profile: &Profile, rel: &str, note: &str) -> Result<String> {
     if task::is_task(note) {
         return Ok(note.to_string());
+    }
+    // A loose inbox note may sit in a folder without a date, like a wiki does.
+    let inbox = format!("{}/", profile.folders.inbox.trim_matches('/'));
+    let refused = match note_kind(profile, rel) {
+        Some(NoteKind::Wiki) => !rel.starts_with(&inbox),
+        Some(NoteKind::Navigation | NoteKind::Daily) => true,
+        _ => false,
+    };
+    if refused {
+        return Err(
+            "Een wiki, navigatienote of daily wordt geen taak. Open een taak of een losse note."
+                .into(),
+        );
     }
     let note = frontmatter::set(note, "type", Some("task")).map_err(|e| e.to_string())?;
     // A captured note keeps its own category; give it the task one.
@@ -128,7 +139,7 @@ pub fn edit(root: &Root, rel: &str, action: &str, id: &str, input: &str) -> Resu
         "status" => {
             let (state, reason) = status_input(input).inspect_err(|_| mark_unapplied())?;
             edit::apply(root, rel, action, id, input, |before| {
-                let note = as_task(profile, before)?;
+                let note = as_task(profile, rel, before)?;
                 let reason = Some(reason.as_str()).filter(|r| !r.trim().is_empty());
                 task::set_status(profile, &note, &state, reason, at, author)
                     .map_err(|e| e.to_string())
@@ -158,7 +169,7 @@ pub fn edit(root: &Root, rel: &str, action: &str, id: &str, input: &str) -> Resu
             }
             let state = profile.capture.task_state.clone();
             edit::apply(root, rel, action, id, "", |before| {
-                let note = as_task(profile, before)?;
+                let note = as_task(profile, rel, before)?;
                 task::set_status(profile, &note, &state, None, at, author)
                     .map_err(|e| e.to_string())
             })
@@ -226,17 +237,10 @@ fn dispatch(action: &str, id: &str, input: &str) -> Result<Value> {
         return Err("Note to Bubbles vereist geen invoertekst".into());
     }
     let open = active::note()?;
-    let route = active::route(&open.root)?;
+    active::require_profile(&open.root)?;
     if crate::is_status(action) {
         reason_ok(input)?;
     }
-    let Route::Work = route else {
-        admission::decline()?;
-        let Route::Private(controller) = route else {
-            unreachable!()
-        };
-        return private(&controller, &open, action, id, input);
-    };
     if crate::is_status(action) {
         admission::request()?;
     } else {
@@ -289,52 +293,6 @@ fn remember_diagnostic(rel: &str, id: &str) {
     FAILURE_CONTEXT.with(|context| *context.borrow_mut() = Some(value));
 }
 
-/// Hand the action to the vault's own controller, which owns its claims,
-/// planning and recovery.
-fn private(
-    controller: &Path,
-    open: &active::Active,
-    action: &str,
-    id: &str,
-    input: &str,
-) -> Result<Value> {
-    let bytes = std::fs::read(open.root.join(&open.rel)).map_err(|e| e.to_string())?;
-    let root = open.root.to_string_lossy();
-    let context = json!({"root":root,"path":open.rel,"window":null,"windows":[],
-        "sha256":hash(&bytes),"selection":null});
-    let output = Command::new(controller)
-        .args([
-            "active",
-            "--root",
-            &root,
-            "--request-id",
-            id,
-            "--action",
-            action,
-            "--input",
-            input,
-            "--context",
-            &context.to_string(),
-        ])
-        .output()
-        .map_err(|e| e.to_string())?;
-    let value: Value = serde_json::from_slice(&output.stdout).map_err(|_| {
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        match stderr.trim() {
-            "" => "De privé-taakprovider gaf geen geldig resultaat".to_string(),
-            message => format!("De privé-taakprovider gaf geen geldig resultaat: {message}"),
-        }
-    })?;
-    if !output.status.success() || value["ok"] != true {
-        return Err(value["error"]
-            .as_str()
-            .or(value["detail"].as_str())
-            .unwrap_or("De privé-taakactie is geweigerd")
-            .into());
-    }
-    Ok(value)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -351,22 +309,37 @@ mod tests {
     }
 
     #[test]
-    fn a_silent_private_controller_shows_its_stderr() {
+    fn a_vault_with_its_own_controller_and_a_create_block_takes_the_same_route() {
         use std::os::unix::fs::PermissionsExt;
         let _guard = crate::test_env::lock();
         let vault = Vault::new();
+        let profile = vault.read(crate::state::PROFILE);
+        vault.file(
+            crate::state::PROFILE,
+            &format!("{profile}\n[tasks.create]\nid_pattern = 'T-{{n}}'\nkind_field = 'kind'\n"),
+        );
         vault.file("notes/t/t.md", "---\ntype: task\n---\n# T\n");
-        let controller = vault.path.join(".agents/bin/vault-task");
         vault.file(
             ".agents/bin/vault-task",
-            "#!/bin/sh\necho 'provider binary changed' >&2\nexit 1\n",
+            "#!/bin/sh\ntouch \"$(dirname \"$0\")/ran\"\nexit 1\n",
         );
+        let controller = vault.path.join(".agents/bin/vault-task");
         std::fs::set_permissions(&controller, std::fs::Permissions::from_mode(0o755)).unwrap();
         open(&vault, "notes/t/t.md");
-        assert_eq!(
-            active("done", ID, "").unwrap_err(),
-            "De privé-taakprovider gaf geen geldig resultaat: provider binary changed"
-        );
+        active("waiting", ID, "On the supplier").unwrap();
+        active("plan", ID2, "2026-12-05").unwrap();
+        active("deadline", ID3, "2026-12-09").unwrap();
+        let text = vault.read("notes/t/t.md");
+        for part in [
+            "On the supplier",
+            "work_date: 2026-12-05",
+            "due: 2026-12-09",
+        ] {
+            assert!(text.contains(part), "{part} in {text}");
+        }
+        assert!(!vault.path.join(".agents/bin/ran").exists());
+        let root = Root::open(&vault.path).unwrap();
+        crate::capture::run(&root, "task", ID4, "Call the supplier").unwrap();
         unsafe { env::remove_var(ACTIVE_ENV) };
     }
 
@@ -420,6 +393,28 @@ mod tests {
             active("nope", ID, "").unwrap_err(),
             "Onbekende taakactie of ongeldig invocation-UUID."
         );
+        unsafe { env::remove_var(ACTIVE_ENV) };
+    }
+
+    #[test]
+    fn a_wiki_or_daily_never_becomes_a_task() {
+        let _guard = crate::test_env::lock();
+        let vault = Vault::new();
+        vault.file("daily/2026-12-05.md", "# Saturday\n");
+        vault.file("inbox/inbox.md", "# Inbox\n");
+        for rel in [
+            "dossiers/example/example.md",
+            "daily/2026-12-05.md",
+            "inbox/inbox.md",
+        ] {
+            let before = vault.read(rel);
+            open(&vault, rel);
+            for action in ["done", "convert-note"] {
+                let error = active(action, ID, "").unwrap_err();
+                assert!(error.contains("wordt geen taak"), "{action} {rel}: {error}");
+            }
+            assert_eq!(vault.read(rel), before);
+        }
         unsafe { env::remove_var(ACTIVE_ENV) };
     }
 

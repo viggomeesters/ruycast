@@ -110,7 +110,7 @@ impl Root {
             return Err("Een andere Work-schrijfactie is actief".into());
         }
         if !recovering && state.join(JOURNAL).exists() {
-            return Err(PENDING_WRITE.into());
+            return Err(format!("{PENDING_WRITE} '{}'", root.display()));
         }
         Ok(Self {
             path: root,
@@ -320,8 +320,8 @@ mod tests {
         publish(&root.state, JOURNAL, journal.to_string().as_bytes()).unwrap();
         drop(root);
         assert_eq!(
-            Root::open(&vault.path).err().as_deref(),
-            Some(PENDING_WRITE)
+            Root::open(&vault.path).err(),
+            Some(format!("{PENDING_WRITE} '{}'", vault.path.display()))
         );
         fs::write(vault.path.join("inbox/a/a.md"), "after\n").unwrap();
         let root = Root::open_mode(&vault.path, true).unwrap();
